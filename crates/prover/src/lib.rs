@@ -15,7 +15,11 @@ mod algebra;
 pub mod fft;
 mod fri;
 mod merkle;
+mod preprocessed;
+mod roots;
+use air::{AirConfig, FIXED};
 use algebra::{Deep, Ood, row};
+pub use preprocessed::{compute_preprocessed_root, preprocessed_root};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StarkParams {
@@ -152,6 +156,7 @@ impl<'a> Batch<'a> {
             &[
                 header.as_slice(),
                 &CONSTANTS_DIGEST,
+                &preprocessed_root(slots.len().next_power_of_two(), params.blowup),
                 &public,
                 &keccak256(bridge),
             ]
@@ -253,6 +258,13 @@ fn prove_trace(
     let size = n * b;
     let mut out = bridge.to_vec();
     out.extend(params.header()?);
+    let cfg = AirConfig::default();
+    let prep = preprocessed::Preprocessed::new(&cfg, n / SLOT, b);
+    assert_eq!(
+        prep.tree.root(),
+        preprocessed_root(n / SLOT, b),
+        "regenerate verifier keys"
+    );
     let cols = fft::lde(&trace.rows, b, W);
     let trace_leaf = |i| {
         row::<_, WIDTH>(&cols, i)
@@ -264,13 +276,21 @@ fn prove_trace(
     out.extend(main.root());
     t.absorb(3, &main.root()).unwrap();
     let alpha = t.challenge_fp2(16, 0);
-    let (chunks, q) = algebra::quotient(&cols, &slots, alpha, b);
+    let (chunks, q) = algebra::quotient(&cols, &slots, alpha, b, &cfg, &prep.columns);
     let q_leaf = |i| encode(&row::<_, CHUNKS>(&chunks, i));
     let quot = merkle::Tree::new(1, size, q_leaf);
     out.extend(quot.root());
     t.absorb(4, &quot.root()).unwrap();
     let z = t.challenge_fp2(17, 0);
-    let ood = algebra::ood(&trace, &q, z);
+    let ood = algebra::ood(&trace, &q, z, &cfg);
+    #[cfg(test)]
+    let ood = {
+        let mut ood = ood;
+        if matches!(fault, Some(fri::Fault::Fixed)) {
+            ood.fixed[5] += Fp2::ONE;
+        }
+        ood
+    };
     drop(trace);
     drop(q);
     out.extend(ood.bytes());
@@ -278,7 +298,12 @@ fn prove_trace(
     let xs = fft::powers(W, fft::root(size), size);
     let mut values = vec![Fp2::ZERO; size];
     parallel(&mut values, |i, v| {
-        *v = deep.value(xs[i], &row(&cols, i), &row(&chunks, i))
+        *v = deep.value(
+            xs[i],
+            &row(&cols, i),
+            &row(&chunks, i),
+            &row(&prep.columns, i % (SLOT * b)),
+        )
     });
     let layers = fri::commit(
         values,
@@ -295,6 +320,7 @@ fn prove_trace(
     let queries = t.query_indices(params.queries, size).ok_or(Error::Params)?;
     main.open(&queries, trace_leaf, &mut out);
     quot.open(&queries, q_leaf, &mut out);
+    prep.open(&queries, &mut out);
     for layer in layers {
         layer.open(&queries, &mut out);
     }
@@ -342,6 +368,16 @@ pub fn verify_batch_proof(
     let queries = t.query_indices(params.queries, size).ok_or(Error::Params)?;
     let main = merkle::read(&mut input, trace_root, 0, size, 8 * WIDTH, &queries)?;
     let quot = merkle::read(&mut input, quotient_root, 1, size, 16 * CHUNKS, &queries)?;
+    let period = SLOT * params.blowup;
+    let ids = preprocessed::indices(&queries, period);
+    let prep = merkle::read(
+        &mut input,
+        preprocessed_root(n / SLOT, params.blowup),
+        preprocessed::LAYER,
+        period,
+        8 * FIXED,
+        &ids,
+    )?;
     let mut expected = Vec::new();
     for ((&i, tr), qr) in queries.iter().zip(main).zip(quot) {
         let mut r = Reader(&tr);
@@ -350,7 +386,12 @@ pub fn verify_batch_proof(
             *v = Fp::from_be_bytes_checked(r.take()?).ok_or(Error::Encoding)?;
         }
         let x = W * fft::root(size).pow(i as u64);
-        expected.push(deep.value(x, &row, &Reader(&qr).array()?));
+        let mut fixed = [Fp::ZERO; FIXED];
+        let mut input = Reader(&prep[ids.binary_search(&(i % period)).unwrap()]);
+        for v in &mut fixed {
+            *v = Fp::from_be_bytes_checked(input.take()?).ok_or(Error::Encoding)?;
+        }
+        expected.push(deep.value(x, &row, &Reader(&qr).array()?, &fixed));
     }
     fri::check(&mut input, &rounds, &commits, &queries, expected, &poly)?;
     if !input.0.is_empty() {

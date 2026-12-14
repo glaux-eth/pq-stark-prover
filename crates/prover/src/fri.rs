@@ -82,6 +82,7 @@ impl Layer {
 
 #[cfg(test)]
 pub enum Fault {
+    Fixed,
     FirstFold,
     FinalPolynomial,
 }
