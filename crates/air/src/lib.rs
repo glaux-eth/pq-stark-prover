@@ -92,8 +92,11 @@ pub type Fixed<F> = [F; FIXED];
 
 pub struct AirConfig {
     pub program: Vec<Fixed<Fp>>,
-    full: [[Fp; 8]; 8],
-    partial: [Fp; 22],
+    rounds: RoundConstants,
+}
+pub struct RoundConstants {
+    pub full: [[Fp; 8]; 8],
+    pub partial: [Fp; 22],
 }
 impl Default for AirConfig {
     fn default() -> Self {
@@ -201,6 +204,13 @@ impl Default for AirConfig {
         assert_eq!(block, SLOT / 32);
         Self {
             program: p,
+            rounds: RoundConstants::default(),
+        }
+    }
+}
+impl Default for RoundConstants {
+    fn default() -> Self {
+        Self {
             full: core::array::from_fn(|i| {
                 interpolate([1, 2, 3, 4, 27, 28, 29, 30], FULL.map(|r| r[i]))
             }),
@@ -209,6 +219,11 @@ impl Default for AirConfig {
     }
 }
 impl AirConfig {
+    pub fn constants<F: Field>(&self, y: F) -> [F; 9] {
+        self.rounds.constants(y)
+    }
+}
+impl RoundConstants {
     pub fn constants<F: Field>(&self, y: F) -> [F; 9] {
         let horner = |cs: &[Fp]| {
             cs.iter()

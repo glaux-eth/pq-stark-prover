@@ -59,6 +59,47 @@ fn fixture(count: usize) -> Fixture {
 }
 static ONE: LazyLock<Fixture> = LazyLock::new(|| fixture(1));
 
+#[test]
+fn preprocessed_collision() {
+    use std::fmt::Write;
+
+    let _guard = SERIAL.lock().unwrap();
+    let b = StarkParams::V1.blowup;
+    let period = SLOT * b;
+    let queries = [7, period + 6, period + 7];
+    let ids = preprocessed::indices(&queries, period);
+    assert_eq!(ids, [6, 7]);
+
+    let prep = preprocessed::Preprocessed::new(&AirConfig::default(), 4, b);
+    let mut proof = Vec::new();
+    prep.open(&queries, &mut proof);
+    // The Solidity harness authenticates this same length-prefixed opening.
+    let mut hex = std::string::String::from("0x");
+    for byte in &proof {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    assert_eq!(
+        hex,
+        include_str!("../../../vectors/preprocessed-n4.hex").trim()
+    );
+
+    let mut input = Reader(&proof);
+    let leaves = merkle::read(
+        &mut input,
+        preprocessed_root(4, b),
+        preprocessed::LAYER,
+        period,
+        8 * FIXED,
+        &ids,
+    )
+    .unwrap();
+    assert!(input.0.is_empty());
+    let positions = queries.map(|t| ids.binary_search(&(t % period)).unwrap());
+    assert_eq!(positions, [1, 0, 1]);
+    assert_ne!(leaves[0], leaves[1]);
+    assert_eq!(leaves[positions[0]], leaves[positions[2]]);
+}
+
 fn roundtrip(f: &Fixture, p: StarkParams) {
     let sigs: Vec<_> = f.witnesses.iter().map(|s| s.signature.clone()).collect();
     let proof = prove_batch(f.public, PROGRAM, 3, &f.bridge, &sigs, p).unwrap();
@@ -80,7 +121,7 @@ fn roundtrip(f: &Fixture, p: StarkParams) {
     let rounds = fri::rounds(sigs.len().next_power_of_two() * SLOT, p.blowup);
     let nonce = offset
         + 68
-        + 16 * (2 * WIDTH + CHUNKS)
+        + 16 * (2 * WIDTH + CHUNKS + FIXED)
         + 32 * rounds.len()
         + 16 * rounds.last().unwrap().count() / p.blowup;
     let mut positions = vec![
@@ -94,7 +135,7 @@ fn roundtrip(f: &Fixture, p: StarkParams) {
         nonce,
     ];
     let mut cursor = nonce + 8;
-    for _ in 0..2 + rounds.len() {
+    for _ in 0..3 + rounds.len() {
         let len = u32::from_be_bytes(*proof[cursor..].first_chunk().unwrap()) as usize;
         positions.extend([cursor, cursor + 4, cursor + 3 + len]);
         cursor += 4 + len;
@@ -139,7 +180,7 @@ fn three_and_four() {
     }
 }
 
-fn reject_fri_fault(fault: fri::Fault) {
+fn reject_fault(fault: fri::Fault, expected: super::Error) {
     let _guard = SERIAL.lock().unwrap();
     let f = &*ONE;
     let params = StarkParams::FAST;
@@ -148,18 +189,23 @@ fn reject_fri_fault(fault: fri::Fault) {
     let proof = prove_trace(batch, trace, Some(fault)).unwrap();
     assert_eq!(
         verify_batch_proof(f.public, PROGRAM, 3, &proof, params),
-        Err(super::Error::Fri)
+        Err(expected)
     );
 }
 
 #[test]
+fn changed_fixed_start_with_fresh_openings() {
+    // Single-slot public columns are constant, so START cancels in the AIR.
+    reject_fault(fri::Fault::Fixed, super::Error::Fri);
+}
+#[test]
 fn fri_rejects_inconsistent_fold() {
-    reject_fri_fault(fri::Fault::FirstFold);
+    reject_fault(fri::Fault::FirstFold, super::Error::Fri);
 }
 
 #[test]
 fn fri_rejects_inconsistent_final_polynomial() {
-    reject_fri_fault(fri::Fault::FinalPolynomial);
+    reject_fault(fri::Fault::FinalPolynomial, super::Error::Fri);
 }
 
 // Pin the zero-based emission index and residual on the target transition.
@@ -272,5 +318,26 @@ fn constraint_mutations() {
             "{name}"
         );
         std::println!("{name} rejected by trace {violation:?} and STARK OOD check");
+    }
+}
+
+#[test]
+fn committed_v1_vectors_and_fixed_finish() {
+    // Match testFixedFinish in the EVM suite, including the byte within Fp2.
+    for proof in [
+        &include_bytes!("../../../vectors/v1/n1_single_op.bin")[..],
+        &include_bytes!("../../../vectors/v1/n2_two_signer_op.bin")[..],
+        &include_bytes!("../../../vectors/v1/n3_non_pow2.bin")[..],
+        &include_bytes!("../../../vectors/v1/n4_four_ops.bin")[..],
+    ] {
+        let (bridge, _) = split(proof).unwrap();
+        let header = BatchHeader::decode(&bridge[..HEADER_BYTES]).unwrap();
+        let public = header.public_inputs_hash().unwrap();
+        let verify =
+            |bytes: &[u8]| verify_batch_proof(public, header.program_id, 3, bytes, StarkParams::V1);
+        verify(proof).unwrap();
+        let mut bad = proof.to_vec();
+        bad[bridge.len() + 2164 + 35 * 16 + 7] ^= 1;
+        assert_eq!(verify(&bad), Err(super::Error::Air));
     }
 }

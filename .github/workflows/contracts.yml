@@ -1,0 +1,41 @@
+name: Contracts
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@b00af27efadbc7b4ca8b82abbd903b17cc874d2a # v1.9.0
+        with:
+          version: "1.7.1"
+      - run: forge fmt --check
+      - name: Populate the compiler cache on a fresh runner
+        run: forge build --use 0.8.28
+      - run: forge build --offline --force
+      - run: FOUNDRY_CONFIG=foundry.osaka.toml forge build --offline --force --out out-osaka --cache-path cache/osaka
+      - name: Compare all production runtimes and enforce EIP-170
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          for source in sorted(pathlib.Path("src").rglob("*.sol")):
+              def runtimes(directory):
+                  artifacts = (pathlib.Path(directory) / source.name).glob("*.json")
+                  return {p.name: bytes.fromhex(json.loads(p.read_text())["deployedBytecode"]["object"][2:]) for p in artifacts}
+              prague = runtimes("out")
+              assert prague and prague == runtimes("out-osaka"), source
+              for name, code in prague.items():
+                  print(name, len(code))
+                  assert len(code) <= 24576, name
+          PY
+      - run: forge test --offline -vv
+      - run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --offline --out out-osaka --cache-path cache/osaka -vv

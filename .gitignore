@@ -1,3 +1,6 @@
 /target
 .DS_Store
 *.swp
+/contracts/out/
+/contracts/out-osaka/
+/contracts/cache/

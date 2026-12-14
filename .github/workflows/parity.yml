@@ -1,0 +1,32 @@
+name: Prover and EVM parity
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_NET_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@b00af27efadbc7b4ca8b82abbd903b17cc874d2a # v1.9.0
+        with:
+          version: "1.7.1"
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo run --release -p xtask -- precomputed
+      - run: git diff --exit-code contracts/src/generated/
+      - run: git diff --exit-code crates/prover/src/roots.rs
+      - name: Verify the committed proofs and aggregated operations
+        working-directory: contracts
+        run: |
+          forge build --use 0.8.28
+          forge test --offline --match-contract 'P2SpxBatchVerifierVectors|E2EAggregatorEntryPoint' -vv
+      - name: Reproduce proofs and test metadata
+        run: |
+          cargo run --release -p xtask -- vectors
+          git diff --exit-code -- vectors/v1 contracts/test/generated

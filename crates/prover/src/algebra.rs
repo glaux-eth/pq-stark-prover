@@ -1,6 +1,6 @@
 use super::*;
 use air::{AirConfig, FIXED, Fixed, Row, public_words};
-use fft::{Transform, lde, powers, root, scale, weights};
+use fft::{Transform, powers, root, scale, weights};
 
 pub type Columns<F> = Vec<Vec<F>>;
 pub fn row<F: Copy, const N: usize>(cols: &Columns<F>, i: usize) -> [F; N] {
@@ -27,6 +27,7 @@ fn interpolate<const N: usize>(values: &[[Fp; N]], z: Fp2) -> [Fp2; N] {
 pub struct Ood {
     pub current: Row<Fp2>,
     pub next: Row<Fp2>,
+    pub fixed: Fixed<Fp2>,
     pub chunks: [Fp2; CHUNKS],
 }
 impl Ood {
@@ -35,6 +36,7 @@ impl Ood {
             encode(&self.current),
             encode(&self.next),
             encode(&self.chunks),
+            encode(&self.fixed),
         ]
         .concat()
     }
@@ -43,19 +45,19 @@ impl Ood {
             current: r.array()?,
             next: r.array()?,
             chunks: r.array()?,
+            fixed: r.array()?,
         })
     }
     pub fn check(&self, z: Fp2, alpha: Fp2, slots: &[PublicSlot]) -> Result<()> {
         let public = public_values(slots);
         // Fixed columns have period SLOT, hence argument X^N including the shift.
         let n = public.len() * SLOT;
-        let cfg = AirConfig::default();
-        let fixed = interpolate(&cfg.program, z.pow(public.len() as u64));
+        let cfg = air::RoundConstants::default();
         let words = interpolate(&public, z);
         let rc = cfg.constants(z.pow((n / 32) as u64));
         let mut sum = Fp2::ZERO;
         let mut power = Fp2::ONE;
-        air::evaluate(&self.current, &self.next, &fixed, &rc, &words, |v| {
+        air::evaluate(&self.current, &self.next, &self.fixed, &rc, &words, |v| {
             sum += power * v;
             power *= alpha;
         });
@@ -73,13 +75,14 @@ pub fn quotient(
     slots: &[PublicSlot],
     alpha: Fp2,
     b: usize,
+    cfg: &AirConfig,
+    fixed: &Columns<Fp>,
 ) -> (Columns<Fp2>, Vec<Fp2>) {
-    let cfg = AirConfig::default();
     let public = public_values(slots);
     // Fixed columns have period SLOT, hence argument X^N including the shift.
     let n = public.len() * SLOT;
     let size = n * 8;
-    let fixed = lde(&cfg.program, 8, W.pow(public.len() as u64));
+
     let g = root(size);
     let constants: Vec<[Fp; 9]> = powers(W.pow((n / 32) as u64), root(256), 256)
         .into_iter()
@@ -113,7 +116,7 @@ pub fn quotient(
     parallel(&mut q, |i, v| {
         let r: Row<_> = row(trace, i * (b / 8));
         let next: Row<_> = row(trace, ((i + 8) % size) * (b / 8));
-        let p: Fixed<_> = row::<_, FIXED>(&fixed, i % (8 * SLOT));
+        let p: Fixed<_> = row::<_, FIXED>(fixed, (i % (8 * SLOT)) * (b / 8));
         let words = core::array::from_fn(|j| horner(&polys[j], xs[i]));
         let mut sum = Fp2::ZERO;
         let mut weights = powers_alpha.iter();
@@ -122,7 +125,7 @@ pub fn quotient(
         });
         *v = scale(sum, inv_z[i % 8]);
     });
-    drop(fixed);
+
     Transform::new(size, true).apply(&mut q);
     q.truncate(CHUNKS * n);
     let unshift = powers(Fp::ONE, W.inv().unwrap(), q.len());
@@ -143,7 +146,7 @@ pub fn quotient(
     });
     (chunks, q)
 }
-pub fn ood(trace: &Trace, q: &[Fp2], z: Fp2) -> Ood {
+pub fn ood(trace: &Trace, q: &[Fp2], z: Fp2, cfg: &AirConfig) -> Ood {
     let n = trace.rows.len();
     let ws = weights(z, n);
     let mut columns = [(Fp2::ZERO, Fp2::ZERO); WIDTH];
@@ -154,6 +157,7 @@ pub fn ood(trace: &Trace, q: &[Fp2], z: Fp2) -> Ood {
         }
     });
     Ood {
+        fixed: interpolate(&cfg.program, z.pow((n / SLOT) as u64)),
         current: columns.map(|p| p.0),
         next: columns.map(|p| p.1),
         chunks: core::array::from_fn(|j| horner(&q[j * n..(j + 1) * n], z)),
@@ -174,7 +178,7 @@ impl Deep {
         let rho = t.challenge_fp2(18, 0);
         let linear = t.challenge_fp2(20, 0);
         let mut power = Fp2::ONE;
-        let weights: Vec<_> = (0..2 * WIDTH + CHUNKS)
+        let weights: Vec<_> = (0..2 * WIDTH + CHUNKS + FIXED)
             .map(|_| {
                 let w = power;
                 power *= rho;
@@ -187,7 +191,8 @@ impl Deep {
                 .zip(&weights[offset..])
                 .fold(Fp2::ZERO, |acc, (&x, &w)| acc + x * w)
         };
-        let at_z = dot(&o.current, 0) + dot(&o.chunks, 2 * WIDTH);
+        let at_z =
+            dot(&o.current, 0) + dot(&o.chunks, 2 * WIDTH) + dot(&o.fixed, 2 * WIDTH + CHUNKS);
         let at_hz = dot(&o.next, WIDTH);
         Self {
             z,
@@ -198,7 +203,7 @@ impl Deep {
             linear,
         }
     }
-    pub fn value(&self, x: Fp, r: &Row<Fp>, q: &[Fp2; CHUNKS]) -> Fp2 {
+    pub fn value(&self, x: Fp, r: &Row<Fp>, q: &[Fp2; CHUNKS], fixed: &Fixed<Fp>) -> Fp2 {
         let mut a = -self.at_z;
         let mut b = -self.at_hz;
         for (i, &v) in r.iter().enumerate() {
@@ -207,6 +212,9 @@ impl Deep {
         }
         for (i, &v) in q.iter().enumerate() {
             a += self.weights[2 * WIDTH + i] * v;
+        }
+        for (i, &v) in fixed.iter().enumerate() {
+            a += scale(self.weights[2 * WIDTH + CHUNKS + i], v);
         }
         let x = Fp2::lift(x);
         let d = x - self.z;

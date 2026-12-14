@@ -57,3 +57,15 @@ dependencies = [
  "pq-hash",
  "pq-sig",
 ]
+
+[[package]]
+name = "xtask"
+version = "0.1.0"
+dependencies = [
+ "air",
+ "bridge",
+ "pq-field",
+ "pq-hash",
+ "pq-sig",
+ "prover",
+]
