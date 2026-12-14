@@ -1,0 +1,12 @@
+[package]
+name = "air"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pq-hash.workspace = true
+pq-sig.workspace = true
+pq-field.workspace = true

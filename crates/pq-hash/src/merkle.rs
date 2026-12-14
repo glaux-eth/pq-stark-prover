@@ -9,10 +9,10 @@ pub enum MerkleError {
     Root,
 }
 
-fn leaf(layer: u8, value: &[u8]) -> Digest {
+pub fn leaf(layer: u8, value: &[u8]) -> Digest {
     keccak256(&[&[0, layer][..], value].concat())
 }
-fn inner(layer: u8, left: Digest, right: Digest) -> Digest {
+pub fn inner(layer: u8, left: Digest, right: Digest) -> Digest {
     let mut input = [0; 66];
     input[0] = 1;
     input[1] = layer;

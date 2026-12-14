@@ -12,3 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 pq-sig.workspace = true
+bridge.workspace = true
+prover = { workspace = true, features = ["std"] }
+
+[features]
+insecure-fast-test = ["prover/insecure-fast-test"]

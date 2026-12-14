@@ -1,0 +1,18 @@
+[package]
+name = "prover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pq-hash.workspace = true
+pq-sig.workspace = true
+pq-field.workspace = true
+bridge.workspace = true
+air.workspace = true
+
+[features]
+std = []
+insecure-fast-test = []

@@ -184,3 +184,15 @@ fn verify_inner(
     }
     Ok(())
 }
+
+/// Record the exact P8 inputs for AIR witness generation, in reference order.
+pub fn verification_inputs(
+    pk: &PublicKey,
+    msg: &[u8; 32],
+    sig: &Signature,
+) -> Result<alloc::vec::Vec<[Fp; 8]>, VerifyError> {
+    let mut h = Hashes::new(pk.seed);
+    h.inputs = Some(alloc::vec::Vec::with_capacity(VERIFY_PERMUTATIONS));
+    verify_inner(&mut h, pk, msg, sig)?;
+    Ok(h.inputs.unwrap())
+}

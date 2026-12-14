@@ -13,6 +13,9 @@ repository = "https://github.com/glaux-eth/pq-stark-prover"
 pq-field = { path = "crates/pq-field" }
 pq-hash = { path = "crates/pq-hash" }
 pq-sig = { path = "crates/pq-sig" }
+bridge = { path = "crates/bridge" }
+air = { path = "crates/air" }
+prover = { path = "crates/prover" }
 
 # Signing traverses millions of permutations even in a single test.
 [profile.test]
