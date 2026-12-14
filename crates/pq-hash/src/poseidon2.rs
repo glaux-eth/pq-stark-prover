@@ -1,6 +1,35 @@
 //! Width-eight Goldilocks Poseidon2. Constants and test vector from
 //! Plonky3/Plonky3@4faefa94a1b58c5693e7f1151034e23cd1d4cec6 (MIT or Apache-2.0).
-use pq_field::Fp;
+use pq_field::{Fp, TWO_ADIC_GENERATORS};
+/// Keccak-256 of the nine periodic coefficient lists, in lane order.
+pub const CONSTANTS_DIGEST: [u8; 32] = [
+    0x3, 0x4e, 0x21, 0xc8, 0x50, 0x30, 0x89, 0x59, 0x70, 0xf9, 0xaa, 0x68, 0x74, 0x1b, 0x1b, 0xc4,
+    0x98, 0xb9, 0x9d, 0x39, 0x9, 0x6b, 0x36, 0x75, 0xef, 0x4d, 0x2a, 0x1f, 0xd1, 0xa1, 0xc6, 0xe6,
+];
+pub fn interpolate<const N: usize>(rows: [u64; N], values: [u64; N]) -> [Fp; N] {
+    let points = rows.map(|i| TWO_ADIC_GENERATORS[32].pow(i << 27));
+    let mut coeffs = [Fp::ZERO; N];
+    for (x, y) in points.into_iter().zip(values) {
+        let mut basis = [Fp::ZERO; N];
+        basis[0] = Fp::ONE;
+        let mut denom = Fp::ONE;
+        for z in points {
+            if x == z {
+                continue;
+            }
+            denom *= x - z;
+            for i in (1..N).rev() {
+                basis[i] = basis[i - 1] - z * basis[i];
+            }
+            basis[0] *= -z;
+        }
+        let scale = Fp::from_canonical_checked(y).unwrap() * denom.inv().unwrap();
+        for (c, b) in coeffs.iter_mut().zip(basis) {
+            *c += b * scale;
+        }
+    }
+    coeffs
+}
 
 pub const DIAG: [u64; 8] = [
     0xFFFFFFFEFFFFFFFF,
@@ -176,7 +205,7 @@ pub fn permute(mut s: [Fp; 8]) -> [Fp; 8] {
 mod tests {
     use super::*;
     use alloc::vec::Vec;
-    use pq_field::TWO_ADIC_GENERATORS;
+
     #[test]
     fn plonky3() {
         let input = core::array::from_fn(|i| Fp::from(i as u32));
@@ -195,31 +224,6 @@ mod tests {
         );
     }
 
-    fn interpolate<const N: usize>(rows: [u64; N], values: [u64; N]) -> [Fp; N] {
-        let points = rows.map(|i| TWO_ADIC_GENERATORS[32].pow(i << 27));
-        let mut coeffs = [Fp::ZERO; N];
-        for (x, y) in points.into_iter().zip(values) {
-            let mut basis = [Fp::ZERO; N];
-            basis[0] = Fp::ONE;
-            let mut denom = Fp::ONE;
-            for z in points {
-                if x == z {
-                    continue;
-                }
-                denom *= x - z;
-                for i in (1..N).rev() {
-                    basis[i] = basis[i - 1] - z * basis[i];
-                }
-                basis[0] *= -z;
-            }
-            let scale = Fp::from_canonical_checked(y).unwrap() * denom.inv().unwrap();
-            for (c, b) in coeffs.iter_mut().zip(basis) {
-                *c += b * scale;
-            }
-        }
-        coeffs
-    }
-
     #[test]
     fn constants_digest() {
         let mut table = Vec::new();
@@ -229,8 +233,9 @@ mod tests {
         }
         let poly = interpolate(core::array::from_fn(|i| 5 + i as u64), PARTIAL);
         table.extend(poly.into_iter().flat_map(Fp::to_be_bytes));
+        assert_eq!(crate::keccak256(&table), CONSTANTS_DIGEST);
         assert_eq!(
-            crate::hex(&crate::keccak256(&table)),
+            crate::hex(&CONSTANTS_DIGEST),
             "034e21c85030895970f9aa68741b1bc498b99d39096b3675ef4d2a1fd1a1c6e6"
         );
     }

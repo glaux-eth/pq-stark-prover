@@ -43,3 +43,69 @@ fn commands() {
     run(&["bench", "--count", "0"], false);
     run(&["keygen", "--seed", &"+1".repeat(32)], false);
 }
+
+#[test]
+fn batch_commands() {
+    use bridge::erc4337_glaux_v1::{BatchHeader, HEADER_BYTES, reconstruct_statement};
+    use std::{fmt::Write, fs};
+    let dir = std::env::temp_dir().join(format!("pqsp-test-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = |name: &str| dir.join(name).into_os_string().into_string().unwrap();
+    let proof = path("proof");
+    let bridge = path("bridge");
+    let signatures = path("signatures");
+    let second = path("second");
+    let seed = "42".repeat(32);
+    let summary = run(&["prove", "--seed", &seed, "--out", &proof, "--fast"], true);
+    let bytes = fs::read(&proof).unwrap();
+    let prefix = &bytes[..HEADER_BYTES + 118];
+    let h = BatchHeader::decode(&prefix[..HEADER_BYTES]).unwrap();
+    let public = h.public_inputs_hash().unwrap();
+    let statement = reconstruct_statement(public, h.program_id, 3, prefix).unwrap();
+    let signature = pq_sig::keygen_from_seed([0x42; 32]).sign(&statement.inputs[0].1);
+    fs::write(&bridge, prefix).unwrap();
+    fs::write(&signatures, signature.to_bytes()).unwrap();
+    run(
+        &[
+            "prove-batch",
+            "--bridge",
+            &bridge,
+            "--signatures",
+            &signatures,
+            "--out",
+            &second,
+            "--fast",
+        ],
+        true,
+    );
+    assert_eq!(fs::read(&second).unwrap(), bytes);
+    let hex = |data: &[u8]| {
+        let mut s = String::new();
+        for b in data {
+            write!(s, "{b:02x}").unwrap();
+        }
+        s
+    };
+    assert!(summary.contains(&hex(&public)));
+    let verify = |hash: &str, ok| {
+        run(
+            &[
+                "verify-batch",
+                "--proof",
+                &proof,
+                "--public-inputs-hash",
+                hash,
+                "--program-id",
+                &hex(&h.program_id),
+                "--fast",
+            ],
+            ok,
+        )
+    };
+    assert_eq!(verify(&hex(&public), true), r#"{"valid":true}"#);
+    assert_eq!(verify(&"00".repeat(32), false), r#"{"valid":false}"#);
+    for file in [proof, bridge, signatures, second] {
+        fs::remove_file(file).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}

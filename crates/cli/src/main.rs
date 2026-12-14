@@ -1,3 +1,4 @@
+mod stark;
 use pq_sig::{
     PUBLIC_KEY_BYTES, PublicKey, SIGNATURE_BYTES, Signature, keygen_from_seed, verify_counting,
 };
@@ -12,7 +13,11 @@ use std::{
 const USAGE: &str = "pqsp keygen --seed HEX64
 pqsp sign --seed HEX64 --msg HEX64
 pqsp verify --pk HEX66 --msg HEX64 --sig HEX14736
-pqsp bench --count N";
+pqsp bench --count N
+pqsp prove --seed HEX64 [--user-op-hash HEX64] [--out FILE] [--fast]
+pqsp prove-batch --bridge FILE --signatures FILE [--out FILE] [--fast]
+pqsp verify-batch --public-inputs-hash HEX64 --program-id HEX64 --proof FILE [--fast]
+pqsp bench-stark --slots N [--fast]";
 
 fn decode<const N: usize>(input: &str) -> Result<[u8; N], &'static str> {
     let s = input.strip_prefix("0x").unwrap_or(input);
@@ -75,6 +80,9 @@ fn run() -> Result<(), &'static str> {
             .ok_or(USAGE)
     };
     match (cmd.as_str(), flags.len()) {
+        ("prove" | "prove-batch" | "verify-batch" | "bench-stark", _) => {
+            return stark::run(cmd, flags);
+        }
         ("--help" | "-h", 0) => println!("{USAGE}"),
         ("keygen", 2) => {
             let seed = decode(flag("--seed")?)?;

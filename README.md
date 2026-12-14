@@ -1,10 +1,12 @@
 # pq-stark-prover
 
-Rust primitives for proving batches of hash-based signatures. The workspace has no third-party dependencies. The four libraries use `no_std` and the command-line tool uses the Rust standard library.
+Rust primitives for proving batches of hash-based signatures. The workspace has no third-party dependencies. The libraries use `no_std` and `alloc`. The CLI enables the prover’s optional `std` feature for scoped CPU parallelism.
 
 ## Status
 
-PR 1 includes Goldilocks field arithmetic, Poseidon2-8 with known-answer tests, Keccak transcripts and Merkle multiproofs, the P2SPX-C-GL8-128s reference signature implementation, and the ERC-4337 `StarkBatchAggregator` statement bridge. The AIR prover follows in PR 2 and the EVM verifier in PR 3.
+PR 1 is complete and includes Goldilocks field arithmetic, Poseidon2-8 with known-answer tests, Keccak transcripts and Merkle multiproofs, the P2SPX-C-GL8-128s reference signature implementation, and the ERC-4337 `StarkBatchAggregator` statement bridge.
+
+PR 2 completes the [batch AIR](docs/air.md), DEEP-ALI and FRI prover, native verifier, and [v1 proof format](docs/wire-format.md). It supports one to four signers, including two-signer operations. PR 3 will add the Solidity verifier for the EVM.
 
 The signature scheme is experimental. Its security proof is pending. See the [scheme specification](docs/scheme.md) for the encoding, verification cost and test vector.
 
@@ -37,6 +39,34 @@ target/release/pqsp verify --pk "$pk" --msg "$msg" --sig "$sig"
 
 A valid signature produces `{"valid":true,"perm_count":2042}` and exit status zero. The benchmark reports mean milliseconds for key generation, signing with the cached top tree, and verification.
 
+## Batch proofs
+
+Create and verify a single-signer test proof with the public seed above. The optional `--user-op-hash` sets the 32-byte operation hash before the bridge computes the signing digest. The example uses the header commitments returned by the demo. In an application, supply independently trusted public inputs and program ID.
+
+```sh
+pqsp=target/release/pqsp
+report=$("$pqsp" prove --seed "$seed" --out target/demo.proof)
+"$pqsp" verify-batch --proof target/demo.proof \
+  --public-inputs-hash "$(printf '%s' "$report" | jq -r .public_inputs_hash)" \
+  --program-id "$(printf '%s' "$report" | jq -r .program_id)"
+"$pqsp" bench-stark --slots 1
+"$pqsp" bench-stark --slots 4
+```
+
+For external inputs, supply the packed binary bridge and one concatenated 7,368-byte signature per signer in bridge order. Padding happens internally. Both proving commands verify the generated proof and write raw bytes with `--out` or include proof hex in the JSON report if omitted.
+
+```sh
+target/release/pqsp prove-batch --bridge batch.bin --signatures signatures.bin --out batch.proof
+```
+
+The default profile uses blowup 16, 19 distinct queries and 24 grinding bits. Its 100-bit security target is conjectural. Proofs have no zero-knowledge masking. Use `--fast` on both sides for tests only. Benchmark times exclude key generation and signing. Peak trace cells count the base trace and its simultaneous coset extension, excluding Merkle trees and polynomial scratch space.
+
+Run larger proof tests separately to bound CI memory use.
+
+```sh
+cargo test --release --offline -p prover --features std three_and_four -- --ignored
+```
+
 ## Statement bridge
 
 The [bridge](crates/bridge/src/erc4337_glaux_v1) reproduces the aggregator's scheme 1 commitment vectors. Packed statement records use scheme 3 and carry one or two 33-byte P2SPX public keys per operation. Reconstruction checks the header commitment, program ID, key ordering and batch root, then returns ordered public key and digest pairs for signature verification.
@@ -47,4 +77,4 @@ The [bridge](crates/bridge/src/erc4337_glaux_v1) reproduces the aggregator's sch
 
 Author: Samuele Martinalli ([@bernalli](https://github.com/bernalli))
 
-Claude, Codex, and Gemini assisted with implementation and review.
+AI tools assisted with implementation and review.

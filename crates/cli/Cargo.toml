@@ -12,3 +12,5 @@ path = "src/main.rs"
 
 [dependencies]
 pq-sig.workspace = true
+bridge.workspace = true
+prover = { workspace = true, features = ["std"] }

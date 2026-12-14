@@ -70,14 +70,22 @@ pub(super) fn derive_node(domain: u8, seed: &[u8; 32], msg: &[u8], attempt: u64)
 pub(super) struct Hashes {
     seed: Node,
     pub count: usize,
+    pub inputs: Option<alloc::vec::Vec<[Fp; 8]>>,
 }
 
 impl Hashes {
     pub fn new(seed: Node) -> Self {
-        Self { seed, count: 0 }
+        Self {
+            seed,
+            count: 0,
+            inputs: None,
+        }
     }
     fn permute(&mut self, state: [Fp; 8]) -> [Fp; 8] {
         self.count += 1;
+        if let Some(inputs) = &mut self.inputs {
+            inputs.push(state);
+        }
         permute(state)
     }
     pub fn f(&mut self, adrs: Node, x: Node) -> Node {

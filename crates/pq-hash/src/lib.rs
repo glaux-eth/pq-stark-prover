@@ -14,5 +14,7 @@ fn hex(bytes: &[u8]) -> alloc::string::String {
 }
 mod merkle;
 mod transcript;
-pub use merkle::{KeccakMerkleTree, MerkleError, MultiProof};
+pub use merkle::{
+    KeccakMerkleTree, MerkleError, MultiProof, inner as merkle_inner, leaf as merkle_leaf,
+};
 pub use transcript::KeccakTranscript;
