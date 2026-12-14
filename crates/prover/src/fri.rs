@@ -80,12 +80,19 @@ impl Layer {
     }
 }
 
+#[cfg(test)]
+pub enum Fault {
+    FirstFold,
+    FinalPolynomial,
+}
+
 pub fn commit(
     mut data: Vec<Fp2>,
     rounds: &[Round],
     b: usize,
     t: &mut KeccakTranscript,
     out: &mut Vec<u8>,
+    #[cfg(test)] fault: Option<Fault>,
 ) -> Vec<Layer> {
     let mut layers = Vec::new();
     for &r in rounds {
@@ -103,6 +110,16 @@ pub fn commit(
             let mut group = r.group(&data, i);
             *v = interpolate(&inv, &mut group[..r.arity], scale(beta, xs[i]));
         });
+        #[cfg(test)]
+        if layers.is_empty() && matches!(fault, Some(Fault::FirstFold)) {
+            // Shift the entire next polynomial by one before committing it.
+            // Every query sees the mismatch and later folds retain their degree bound.
+            assert_eq!(r.arity, 16);
+            assert!(rounds.len() > 1);
+            for v in &mut next {
+                *v += Fp2::ONE;
+            }
+        }
         layers.push(Layer {
             round: r,
             data,
@@ -119,6 +136,11 @@ pub fn commit(
         .zip(powers(Fp::ONE, offset.inv().unwrap(), size / b))
     {
         *x = scale(*x, w);
+    }
+    #[cfg(test)]
+    if matches!(fault, Some(Fault::FinalPolynomial)) {
+        // Change the constant term before transcript absorption and grinding.
+        data[0] += Fp2::ONE;
     }
     let bytes = encode(&data);
     t.absorb(7, &bytes).unwrap();

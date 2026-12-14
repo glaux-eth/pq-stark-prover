@@ -15,7 +15,7 @@ The signature scheme is experimental. Its security proof is pending. See the [sc
 With Rust 1.100.1 installed, build and test offline.
 
 ```sh
-cargo test --workspace --release --offline
+cargo test --workspace --release --offline -- --include-ignored
 cargo build --release --offline -p pqsp-cli
 target/release/pqsp bench --count 4
 ```
@@ -59,13 +59,17 @@ For external inputs, supply the packed binary bridge and one concatenated 7,368-
 target/release/pqsp prove-batch --bridge batch.bin --signatures signatures.bin --out batch.proof
 ```
 
-The default profile uses blowup 16, 19 distinct queries and 24 grinding bits. Its 100-bit security target is conjectural. Proofs have no zero-knowledge masking. Use `--fast` on both sides for tests only. Benchmark times exclude key generation and signing. Peak trace cells count the base trace and its simultaneous coset extension, excluding Merkle trees and polynomial scratch space.
+Default builds accept only `V1` (FRI-16, blowup `B = 16`, `q = 19` distinct queries, 24 grinding bits). The [FRI query and grinding budget](docs/wire-format.md#fri-security-budget) depends on the decoding assumption.
 
-Run larger proof tests separately to bound CI memory use.
+| Up-to-capacity heuristic | Proven Johnson bound |
+| --- | --- |
+| **~100 bits conjectured** (`19 * 4 + 24`) | **~62 bits** (`19 * 2 + 24`) |
 
-```sh
-cargo test --release --offline -p prover --features std three_and_four -- --ignored
-```
+These estimates cover the query phase only. Before PR 3's on-chain verifier, targeting at least 100 bits in the Johnson regime requires more queries or a larger blowup, for example `q = 38` at `B = 16` or `q = 31` at `B = 32`. Proofs have no zero-knowledge masking.
+
+For tests only, building `pqsp-cli` with `--features insecure-fast-test` enables `--fast` on both proving and verification commands. This profile has only ~38 conjectured bits. The release test command above includes the padded three-signer and four-signer batches run in CI.
+
+Benchmark times exclude key generation and signing. Peak trace cells count the base trace and its simultaneous coset extension, excluding Merkle trees and polynomial scratch space.
 
 ## Statement bridge
 

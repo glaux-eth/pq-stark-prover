@@ -28,13 +28,25 @@ Set N to the signer count rounded up to a power of two, n = 65536 N and m = B n.
 | 2164 + 32 R + 16 L | 8 | Grinding nonce u64 |
 | 2172 + 32 R + 16 L | variable | Main, quotient and R FRI multiproofs in that order |
 
-The production header is hex `01101318` (16, 19, 24) and the fast test header is `01080a08` (8, 10, 8). The verifier selects the profile independently. Production targets a conjectured 100 bits via 19·4 + 24. This estimate assumes ideal query and grinding costs and carries no formal security guarantee.
+The verifier selects the expected profile independently. Default builds accept only the `V1` header `01101318` (16, 19, 24). The insecure `FAST` header `01080a08` (8, 10, 8) is available only in prover unit tests or with the `insecure-fast-test` feature. Even with that feature, the CLI requires explicit `--fast` selection for each command.
 
 | Signers | N | Arities | R | L |
 | --- | ---: | --- | ---: | ---: |
 | 1 | 1 | 16, 16, 16 | 3 | 16 |
 | 2 | 2 | 16, 16, 16, 4 | 4 | 8 |
 | 3 or 4 | 4 | 16, 16, 16, 4 | 4 | 16 |
+
+## FRI security budget
+
+`V1` uses FRI-16 with blowup `B = 16`, `q = 19` distinct queries and 24 grinding bits.
+
+| Up-to-capacity heuristic | Proven Johnson bound |
+| --- | --- |
+| **~100 bits conjectured** (`19 * 4 + 24`) | **~62 bits** (`19 * 2 + 24`) |
+
+At rate `1/B`, the heuristic counts `log₂(B)` bits per query. The [Johnson regime](https://eprint.iacr.org/2023/1071.pdf#page=31) gives a limiting `log₂(B)/2` bits per query. Both estimates assume ideal grinding costs and omit finite-size losses and other [soundness terms](https://eprint.iacr.org/2024/1161.pdf#page=12). Neither establishes end-to-end security for this prover.
+
+Before PR 3's on-chain verifier, choose the query count and blowup for the intended security target. With 24 grinding bits, reaching at least 100 bits in the Johnson query budget requires increasing these parameters, for example to `q = 38` at `B = 16` or `q = 31` at `B = 32`. Both examples would require a new header.
 
 ## Fiat–Shamir replay
 

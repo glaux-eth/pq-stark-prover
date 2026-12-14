@@ -15,3 +15,4 @@ air.workspace = true
 
 [features]
 std = []
+insecure-fast-test = []

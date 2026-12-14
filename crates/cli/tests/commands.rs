@@ -48,6 +48,21 @@ fn commands() {
 fn batch_commands() {
     use bridge::erc4337_glaux_v1::{BatchHeader, HEADER_BYTES, reconstruct_statement};
     use std::{fmt::Write, fs};
+    let fast = cfg!(feature = "insecure-fast-test");
+    assert_eq!(run(&["--help"], true).contains("--fast"), fast);
+    let batch = |args: &[&str], ok| {
+        let mut with_fast = args.to_vec();
+        with_fast.push("--fast");
+        if fast {
+            run(&with_fast, ok)
+        } else {
+            // Valid commands with the extra flag must fail during parsing.
+            if ok {
+                assert!(run(&with_fast, false).is_empty());
+            }
+            run(args, ok)
+        }
+    };
     let dir = std::env::temp_dir().join(format!("pqsp-test-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let path = |name: &str| dir.join(name).into_os_string().into_string().unwrap();
@@ -56,16 +71,18 @@ fn batch_commands() {
     let signatures = path("signatures");
     let second = path("second");
     let seed = "42".repeat(32);
-    let summary = run(&["prove", "--seed", &seed, "--out", &proof, "--fast"], true);
+    let summary = batch(&["prove", "--seed", &seed, "--out", &proof], true);
     let bytes = fs::read(&proof).unwrap();
     let prefix = &bytes[..HEADER_BYTES + 118];
+    let header = if fast { [1, 8, 10, 8] } else { [1, 16, 19, 24] };
+    assert_eq!(bytes[prefix.len()..prefix.len() + 4], header);
     let h = BatchHeader::decode(&prefix[..HEADER_BYTES]).unwrap();
     let public = h.public_inputs_hash().unwrap();
     let statement = reconstruct_statement(public, h.program_id, 3, prefix).unwrap();
     let signature = pq_sig::keygen_from_seed([0x42; 32]).sign(&statement.inputs[0].1);
     fs::write(&bridge, prefix).unwrap();
     fs::write(&signatures, signature.to_bytes()).unwrap();
-    run(
+    batch(
         &[
             "prove-batch",
             "--bridge",
@@ -74,7 +91,6 @@ fn batch_commands() {
             &signatures,
             "--out",
             &second,
-            "--fast",
         ],
         true,
     );
@@ -88,7 +104,7 @@ fn batch_commands() {
     };
     assert!(summary.contains(&hex(&public)));
     let verify = |hash: &str, ok| {
-        run(
+        batch(
             &[
                 "verify-batch",
                 "--proof",
@@ -97,7 +113,6 @@ fn batch_commands() {
                 hash,
                 "--program-id",
                 &hex(&h.program_id),
-                "--fast",
             ],
             ok,
         )

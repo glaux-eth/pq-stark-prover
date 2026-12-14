@@ -57,7 +57,11 @@ fn demo(seed: Digest, user_op_hash: Digest, slots: usize) -> Result<(Vec<u8>, Ve
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
+    #[cfg(not(feature = "insecure-fast-test"))]
+    let params = StarkParams::V1;
+    #[cfg(feature = "insecure-fast-test")]
     let mut args = args.to_vec();
+    #[cfg(feature = "insecure-fast-test")]
     let params = if let Some(i) = args.iter().position(|v| v == "--fast") {
         args.remove(i);
         StarkParams::FAST

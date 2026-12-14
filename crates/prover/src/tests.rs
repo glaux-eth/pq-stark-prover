@@ -11,15 +11,14 @@ struct Fixture {
     witnesses: Vec<SignatureWitness>,
 }
 fn fixture(count: usize) -> Fixture {
-    let mut keys: Vec<_> = (0..count.min(2))
+    let mut keys: Vec<_> = (0..count)
         .map(|i| pq_sig::keygen_from_seed([66 + i as u8; 32]))
         .collect();
-    keys.sort_by_key(|k| key_id(&k.public_key.to_bytes()));
     let mut records = Vec::new();
     let mut witnesses = Vec::new();
-    while witnesses.len() < count {
+    for signers in keys.chunks_mut(2) {
+        signers.sort_by_key(|k| key_id(&k.public_key.to_bytes()));
         let i = records.len() as u8;
-        let signers = &keys[..(count - witnesses.len()).min(2)];
         let op = Operation {
             user_op_hash: [0xaa + i; 32],
             sender: [1; 20],
@@ -140,6 +139,51 @@ fn three_and_four() {
     }
 }
 
+fn reject_fri_fault(fault: fri::Fault) {
+    let _guard = SERIAL.lock().unwrap();
+    let f = &*ONE;
+    let params = StarkParams::FAST;
+    let batch = Batch::new(f.public, PROGRAM, 3, &f.bridge, params).unwrap();
+    let trace = air::build_batch_trace(&f.witnesses);
+    let proof = prove_trace(batch, trace, Some(fault)).unwrap();
+    assert_eq!(
+        verify_batch_proof(f.public, PROGRAM, 3, &proof, params),
+        Err(super::Error::Fri)
+    );
+}
+
+#[test]
+fn fri_rejects_inconsistent_fold() {
+    reject_fri_fault(fri::Fault::FirstFold);
+}
+
+#[test]
+fn fri_rejects_inconsistent_final_polynomial() {
+    reject_fri_fault(fri::Fault::FinalPolynomial);
+}
+
+// Pin the zero-based emission index and residual on the target transition.
+// The full trace can also fail earlier when entering a modified block.
+fn assert_only_residual(trace: &Trace, public: &PublicSlot, row: usize, expected: (usize, Fp)) {
+    let cfg = air::AirConfig::default();
+    let rc = cfg.constants(fft::root(32).pow((row % 32) as u64));
+    let mut residuals = Vec::new();
+    air::evaluate(
+        &trace.rows[row],
+        &trace.rows[row + 1],
+        &cfg.program[row],
+        &rc,
+        &air::public_words(public),
+        |v| residuals.push(v),
+    );
+    let failures: Vec<_> = residuals
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, v)| v != Fp::ZERO)
+        .collect();
+    assert_eq!(failures, [expected], "row {row}");
+}
+
 #[test]
 fn constraint_mutations() {
     let _guard = SERIAL.lock().unwrap();
@@ -191,12 +235,28 @@ fn constraint_mutations() {
             for r in &mut bad.rows {
                 r[col] += delta;
             }
+        } else if col == 41 {
+            // Decode bit 36 of lane 2 into its high half as well, so the
+            // accumulator agrees and only ZERO_INDEX rejects this pair.
+            bad.rows[row][41] = Fp::ONE;
+            bad.rows[row][51] += Fp::from(1 << (36 - 32));
         } else if matches!(col, 20 | 23 | 39 | 40 | 59) {
             for r in &mut bad.rows[row / 32 * 32..row / 32 * 32 + 32] {
                 r[col] += delta;
             }
         } else {
             bad.rows[row][col] += delta;
+        }
+        let target = match col {
+            41 => Some((row - 1, 125)), // ZERO_INDEX reads the next row
+            59 => Some((row, 237)),     // CHECK: digit sum == 240
+            39 => Some((row, 235)),     // CHECK: final block is T
+            20 => Some((row, 129)),     // FINISH: tree == 0
+            _ => None,
+        };
+        if let Some((at, index)) = target {
+            assert_only_residual(&bad, &public[0], at, (index, delta));
+            std::println!("{name} isolated at row {at}, constraint {index}");
         }
         let violation = air::verify_trace_constraints(&bad, &public).expect_err(name);
         if row == last && col == 0 {
@@ -205,7 +265,7 @@ fn constraint_mutations() {
         let batch = Batch::new(f.public, PROGRAM, 3, &f.bridge, params).unwrap();
         // Intentionally skip witness validation and generate fresh commitments,
         // grinding and authenticated openings from the malformed execution.
-        let proof = prove_trace(batch, bad).unwrap();
+        let proof = prove_trace(batch, bad, None).unwrap();
         assert_eq!(
             verify_batch_proof(f.public, PROGRAM, 3, &proof, params),
             Err(super::Error::Air),

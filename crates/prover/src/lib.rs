@@ -24,6 +24,8 @@ pub struct StarkParams {
     pub grinding: u8,
 }
 impl StarkParams {
+    /// Insecure profile for tests only.
+    #[cfg(any(test, feature = "insecure-fast-test"))]
     pub const FAST: Self = Self {
         blowup: 8,
         queries: 10,
@@ -35,8 +37,11 @@ impl StarkParams {
         grinding: 24,
     };
     fn header(self) -> Result<[u8; 4]> {
-        if !matches!(self, Self::FAST | Self::V1) {
-            return Err(Error::Params);
+        match self {
+            Self::V1 => {}
+            #[cfg(any(test, feature = "insecure-fast-test"))]
+            Self::FAST => {}
+            _ => return Err(Error::Params),
         }
         Ok([1, self.blowup as u8, self.queries, self.grinding])
     }
@@ -224,10 +229,19 @@ pub fn prove_batch(
         })
         .collect();
     let trace = air::try_build_batch_trace(&witnesses).ok_or(Error::Signature)?;
-    prove_trace(batch, trace)
+    prove_trace(
+        batch,
+        trace,
+        #[cfg(test)]
+        None,
+    )
 }
 
-fn prove_trace(batch: Batch, trace: Trace) -> Result<Vec<u8>> {
+fn prove_trace(
+    batch: Batch,
+    trace: Trace,
+    #[cfg(test)] fault: Option<fri::Fault>,
+) -> Result<Vec<u8>> {
     let Batch {
         bridge,
         slots,
@@ -266,7 +280,15 @@ fn prove_trace(batch: Batch, trace: Trace) -> Result<Vec<u8>> {
     parallel(&mut values, |i, v| {
         *v = deep.value(xs[i], &row(&cols, i), &row(&chunks, i))
     });
-    let layers = fri::commit(values, &fri::rounds(n, b), b, &mut t, &mut out);
+    let layers = fri::commit(
+        values,
+        &fri::rounds(n, b),
+        b,
+        &mut t,
+        &mut out,
+        #[cfg(test)]
+        fault,
+    );
     let nonce = grind(t.state(), params.grinding).to_be_bytes();
     out.extend(nonce);
     t.absorb(8, &nonce).unwrap();
