@@ -1,0 +1,11 @@
+[package]
+name = "pq-sig"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pq-field.workspace = true
+pq-hash.workspace = true
