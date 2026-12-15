@@ -7,13 +7,15 @@ type Result<T> = std::result::Result<T, &'static str>;
 fn process<const M: usize>(
     mut pairs: Vec<PublicSlot>,
     sigs: Option<Vec<Signature>>,
+    public_inputs_hash: [u8; 32],
     wire: &[u8],
 ) -> Result<Vec<u8>> {
     let count = pairs.len();
     pairs.resize(4 * M, *pairs.last().ok_or("empty statement")?);
     let pairs: &[[PublicSlot; 4]; M] = pairs.as_chunks::<4>().0.try_into().unwrap();
     let Some(mut sigs) = sigs else {
-        wrap::verify_wrap(pairs, wire).map_err(|_| "invalid recursive proof")?;
+        wrap::verify_wrap(pairs, public_inputs_hash, wire)
+            .map_err(|_| "invalid recursive proof")?;
         return Ok(Vec::new());
     };
     if count != sigs.len() {
@@ -39,8 +41,9 @@ fn process<const M: usize>(
     let children = proofs.as_slice().try_into().unwrap();
     let proof = recursion::prove_l1(children, pairs, &cache).map_err(|_| "aggregation failed")?;
     drop(cache);
-    let result = wrap::prove_wrap(pairs, &proof).map_err(|_| "wrap failed")?;
-    wrap::verify_wrap(pairs, &result).map_err(|_| "recursive proof failed verification")?;
+    let result = wrap::prove_wrap(pairs, public_inputs_hash, &proof).map_err(|_| "wrap failed")?;
+    wrap::verify_wrap(pairs, public_inputs_hash, &result)
+        .map_err(|_| "recursive proof failed verification")?;
     Ok(result)
 }
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
@@ -68,7 +71,8 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
     let read = |name: &str| fs::read(flag(name)?).map_err(|_| "cannot read input");
     let data = read(if prove { "--bridge" } else { "--proof" })?;
     let (bridge, wire) = split_bridge(&data).map_err(|_| "invalid bridge length")?;
-    let (public, program, sigs) = if prove {
+    let public_inputs_hash = pq_hash::keccak256(&bridge[..HEADER_BYTES]);
+    let (program, sigs) = if prove {
         if !wire.is_empty() {
             return Err("trailing bridge data");
         }
@@ -82,28 +86,25 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
             .iter()
             .map(|b| Signature::from_bytes(b).map_err(|_| "invalid signature"))
             .collect::<Result<Vec<_>>>()?;
-        (
-            header.public_inputs_hash().map_err(|_| "invalid header")?,
-            header.program_id,
-            Some(sigs),
-        )
+        (header.program_id, Some(sigs))
     } else {
-        (
-            decode(flag("--public-inputs-hash")?)?,
-            decode(flag("--program-id")?)?,
-            None,
-        )
+        if let Ok(expected) = flag("--public-inputs-hash")
+            && decode::<32>(expected)? != public_inputs_hash
+        {
+            return Err("unexpected public inputs hash");
+        }
+        (decode(flag("--program-id")?)?, None)
     };
     if program != program_id() {
         return Err("unexpected recursive program ID");
     }
-    let inputs = reconstruct_statement(public, program, SCHEME_ID, bridge)
+    let inputs = reconstruct_statement(public_inputs_hash, program, SCHEME_ID, bridge)
         .map_err(|_| "invalid bridge statement")?
         .inputs;
     let result = match inputs.len() {
-        1..=16 => process::<4>(inputs, sigs, wire),
-        17..=64 => process::<16>(inputs, sigs, wire),
-        65..=128 => process::<32>(inputs, sigs, wire),
+        1..=16 => process::<4>(inputs, sigs, public_inputs_hash, wire),
+        17..=64 => process::<16>(inputs, sigs, public_inputs_hash, wire),
+        65..=128 => process::<32>(inputs, sigs, public_inputs_hash, wire),
         _ => return Err("invalid batch size"),
     };
     if !prove {
@@ -116,7 +117,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         println!(
             "{{\"proof_bytes\":{},\"public_inputs_hash\":\"{}\"}}",
             proof.len(),
-            hex(&public)
+            hex(&public_inputs_hash)
         );
     } else {
         println!("{{\"proof\":\"{}\"}}", hex(&proof));

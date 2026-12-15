@@ -1,6 +1,6 @@
 # Recursive verifier measurements
 
-The four [binary proofs](../vectors/v2) passed native verification, both Solidity identities, registration and account execution. All four release limits pass on Prague and Osaka. At 128 signatures, the submission has 23,112 bytes of RLP headroom and 74,312 gas of headroom under the rounded per-signature limit.
+The four [binary proofs](../vectors/v2) passed native verification, both Solidity identities, registration and account execution. All four release limits pass on Prague and Osaka. At 128 signatures, the submission has 23,272 bytes of RLP headroom and 87,891 gas of headroom under the rounded per-signature limit.
 
 | 128 signatures | Verification gas | Total submission gas | Gas per signature, rounded up | RLP bytes |
 | --- | ---: | ---: | ---: | ---: |
@@ -8,16 +8,17 @@ The four [binary proofs](../vectors/v2) passed native verification, both Solidit
 | Solidity changes with original proofs | 7,553,146 | 9,446,541 | 73,802 | 111,448 |
 | In-trace folds and combined evaluator | 4,896,049 | 6,809,165 | 53,197 | 112,600 |
 | Hybrid aggregation transcript and 17 outer queries | 3,081,737 | 4,917,688 | 38,420 | 107,960 |
+| L2 transcript with header hash | 3,070,482 | 4,904,109 | 38,314 | 107,800 |
 | Limit | 3,500,000 | 5,000,000 | 39,000 | 131,072 |
 
 ## Transaction sizes
 
 | Signatures | Bridge | Context and K384 | Proof including bridge | ABI calldata | Type 2 transaction | Remaining bytes |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 649 | 98,320 | 98,969 | 99,396 | 99,512 | 31,560 |
-| 16 | 1,408 | 98,128 | 99,536 | 99,972 | 100,088 | 30,984 |
-| 64 | 4,576 | 99,280 | 103,856 | 104,292 | 104,408 | 26,664 |
-| 128 | 8,800 | 98,608 | 107,408 | 107,844 | 107,960 | 23,112 |
+| 5 | 649 | 98,944 | 99,593 | 100,036 | 100,152 | 30,920 |
+| 16 | 1,408 | 98,992 | 100,400 | 100,836 | 100,952 | 30,120 |
+| 64 | 4,576 | 97,840 | 102,416 | 102,852 | 102,968 | 28,104 |
+| 128 | 8,800 | 98,464 | 107,264 | 107,684 | 107,800 | 23,272 |
 
 The five-signature fixture contains four operations. Its last operation has two keys. The other fixtures use one key per operation. The [test encoder](../contracts/test/E2EAggregatorEntryPointV2.t.sol) serializes the actual submission calldata in a representative RLP envelope with chain ID one, nonce zero, priority and maximum fees of one and two gwei, gas limit 16,777,216, zero value, empty access list and two 32-byte signature placeholders. These are local fixtures. No transaction was broadcast.
 
@@ -27,10 +28,10 @@ Both profiles returned these same measurements with Foundry 1.7.1 and solc 0.8.2
 
 | Signatures | verifyProof | submitBatch execution | Standard total | EIP-7623 floor | Effective total | Gas per signature rounded up | handleAggregatedOps |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | 2,806,183 | 2,902,188 | 4,501,356 | 3,966,420 | 4,501,356 | 900,272 | 325,769 |
-| 16 | 2,807,914 | 2,904,248 | 4,512,920 | 3,990,180 | 4,512,920 | 282,058 | 1,238,472 |
-| 64 | 2,928,839 | 3,027,686 | 4,705,238 | 4,162,380 | 4,705,238 | 73,520 | 5,039,816 |
-| 128 | 3,081,737 | 3,182,704 | 4,917,688 | 4,305,960 | 4,917,688 | 38,420 | 10,309,682 |
+| 5 | 2,796,944 | 2,893,110 | 4,502,494 | 3,991,960 | 4,502,494 | 900,499 | 325,769 |
+| 16 | 2,803,343 | 2,899,969 | 4,522,369 | 4,024,500 | 4,522,369 | 282,649 | 1,238,472 |
+| 64 | 2,938,510 | 3,036,306 | 4,690,890 | 4,104,960 | 4,690,890 | 73,296 | 5,039,816 |
+| 128 | 3,070,482 | 3,171,145 | 4,904,109 | 4,300,910 | 4,904,109 | 38,314 | 10,309,682 |
 
 The verifier value measures the static call. Under isolation the submission call already includes intrinsic gas. For calldata cost units `T = zero_bytes + 4 * nonzero_bytes`, standard gas is `21000 + 4 * T + execution`. The floor is `21000 + 10 * T`. Divide the greater of the two totals by the signature count. Account execution is a separate call and is excluded from that division.
 
@@ -41,15 +42,17 @@ The verifier reuses the validated key-set hash for consecutive single-key operat
 The [contracts workflow](../.github/workflows/contracts.yml) runs `python3 check_recursive_gas.py` from `contracts`. The command exited with status zero on this build.
 
 ```text
-prague verifyProof 3081737 limit 3500000 PASS
-prague submitBatch 4917688 limit 5000000 PASS
-prague gas/sig 38420 limit 39000 PASS
-prague RLP 107960 limit 131072 PASS
-osaka verifyProof 3081737 limit 3500000 PASS
-osaka submitBatch 4917688 limit 5000000 PASS
-osaka gas/sig 38420 limit 39000 PASS
-osaka RLP 107960 limit 131072 PASS
+prague verifyProof 3070482 limit 3500000 PASS
+prague submitBatch 4904109 limit 5000000 PASS
+prague gas/sig 38314 limit 39000 PASS
+prague RLP 107800 limit 131072 PASS
+osaka verifyProof 3070482 limit 3500000 PASS
+osaka submitBatch 4904109 limit 5000000 PASS
+osaka gas/sig 38314 limit 39000 PASS
+osaka RLP 107800 limit 131072 PASS
 ```
+
+The header tests change the expiry, sequence, predecessor, DA commitment, chain ID, EntryPoint and aggregator one at a time. Both verifiers reject the original outer proof with the recomputed header hash. The submission test matches the chain, EntryPoint and aggregator to each changed header so all seven cases reach the verifier and revert with `InvalidBatchProof`.
 
 ## Deployed bytecode
 
@@ -58,13 +61,13 @@ Both profiles use optimization with 10,000 runs, no IR and no metadata hash. Byt
 ```text
 BatchBridge 31
 BatchBridgeV2 31
-BridgeV2Test 5074
+BridgeV2Test 4982
 Configuration 4849
 Cubic 31
 E2EAggregatorEntryPoint 21227
 MinimalStarkAccount 1363
 MockEntryPointV07 2865
-E2EAggregatorEntryPointV2 15775
+E2EAggregatorEntryPointV2 17147
 TransactionCost 31
 Fp3Vectors 4406
 GoldilocksExt2 31
@@ -79,7 +82,7 @@ P2SpxBatchVerifier 14264
 P2SpxBatchVerifierNegative 14232
 P2SpxBatchVerifierVectors 11441
 P2SpxPrecomputed 31
-P2SpxRecursiveBatchVerifier 24279
+P2SpxRecursiveBatchVerifier 24203
 P2SpxRecursivePrecomputed 31
 CollisionHarness 14977
 PreprocessedCollision 2173
@@ -88,21 +91,21 @@ RecursiveAir 31
 FriKernelVectors 6875
 RecKernelVectors 20268
 TranscriptKernelVectors 6854
-WrapKernelVectors 11254
+WrapKernelVectors 11259
 RecursiveRuntime 31
 RecursiveSizeAndParity 4915
-RecursiveAirNegative 18058
-RecursiveVerifierNegative 18269
-RecursiveVerifierVectors 2630
+RecursiveAirNegative 17853
+RecursiveVerifierNegative 18465
+RecursiveVerifierVectors 2553
 SizeAndBytecodeParity 4371
 GlauxState 31
 StarkBatchAggregatorScheme3 9054
-StarkBatchAggregatorV2 8802
+StarkBatchAggregatorV2 8721
 ProfiledV1 14398
 V1GasProfile 12375
 V1VectorMeta 31
 V2Vectors 31
-WrapBindingAndAir 24168
+WrapBindingAndAir 24173
 55 identical runtimes, 47 nonempty runtimes within EIP-170, 0 CLZ, 47 call-site scans, 0 MODEXP
 ```
 
@@ -129,6 +132,7 @@ Use Rust 1.100.1 and a locally cached compiler for both Foundry profiles. Genera
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --release
+cargo test --workspace --release --offline -- --include-ignored
 for package in pq-field pq-hash stark-core recursion wrap prover; do
   cargo check --offline -p "$package" --no-default-features
 done
@@ -148,18 +152,18 @@ done
 (cd contracts && python3 check_recursive_gas.py)
 ```
 
-The native vector check and full Foundry suites produced these results, with Prague first. The 132 recursive negative tests are split between `RecursiveVerifierNegative` and `RecursiveAirNegative`.
+The native vector check and full Foundry suites produced these results, with Prague first. The 139 recursive negative tests are split between `RecursiveVerifierNegative` and `RecursiveAirNegative`.
 
 ```text
-N=5 wire=98320 total=98969 verify=9.041125ms
-N=16 wire=98128 total=99536 verify=8.127959ms
-N=64 wire=99280 total=103856 verify=8.093333ms
-N=128 wire=98608 total=107408 verify=8.167042ms
-Ran 19 test suites in 350.75ms (1.59s CPU time): 233 tests passed, 0 failed, 0 skipped (233 total tests)
-Ran 19 test suites in 333.08ms (1.45s CPU time): 233 tests passed, 0 failed, 0 skipped (233 total tests)
+N=5 wire=98944 total=99593 verify=23.369875ms
+N=16 wire=98992 total=100400 verify=16.3255ms
+N=64 wire=97840 total=102416 verify=13.284667ms
+N=128 wire=98464 total=107264 verify=10.636125ms
+Ran 19 test suites in 337.12ms (1.43s CPU time): 241 tests passed, 0 failed, 0 skipped (241 total tests)
+Ran 19 test suites in 331.14ms (1.90s CPU time): 241 tests passed, 0 failed, 0 skipped (241 total tests)
 ```
 
-The release workspace run passed 65 tests with zero failures. Four extended tests were marked ignored. Both format checks, Clippy with warnings denied, all six no-default-feature builds and all five generation checks passed. The native tests include four CLI verification cases and a full row check against the retained 16-signature aggregation proof.
+The release workspace run passed 68 tests with zero failures. The offline release run with `--include-ignored` passed all 72 tests, including the four skipped by default. Both format checks, Clippy with warnings denied, all six no-default-feature builds and all five generation checks passed. The CLI tests verify all four fixtures with and without an expected header hash. The native tests also check every row against the retained 16-signature aggregation proof.
 
 ```text
 cargo fmt --all -- --check exit 0

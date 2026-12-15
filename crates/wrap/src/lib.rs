@@ -150,6 +150,7 @@ fn derive<const M: usize>(p: &[Fp], nonce: u64, statement: &[Fp]) -> Result<([Fp
     ))
 }
 pub struct WrapAir<const M: usize> {
+    public_inputs_hash: [u8; 32],
     table: Table,
 }
 impl<const M: usize> Air for WrapAir<M> {
@@ -161,19 +162,27 @@ impl<const M: usize> Air for WrapAir<M> {
     const NUM_CONSTRAINTS: usize = RESIDUALS;
     const MAX_DEGREE: usize = 8;
     const PUBLIC_INPUTS_LEN: usize = 12;
+    fn public_inputs_hash(&self) -> Option<[u8; 32]> {
+        Some(self.public_inputs_hash)
+    }
     fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, emit: impl FnMut(F)) {
         let (sel, q, s) = self.table.eval(f.x);
         evaluate(&f, sel, &q, &s, &self.table.constants.map(F::lift), emit);
     }
 }
 /// Return the L1 context and nonce followed by the deduplicated K384 proof.
-/// The caller provides all pairs including repeat-last padding.
-pub fn prove_wrap<const M: usize>(pairs: &[[PublicSlot; 4]; M], l1: &L1Proof) -> Result<Vec<u8>> {
+/// Supply all pairs including repeat-last padding and the Keccak-256 hash of the 352-byte header.
+pub fn prove_wrap<const M: usize>(
+    pairs: &[[PublicSlot; 4]; M],
+    public_inputs_hash: [u8; 32],
+    l1: &L1Proof,
+) -> Result<Vec<u8>> {
     let statement = recursion::public_inputs(pairs);
     recursion::verify_l1::<M>(&l1_key::<M>()?, &statement, l1)?;
     let ctx = context(l1);
     let (p, d) = derive::<M>(&ctx, l1.nonce, &statement)?;
     let mut air = WrapAir::<M> {
+        public_inputs_hash,
         table: Table::new::<M>(&ctx, &d)?,
     };
     let main = air.witness(l1)?;
@@ -183,12 +192,16 @@ pub fn prove_wrap<const M: usize>(pairs: &[[PublicSlot; 4]; M], l1: &L1Proof) ->
     let proof = stark_core::prove(&air, &cache, &p, main)?;
     let mut bytes: Vec<_> = ctx.iter().flat_map(|x| x.to_be_bytes()).collect();
     bytes.extend(l1.nonce.to_be_bytes());
-    bytes.extend(proof.to_multiproof_bytes::<WrapAir<M>>(&cache.key(), &p)?);
+    bytes.extend(proof.to_multiproof_bytes(&air, &cache.key(), &p)?);
     Ok(bytes)
 }
 /// Reconstruct both verification keys and the public schedule from
-/// independently obtained pairs. Check both OOD identities.
-pub fn verify_wrap<const M: usize>(pairs: &[[PublicSlot; 4]; M], bytes: &[u8]) -> Result<()> {
+/// independently obtained pairs and the expected header hash. Check both OOD identities.
+pub fn verify_wrap<const M: usize>(
+    pairs: &[[PublicSlot; 4]; M],
+    public_inputs_hash: [u8; 32],
+    bytes: &[u8],
+) -> Result<()> {
     let (prefix, wire) = bytes.split_at_checked(CONTEXT * 8).ok_or(Error::Shape)?;
     let (nonce, wire) = wire.split_at_checked(8).ok_or(Error::Shape)?;
     let ctx = prefix
@@ -203,10 +216,11 @@ pub fn verify_wrap<const M: usize>(pairs: &[[PublicSlot; 4]; M], bytes: &[u8]) -
         &recursion::public_inputs(pairs),
     )?;
     let air = WrapAir::<M> {
+        public_inputs_hash,
         table: Table::new::<M>(&ctx, &d)?,
     };
 
-    let proof = Proof::from_multiproof_bytes::<WrapAir<M>>(&l2_key(), &p, wire)?;
+    let proof = Proof::from_multiproof_bytes(&air, &l2_key(), &p, wire)?;
     stark_core::verify(&air, &l2_key(), &p, &proof)
 }
 /// Check every row before investing in the full-size commitment and grind.

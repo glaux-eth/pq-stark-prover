@@ -86,9 +86,9 @@ impl TreeSpec {
     }
 }
 impl Proof<K384> {
-    fn trees<A: Air>(&self, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
+    fn trees<A: Air>(&self, air: &A, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
         let p = key.params;
-        let (mut t, _) = key.start::<A>(public, self.main)?;
+        let (mut t, _) = key.start(air, public, self.main)?;
         if !p.dedup_queries
             || self.aux.is_some() != (A::AUX_COLS != 0)
             || self.ood.len() != ood_len::<A>()
@@ -142,8 +142,13 @@ impl Proof<K384> {
         }
         Ok(trees)
     }
-    pub fn to_multiproof_bytes<A: Air>(&self, key: &Key<K384>, public: &[Fp]) -> Result<Vec<u8>> {
-        let trees = self.trees::<A>(key, public)?;
+    pub fn to_multiproof_bytes<A: Air>(
+        &self,
+        air: &A,
+        key: &Key<K384>,
+        public: &[Fp],
+    ) -> Result<Vec<u8>> {
+        let trees = self.trees(air, key, public)?;
         if self.queries.len() != key.params.queries {
             return Err(Error::Shape);
         }
@@ -174,6 +179,7 @@ impl Proof<K384> {
     }
     /// Checks the wire, nonce and commitments. Call verify for the AIR and FRI checks.
     pub fn from_multiproof_bytes<A: Air>(
+        air: &A,
         key: &Key<K384>,
         public: &[Fp],
         mut bytes: &[u8],
@@ -193,7 +199,7 @@ impl Proof<K384> {
             queries: vec![],
         };
         let mut cols = proof
-            .trees::<A>(key, public)?
+            .trees(air, key, public)?
             .iter()
             .map(|t| t.decode(&mut bytes).map(Vec::into_iter))
             .collect::<Result<Vec<_>>>()?;

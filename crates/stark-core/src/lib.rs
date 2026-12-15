@@ -62,6 +62,10 @@ pub trait Air: Sync {
     const PUBLIC_INPUTS_LEN: usize;
     const MAX_DEGREE: usize;
     fn eval_constraints<F: Field>(&self, frame: Frame<'_, F>, emit: impl FnMut(F));
+    /// Optional byte commitment absorbed between the key prefix and public field elements.
+    fn public_inputs_hash(&self) -> Option<[u8; 32]> {
+        None
+    }
     /// Optional public evaluation at the auxiliary trace challenges.
     fn public_eval(&self, _public: &[Fp], _challenges: [Fp3; 2]) -> Fp3 {
         Fp3::ZERO
@@ -256,11 +260,19 @@ impl<H: StarkHasher> Key<H> {
         }
         Ok(t)
     }
-    fn start<A: Air>(&self, public: &[Fp], main: H::Digest) -> Result<(H::Transcript, [Fp3; 2])> {
+    fn start<A: Air>(
+        &self,
+        air: &A,
+        public: &[Fp],
+        main: H::Digest,
+    ) -> Result<(H::Transcript, [Fp3; 2])> {
         if public.len() != A::PUBLIC_INPUTS_LEN {
             return Err(Error::Shape);
         }
         let mut t = self.prefix::<A>()?;
+        if let Some(public_inputs_hash) = air.public_inputs_hash() {
+            t.absorb_bytes(&public_inputs_hash);
+        }
         t.absorb_fp_slice(public);
         t.absorb_digest(main);
         let challenges = if A::AUX_COLS > 0 {
@@ -338,7 +350,7 @@ fn prove_inner<A: Air, H: StarkHasher, const CHECK: bool>(
     let original = (A::AUX_COLS > 0).then(|| main.clone());
     interpolate(&mut main, n)?;
     let tree = commit::<H, _>(&main, n, b, W);
-    let (mut t, challenges) = key.start::<A>(public, tree.root())?;
+    let (mut t, challenges) = key.start(air, public, tree.root())?;
     let mut aux = if let Some(cols) = original {
         air.auxiliary(&cols, public, challenges)?
     } else {
@@ -413,7 +425,7 @@ pub fn verify<A: Air, H: StarkHasher>(
     let n = key.n;
     let p = key.params;
     let b = p.blowup;
-    let (mut t, challenges) = key.start::<A>(public, proof.main)?;
+    let (mut t, challenges) = key.start(air, public, proof.main)?;
     let composition = Composition::new(air, public, challenges, &mut t, proof.aux)?;
     let z = ood_point::<H>(&mut t, proof.quotient);
     composition.check(n, z, &proof.ood)?;

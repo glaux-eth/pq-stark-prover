@@ -146,6 +146,7 @@ fn constants<const M: usize>(out: &mut String) {
             A::MAX_DEGREE,
             Cubic,
             A::NUM_CONSTRAINTS.max(stark_core::ood_len::<A>()),
+            A::NUM_CONSTRAINTS,
         )
     }
     let low = budget::<SigAir<4>>(SIG_PARAMS, 4 * air::SLOT);
@@ -162,7 +163,14 @@ fn constants<const M: usize>(out: &mut String) {
         high.proven_johnson_bits
     );
     let state = wrap::l2_key().prefix::<WrapAir<M>>().unwrap().state();
-    data(out, &format!("PREFIX_{M}"), &state);
+    // Capacity is bound through the L1 prefix and the resulting state.
+    assert_eq!(
+        state,
+        wrap::l2_key().prefix::<WrapAir<4>>().unwrap().state()
+    );
+    if M == 4 {
+        data(out, "L2_PREFIX", &state);
+    }
     let t = Table::new::<M>(&[Fp::ZERO; wrap::CONTEXT], &L1Derived::default()).unwrap();
     println!("M={M} slots={} total={}", t.slots, 28 * t.slots);
 }

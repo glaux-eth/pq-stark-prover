@@ -1,12 +1,12 @@
 use super::*;
-use bridge::erc4337_glaux_v2::{BatchHeader, reconstruct_statement, split_bridge};
+use bridge::erc4337_glaux_v2::{BatchHeader, HEADER_BYTES, reconstruct_statement, split_bridge};
 use pq_hash::{GenericMerkleProof, StarkHasher, poseidon2_w12::permute};
 use stark_core::{Opening, Query};
 
 // The companion proof exercises the actual witness without grinding in CI.
-fn fixture() -> (L1Proof, [[PublicSlot; 4]; 4], &'static [u8]) {
+fn fixture() -> (L1Proof, [[PublicSlot; 4]; 4], BatchHeader, &'static [u8]) {
     let (bridge, wire) = split_bridge(include_bytes!("../../../vectors/v2/n16.bin")).unwrap();
-    let h = BatchHeader::decode(&bridge[..352]).unwrap();
+    let h = BatchHeader::decode(&bridge[..HEADER_BYTES]).unwrap();
     let st =
         reconstruct_statement(h.public_inputs_hash().unwrap(), h.program_id, 3, bridge).unwrap();
     let pairs = st.inputs.as_chunks::<4>().0.try_into().unwrap();
@@ -56,7 +56,7 @@ fn fixture() -> (L1Proof, [[PublicSlot; 4]; 4], &'static [u8]) {
         queries,
     };
     assert_eq!(proof.to_bytes(), bytes.as_slice());
-    (proof, pairs, wire)
+    (proof, pairs, h, wire)
 }
 #[test]
 fn chip_matches_permutation() {
@@ -77,7 +77,8 @@ fn chip_matches_permutation() {
 }
 #[test]
 fn production_residuals_and_mutations() {
-    let (proof, pairs, wire) = fixture();
+    let (proof, pairs, h, wire) = fixture();
+    let public_inputs_hash = h.public_inputs_hash().unwrap();
     let ctx = context(&proof);
     let (p, d) = derive::<4>(&ctx, proof.nonce, &recursion::public_inputs(&pairs)).unwrap();
     assert_eq!(
@@ -86,6 +87,7 @@ fn production_residuals_and_mutations() {
     );
     assert_eq!(proof.nonce.to_be_bytes(), wire[8496..8504]);
     let air = WrapAir::<4> {
+        public_inputs_hash,
         table: Table::new::<4>(&ctx, &d).unwrap(),
     };
     let mut main = air.witness(&proof).unwrap();
@@ -125,15 +127,24 @@ fn production_residuals_and_mutations() {
         bad[index] += Fp::ONE;
         let table = Table::new::<4>(&bad, &d).unwrap();
         assert!(
-            check_rows(&WrapAir::<4> { table }, &main, &p).is_err(),
+            check_rows(
+                &WrapAir::<4> {
+                    public_inputs_hash,
+                    table
+                },
+                &main,
+                &p
+            )
+            .is_err(),
             "index {index}"
         );
     }
 }
 #[test]
 fn native_roundtrip() {
-    let (_, mut pairs, wire) = fixture();
-    verify_wrap(&pairs, wire).unwrap();
+    let (_, mut pairs, h, wire) = fixture();
+    let public_inputs_hash = h.public_inputs_hash().unwrap();
+    verify_wrap(&pairs, public_inputs_hash, wire).unwrap();
     for i in [
         0,
         48,
@@ -156,12 +167,33 @@ fn native_roundtrip() {
     ] {
         let mut bad = wire.to_vec();
         bad[i] ^= 1;
-        assert!(verify_wrap(&pairs, &bad).is_err());
+        assert!(verify_wrap(&pairs, public_inputs_hash, &bad).is_err());
     }
     pairs[3][3].1[0] ^= 1;
-    assert!(verify_wrap(&pairs, wire).is_err());
+    assert!(verify_wrap(&pairs, public_inputs_hash, wire).is_err());
     assert!(l1_key::<2>().is_err());
 }
+#[test]
+fn recomputed_header_hash_rejects_reuse() {
+    let (_, pairs, h, wire) = fixture();
+    let mutations: [fn(&mut BatchHeader); 7] = [
+        |h| h.valid_until += 1,
+        |h| h.batch_seq += 1,
+        |h| h.prev_header_hash[0] ^= 1,
+        |h| h.da_commitment[0] ^= 1,
+        |h| h.chain_id += 1,
+        |h| h.entry_point[0] ^= 1,
+        |h| h.aggregator[0] ^= 1,
+    ];
+    for mutate in mutations {
+        let mut changed = h.clone();
+        mutate(&mut changed);
+        let hash = pq_hash::keccak256(&changed.encode().unwrap());
+        assert_eq!(hash, changed.public_inputs_hash().unwrap());
+        assert!(verify_wrap(&pairs, hash, wire).is_err());
+    }
+}
+
 #[test]
 fn dimensions() {
     fn check<const M: usize>(slots: usize) {

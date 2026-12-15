@@ -6,7 +6,7 @@ import {StarkBatchAggregatorV2 as Aggregator} from "./StarkBatchAggregatorV2.sol
 contract BridgeV2Test {
     function parse(bytes calldata p, bytes32 program) external pure returns (bytes memory) {
         Bridge.Statement memory st;
-        require(Bridge.parse(p, program, keccak256(abi.encode(program, keccak256(p[:352]))), st));
+        require(Bridge.parse(p, program, keccak256(p[:352]), st));
         require(st.slots == 16 && st.end == 451);
         return st.data;
     }

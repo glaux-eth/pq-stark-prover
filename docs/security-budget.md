@@ -17,7 +17,7 @@ Each layer uses arity eight with a shorter final fold where required and 64 fina
 | 64 | 107.183305 | 103.241757 | 102.602516 | 101.394218 |
 | 128 | 107.183305 | 103.240727 | 102.602516 | 101.027347 |
 
-The generator takes the larger of constraint and opening counts at each layer. Aggregation has 247 constraints and 276 openings. Wrap has 114 constraints and 120 openings. The generator checks the result against `recursion::union_bits` for all capacities.
+At each layer, the composition challenge combines the constraints as powers of one cubic field element. The estimator adds `(NUM_CONSTRAINTS - 1) / P^3` to that layer’s error before the union bound. The generator uses the larger of the constraint and opening counts for the proximity and DEEP batching factor. Aggregation has 247 constraints and 276 openings. Wrap has 114 constraints and 120 openings. The generator checks the result against `recursion::union_bits` for all capacities.
 
 For `M` children and prime `P`, the reported error is `M * error0 + error1 + error2 + (36 * 8192 + 48) * M / P^3`. The final term covers the aggregation lookup and the public Horner check. The main commitment binds the absorbed words before K384 samples the second cubic challenge. A different sequence of `48 * M` public words gives a nonzero difference polynomial of degree at most `48 * M - 1`. Its collision probability is at most `(48 * M - 1) / P^3`, below `2^-181.4` at maximum capacity. The union bound permits reuse of the lookup challenge.
 

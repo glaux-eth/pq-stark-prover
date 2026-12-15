@@ -181,8 +181,8 @@ fn multiproof_roundtrip() {
         ],
     )
     .unwrap();
-    let wire = proof.to_multiproof_bytes::<Periodic>(&key, &[W]).unwrap();
-    let read = |b: &[u8]| Proof::from_multiproof_bytes::<Periodic>(&key, &[W], b);
+    let wire = proof.to_multiproof_bytes(&Periodic, &key, &[W]).unwrap();
+    let read = |b: &[u8]| Proof::from_multiproof_bytes(&Periodic, &key, &[W], b);
     let decoded = read(&wire).unwrap();
     assert_eq!(decoded.to_bytes(), proof.to_bytes());
     verify(&Periodic, &key, &[W], &decoded).unwrap();
@@ -208,5 +208,5 @@ fn multiproof_roundtrip() {
         assert!(read(&bad).is_err());
     }
     proof.queries.swap(0, 1);
-    assert!(proof.to_multiproof_bytes::<Periodic>(&key, &[W]).is_err());
+    assert!(proof.to_multiproof_bytes(&Periodic, &key, &[W]).is_err());
 }

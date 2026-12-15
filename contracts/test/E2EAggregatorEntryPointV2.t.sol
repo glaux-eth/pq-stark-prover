@@ -161,6 +161,28 @@ contract E2EAggregatorEntryPointV2 is RecursiveBase {
         agg.submitBatch(h, proof);
     }
 
+    function testRecomputedHeaderHash() public {
+        // validUntil, batchSeq, prevHeaderHash, daCommitment, chainId, entryPoint, aggregator.
+        uint256[7] memory offsets = [uint256(287), 159, 191, 351, 63, 95, 127];
+        for (uint256 i; i < offsets.length; ++i) {
+            bytes memory proof = vector(16);
+            proof[offsets[i]] ^= 0x02;
+            Aggregator.BatchHeader memory h = abi.decode(proof, (Aggregator.BatchHeader));
+            // Match the modified deployment context so every case reaches the verifier.
+            vm.warp(h.validUntil - 1 days);
+            vm.chainId(h.chainId);
+            address template = deploy(
+                "StarkBatchAggregatorV2.sol:StarkBatchAggregatorV2",
+                abi.encode(h.entryPoint, recursive, address(recursive).codehash, h.programId, 0)
+            );
+            vm.etch(h.aggregator, template.code);
+            Aggregator agg = Aggregator(h.aggregator);
+            require(agg.publicInputsHash(h) == publicHash(proof));
+            vm.expectRevert(Aggregator.InvalidBatchProof.selector);
+            agg.submitBatch(h, proof);
+        }
+    }
+
     function testPaddedTwoKeys() public {
         run(5);
     }

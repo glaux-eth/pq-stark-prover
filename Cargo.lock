@@ -44,6 +44,7 @@ version = "0.1.0"
 dependencies = [
  "air",
  "bridge",
+ "pq-hash",
  "pq-sig",
  "prover",
  "recursion",

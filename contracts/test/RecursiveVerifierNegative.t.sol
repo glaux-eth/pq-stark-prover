@@ -50,6 +50,35 @@ contract RecursiveVerifierNegative is NegativeBase {
         require(!recursive.verifyProof(bytes32(0), vector(16)));
     }
 
+    // Each change preserves the bridge shape. reject() hashes the modified header.
+    function testChangedValidUntil() public view {
+        flip(287);
+    }
+
+    function testChangedBatchSeq() public view {
+        replace(152, 2);
+    }
+
+    function testChangedPrevHeaderHash() public view {
+        flip(191);
+    }
+
+    function testChangedDaCommitment() public view {
+        flip(351);
+    }
+
+    function testChangedChainId() public view {
+        replace(56, 2);
+    }
+
+    function testChangedEntryPoint() public view {
+        flip(95);
+    }
+
+    function testChangedAggregator() public view {
+        flip(127);
+    }
+
     function testV1InV2() public view {
         Meta.Vector memory v = Meta.get(1);
         bytes memory p = vm.readFileBinary(string.concat("../vectors/v1/", v.name, ".bin"));
@@ -384,13 +413,14 @@ contract RecursiveAirNegative is NegativeBase {
     function binding(bytes calldata p) external view returns (Bound memory b) {
         Bridge.Statement memory st;
         bytes32 program = recursive.PROGRAM_ID();
-        require(Bridge.parse(p, program, keccak256(abi.encode(program, keccak256(p[:352]))), st));
+        require(Bridge.parse(p, program, keccak256(p[:352]), st));
         uint256 outer = st.end + 8504;
         require(_l1Transcript(p[st.end:outer], st, b.inner));
         b.pairs = st.data;
         b.ctx = p[st.end:outer];
         b.ood = p[outer + 96:outer + 2976];
-        K384.State memory state = K384.prefix(st.slots == 16 ? C.PREFIX_4 : st.slots == 64 ? C.PREFIX_16 : C.PREFIX_32);
+        K384.State memory state = K384.prefix(C.L2_PREFIX);
+        K384.absorb(state, abi.encodePacked(keccak256(p[:352])));
         K384.absorbFpSlice(state, K384.stateToFp12(b.inner.state));
         K384.absorb(state, p[outer:outer + 48]);
         b.alpha = K384.squeezeFp3(state);

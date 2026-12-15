@@ -20,7 +20,7 @@ pqsp prove-batch --bridge FILE --signatures FILE [--out FILE]
 pqsp verify-batch --public-inputs-hash HEX64 --program-id HEX64 --proof FILE
 pqsp bench-stark --slots N
 pqsp prove-recursive --bridge FILE --signatures FILE [--out FILE]
-pqsp verify-recursive --public-inputs-hash HEX64 --program-id HEX64 --proof FILE";
+pqsp verify-recursive [--public-inputs-hash HEX64] --program-id HEX64 --proof FILE";
 
 fn decode<const N: usize>(input: &str) -> Result<[u8; N], &'static str> {
     let s = input.strip_prefix("0x").unwrap_or(input);

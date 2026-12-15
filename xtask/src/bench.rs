@@ -10,10 +10,18 @@ pub fn run() {
     }
 }
 fn bench<const N: usize>() {
+    use stark_core::Air;
     use stark_core::security::{ChallengeField, SoundnessReport};
     println!(
         "{:?}",
-        SoundnessReport::calculate(SIG_PARAMS, N * air::SLOT, 8, ChallengeField::Cubic, 242)
+        SoundnessReport::calculate(
+            SIG_PARAMS,
+            N * air::SLOT,
+            8,
+            ChallengeField::Cubic,
+            SigAir::<N>::NUM_CONSTRAINTS.max(stark_core::ood_len::<SigAir<N>>()),
+            SigAir::<N>::NUM_CONSTRAINTS,
+        )
     );
     let kp = pq_sig::keygen_from_seed([66; 32]);
     let public = core::array::from_fn::<_, N, _>(|i| (kp.public_key, [0xaa + i as u8; 32]));

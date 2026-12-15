@@ -112,13 +112,14 @@ contract P2SpxRecursiveBatchVerifier is IStarkBatchVerifier, RecursiveTranscript
         }
     }
 
-    function _l2Transcript(bytes calldata p, uint256 slots, K384.State memory l1, Fri.Challenges memory c)
+    function _l2Transcript(bytes calldata p, bytes32 publicInputsHash, K384.State memory l1, Fri.Challenges memory c)
         internal
         pure
         returns (bool)
     {
         if (p.length < 4664 || !Merkle.canonical(p[96:2976]) || !Merkle.canonical(p[3120:4656])) return false;
-        K384.State memory state = K384.prefix(slots == 16 ? C.PREFIX_4 : slots == 64 ? C.PREFIX_16 : C.PREFIX_32);
+        K384.State memory state = K384.prefix(C.L2_PREFIX);
+        K384.absorb(state, abi.encodePacked(publicInputsHash));
         K384.absorbFpSlice(state, K384.stateToFp12(l1));
         K384.absorbCalldata(state, K384.ABSORB, p[:48]);
         c.alpha = K384.squeezeFp3(state);
@@ -166,7 +167,7 @@ contract P2SpxRecursiveBatchVerifier is IStarkBatchVerifier, RecursiveTranscript
         bytes calldata p = proof[s.end + 8504:];
         Inner memory inner;
         Fri.Challenges memory c;
-        if (!_l1Transcript(ctx, s, inner) || !_l2Transcript(p, s.slots, inner.state, c) || !Fri.verify(p, c)) {
+        if (!_l1Transcript(ctx, s, inner) || !_l2Transcript(p, publicInputsHash, inner.state, c) || !Fri.verify(p, c)) {
             return false;
         }
         return _air(ctx, p, s, inner, c);

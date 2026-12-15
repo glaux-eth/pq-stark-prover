@@ -28,7 +28,7 @@ library BatchBridgeV2 {
                 || word(p, 256) == 0 || word(p, 256) >> 48 != 0 || bytes32(word(p, 288)) != program || program == 0
         ) return false;
         uint256 count = word(p, 192);
-        if (count == 0 || count > 128 || keccak256(abi.encode(program, keccak256(p[:352]))) != publicHash) {
+        if (count == 0 || count > 128 || keccak256(p[:352]) != publicHash) {
             return false;
         }
         uint256 width = 1;
