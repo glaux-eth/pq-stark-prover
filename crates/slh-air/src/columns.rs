@@ -64,7 +64,6 @@ pub const MEM0: usize = 213;
 pub const MEM1: usize = 214;
 pub const MULT: usize = 215;
 pub const AUX: usize = 282;
-pub const BUS: usize = 292;
 pub const ACC: usize = 293;
 pub const P_TBL_TAG: usize = 0;
 pub const P_TBL_VAL: usize = 1;

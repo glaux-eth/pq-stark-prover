@@ -19,15 +19,42 @@ fn dense<F: Field>(v: &[F], widths: &[usize]) -> F {
     }
     sum
 }
-/// Each chunk boundary is chosen so that no rotation crosses a half-word.
-/// The unrotated halves are also used by Maj, Ch and the state shifts.
+const BIG0: [usize; 3] = [2, 13, 22];
+const BIG1: [usize; 3] = [6, 11, 25];
+const SMALL0: [usize; 3] = [7, 18, 3];
+const SMALL1: [usize; 3] = [17, 19, 10];
+
+// No rotated chunk may cross a half-word. Checking the wrap at bit 32
+// also ensures the logical right shifts discard only whole chunks.
+const _: () = {
+    const fn check(widths: &[usize], amounts: &[usize]) {
+        let mut pos = 0;
+        let mut i = 0;
+        while i < widths.len() {
+            let mut j = 0;
+            while j < amounts.len() {
+                assert!((pos + 32 - amounts[j]) % 16 + widths[i] <= 16);
+                j += 1;
+            }
+            pos += widths[i];
+            i += 1;
+        }
+        assert!(pos == 32);
+    }
+    check(&A_WIDTH, &[0]); // Maj and state shifts
+    check(&E_WIDTH, &[0]); // Ch and state shifts
+    check(&A_WIDTH, &BIG0);
+    check(&E_WIDTH, &BIG1);
+    check(&U_WIDTH, &SMALL0);
+    check(&V_WIDTH, &SMALL1);
+};
+
 fn rotate<F: Field>(v: &[F], widths: &[usize], amount: usize, shift: bool) -> [F; 2] {
     let mut pos = 0;
     let mut out = [F::default(); 2];
     for (&x, &w) in v.iter().zip(widths) {
         if !shift || pos >= amount {
             let bit = (pos + 32 - amount) % 32;
-            debug_assert!(bit % 16 + w <= 16);
             out[bit / 16] = out[bit / 16] + x * k::<F>(1 << (2 * (bit % 16)));
         }
         pos += w;
@@ -55,10 +82,7 @@ fn compression<F: Field>(c: &[F], p: &[F], n: &[F], mut emit: impl FnMut(F)) {
     let sa = rotate(&c[SA..], &A_WIDTH, 0, false);
     let se = rotate(&c[SE..], &E_WIDTH, 0, false);
     let decode = |i: usize, j: usize| c[i + 4 + j] + two * c[i + 6 + j];
-    for (src, widths, rot, dest) in [
-        (SA, A_WIDTH, [2, 13, 22], SIG0),
-        (SE, E_WIDTH, [6, 11, 25], SIG1),
-    ] {
+    for (src, widths, rot, dest) in [(SA, A_WIDTH, BIG0, SIG0), (SE, E_WIDTH, BIG1, SIG1)] {
         let [x, y, z] = rot.map(|r| rotate(&c[src..], &widths, r, false));
         for j in 0..2 {
             emit(x[j] + y[j] + z[j] - decode(dest, j))
@@ -69,10 +93,8 @@ fn compression<F: Field>(c: &[F], p: &[F], n: &[F], mut emit: impl FnMut(F)) {
         emit(se[j] + c[F_WORD + 2 + j] - decode(EF, j));
         emit(k::<F>(0x55555555) - se[j] + c[G + 2 + j] - decode(NEG, j));
     }
-    for (src, widths, idx, rot, dest) in [
-        (U, U_WIDTH, 1, [7, 18, 3], S0),
-        (V, V_WIDTH, 14, [17, 19, 10], S1),
-    ] {
+    for (src, widths, idx, rot, dest) in [(U, U_WIDTH, 1, SMALL0, S0), (V, V_WIDTH, 14, SMALL1, S1)]
+    {
         emit(expand * (c[WIN + idx] - dense(&c[src..], &widths)));
         let [x, y, z] = core::array::from_fn(|i| rotate(&c[src + 7..], &widths, rot[i], i == 2));
         for j in 0..2 {
