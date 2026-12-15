@@ -24,5 +24,7 @@ jobs:
       - run: cargo check -p recursion --no-default-features --offline
       - run: cargo check -p wrap --no-default-features --offline
       - run: cargo check -p prover --no-default-features --offline
+      - run: cargo check -p slh-dsa --no-default-features --offline
+      - run: cargo check -p slh-air --no-default-features --offline
       - run: cargo test --workspace --offline
       - run: cargo test --workspace --release --offline -- --include-ignored
