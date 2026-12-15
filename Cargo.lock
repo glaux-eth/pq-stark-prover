@@ -75,6 +75,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "slh-air"
+version = "0.1.0"
+dependencies = [
+ "air",
+ "pq-field",
+ "pq-hash",
+ "slh-dsa",
+ "stark-core",
+]
+
+[[package]]
+name = "slh-dsa"
+version = "0.1.0"
+
+[[package]]
 name = "stark-core"
 version = "0.1.0"
 dependencies = [

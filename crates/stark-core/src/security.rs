@@ -64,6 +64,32 @@ fn power(mut x: f64, mut n: usize) -> f64 {
     y
 }
 impl SoundnessReport {
+    /// Classical four-layer bound in bits for four SLH signatures per L1a proof.
+    /// Include the cleared-denominator degrees of the three lookup arguments.
+    pub fn union_bound_4layer(
+        m_l1b: usize,
+        l0_slh: &Self,
+        l1a: &Self,
+        l1b: &Self,
+        l2: &Self,
+    ) -> f64 {
+        let p3 = power(P as f64, 3);
+        let m = m_l1b as f64;
+        let n_sigs = 4.0 * m;
+        let lookup_l0 = n_sigs * (207.0 * 262_144.0) / p3;
+        let lookup_l1a = n_sigs * (36.0 * 16_384.0 + 48.0) / p3;
+        let lookup_l1b = m * (36.0 * 8_192.0 + 48.0) / p3;
+        bits(
+            n_sigs * l0_slh.total_error
+                + m * l1a.total_error
+                + l1b.total_error
+                + l2.total_error
+                + lookup_l0
+                + lookup_l1a
+                + lookup_l1b,
+        )
+    }
+
     /// Classical three-layer union bound in bits, including the lookup error.
     pub fn union_bound(children: usize, l0: &Self, l1: &Self, l2: &Self) -> f64 {
         // Eight memory tuples of degree four and four scalar range terms per row,
