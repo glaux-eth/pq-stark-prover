@@ -11,8 +11,10 @@ use pq_hash::{GenericMerkleProof, GenericMerkleTree as Tree, StarkHasher, Transc
 mod algebra;
 mod fft;
 mod fri;
+pub mod multiproof;
 pub mod security;
 pub mod sig;
+pub use algebra::check_identity;
 use algebra::*;
 pub use fft::{Columns, Fft, root};
 use fft::{commit, interpolate, position};
@@ -48,6 +50,7 @@ pub struct Frame<'a, F> {
     pub next: &'a [F],
     pub public: &'a [Fp],
     pub challenges: [F; 2],
+    pub public_eval: F,
 }
 pub trait Air: Sync {
     const DOMAIN: &'static [u8];
@@ -59,6 +62,10 @@ pub trait Air: Sync {
     const PUBLIC_INPUTS_LEN: usize;
     const MAX_DEGREE: usize;
     fn eval_constraints<F: Field>(&self, frame: Frame<'_, F>, emit: impl FnMut(F));
+    /// Optional public evaluation at the auxiliary trace challenges.
+    fn public_eval(&self, _public: &[Fp], _challenges: [Fp3; 2]) -> Fp3 {
+        Fp3::ZERO
+    }
     fn auxiliary(
         &self,
         _main: &Columns<Fp>,
@@ -78,7 +85,7 @@ pub const fn ood_len<A: Air>() -> usize {
 impl Params {
     fn check<A: Air>(self, n: usize) -> Result<()> {
         if !n.is_power_of_two()
-            || !matches!(self.blowup, 8 | 16 | 64 | 256)
+            || !matches!(self.blowup, 8 | 16 | 64 | 256 | 512)
             || !matches!(self.arity, 2 | 4 | 8)
             || !self.final_len.is_power_of_two()
             || self.final_len >= n
@@ -179,17 +186,7 @@ impl<H: StarkHasher> Proof<H> {
     /// Fixed layout with lengths and optional sections determined by the trusted key and AIR.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        H::encode(self.main, &mut out);
-        if let Some(d) = self.aux {
-            H::encode(d, &mut out);
-        }
-        H::encode(self.quotient, &mut out);
-        out.extend(self.ood.iter().flat_map(|x| x.to_be_192()));
-        for &d in &self.fri {
-            H::encode(d, &mut out);
-        }
-        out.extend(self.final_poly.iter().flat_map(|x| x.to_be_192()));
-        out.extend(self.nonce.to_be_bytes());
+        self.write_header(&mut out);
         for q in &self.queries {
             for o in core::iter::once(&q.main)
                 .chain(&q.fixed)
@@ -204,6 +201,19 @@ impl<H: StarkHasher> Proof<H> {
             }
         }
         out
+    }
+    fn write_header(&self, out: &mut Vec<u8>) {
+        H::encode(self.main, out);
+        if let Some(d) = self.aux {
+            H::encode(d, out);
+        }
+        H::encode(self.quotient, out);
+        out.extend(self.ood.iter().flat_map(|x| x.to_be_192()));
+        for &d in &self.fri {
+            H::encode(d, out);
+        }
+        out.extend(self.final_poly.iter().flat_map(|x| x.to_be_192()));
+        out.extend(self.nonce.to_be_bytes());
     }
 }
 impl<H: StarkHasher> Key<H> {

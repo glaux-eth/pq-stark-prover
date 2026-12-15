@@ -37,7 +37,20 @@ target/release/pqsp verify --pk "$pk" --msg "$msg" --sig "$sig"
 
 A valid signature produces `{"valid":true,"perm_count":2042}` and exit status zero. The benchmark reports mean milliseconds for key generation, signing with the cached top tree, and verification.
 
-## Batch proofs
+## Recursive batches
+
+The [v2 verifier](contracts/src/P2SpxRecursiveBatchVerifier.sol) accepts [recursive proofs](docs/recursion.md) with 16, 64 or 128 signature slots. Supply a [v2 bridge](docs/wire-format-v2.md) and one raw signature per key in record order. The CLI pads the batch internally. Verify against independently obtained header commitments.
+
+```sh
+target/release/pqsp prove-recursive --bridge batch-v2.bin --signatures signatures.bin --out batch-v2.proof
+target/release/pqsp verify-recursive --proof batch-v2.proof --public-inputs-hash "$PUBLIC_HASH" --program-id "$PROGRAM_ID"
+```
+
+All four [fixtures](vectors/v2) passed native verification and the mock v0.7 EntryPoint tests on Prague and Osaka. The five-signature fixture includes a two-key operation and repeats the last pair to fill 16 slots.
+
+At 128 signatures, verification used 3,081,737 gas. The encoded submission occupied 107,960 bytes and cost 4,917,688 gas, or 38,420 per signature rounded up. Both forks passed all four limits. The classical Johnson union bound is 101.027347 bits at this capacity with 512× blowup, 17 distinct queries and 29 grinding bits. See the [measurements](docs/evidence-v2.md) and [security assumptions](docs/security-budget.md).
+
+## V1 batch proofs
 
 Create and verify a single-signer test proof with the public seed above. The optional `--user-op-hash` sets the 32-byte operation hash before the bridge computes the signing digest. The example uses the header commitments returned by the demo. In an application, supply independently trusted public inputs and program ID.
 
@@ -57,7 +70,7 @@ For external inputs, supply the packed binary bridge and one concatenated 7,368-
 target/release/pqsp prove-batch --bridge batch.bin --signatures signatures.bin --out batch.proof
 ```
 
-Default builds accept only `V1` (FRI-16, blowup `B = 16`, `q = 19` distinct queries, 24 grinding bits). The [FRI query and grinding budget](docs/wire-format.md#fri-security-budget) depends on the decoding assumption.
+The default `verify-batch` command accepts only `V1` (FRI-16, blowup `B = 16`, `q = 19` distinct queries, 24 grinding bits). The [FRI query and grinding budget](docs/wire-format.md#fri-security-budget) depends on the decoding assumption.
 
 | Up-to-capacity heuristic | Proven Johnson bound |
 | --- | --- |
@@ -65,13 +78,13 @@ Default builds accept only `V1` (FRI-16, blowup `B = 16`, `q = 19` distinct quer
 
 These estimates cover the query phase only. Targeting at least 100 bits in the Johnson regime requires more queries or a larger blowup, for example `q = 38` at `B = 16` or `q = 31` at `B = 32`. Proofs have no zero-knowledge masking.
 
-For tests only, building `pqsp-cli` with `--features insecure-fast-test` enables `--fast` on both proving and verification commands. This profile has only ~38 conjectured bits. All 34 Rust release tests passed, including the extended three- and four-signer test that is ignored by default.
+For tests only, building `pqsp-cli` with `--features insecure-fast-test` enables `--fast` on both proving and verification commands. This profile has only ~38 conjectured bits. The extended three- and four-signer test is ignored by default.
 
 Benchmark times exclude key generation and signing. Peak trace cells count the base trace and its simultaneous coset extension, excluding Merkle trees and polynomial scratch space.
 
-## EVM verification
+## V1 EVM verification
 
-All 70 Foundry tests passed on both Prague and Osaka. The runtime artifacts are byte-identical across builds. Deployed code measures 14,264 bytes for `P2SpxBatchVerifier` and 9,482 bytes for `P2SpxAirEval`.
+The full Foundry suite passed 233 tests on both Prague and Osaka. The runtime artifacts are byte-identical across builds. Deployed code measures 14,264 bytes for `P2SpxBatchVerifier` and 9,482 bytes for `P2SpxAirEval`.
 
 All [four Rust vectors](vectors/v1/manifest.json) ran through registration and execution on the mock v0.7 EntryPoint. Gas matched across forks. The E2E total sums `submitBatch` and `handleAggregatedOps`. Registration already includes verification.
 

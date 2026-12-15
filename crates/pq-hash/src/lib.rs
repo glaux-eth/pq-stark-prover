@@ -24,5 +24,5 @@ pub mod hasher;
 pub mod k384;
 pub mod poseidon2_w12;
 pub use hasher::{GenericMerkleProof, GenericMerkleTree, StarkHasher, Transcript};
-pub use k384::{K384, K384Tag, K384Transcript};
+pub use k384::{K384, K384P2Transcript, K384Tag, K384Transcript, Poseidon2K384};
 pub use poseidon2_w12::{Poseidon2W12, Poseidon2W12Sponge, Poseidon2W12Transcript, compress_p2w12};

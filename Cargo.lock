@@ -42,9 +42,13 @@ dependencies = [
 name = "pqsp-cli"
 version = "0.1.0"
 dependencies = [
+ "air",
  "bridge",
  "pq-sig",
  "prover",
+ "recursion",
+ "stark-core",
+ "wrap",
 ]
 
 [[package]]
@@ -80,6 +84,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wrap"
+version = "0.1.0"
+dependencies = [
+ "air",
+ "bridge",
+ "pq-field",
+ "pq-hash",
+ "recursion",
+ "stark-core",
+]
+
+[[package]]
 name = "xtask"
 version = "0.1.0"
 dependencies = [
@@ -91,4 +107,5 @@ dependencies = [
  "prover",
  "recursion",
  "stark-core",
+ "wrap",
 ]

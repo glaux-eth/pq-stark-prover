@@ -12,7 +12,7 @@ pub fn bridge<F: Field>(c: &[F], n: &[F], s: &[F]) -> [[F; 3]; 2] {
     });
     for i in 0..3 {
         v[0][i] = v[0][i] + s[CHALLENGE] * c[118 + i];
-        v[1][i] = v[1][i] + s[LO] * c[139 + i] + s[HI] * c[142 + i] + s[SHORT] * c[182 + i];
+        v[1][i] = v[1][i] + s[LO] * c[139 + i] + s[HI] * c[142 + i] + s[SHORT] * c[170 + i];
     }
     let lift = |x| F::lift(fp(x));
     v[0][0] = v[0][0]
@@ -20,15 +20,15 @@ pub fn bridge<F: Field>(c: &[F], n: &[F], s: &[F]) -> [[F; 3]; 2] {
         + s[INDEX] * c[137]
         + s[POW] * c[118]
         + s[POW_END] * (c[137] + lift(512) * top(c));
-    v[1][0] = v[1][0] + s[MAIN] * c[137] + s[POINT] * n[13] + s[NONCE] * lift(16) * c[182];
-    v[1][1] = v[1][1] + (s[DRAW] * lift(16) + s[POW] * lift(4)) * c[183];
+    v[1][0] = v[1][0] + s[MAIN] * c[137] + s[POINT] * n[13] + s[NONCE] * lift(16) * c[170];
+    v[1][1] = v[1][1] + (s[DRAW] * lift(16) + s[POW] * lift(4)) * c[171];
     v[1][2] = v[1][2]
         + ((s[INDEX] + s[HIGH] + s[POW_END]) * lift(128) + s[DRAW] * lift(8) + s[POW] * lift(32))
-            * c[184];
+            * c[172];
     v
 }
 pub fn top<F: Field>(c: &[F]) -> F {
-    c[182] + F::lift(fp(8192)) * c[183] + F::lift(fp(1 << 26)) * c[184]
+    c[170] + F::lift(fp(8192)) * c[171] + F::lift(fp(1 << 26)) * c[172]
 }
 
 fn terms<F: Field>(
@@ -43,7 +43,7 @@ fn terms<F: Field>(
     let b2 = beta * beta;
     let b3 = b2 * beta;
     let b4 = b3 * beta;
-    let common = gamma + beta * (one + k(1 << 16) * c[186]);
+    let common = gamma + beta * (one + k(1 << 16) * c[174]);
     let word = |addr: F, v: [F; 3], m: F| {
         (
             common + beta * k(1 << 32) * addr + b2 * v[0] + b3 * v[1] + b4 * v[2],
@@ -52,7 +52,7 @@ fn terms<F: Field>(
     };
     let mut bus = [(F::default(), F::default()); 8];
     for (j, ops) in opcodes.iter().enumerate() {
-        let base = 157 + 12 * j;
+        let base = 145 + 12 * j;
         let v = |i| c[base + i..base + i + 3].try_into().unwrap();
         let skip = ops[Op::Literal as usize];
         let unary = ops[Op::Inv as usize]
@@ -75,7 +75,7 @@ fn terms<F: Field>(
         bus[6 + j] = word(fixed[LINK_ADDR + j], v, fixed[LINK_COUNT + j]);
     }
     let d = |x| gamma + beta * (k(2) + x);
-    (bus, [d(fixed[RANGE]), d(c[182]), d(c[183]), d(c[184])])
+    (bus, [d(fixed[RANGE]), d(c[170]), d(c[171]), d(c[172])])
 }
 pub fn eval<F: Field>(f: &Frame<'_, F>, ops: &fp3_alu::Opcodes<F>, emit: &mut impl FnMut(F)) {
     let c = f.current;
@@ -86,9 +86,9 @@ pub fn eval<F: Field>(f: &Frame<'_, F>, ops: &fp3_alu::Opcodes<F>, emit: &mut im
         emit(h * x * y - u * y - v * x);
         sum = sum + h;
     }
-    emit(f.next[39] - c[AUX_START] - sum);
+    emit(f.next[27] - c[AUX_START] - sum);
     emit(
-        (f.next[40] - c[AUX_START + 5]) * t * a * b * d - c[181] * a * b * d
+        (f.next[28] - c[AUX_START + 5]) * t * a * b * d - c[169] * a * b * d
             + t * (a * b + b * d + a * d),
     );
 }
@@ -102,7 +102,8 @@ pub fn auxiliary<const M: usize>(
     if cols.len() != MAIN_WIDTH || cols.iter().any(|c| c.len() != n) {
         return Err(Error::Shape);
     }
-    let mut aux = vec![vec![Fp3::ZERO; n]; 6];
+    let mut aux = vec![vec![Fp3::ZERO; n]; 7];
+    let mut public = Fp3::ZERO;
     let mut memory = Fp3::ZERO;
     let mut range = Fp3::ZERO;
     for r in 0..n {
@@ -119,12 +120,18 @@ pub fn auxiliary<const M: usize>(
         let inv = |v: Fp3| v.inv().ok_or(Error::Witness);
         aux[0][r] = memory;
         aux[5][r] = range;
+        aux[6][r] = public;
+        if air.steps[r % PERIOD].has(PUBLIC) {
+            for &word in &c[130..136] {
+                public = public * challenges[1] + word;
+            }
+        }
         for (i, &[(x, u), (y, v)]) in bus.as_chunks::<2>().0.iter().enumerate() {
             let h = (u * y + v * x) * inv(x * y)?;
             aux[1 + i][r] = h;
             memory += h;
         }
-        range += (c[181] * a * b * d - t * (a * b + b * d + a * d)) * inv(t * a * b * d)?;
+        range += (c[169] * a * b * d - t * (a * b + b * d + a * d)) * inv(t * a * b * d)?;
     }
     Ok(aux)
 }

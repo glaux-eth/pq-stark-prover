@@ -1,3 +1,5 @@
+mod recursive;
+mod recursive_codegen;
 use std::{fmt::Write, fs};
 mod bench;
 mod circuit;
@@ -17,6 +19,9 @@ fn hex(data: &[u8]) -> String {
 }
 fn main() {
     match std::env::args().nth(1).as_deref() {
+        Some("precomputed-recursive") => recursive_codegen::generate(),
+        Some("recursive-runtime") => recursive_codegen::runtime(),
+        Some("recursive-vectors") => recursive::generate(),
         Some("precomputed") => precomputed(),
         Some("vectors") => vectors::generate(),
         Some("bench-v2") => bench::run(),
@@ -24,7 +29,7 @@ fn main() {
         Some("bench-recursion") => recursion::bench(),
         Some("precomputed-v2") => v2::generate(),
         _ => panic!(
-            "expected precomputed, vectors, bench-v2, precomputed-v2, recursion-keys or bench-recursion"
+            "expected precomputed, vectors, bench-v2, precomputed-v2, recursion-keys, bench-recursion, precomputed-recursive, recursive-runtime or recursive-vectors"
         ),
     }
 }

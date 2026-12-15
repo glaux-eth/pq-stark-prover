@@ -11,6 +11,7 @@ pub struct Composition<'a, A> {
     pub air: &'a A,
     pub public: &'a [Fp],
     pub challenges: [Fp3; 2],
+    public_eval: Fp3,
     weights: Vec<Fp3>,
 }
 impl<'a, A: Air> Composition<'a, A> {
@@ -32,6 +33,7 @@ impl<'a, A: Air> Composition<'a, A> {
             air,
             public,
             challenges,
+            public_eval: air.public_eval(public, challenges),
             weights,
         })
     }
@@ -57,6 +59,7 @@ impl<'a, A: Air> Composition<'a, A> {
             next,
             public: self.public,
             challenges: self.challenges,
+            public_eval: self.public_eval,
         });
         if c != horner(q, zn) * (zn - Fp3::ONE) {
             return Err(Error::Constraint);
@@ -77,6 +80,9 @@ impl<'a, A: Air> Composition<'a, A> {
         for i in 1..n {
             points[i] = points[i - 1] * root(n);
         }
+        // An AIR without auxiliary columns can still supply an extension
+        // value. Use the base-field shortcut only when it is representable.
+        let base_only = trace.aux.is_empty() && self.public_eval.0[1..] == [Fp::ZERO; 2];
         for j in 0..d {
             let shift = W * root(n * d).pow(j as u64);
             let inv = (shift.pow(n as u64) - Fp::ONE).inv().unwrap();
@@ -103,7 +109,7 @@ impl<'a, A: Air> Composition<'a, A> {
                         }
                     };
                     let k = (i + 1) % n;
-                    let sum = if aux.is_empty() {
+                    let sum = if base_only {
                         base_current.clear();
                         base_current.extend((0..width::<A>()).map(|c| at(c, i)));
                         base_next.clear();
@@ -114,6 +120,7 @@ impl<'a, A: Air> Composition<'a, A> {
                             next: &base_next,
                             public: self.public,
                             challenges: [Fp::ZERO; 2],
+                            public_eval: self.public_eval.0[0],
                         })
                     } else {
                         let get = |c: usize, r: usize| {
@@ -133,6 +140,7 @@ impl<'a, A: Air> Composition<'a, A> {
                             next: &ext_next,
                             public: self.public,
                             challenges: self.challenges,
+                            public_eval: self.public_eval,
                         })
                     };
                     *v = sum.mul_base(inv);
@@ -270,4 +278,27 @@ impl Deep {
         }
         (x + self.linear) * (a * (x - self.z).inv().unwrap() + h * (x - self.hz).inv().unwrap())
     }
+}
+
+/// Check an identity whose challenges and openings are bound by an outer AIR.
+pub fn check_identity<A: Air>(
+    air: &A,
+    n: usize,
+    public: &[Fp],
+    challenges: [Fp3; 2],
+    alpha: Fp3,
+    z: Fp3,
+    ood: &[Fp3],
+) -> Result<()> {
+    if public.len() != A::PUBLIC_INPUTS_LEN || z.0[2] == Fp::ZERO || !n.is_power_of_two() {
+        return Err(Error::Shape);
+    }
+    Composition {
+        air,
+        public,
+        challenges,
+        public_eval: air.public_eval(public, challenges),
+        weights: powers(alpha, A::NUM_CONSTRAINTS),
+    }
+    .check(n, z, ood)
 }

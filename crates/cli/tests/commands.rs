@@ -124,3 +124,39 @@ fn batch_commands() {
     }
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn recursive_commands() {
+    use bridge::erc4337_glaux_v2::{BatchHeader, HEADER_BYTES, program_id};
+    let encode = |v: [u8; 32]| v.map(|b| format!("{b:02x}")).concat();
+    let program = encode(program_id());
+    let zero = "00".repeat(32);
+    for n in [5, 16, 64, 128] {
+        let path = format!("../../vectors/v2/n{n}.bin");
+        let bytes = std::fs::read(&path).unwrap();
+        let header = BatchHeader::decode(&bytes[..HEADER_BYTES]).unwrap();
+        let public = encode(header.public_inputs_hash().unwrap());
+        let verify = |hash: &str, id: &str, ok| {
+            run(
+                &[
+                    "verify-recursive",
+                    "--public-inputs-hash",
+                    hash,
+                    "--program-id",
+                    id,
+                    "--proof",
+                    &path,
+                ],
+                ok,
+            )
+        };
+        assert_eq!(verify(&public, &program, true), r#"{"valid":true}"#);
+        verify(&zero, &program, false);
+        verify(&public, &zero, false);
+        // A complete proof cannot be passed as a bridge to the prover.
+        run(
+            &["prove-recursive", "--bridge", &path, "--signatures", &path],
+            false,
+        );
+    }
+}

@@ -307,29 +307,34 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
     (s, t)
 }
 
-pub fn eval<const M: usize, F: Field>(f: &Frame<'_, F>, s: &[F], emit: &mut impl FnMut(F)) {
+pub fn eval<const M: usize, F: Field>(
+    vk: &Digest,
+    f: &Frame<'_, F>,
+    s: &[F],
+    emit: &mut impl FnMut(F),
+) {
     let c = f.current;
     let n = f.next;
     let k = |v| F::lift(fp(v));
     let one = k(1);
     let a = f.x - one;
     let b = f.x - F::lift(root(M * PERIOD).inv().unwrap());
-    let first = one - a * c[187];
-    let last = one - b * c[188];
+    let first = one - a * c[175];
+    let last = one - b * c[176];
     emit(a * first);
     emit(b * last);
-    emit(first * c[186]);
-    emit(n[38] - c[186] - s[END] + last * k(M as u64));
+    emit(first * c[174]);
+    emit(n[26] - c[174] - s[END] + last * k(M as u64));
     let out = &c[118..130];
     let absorb = &c[130..136];
     let state = &c[139..145];
-    let public = &c[145..157];
+
     let bit = c[136];
     let digest = p2w12_chip::digest(c, s[DM]);
     let fixed = SIG_ROOTS[2].map(&k);
     let delta = |i: usize, j: usize| if i == j { one } else { F::default() };
     for i in 0..6 {
-        emit(s[START] * (state[i] - F::lift(f.public[6 + i])));
+        emit(s[START] * (state[i] - F::lift(vk[i])));
         emit(
             (one - s[END]) * (n[14 + i] - state[i])
                 - s[UPDATE] * (one - s[FREE]) * (out[i] - state[i])
@@ -342,8 +347,8 @@ pub fn eval<const M: usize, F: Field>(f: &Frame<'_, F>, s: &[F], emit: &mut impl
                 * (c[6 + i]
                     - delta(i, 0) * k(10)
                     - delta(i, 1) * c[137]
-                    - delta(i, 2) * (c[182] + k(8192) * c[183]) * k(256)
-                    - delta(i, 2) * c[184]),
+                    - delta(i, 2) * (c[170] + k(8192) * c[171]) * k(256)
+                    - delta(i, 2) * c[172]),
         );
         emit(s[LEAF] * (n[i] - absorb[i]));
         emit(s[LEAF] * (n[6 + i] - delta(i, 0)));
@@ -367,16 +372,19 @@ pub fn eval<const M: usize, F: Field>(f: &Frame<'_, F>, s: &[F], emit: &mut impl
         emit(s[PATH] * (n[i] - digest[i] - bit * (absorb[i] - digest[i])));
         emit(s[PATH] * (n[6 + i] - absorb[i] - bit * (digest[i] - absorb[i])));
         emit(s[FIXED] * (out[i] + c[i] - fixed[i]));
-        emit(last * (out[i] - F::lift(f.public[i])));
     }
     for i in 0..12 {
         let value = if i < 6 { absorb[i] } else { F::default() };
         emit(s[CONT] * (n[i] - out[i] - value));
-        emit(first * (public[i] - delta(i, 6) * k(BATCH_TAG.into())));
-        emit(s[PUBLIC] * (c[i] - public[i] - value));
-        emit((one - last) * (n[20 + i] - public[i]) - s[PUBLIC] * (out[i] - public[i]));
-        emit(last * (c[i] - public[i] - delta(i, 0)));
     }
+    // The main commitment binds the six words of each public block before beta.
+    // The last row is never PUBLIC, so the cyclic transition checks the total.
+    let beta = f.challenges[1];
+    let b3 = beta * beta * beta;
+    let block = absorb.iter().fold(F::default(), |acc, &x| acc * beta + x);
+    let acc = c[AUX_START + 6];
+    emit(first * acc);
+    emit(n[29] - acc - s[PUBLIC] * (b3 * b3 * acc + block - acc) + last * f.public_eval);
     emit(bit * (one - bit));
     // The main path consumes the sampled index, ending at zero.
     emit(s[MAIN_END] * c[137]);
@@ -384,15 +392,15 @@ pub fn eval<const M: usize, F: Field>(f: &Frame<'_, F>, s: &[F], emit: &mut impl
     emit((s[FIRST] - s[MAIN]) * c[137]);
     emit(s[FIRST] * (c[138] - s[OFFSET]));
     emit(s[PATH] * (n[13] - c[138] * (one + bit * (c[MAIN_WIDTH + CONSTANT] - one))));
-    emit(s[Z] * (out[2] * c[185] - one));
+    emit(s[Z] * (out[2] * c[173] - one));
     let top = logup::top(c);
     emit(s[HIGH] * (n[12] - top));
     // Byte transcript uses one sentinel per seven bytes and one per final byte.
-    emit(s[POW] * (n[12] - k(1 << 56) - k(1 << 24) * c[137] - c[182] - k(8192) * c[183]));
-    emit(s[POW] * (n[13] - k(256) - c[184]));
-    emit(s[NONCE] * (n[12] - c[182]));
-    emit(s[DRAW] * (n[12] - c[182] - k(8192) * c[183]));
-    emit(s[DRAW] * (n[13] - c[184]));
+    emit(s[POW] * (n[12] - k(1 << 56) - k(1 << 24) * c[137] - c[170] - k(8192) * c[171]));
+    emit(s[POW] * (n[13] - k(256) - c[172]));
+    emit(s[NONCE] * (n[12] - c[170]));
+    emit(s[DRAW] * (n[12] - c[170] - k(8192) * c[171]));
+    emit(s[DRAW] * (n[13] - c[172]));
     emit(s[INDEX] * (out[0] - c[137] - k(1 << 22) * c[138] - k(1 << 32) * top));
-    emit((s[INDEX] + s[POW_END]) * ((top - k(0xffff_ffff)) * c[185] - one));
+    emit((s[INDEX] + s[POW_END]) * ((top - k(0xffff_ffff)) * c[173] - one));
 }

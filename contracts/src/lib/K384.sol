@@ -91,7 +91,91 @@ library K384 {
     }
 
     function step(State memory s, uint8 tag, bytes memory data) private pure {
-        (s.hi, s.lo) = hash(tag, abi.encodePacked(s.hi, s.lo, data));
+        assembly ("memory-safe") {
+            let buf := mload(64)
+            let n := mload(data)
+            mstore(64, add(buf, and(add(n, 97), not(31))))
+            mstore8(buf, 0x80)
+            mstore8(add(buf, 1), tag)
+            mstore(add(buf, 2), mload(s))
+            mstore(add(buf, 34), shl(128, mload(add(s, 32))))
+            mcopy(add(buf, 50), add(data, 32), n)
+            mstore(s, keccak256(buf, add(n, 50)))
+            mstore8(buf, 0x81)
+            mstore(add(s, 32), shr(128, keccak256(buf, add(n, 50))))
+        }
+    }
+
+    /// The bridge reserves one extra word before the length.
+    function absorbStatement(State memory s, bytes memory data) internal pure {
+        assembly ("memory-safe") {
+            let n := mload(data)
+            let buf := sub(data, 18)
+            mstore(buf, shl(240, 0x800b))
+            mstore(data, mload(add(s, 32)))
+            mstore(add(buf, 2), mload(s))
+            mstore(s, keccak256(buf, add(50, n)))
+            mstore8(buf, 0x81)
+            mstore(add(s, 32), shr(128, keccak256(buf, add(50, n))))
+            mstore(data, n)
+            mstore(sub(data, 32), 0)
+        }
+    }
+
+    function prefix(bytes memory raw) internal pure returns (State memory s) {
+        assembly ("memory-safe") {
+            mstore(s, mload(add(raw, 32)))
+            mstore(add(s, 32), shr(128, mload(add(raw, 64))))
+        }
+    }
+
+    // Hash directly from a single transient buffer after the free pointer.
+    function absorbCalldata(State memory s, uint8 tag, bytes calldata data) internal pure {
+        assembly ("memory-safe") {
+            let buf := mload(64)
+            mstore(buf, shl(240, or(0x8000, tag)))
+            mstore(add(buf, 2), mload(s))
+            mstore(add(buf, 34), shl(128, mload(add(s, 32))))
+            calldatacopy(add(buf, 50), data.offset, data.length)
+            mstore(s, keccak256(buf, add(data.length, 50)))
+            mstore8(buf, 0x81)
+            mstore(add(s, 32), shr(128, keccak256(buf, add(data.length, 50))))
+        }
+    }
+
+    // Split each eight bytes into two big-endian u32 values lifted to Fp.
+    function stateToFp12(State memory s) internal pure returns (bytes memory words) {
+        words = new bytes(96);
+        assembly ("memory-safe") {
+            function split(v) -> r {
+                r := or(
+                    shl(192, shr(96, v)),
+                    or(
+                        shl(128, and(shr(64, v), 0xffffffff)),
+                        or(shl(64, and(shr(32, v), 0xffffffff)), and(v, 0xffffffff))
+                    )
+                )
+            }
+            mstore(add(words, 32), split(shr(128, mload(s))))
+            mstore(add(words, 64), split(and(mload(s), 0xffffffffffffffffffffffffffffffff)))
+            mstore(add(words, 96), split(mload(add(s, 32))))
+            mstore(words, 96)
+        }
+    }
+
+    function draw(State memory s, uint256 tag, uint256 precision) private pure returns (uint256 x) {
+        assembly ("memory-safe") {
+            mstore(0, shl(240, add(0x8000, tag)))
+            mstore(32, shl(112, mload(add(s, 32))))
+            mstore(2, mload(s))
+            mstore8(50, precision)
+            let n := add(50, eq(tag, 6))
+            let hi := keccak256(0, n)
+            mstore8(0, 0x81)
+            mstore(s, hi)
+            mstore(add(s, 32), shr(128, keccak256(0, n)))
+            x := shr(192, hi)
+        }
     }
 
     function absorb(State memory s, bytes memory data) internal pure {
@@ -120,8 +204,7 @@ library K384 {
 
     function squeeze(State memory s) internal pure returns (uint256 x) {
         do {
-            step(s, SQUEEZE, "");
-            x = uint256(s.hi) >> 192;
+            x = draw(s, SQUEEZE, 0);
         } while (x >= 0xffffffff00000001);
     }
 
@@ -133,10 +216,31 @@ library K384 {
 
     function query(State memory s, uint8 precision) internal pure returns (uint256) {
         require(precision <= 32);
-        step(s, QUERY, abi.encodePacked(precision));
+        uint256 x = draw(s, QUERY, precision);
         // The query mask selects the requested number of low bits.
         // forge-lint: disable-next-line(incorrect-shift)
-        return (uint256(s.hi) >> 192) & ((1 << precision) - 1);
+        return x & ((1 << precision) - 1);
+    }
+
+    // Both query lists are terminal. Keep the 48-byte state in scratch,
+    // leaving the caller's post-nonce state available for the outer prefix.
+    function queries(State memory state, uint8 precision, uint256[28] memory draws) internal pure {
+        assembly ("memory-safe") {
+            mstore(32, shl(112, mload(add(state, 32))))
+            mstore(2, mload(state))
+            mstore8(1, QUERY)
+            mstore8(50, precision)
+            let mask := sub(shl(precision, 1), 1)
+            for { let end := add(draws, 896) } lt(draws, end) { draws := add(draws, 32) } {
+                mstore8(0, 0x80)
+                let hi := keccak256(0, 51)
+                mstore8(0, 0x81)
+                mstore(32, shr(16, keccak256(0, 51)))
+                mstore(2, hi)
+                mstore8(50, precision)
+                mstore(draws, and(shr(192, hi), mask))
+            }
+        }
     }
 
     function validNonce(State memory s, uint64 nonce, uint8 bits) internal pure returns (bool) {

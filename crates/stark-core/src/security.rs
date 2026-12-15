@@ -65,8 +65,9 @@ fn power(mut x: f64, mut n: usize) -> f64 {
 impl SoundnessReport {
     /// Classical three-layer union bound in bits, including the lookup error.
     pub fn union_bound(children: usize, l0: &Self, l1: &Self, l2: &Self) -> f64 {
-        // Eight memory tuples of degree four and four scalar range terms per row.
-        let lookup = 36.0 * 8192.0 * children as f64 / power(P as f64, 3);
+        // Eight memory tuples of degree four and four scalar range terms per row,
+        // plus at most 48 public Horner coefficients per child.
+        let lookup = (36.0 * 8192.0 + 48.0) * children as f64 / power(P as f64, 3);
         bits(children as f64 * l0.total_error + l1.total_error + l2.total_error + lookup)
     }
     /// Use batch_factor = 1 for independent weights or the number of
@@ -150,14 +151,14 @@ impl SoundnessReport {
 fn profiles() {
     use ChallengeField::*;
     for (blowup, queries, grinding, log_rows) in
-        [(16, 46, 23, 18), (64, 28, 24, 18), (256, 19, 30, 15)]
+        [(16, 46, 23, 18), (64, 28, 24, 18), (512, 17, 29, 15)]
     {
         let p = Params {
             blowup,
             queries,
             grinding,
             arity: 8,
-            dedup_queries: blowup == 256,
+            dedup_queries: blowup == 512,
             final_len: 64,
         };
         let r = SoundnessReport::calculate(p, 1 << log_rows, 8, Cubic, 300);

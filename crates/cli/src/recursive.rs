@@ -1,0 +1,125 @@
+use super::*;
+use air::PublicSlot;
+use bridge::erc4337_glaux_v2::*;
+use std::fs;
+type Result<T> = std::result::Result<T, &'static str>;
+
+fn process<const M: usize>(
+    mut pairs: Vec<PublicSlot>,
+    sigs: Option<Vec<Signature>>,
+    wire: &[u8],
+) -> Result<Vec<u8>> {
+    let count = pairs.len();
+    pairs.resize(4 * M, *pairs.last().ok_or("empty statement")?);
+    let pairs: &[[PublicSlot; 4]; M] = pairs.as_chunks::<4>().0.try_into().unwrap();
+    let Some(mut sigs) = sigs else {
+        wrap::verify_wrap(pairs, wire).map_err(|_| "invalid recursive proof")?;
+        return Ok(Vec::new());
+    };
+    if count != sigs.len() {
+        return Err("wrong signature count");
+    }
+    sigs.resize(4 * M, sigs.last().unwrap().clone());
+    let cache = stark_core::sig::preprocess::<4>().map_err(|_| "signature setup failed")?;
+    let mut proofs = Vec::new();
+    for (i, (chunk, signatures)) in pairs.iter().zip(sigs.as_chunks::<4>().0).enumerate() {
+        // The previous child is reusable once its four positions are
+        // all copies of the final real pair, including that pair itself.
+        if 4 * i >= count + 3 {
+            proofs.push(proofs.last().cloned().ok_or("missing padding proof")?);
+        } else {
+            proofs.push(
+                stark_core::sig::prove_sig(&cache, chunk, signatures)
+                    .map_err(|_| "signature proof failed")?,
+            );
+        }
+    }
+    drop(cache);
+    let cache = recursion::preprocess_l1::<M>().map_err(|_| "aggregation setup failed")?;
+    let children = proofs.as_slice().try_into().unwrap();
+    let proof = recursion::prove_l1(children, pairs, &cache).map_err(|_| "aggregation failed")?;
+    drop(cache);
+    let result = wrap::prove_wrap(pairs, &proof).map_err(|_| "wrap failed")?;
+    wrap::verify_wrap(pairs, &result).map_err(|_| "recursive proof failed verification")?;
+    Ok(result)
+}
+pub fn run(cmd: &str, args: &[String]) -> Result<()> {
+    let prove = cmd == "prove-recursive";
+    let allowed = if prove {
+        ["--bridge", "--signatures", "--out"]
+    } else {
+        ["--public-inputs-hash", "--program-id", "--proof"]
+    };
+    let (flags, rest) = args.as_chunks::<2>();
+    if !rest.is_empty()
+        || flags.iter().enumerate().any(|(i, f)| {
+            !allowed.contains(&f[0].as_str()) || flags[..i].iter().any(|other| other[0] == f[0])
+        })
+    {
+        return Err(USAGE);
+    }
+    let flag = |name: &str| {
+        flags
+            .iter()
+            .find(|f| f[0] == name)
+            .map(|f| f[1].as_str())
+            .ok_or(USAGE)
+    };
+    let read = |name: &str| fs::read(flag(name)?).map_err(|_| "cannot read input");
+    let data = read(if prove { "--bridge" } else { "--proof" })?;
+    let (bridge, wire) = split_bridge(&data).map_err(|_| "invalid bridge length")?;
+    let (public, program, sigs) = if prove {
+        if !wire.is_empty() {
+            return Err("trailing bridge data");
+        }
+        let header = BatchHeader::decode(&bridge[..HEADER_BYTES]).map_err(|_| "invalid header")?;
+        let raw = read("--signatures")?;
+        let (chunks, tail) = raw.as_chunks::<SIGNATURE_BYTES>();
+        if !tail.is_empty() || chunks.len() > 128 {
+            return Err("invalid signature length");
+        }
+        let sigs = chunks
+            .iter()
+            .map(|b| Signature::from_bytes(b).map_err(|_| "invalid signature"))
+            .collect::<Result<Vec<_>>>()?;
+        (
+            header.public_inputs_hash().map_err(|_| "invalid header")?,
+            header.program_id,
+            Some(sigs),
+        )
+    } else {
+        (
+            decode(flag("--public-inputs-hash")?)?,
+            decode(flag("--program-id")?)?,
+            None,
+        )
+    };
+    if program != program_id() {
+        return Err("unexpected recursive program ID");
+    }
+    let inputs = reconstruct_statement(public, program, SCHEME_ID, bridge)
+        .map_err(|_| "invalid bridge statement")?
+        .inputs;
+    let result = match inputs.len() {
+        1..=16 => process::<4>(inputs, sigs, wire),
+        17..=64 => process::<16>(inputs, sigs, wire),
+        65..=128 => process::<32>(inputs, sigs, wire),
+        _ => return Err("invalid batch size"),
+    };
+    if !prove {
+        println!("{{\"valid\":{}}}", result.is_ok());
+        return result.map(|_| ());
+    }
+    let proof = [bridge, &result?].concat();
+    if let Ok(path) = flag("--out") {
+        fs::write(path, &proof).map_err(|_| "cannot write proof")?;
+        println!(
+            "{{\"proof_bytes\":{},\"public_inputs_hash\":\"{}\"}}",
+            proof.len(),
+            hex(&public)
+        );
+    } else {
+        println!("{{\"proof\":\"{}\"}}", hex(&proof));
+    }
+    Ok(())
+}
