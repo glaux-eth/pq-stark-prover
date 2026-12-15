@@ -11,6 +11,10 @@ name = "pqsp"
 path = "src/main.rs"
 
 [dependencies]
+recursion.workspace = true
+air.workspace = true
+wrap.workspace = true
+stark-core = { workspace = true, features = ["std"] }
 pq-sig.workspace = true
 bridge.workspace = true
 prover = { workspace = true, features = ["std"] }

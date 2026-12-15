@@ -21,6 +21,8 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal
       - run: cargo run --release -p xtask -- recursion-keys --check
       - run: cargo run --release -p xtask -- precomputed-v2 --check
+      - run: cargo run --release -p xtask -- precomputed-recursive --check
+      - run: cargo run --release -p xtask -- recursive-vectors --check
       - run: cargo run --release -p xtask -- precomputed
       - run: git diff --exit-code contracts/src/generated/
       - run: git diff --exit-code crates/prover/src/roots.rs
@@ -28,7 +30,8 @@ jobs:
         working-directory: contracts
         run: |
           forge build --use 0.8.28
-          forge test --offline --match-contract 'P2SpxBatchVerifierVectors|E2EAggregatorEntryPoint' -vv
+          forge test --offline --match-contract 'P2SpxBatchVerifierVectors|RecursiveVerifierVectors|E2EAggregatorEntryPoint' --isolate -vv
+      - run: cargo run --release -p xtask -- recursive-runtime --check
       - name: Reproduce proofs and test metadata
         run: |
           cargo run --release -p xtask -- vectors

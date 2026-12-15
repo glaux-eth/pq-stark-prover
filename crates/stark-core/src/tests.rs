@@ -155,3 +155,58 @@ fn independent_draws_and_deduplication() {
     unique.sort_unstable();
     assert_eq!(unique, (0..128).collect::<Vec<_>>());
 }
+#[test]
+fn multiproof_roundtrip() {
+    let p = Params {
+        blowup: 8,
+        queries: 37,
+        grinding: 0,
+        arity: 8,
+        final_len: 1,
+        dedup_queries: true,
+    };
+    let cache =
+        PreprocessedCommit::<K384>::new::<Periodic>(32, p, vec![(1..=4).map(Fp::from).collect()])
+            .unwrap();
+    let key = cache.key();
+    let mut proof = prove(
+        &Periodic,
+        &cache,
+        &[W],
+        vec![
+            (1..=4)
+                .map(|i| W * Fp::from(i))
+                .collect::<Vec<_>>()
+                .repeat(8),
+        ],
+    )
+    .unwrap();
+    let wire = proof.to_multiproof_bytes::<Periodic>(&key, &[W]).unwrap();
+    let read = |b: &[u8]| Proof::from_multiproof_bytes::<Periodic>(&key, &[W], b);
+    let decoded = read(&wire).unwrap();
+    assert_eq!(decoded.to_bytes(), proof.to_bytes());
+    verify(&Periodic, &key, &[W], &decoded).unwrap();
+    assert!(wire.len() < proof.to_bytes().len());
+    for n in [0, 48, 96, wire.len() - 1] {
+        assert!(read(&wire[..n]).is_err());
+    }
+    let mut bad = wire.clone();
+    bad.push(0);
+    assert!(read(&bad).is_err());
+    for i in [0, 48, 96, wire.len() - 1] {
+        let mut bad = wire.clone();
+        bad[i] ^= 1;
+        assert!(read(&bad).is_err());
+    }
+    for i in [
+        96,
+        96 + ood_len::<Periodic>() * 24 + 96,
+        96 + ood_len::<Periodic>() * 24 + 96 + 32,
+    ] {
+        let mut bad = wire.clone();
+        bad[i..i + 8].copy_from_slice(&pq_field::P.to_be_bytes());
+        assert!(read(&bad).is_err());
+    }
+    proof.queries.swap(0, 1);
+    assert!(proof.to_multiproof_bytes::<Periodic>(&key, &[W]).is_err());
+}

@@ -19,7 +19,7 @@ fn address(a: Address) -> Digest {
 }
 
 // v0.7 PackedUserOperation. Empty initCode and paymasterAndData.
-fn operation(i: usize) -> Operation {
+pub(super) fn operation(i: usize) -> Operation {
     let sender = [0x31 + i as u8; 20];
     let nonce = [0; 32];
     let mut limits = word(100_000);

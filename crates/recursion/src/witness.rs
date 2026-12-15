@@ -62,8 +62,6 @@ impl<const M: usize> RecAir<M> {
         let mut cols = (0..MAIN_WIDTH)
             .map(|_| Vec::with_capacity(PERIOD * M))
             .collect::<Vec<_>>();
-        let mut public = [Fp::ZERO; 12];
-        public[6] = Fp::from(BATCH_TAG);
         let g = root(PERIOD * M);
         let last = inverse(g);
         let mut x = Fp::ONE;
@@ -82,10 +80,10 @@ impl<const M: usize> RecAir<M> {
                 let has = |k| step.has(k);
                 let mut row = [Fp::ZERO; MAIN_WIDTH];
                 row[139..145].copy_from_slice(&state);
-                row[145..157].copy_from_slice(&public);
-                row[186] = fp(slot as u64);
-                row[187] = inverse(x - Fp::ONE);
-                row[188] = inverse(x - last);
+
+                row[174] = fp(slot as u64);
+                row[175] = inverse(x - Fp::ONE);
+                row[176] = inverse(x - last);
                 x *= g;
                 let mut data = step.data.map(|d| block(d, p, &words)).unwrap_or_default();
                 for (flag, pos) in [(PAD0, 0), (PAD2, 2), (PAD3, 3)] {
@@ -113,24 +111,11 @@ impl<const M: usize> RecAir<M> {
                         input[8] = fp(p.nonce & 0xffffffff);
                     }
                 }
-                if has(PUBLIC) {
-                    input = public;
-                    for i in 0..6 {
-                        input[i] += data[i];
-                    }
-                }
-                if has(END) {
-                    input = public;
-                    input[0] += Fp::ONE;
-                }
                 row[..12].copy_from_slice(&input);
                 let out = p2w12_chip::run(input, |i, v| {
                     row[i] = v;
                     v
                 });
-                if has(PUBLIC) {
-                    public = out;
-                }
                 if has(UPDATE) && !has(FREE) {
                     state.copy_from_slice(&out[..6]);
                 }
@@ -149,36 +134,36 @@ impl<const M: usize> RecAir<M> {
                 row[137] = idx;
                 row[138] = point;
                 if has(Z) {
-                    row[185] = inverse(out[2]);
+                    row[173] = inverse(out[2]);
                 }
                 if has(HIGH) {
                     idx = fp(p.nonce >> 32);
-                    row[182..185].copy_from_slice(&limbs(p.nonce >> 32));
+                    row[170..173].copy_from_slice(&limbs(p.nonce >> 32));
                 }
                 if has(POW) {
                     pow = out[0].as_u64();
                     let mid = (p.nonce >> 8) & 0xffffff;
-                    row[182] = fp(mid & 8191);
-                    row[183] = fp(mid >> 13);
-                    row[184] = fp(p.nonce & 255);
+                    row[170] = fp(mid & 8191);
+                    row[171] = fp(mid >> 13);
+                    row[172] = fp(p.nonce & 255);
                     idx = fp((1 << 56) + (p.nonce >> 8));
                     point = fp(256 + (p.nonce & 255));
                 }
                 if has(NONCE) {
                     idx = fp(pow & 511);
-                    row[182] = idx;
+                    row[170] = idx;
                 }
                 if has(POW_END) || has(INDEX) {
                     let v = out[0].as_u64();
                     let top = if has(INDEX) { v >> 32 } else { pow >> 9 };
-                    row[182..185].copy_from_slice(&limbs(top));
-                    row[185] = inverse(fp(top) - fp(0xffffffff));
+                    row[170..173].copy_from_slice(&limbs(top));
+                    row[173] = inverse(fp(top) - fp(0xffffffff));
                     if has(INDEX) {
                         let q = (r - 178) / 2;
                         draws[q] = v & 0x3fffff;
                         row[137] = fp(draws[q]);
                         row[138] = fp((v >> 22) & 1023);
-                        rows[r - 1][182..185].copy_from_slice(&[
+                        rows[r - 1][170..173].copy_from_slice(&[
                             fp(v & 8191),
                             fp((v >> 13) & 511),
                             row[138],
@@ -205,7 +190,7 @@ impl<const M: usize> RecAir<M> {
             }
             for r in 0..PERIOD {
                 if self.steps[r].has(SHORT) {
-                    rows[r][182..185].copy_from_slice(&memory[self.steps[r].links[1]].0);
+                    rows[r][170..173].copy_from_slice(&memory[self.steps[r].links[1]].0);
                 }
                 let mut next = [Fp::ZERO; 14];
                 next[13] = rows[(r + 1) % PERIOD][138];
@@ -213,10 +198,10 @@ impl<const M: usize> RecAir<M> {
                 for (j, v) in pair.into_iter().enumerate() {
                     memory[port(r, j)] = Fp3(v);
                 }
-                for i in 182..185 {
+                for i in 170..173 {
                     let value = rows[r][i].as_u64() as usize;
                     if value < PERIOD {
-                        rows[value][181] += Fp::ONE;
+                        rows[value][169] += Fp::ONE;
                     }
                 }
             }
@@ -229,14 +214,14 @@ impl<const M: usize> RecAir<M> {
                 let b = memory[ins.b];
                 let v = ins.execute(a, b, acc[l]);
                 memory[id] = v;
-                let i = 157 + 12 * l;
+                let i = 145 + 12 * l;
                 rows[r][i..i + 12].copy_from_slice([a.0, b.0, v.0, acc[l].0].as_flattened());
                 if !ins.keep() {
                     acc[l] = v;
                 }
             }
             for (j, lane) in self.program.lanes.iter().enumerate() {
-                let i = 166 + 12 * j;
+                let i = 154 + 12 * j;
                 rows[lane.len()][i..i + 3].copy_from_slice(&acc[j].0);
             }
             for (i, col) in cols.iter_mut().enumerate() {

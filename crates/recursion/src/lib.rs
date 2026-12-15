@@ -1,6 +1,6 @@
 //! Native aggregation of four-signature proofs.
 //!
-//! Each 8,192-row slot replays one child. The public sponge and both lookup
+//! Each 8,192-row slot replays one child. The public Horner accumulator and both lookup
 //! sums span slots. All other memory addresses are scoped to a single child.
 //! Use [preprocess_l1] once per fan-in, [prove_l1] on an ordered batch and
 //! [verify_l1] with [public_inputs] derived independently from the same pairs.
@@ -18,7 +18,7 @@ extern crate alloc;
 use air::{Field, PublicSlot};
 use alloc::{vec, vec::Vec};
 use pq_field::{Fp, Fp3, W};
-use pq_hash::{Poseidon2W12, Poseidon2W12Sponge, poseidon2_w12::Digest};
+use pq_hash::{Poseidon2K384, Poseidon2W12, poseidon2_w12::Digest};
 use stark_core::{
     Air, Columns, Error, Frame, Key, Params, PreprocessedCommit, Result, root,
     sig::{SIG_PARAMS, SigAir, SigProof},
@@ -43,9 +43,9 @@ pub const L1_PARAMS: Params = Params {
     final_len: 64,
     dedup_queries: false,
 };
-pub type L1Cache = PreprocessedCommit<Poseidon2W12>;
-pub type L1Proof = stark_core::Proof<Poseidon2W12>;
-pub type L1Key = Key<Poseidon2W12>;
+pub type L1Cache = PreprocessedCommit<Poseidon2K384>;
+pub type L1Proof = stark_core::Proof<Poseidon2K384>;
+pub type L1Key = Key<Poseidon2K384>;
 fn fp(x: u64) -> Fp {
     Fp::from_canonical_checked(x).unwrap()
 }
@@ -60,23 +60,16 @@ pub fn sig_key() -> stark_core::sig::SigKey {
 pub fn vk_digest_l0() -> Digest {
     sig_key().prefix::<SigAir<4>>().unwrap().state()
 }
-const BATCH_TAG: u32 = 13;
-pub fn batch_digest<const M: usize>(pairs: &[[PublicSlot; 4]; M]) -> Digest {
-    let mut sponge = Poseidon2W12Sponge::new(BATCH_TAG);
-    for pair in pairs.as_flattened() {
-        sponge.absorb(&air::public_words(pair));
-    }
-    sponge.finish()
-}
-pub fn public_inputs<const M: usize>(pairs: &[[PublicSlot; 4]; M]) -> [Fp; 12] {
-    [batch_digest(pairs), vk_digest_l0()]
+pub fn public_inputs<const M: usize>(pairs: &[[PublicSlot; 4]; M]) -> Vec<Fp> {
+    pairs
         .as_flattened()
-        .try_into()
-        .unwrap()
+        .iter()
+        .flat_map(air::public_words)
+        .collect()
 }
 
 // Offsets in the fixed row, which follows the main trace in the frame.
-const MAIN_WIDTH: usize = 189;
+const MAIN_WIDTH: usize = 177;
 const RESULT_COUNT: usize = 0;
 const LINK_ADDR: usize = 2;
 const LINK_COUNT: usize = 4;
@@ -90,6 +83,7 @@ const FIXED_WIDTH: usize = OPCODE + 2 * fp3_alu::BITS;
 const AUX_START: usize = MAIN_WIDTH + FIXED_WIDTH;
 
 pub struct RecAir<const M: usize> {
+    vk: Digest,
     steps: Vec<Step>,
     program: Program,
     fixed: Vec<[Fp; FIXED_WIDTH]>,
@@ -149,6 +143,7 @@ impl<const M: usize> RecAir<M> {
             }
         }
         Ok(Self {
+            vk: vk_digest_l0(),
             steps,
             program,
             fixed,
@@ -165,17 +160,21 @@ impl<const M: usize> Air for RecAir<M> {
     const DOMAIN: &'static [u8] = b"glaux.rec.sig4.v2";
     const MAIN_COLS: usize = MAIN_WIDTH;
     const PREP_COLS: usize = FIXED_WIDTH;
-    const AUX_COLS: usize = 6;
+    const AUX_COLS: usize = 7;
     #[rustfmt::skip]
     const NEXT_COLS: &'static [usize] = &[
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-        137, 138, 139, 140, 141, 142, 143, 144, 145, 146,
-        147, 148, 149, 150, 151, 152, 153, 154, 155, 156,
-        166, 167, 168, 178, 179, 180, 186, AUX_START, AUX_START + 5,
+        137, 138, 139, 140, 141, 142, 143, 144,
+        154,155,156,166,167,168,174,AUX_START,AUX_START+5,AUX_START+6,
     ];
     const MAX_DEGREE: usize = 8;
-    const NUM_CONSTRAINTS: usize = 299;
-    const PUBLIC_INPUTS_LEN: usize = 12;
+    const NUM_CONSTRAINTS: usize = 247;
+    const PUBLIC_INPUTS_LEN: usize = 48 * M;
+    fn public_eval(&self, public: &[Fp], challenges: [Fp3; 2]) -> Fp3 {
+        public
+            .iter()
+            .fold(Fp3::ZERO, |a, &x| a * challenges[1] + Fp3::from_base(x))
+    }
     fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, mut emit: impl FnMut(F)) {
         let c = f.current;
         let fixed = &c[MAIN_WIDTH..AUX_START];
@@ -184,12 +183,12 @@ impl<const M: usize> Air for RecAir<M> {
             emit(c[i] - v);
             c[i]
         });
-        schedule::eval::<M, _>(&f, &fixed[CONTROL..OPCODE], &mut emit);
+        schedule::eval::<M, _>(&self.vk, &f, &fixed[CONTROL..OPCODE], &mut emit);
         for (j, flags) in ops.iter().enumerate() {
-            let b = 157 + j * 12;
+            let b = 145 + j * 12;
             fp3_alu::eval(
                 &c[b..b + 12],
-                &f.next[32 + 3 * j..35 + 3 * j],
+                &f.next[20 + 3 * j..23 + 3 * j],
                 flags,
                 fixed[LITERAL + j],
                 &mut emit,
@@ -219,7 +218,7 @@ fn check_key<const M: usize>(key: &L1Key) -> Result<()> {
         || key.period != PERIOD
         || key.params != L1_PARAMS
         || key.root.is_none()
-        || key.prefix::<RecAir<M>>()?.state() != L1_VK_DIGESTS[i].map(fp)
+        || key.prefix::<RecAir<M>>()?.state() != L1_VK_DIGESTS[i]
     {
         return Err(Error::Parameters);
     }
@@ -241,17 +240,17 @@ pub fn prove_l1<const M: usize>(
     stark_core::prove(&air, cache, &public_inputs(pairs), main)
 }
 /// The caller constructs the statement with `public_inputs` from trusted pairs.
-pub fn verify_l1<const M: usize>(key: &L1Key, public: &[Fp; 12], proof: &L1Proof) -> Result<()> {
+pub fn verify_l1<const M: usize>(key: &L1Key, public: &[Fp], proof: &L1Proof) -> Result<()> {
     check_key::<M>(key)?;
-    if public[6..] != vk_digest_l0() {
-        return Err(Error::Parameters);
-    }
     stark_core::verify(&RecAir::<M>::new()?, key, public, proof)
 }
 #[cfg(test)]
 mod tests;
 
-/// Johnson estimate for the specified stack, including the planned outer layer.
+/// Shared with the outer AIR so the budget counts exactly its residuals.
+pub const WRAP_CONSTRAINTS: usize = 114;
+
+/// Johnson estimate for the specified stack, including the outer layer.
 /// The hash and quantum attack budgets are separate.
 pub fn union_bits<const M: usize>() -> f64 {
     use stark_core::security::{ChallengeField::Cubic, SoundnessReport as Report};
@@ -262,12 +261,12 @@ pub fn union_bits<const M: usize>() -> f64 {
     let l0 = report::<SigAir<4>>(SIG_PARAMS, 4 * air::SLOT);
     let l1 = report::<RecAir<M>>(L1_PARAMS, M * PERIOD);
     let outer = Params {
-        blowup: 256,
-        queries: 19,
-        grinding: 30,
+        blowup: 512,
+        queries: 17,
+        grinding: 29,
         dedup_queries: true,
         ..L1_PARAMS
     };
-    let l2 = Report::calculate(outer, 32768, 8, Cubic, 180);
+    let l2 = Report::calculate(outer, 32768, 8, Cubic, WRAP_CONSTRAINTS.max(120));
     Report::union_bound(M, &l0, &l1, &l2)
 }

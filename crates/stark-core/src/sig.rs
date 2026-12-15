@@ -138,6 +138,7 @@ fn constraint_count() {
             next: &[Fp::ZERO; WIDTH],
             public: &[Fp::ZERO; 12],
             challenges: [Fp::ZERO; 2],
+            public_eval: Fp::ZERO,
         },
         |_| count += 1,
     );
