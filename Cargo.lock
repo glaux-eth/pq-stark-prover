@@ -17,6 +17,7 @@ version = "0.1.0"
 dependencies = [
  "pq-hash",
  "pq-sig",
+ "slh-dsa",
 ]
 
 [[package]]
@@ -68,9 +69,12 @@ name = "recursion"
 version = "0.1.0"
 dependencies = [
  "air",
+ "bridge",
  "pq-field",
  "pq-hash",
  "pq-sig",
+ "slh-air",
+ "slh-dsa",
  "stark-core",
 ]
 
@@ -122,6 +126,8 @@ dependencies = [
  "pq-sig",
  "prover",
  "recursion",
+ "slh-air",
+ "slh-dsa",
  "stark-core",
  "wrap",
 ]

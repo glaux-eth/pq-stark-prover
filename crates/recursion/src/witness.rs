@@ -4,24 +4,27 @@ fn opening(p: &SigProof, q: usize, t: usize) -> &stark_core::Opening<Poseidon2W1
     match t {
         0 => &query.main,
         1 => query.fixed.as_ref().unwrap(),
-        2 => &query.quotient,
-        _ => &query.fri[t - 3],
+        2 if query.aux.is_some() => query.aux.as_ref().unwrap(),
+        _ => match t - 2 - usize::from(query.aux.is_some()) {
+            0 => &query.quotient,
+            j => &query.fri[j - 1],
+        },
     }
 }
-fn check_shape(p: &SigProof) -> Result<()> {
-    if p.aux.is_some()
-        || p.ood.len() != 169
+fn check_shape<S: Spec>(p: &SigProof) -> Result<()> {
+    if p.aux.is_some() != S::AUX
+        || p.ood.len() != stark_core::ood_len::<S::Child>()
         || p.fri.len() != 4
-        || p.final_poly.len() != 64
-        || p.queries.len() != 46
+        || p.final_poly.len() != S::PARAMS.final_len
+        || p.queries.len() != S::PARAMS.queries
     {
         return Err(Error::Shape);
     }
     for (j, q) in p.queries.iter().enumerate() {
-        if q.aux.is_some() || q.fixed.is_none() || q.fri.len() != 4 {
+        if q.aux.is_some() != S::AUX || q.fixed.is_none() || q.fri.len() != 4 {
             return Err(Error::Shape);
         }
-        for (t, (len, depth)) in OPENINGS.into_iter().enumerate() {
+        for (t, (len, depth)) in S::OPENINGS.iter().copied().enumerate() {
             let o = opening(p, j, t);
             if o.row.len() != len || o.path.siblings.len() != depth {
                 return Err(Error::Shape);
@@ -39,6 +42,7 @@ fn block(data: Block, p: &SigProof, words: &[Fp]) -> Digest {
     match data {
         Block::Public(j) => chunk(&words[j..]),
         Block::Main => p.main,
+        Block::Aux => p.aux.unwrap(),
         Block::Quotient => p.quotient,
         Block::Fri(j) => p.fri[j],
         Block::Ood(j) => ext(&p.ood, j),
@@ -59,22 +63,38 @@ impl<const M: usize> RecAir<M> {
         children: &[SigProof; M],
         pairs: &[[PublicSlot; 4]; M],
     ) -> Result<Columns<Fp>> {
+        self.witness_words(children, &public_inputs(pairs))
+    }
+}
+impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
+    pub(crate) fn witness_words(
+        &self,
+        children: &[SigProof; M],
+        public: &[Fp],
+    ) -> Result<Columns<Fp>> {
+        if public.len() != Self::PUBLIC_INPUTS_LEN {
+            return Err(Error::Shape);
+        }
+        let shift = 32 - S::PARAMS.grinding;
         let mut cols = (0..MAIN_WIDTH)
-            .map(|_| Vec::with_capacity(PERIOD * M))
+            .map(|_| Vec::with_capacity(S::PERIOD * M))
             .collect::<Vec<_>>();
-        let g = root(PERIOD * M);
+        let g = root(S::PERIOD * M);
         let last = inverse(g);
         let mut x = Fp::ONE;
-        for (slot, (p, pairs)) in children.iter().zip(pairs).enumerate() {
-            check_shape(p)?;
-            let words: Vec<_> = pairs.iter().flat_map(air::public_words).collect();
-            let mut rows = vec![[Fp::ZERO; MAIN_WIDTH]; PERIOD];
-            let mut memory = vec![Fp3::ZERO; 4 * PERIOD + 1];
-            let mut state = vk_digest_l0();
+        for (slot, (p, words)) in children
+            .iter()
+            .zip(public.chunks_exact(S::Child::PUBLIC_INPUTS_LEN))
+            .enumerate()
+        {
+            check_shape::<S>(p)?;
+            let mut rows = vec![[Fp::ZERO; MAIN_WIDTH]; S::PERIOD];
+            let mut memory = vec![Fp3::ZERO; 4 * S::PERIOD + 1];
+            let mut state = self.vk;
             let mut input = [Fp::ZERO; 12];
             let mut idx = Fp::ZERO;
             let mut point = Fp::ZERO;
-            let mut draws = [0u64; 46];
+            let mut draws = Vec::with_capacity(S::PARAMS.queries);
             let mut pow = 0;
             for (r, step) in self.steps.iter().enumerate() {
                 let has = |k| step.has(k);
@@ -85,7 +105,7 @@ impl<const M: usize> RecAir<M> {
                 row[175] = inverse(x - Fp::ONE);
                 row[176] = inverse(x - last);
                 x *= g;
-                let mut data = step.data.map(|d| block(d, p, &words)).unwrap_or_default();
+                let mut data = step.data.map(|d| block(d, p, words)).unwrap_or_default();
                 for (flag, pos) in [(PAD0, 0), (PAD2, 2), (PAD3, 3)] {
                     if has(flag) {
                         data[pos] = Fp::ONE;
@@ -150,18 +170,17 @@ impl<const M: usize> RecAir<M> {
                     point = fp(256 + (p.nonce & 255));
                 }
                 if has(NONCE) {
-                    idx = fp(pow & 511);
+                    idx = fp(pow & ((1 << shift) - 1));
                     row[170] = idx;
                 }
                 if has(POW_END) || has(INDEX) {
                     let v = out[0].as_u64();
-                    let top = if has(INDEX) { v >> 32 } else { pow >> 9 };
+                    let top = if has(INDEX) { v >> 32 } else { pow >> shift };
                     row[170..173].copy_from_slice(&limbs(top));
                     row[173] = inverse(fp(top) - fp(0xffffffff));
                     if has(INDEX) {
-                        let q = (r - 178) / 2;
-                        draws[q] = v & 0x3fffff;
-                        row[137] = fp(draws[q]);
+                        draws.push(v & 0x3fffff);
+                        row[137] = fp(v & 0x3fffff);
                         row[138] = fp((v >> 22) & 1023);
                         rows[r - 1][170..173].copy_from_slice(&[
                             fp(v & 8191),
@@ -188,19 +207,19 @@ impl<const M: usize> RecAir<M> {
                 }
                 rows[r] = row;
             }
-            for r in 0..PERIOD {
+            for r in 0..S::PERIOD {
                 if self.steps[r].has(SHORT) {
                     rows[r][170..173].copy_from_slice(&memory[self.steps[r].links[1]].0);
                 }
                 let mut next = [Fp::ZERO; 14];
-                next[13] = rows[(r + 1) % PERIOD][138];
-                let pair = logup::bridge(&rows[r], &next, &self.fixed[r][CONTROL..OPCODE]);
+                next[13] = rows[(r + 1) % S::PERIOD][138];
+                let pair = logup::bridge::<S, _>(&rows[r], &next, &self.fixed[r][CONTROL..OPCODE]);
                 for (j, v) in pair.into_iter().enumerate() {
-                    memory[port(r, j)] = Fp3(v);
+                    memory[port(S::PERIOD, r, j)] = Fp3(v);
                 }
                 for i in 170..173 {
                     let value = rows[r][i].as_u64() as usize;
-                    if value < PERIOD {
+                    if value < 8192 {
                         rows[value][169] += Fp::ONE;
                     }
                 }

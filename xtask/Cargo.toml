@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+slh-air.workspace = true
+slh-dsa.workspace = true
 pq-hash.workspace = true
 pq-sig.workspace = true
 pq-field.workspace = true

@@ -1,8 +1,18 @@
 use super::*;
 impl<const M: usize> WrapAir<M> {
     pub fn witness(&self, proof: &L1Proof) -> Result<Columns<Fp>> {
+        self.table.witness(proof)
+    }
+}
+impl<const M: usize> WrapSlhAir<M> {
+    pub fn witness(&self, proof: &L1Proof) -> Result<Columns<Fp>> {
+        self.table.witness(proof)
+    }
+}
+impl Table {
+    pub(super) fn witness(&self, proof: &L1Proof) -> Result<Columns<Fp>> {
         let mut rows = vec![[Fp::ZERO; WIDTH]; ROWS];
-        let table = &self.table;
+        let table = self;
         let k = &table.constants;
         let mut input = [Fp::ZERO; 12];
         let mut regs = [Fp::ZERO; 11];

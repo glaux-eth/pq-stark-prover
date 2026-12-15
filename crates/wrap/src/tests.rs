@@ -80,7 +80,8 @@ fn production_residuals_and_mutations() {
     let (proof, pairs, h, wire) = fixture();
     let public_inputs_hash = h.public_inputs_hash().unwrap();
     let ctx = context(&proof);
-    let (p, d) = derive::<4>(&ctx, proof.nonce, &recursion::public_inputs(&pairs)).unwrap();
+    let (p, d) =
+        derive::<4, RecAir<4>>(&ctx, proof.nonce, &recursion::public_inputs(&pairs)).unwrap();
     assert_eq!(
         ctx.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<_>>(),
         &wire[..8496]
@@ -91,11 +92,11 @@ fn production_residuals_and_mutations() {
         table: Table::new::<4>(&ctx, &d).unwrap(),
     };
     let mut main = air.witness(&proof).unwrap();
-    check_rows(&air, &main, &p).unwrap();
+    check_rows(&air.table, &main, &p).unwrap();
     let mut reject = |row: usize, col: usize| {
         main[col][row] += Fp::ONE;
         assert_eq!(
-            check_rows(&air, &main, &p),
+            check_rows(&air.table, &main, &p),
             Err(Error::Constraint),
             "row {row} col {col}"
         );
@@ -126,18 +127,7 @@ fn production_residuals_and_mutations() {
         let mut bad = ctx.clone();
         bad[index] += Fp::ONE;
         let table = Table::new::<4>(&bad, &d).unwrap();
-        assert!(
-            check_rows(
-                &WrapAir::<4> {
-                    public_inputs_hash,
-                    table
-                },
-                &main,
-                &p
-            )
-            .is_err(),
-            "index {index}"
-        );
+        assert!(check_rows(&table, &main, &p).is_err(), "index {index}");
     }
 }
 #[test]

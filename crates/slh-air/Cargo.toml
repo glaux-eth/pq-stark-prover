@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+reprove = []
+
 [dependencies]
 slh-dsa.workspace = true
 air.workspace = true

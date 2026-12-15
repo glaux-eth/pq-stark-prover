@@ -2,12 +2,11 @@
 //! memory equalities and one additional equality (usually a word check).
 use crate::{columns::*, schedule::*};
 use air::Field;
-use pq_field::Fp;
 fn k<F: Field>(n: u64) -> F {
     F::lift(pq_field::Fp::from_canonical_checked(n).unwrap())
 }
 
-pub(crate) fn instruction<F: Field>(op: usize, c: &[F], public: &[Fp], hi: F, lo: F) -> [F; 5] {
+pub(crate) fn instruction<F: Field>(op: usize, c: &[F], public: &[F; 12], hi: F, lo: F) -> [F; 5] {
     let (a, b, m, t) = (c[RC0], c[RC1], c[MEM0], c[MEM1]);
     let (x, s) = (c[NIB], c[CSUM]);
     let z = F::default();
@@ -22,7 +21,7 @@ pub(crate) fn instruction<F: Field>(op: usize, c: &[F], public: &[Fp], hi: F, lo
             z,
         ],
         PUB_INIT => pair(k::<F>(1 << 32) * a + k::<F>(65536) * b, z, z),
-        PUB_CHECK..DECODE => pair(z, z, x + a - F::lift(public[op - PUB_CHECK])),
+        PUB_CHECK..DECODE => pair(z, z, x + a - public[op - PUB_CHECK]),
         DECODE..TREE => match op - DECODE {
             0 | 5 => pair(k::<F>(1 << 20) * a + k::<F>(256) * b, z, z),
             1 | 6 => [
@@ -86,7 +85,7 @@ pub(crate) fn eval<F: Field>(
     c: &[F],
     p: &[F],
     n: &[F],
-    public: &[Fp],
+    public: &[F; 12],
     hi: F,
     lo: F,
     mut emit: impl FnMut(F),
