@@ -84,15 +84,18 @@ impl BatchHeader {
         bytes[32..].copy_from_slice(&self.encode()?);
         Ok(keccak256(&bytes))
     }
+    /// V2 commits directly to the encoded header, which already includes the program ID.
     pub fn public_inputs_hash(&self) -> Result<Digest, Error> {
-        Ok(keccak256(
-            [self.program_id, keccak256(&self.encode()?)].as_flattened(),
-        ))
+        let hash = keccak256(&self.encode()?);
+        if self.version == crate::erc4337_glaux_v2::HEADER_VERSION {
+            return Ok(hash);
+        }
+        Ok(keccak256([self.program_id, hash].as_flattened()))
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PerOpSignature {
+pub struct PerOpSignature<const MAX_DEPTH: usize> {
     pub header_hash: Digest,
     pub leaf_index: u32,
     pub scheme_id: u8,
@@ -100,10 +103,10 @@ pub struct PerOpSignature {
     pub key_ids: Vec<Digest>,
     pub path: Vec<Digest>,
 }
-impl PerOpSignature {
+impl<const MAX_DEPTH: usize> PerOpSignature<MAX_DEPTH> {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         key_set_hash(&self.key_ids)?;
-        if self.valid_until >= 1 << 48 || self.path.len() > 16 {
+        if self.valid_until >= 1 << 48 || self.path.len() > MAX_DEPTH {
             return Err(Error::Encoding);
         }
         if !matches!(
@@ -129,7 +132,7 @@ impl PerOpSignature {
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let (w, tail) = bytes.as_chunks::<32>();
-        if !tail.is_empty() || !(9..=26).contains(&w.len()) {
+        if !tail.is_empty() || !(9..=10 + MAX_DEPTH).contains(&w.len()) {
             return Err(Error::Length);
         }
         let n = number(w[6], 8)? as usize;

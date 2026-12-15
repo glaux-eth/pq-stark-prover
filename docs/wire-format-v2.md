@@ -2,11 +2,13 @@
 
 All integers are big-endian. A field word occupies eight bytes and must be less than `0xffffffff00000001`. A cubic word is three consecutive field words in coefficient order. A K384 digest occupies 48 unrestricted bytes. No length prefixes or alignment bytes occur inside the proof.
 
-For the [128-signature fixture](evidence-v2.md), the bridge occupies 8,800 bytes, the context 8,504 and the outer proof 90,104. The complete proof is 107,408 bytes. The ABI calldata and type 2 RLP envelope bring the encoded transaction to 107,960 bytes.
+For the [128-signature fixture](evidence-v2.md), the bridge occupies 8,800 bytes, the context 8,504 and the outer proof 89,960. The complete proof is 107,264 bytes. The ABI calldata and type 2 RLP envelope bring the encoded transaction to 107,800 bytes.
 
 ## Bridge
 
-The proof starts with the 352-byte ABI encoding of the eleven [header fields](../crates/bridge/src/erc4337_glaux_v1/abi.rs). Version is 2. The program ID is the Keccak-256 hash of `glaux.p2spx.stark.v2.scheme3`. The public input is the Keccak-256 hash of the ABI pair of program ID and header hash, where the second word is the hash of the 352 bytes. The separately tagged registration hash uses `glaux.stark.header.v1`.
+The proof starts with the 352-byte ABI encoding of the eleven [header fields](../crates/bridge/src/erc4337_glaux_v1/abi.rs). Version is 2. The program ID is the Keccak-256 hash of `glaux.p2spx.stark.v2.scheme3`. The verifier checks the program ID in the header and computes `publicInputsHash = keccak256(proof[0..352])`. The separately tagged registration hash uses `glaux.stark.header.v1`.
+
+The batch builder chooses `header.validUntil`. The proof binds that expiry through `publicInputsHash`. A signer who requires an expiration must include it in the data committed by `userOpHash`. The per-operation Merkle path has at most seven siblings.
 
 Read exactly the declared operation count. Each record contains `userOpHash[32] || keyCount[1] || key[33] || optional second key[33]`. A key is `0xa2 || seed[16] || root[16]`. Both seed and root contain two canonical field words. Each key ID is the Keccak-256 hash of its complete 33 bytes. IDs must be nonzero and strictly increasing within a record.
 
@@ -40,6 +42,8 @@ The bridge reconstructs the padded public rows from the records. Each row contai
 Encode the resulting 48-byte state as twelve big-endian 32-bit integers lifted to field words for the outer transcript. From the same state draw 28 indices with replacement at 21, 23 or 24 bits for capacities 16, 64 or 128. Each K384 draw masks the low bits of the first 64-bit word directly.
 
 ## Outer K384 proof
+
+Start from the common L2 prefix. Absorb the 32 raw bytes of `publicInputsHash` in one K384 step with tag `0x04`. Next absorb `stateToFp12(l1State)` as one 96-byte field slice with tag `0x0b`, then absorb the main root. The header hash adds no bytes to the wire. Capacity is already bound by the L1 prefix.
 
 Offsets are relative to the byte immediately following the 8,504-byte context.
 

@@ -4,7 +4,7 @@ pragma solidity 0.8.28;
 
 library RecursiveRuntime {
     // forgefmt: disable-start
-    bytes32 internal constant WRAP_HASH = 0xc07293abcd9c5c56783c8ebe8ae7034766006dd55a9f7397c62111dafee8e6ed;
+    bytes32 internal constant WRAP_HASH = 0x69c4200d941f7065a70a2517dc1af8521ce369f70964cda5467d746a85dbe31b;
     bytes32 internal constant REC_HASH = 0xdab0ce102502a715c702dfe3a393bd1d854c9f369cc2a2cf97981d15fe226d8a;
     // forgefmt: disable-end
 }

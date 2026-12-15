@@ -256,7 +256,14 @@ pub fn union_bits<const M: usize>() -> f64 {
     use stark_core::security::{ChallengeField::Cubic, SoundnessReport as Report};
     fn report<A: Air>(params: Params, rows: usize) -> Report {
         let terms = A::NUM_CONSTRAINTS.max(stark_core::ood_len::<A>());
-        Report::calculate(params, rows, A::MAX_DEGREE, Cubic, terms)
+        Report::calculate(
+            params,
+            rows,
+            A::MAX_DEGREE,
+            Cubic,
+            terms,
+            A::NUM_CONSTRAINTS,
+        )
     }
     let l0 = report::<SigAir<4>>(SIG_PARAMS, 4 * air::SLOT);
     let l1 = report::<RecAir<M>>(L1_PARAMS, M * PERIOD);
@@ -267,6 +274,13 @@ pub fn union_bits<const M: usize>() -> f64 {
         dedup_queries: true,
         ..L1_PARAMS
     };
-    let l2 = Report::calculate(outer, 32768, 8, Cubic, WRAP_CONSTRAINTS.max(120));
+    let l2 = Report::calculate(
+        outer,
+        32768,
+        8,
+        Cubic,
+        WRAP_CONSTRAINTS.max(120),
+        WRAP_CONSTRAINTS,
+    );
     Report::union_bound(M, &l0, &l1, &l2)
 }

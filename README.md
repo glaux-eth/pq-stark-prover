@@ -39,7 +39,7 @@ A valid signature produces `{"valid":true,"perm_count":2042}` and exit status ze
 
 ## Recursive batches
 
-The [v2 verifier](contracts/src/P2SpxRecursiveBatchVerifier.sol) accepts [recursive proofs](docs/recursion.md) with 16, 64 or 128 signature slots. Supply a [v2 bridge](docs/wire-format-v2.md) and one raw signature per key in record order. The CLI pads the batch internally. Verify against independently obtained header commitments.
+The [v2 verifier](contracts/src/P2SpxRecursiveBatchVerifier.sol) accepts [recursive proofs](docs/recursion.md) with 16, 64 or 128 signature slots. Supply a [v2 bridge](docs/wire-format-v2.md) and one raw signature per key in record order. The CLI pads the batch internally. The outer K384 transcript binds `publicInputsHash = keccak256(proof[0..352])` before the L1 state. The CLI computes this hash and checks it against `--public-inputs-hash` when supplied. Use an independently obtained value to verify a specific header.
 
 ```sh
 target/release/pqsp prove-recursive --bridge batch-v2.bin --signatures signatures.bin --out batch-v2.proof
@@ -48,7 +48,7 @@ target/release/pqsp verify-recursive --proof batch-v2.proof --public-inputs-hash
 
 All four [fixtures](vectors/v2) passed native verification and the mock v0.7 EntryPoint tests on Prague and Osaka. The five-signature fixture includes a two-key operation and repeats the last pair to fill 16 slots.
 
-At 128 signatures, verification used 3,081,737 gas. The encoded submission occupied 107,960 bytes and cost 4,917,688 gas, or 38,420 per signature rounded up. Both forks passed all four limits. The classical Johnson union bound is 101.027347 bits at this capacity with 512× blowup, 17 distinct queries and 29 grinding bits. See the [measurements](docs/evidence-v2.md) and [security assumptions](docs/security-budget.md).
+At 128 signatures, verification used 3,070,482 gas. The encoded submission occupied 107,800 bytes and cost 4,904,109 gas, or 38,314 per signature rounded up. Both forks passed all four limits. The recursive verifier runtime measures 24,203 bytes, leaving 373 bytes under EIP-170. The classical Johnson union bound is 101.027347 bits at this capacity with 512× blowup, 17 distinct queries and 29 grinding bits. See the [measurements](docs/evidence-v2.md) and [security assumptions](docs/security-budget.md).
 
 ## V1 batch proofs
 
@@ -84,7 +84,7 @@ Benchmark times exclude key generation and signing. Peak trace cells count the b
 
 ## V1 EVM verification
 
-The full Foundry suite passed 233 tests on both Prague and Osaka. The runtime artifacts are byte-identical across builds. Deployed code measures 14,264 bytes for `P2SpxBatchVerifier` and 9,482 bytes for `P2SpxAirEval`.
+The full Foundry suite passed 241 tests on both Prague and Osaka. The runtime artifacts are byte-identical across builds. Deployed code measures 14,264 bytes for `P2SpxBatchVerifier` and 9,482 bytes for `P2SpxAirEval`.
 
 All [four Rust vectors](vectors/v1/manifest.json) ran through registration and execution on the mock v0.7 EntryPoint. Gas matched across forks. The E2E total sums `submitBatch` and `handleAggregatedOps`. Registration already includes verification.
 

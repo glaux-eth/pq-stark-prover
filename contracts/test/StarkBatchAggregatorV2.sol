@@ -25,6 +25,8 @@ contract StarkBatchAggregatorV2 is IAggregator {
     /// @dev Static head of the canonical per-operation encoding: four value words and two array offsets.
     uint256 private constant HEAD = 192;
 
+    /// @dev The builder chooses validUntil. The proof binds it through publicInputsHash.
+    /// Signers must commit to any signer-level expiration inside userOpHash.
     struct BatchHeader {
         uint32 version;
         uint64 chainId;
@@ -165,9 +167,10 @@ contract StarkBatchAggregatorV2 is IAggregator {
         return keccak256(abi.encode(HEADER_TAG, header));
     }
 
-    /// @notice The single public input of the proof: the pinned program and the 352-byte `abi.encode(header)`.
-    function publicInputsHash(BatchHeader calldata header) public view returns (bytes32) {
-        return keccak256(abi.encode(PROGRAM_ID, keccak256(abi.encode(header))));
+    /// @notice Hash of the 352-byte header, including the pinned program ID.
+    /// @dev L2 K384 absorbs these 32 bytes before the twelve words of the L1 state.
+    function publicInputsHash(BatchHeader calldata header) public pure returns (bytes32) {
+        return keccak256(abi.encode(header));
     }
 
     /// @notice EntryPoint v0.7 `getUserOpHash`, computed locally: validation must not call EntryPoint.
@@ -204,7 +207,7 @@ contract StarkBatchAggregatorV2 is IAggregator {
     }
 
     /// @dev The shared per-operation procedure of both validation hooks. A registered record always carries a
-    /// nonzero expiry, so exact equality with the signed `validUntil` also rejects a zero one.
+    /// nonzero expiry, so exact equality with the per-operation `validUntil` also rejects a zero one.
     function _verifyPerOp(PackedUserOperation calldata userOp, bytes32 expected, bool bound)
         internal
         view

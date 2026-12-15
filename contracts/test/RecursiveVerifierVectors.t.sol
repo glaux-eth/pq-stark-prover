@@ -32,7 +32,7 @@ abstract contract RecursiveBase {
     function publicHash(bytes memory p) internal pure returns (bytes32) {
         bytes32 h;
         assembly ("memory-safe") { h := keccak256(add(p, 32), 352) }
-        return keccak256(abi.encode(keccak256("glaux.p2spx.stark.v2.scheme3"), h));
+        return h;
     }
 
     function callGas() internal view returns (uint256) {

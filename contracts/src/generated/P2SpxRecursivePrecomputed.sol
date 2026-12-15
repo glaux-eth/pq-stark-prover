@@ -8,20 +8,16 @@ library P2SpxRecursivePrecomputed {
         hex"38ce4ac9aad406cb3a5e3ec552b5bbc5ee20b94491ea7ff207cc743cbb1cbfa1bf2154e2223934e76a10b18dcd095463";
     bytes internal constant KEY_4 =
         hex"a09ebfd7223dd79531cdf8399e9455d241cf8745cb53b5cfd032005b22d7cf86b9fff8b286abcbd0a8e1aaf1337eae75";
-    bytes internal constant PREFIX_4 =
+    bytes internal constant L2_PREFIX =
         hex"d8a06dc8af14e7acd7ff7db9ba98c1dfdf2472d1baa26f31f0da0555cea7ce26aaa9fbc6c342ba10abd47673ee26fa91";
     bytes internal constant L1_PREFIX_16 =
         hex"be626349d93cfb583dfd76410ca44e6578eab150e911075df7f4c261e47ee0e4f452c9d9bc6a8a72ff59de5a74b21d80";
     bytes internal constant KEY_16 =
         hex"e58e9216e41b63eb5a820a7777bc2d26c1af1e4d18a0a6801ceca724810ff997084ca8bddcd3c5da8f3261a50d8f2637";
-    bytes internal constant PREFIX_16 =
-        hex"d8a06dc8af14e7acd7ff7db9ba98c1dfdf2472d1baa26f31f0da0555cea7ce26aaa9fbc6c342ba10abd47673ee26fa91";
     bytes internal constant L1_PREFIX_32 =
         hex"4a4b2a894f2645f59817976368c9bb16c0551f9ac13b59f1e6973ac3c3c1ca6f2f268c5aac0919915a99701320d4c4ac";
     bytes internal constant KEY_32 =
         hex"fc5077cb2600734a97d7f3fac3d5d2d10aa4f2a45c07e510eb4f85f229d145c6a77af866929fc2d398a31dc43d3686f2";
-    bytes internal constant PREFIX_32 =
-        hex"d8a06dc8af14e7acd7ff7db9ba98c1dfdf2472d1baa26f31f0da0555cea7ce26aaa9fbc6c342ba10abd47673ee26fa91";
     bytes internal constant REC_NEXT =
         hex"000102030405060708090a0b898a8b8c8d8e8f909a9b9ca6a7a8aee8edee";
     bytes internal constant ROUNDS =
@@ -949,6 +945,7 @@ library P2SpxRecursivePrecomputed {
                     }
                     mstore(add(d,i),v)
                 }
+                mstore(15296, 0)
                 for {let j := 0} lt(j,192) {j := add(j,96)} {
                     mstore(15328,times(mload(6080),mload(add(15136,j))))
                     mstore(15360,times(mload(6080),mload(add(15168,j))))

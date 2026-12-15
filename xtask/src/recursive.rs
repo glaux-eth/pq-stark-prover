@@ -17,21 +17,16 @@ fn finish<const M: usize>(
         fs::create_dir_all("vectors/v2").unwrap();
         fs::write("vectors/v2/n16.l1", proof.to_bytes()).unwrap();
     }
-    bridge.extend(wrap::prove_wrap(pairs, &proof).unwrap());
+    let public_inputs_hash = pq_hash::keccak256(&bridge[..HEADER_BYTES]);
+    bridge.extend(wrap::prove_wrap(pairs, public_inputs_hash, &proof).unwrap());
     check::<M>(&bridge, 4 * M);
     fs::create_dir_all("vectors/v2").unwrap();
     fs::write(format!("vectors/v2/n{}.bin", 4 * M), bridge).unwrap();
 }
 fn check<const M: usize>(bytes: &[u8], expected: usize) {
     let (bridge, wire) = split_bridge(bytes).unwrap();
-    let header = BatchHeader::decode(&bridge[..352]).unwrap();
-    let st = reconstruct_statement(
-        header.public_inputs_hash().unwrap(),
-        program_id(),
-        3,
-        bridge,
-    )
-    .unwrap();
+    let public_inputs_hash = pq_hash::keccak256(&bridge[..HEADER_BYTES]);
+    let st = reconstruct_statement(public_inputs_hash, program_id(), 3, bridge).unwrap();
     let mut inputs = st.inputs;
     let count = inputs.len();
     assert_eq!(count, expected);
@@ -41,7 +36,7 @@ fn check<const M: usize>(bytes: &[u8], expected: usize) {
     }
     let pairs = inputs.as_chunks::<4>().0.try_into().unwrap();
     let start = std::time::Instant::now();
-    wrap::verify_wrap::<M>(pairs, wire).unwrap();
+    wrap::verify_wrap::<M>(pairs, public_inputs_hash, wire).unwrap();
     println!(
         "N={} wire={} total={} verify={:?}",
         count,

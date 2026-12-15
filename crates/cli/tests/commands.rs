@@ -151,6 +151,19 @@ fn recursive_commands() {
             )
         };
         assert_eq!(verify(&public, &program, true), r#"{"valid":true}"#);
+        assert_eq!(
+            run(
+                &[
+                    "verify-recursive",
+                    "--program-id",
+                    &program,
+                    "--proof",
+                    &path
+                ],
+                true
+            ),
+            r#"{"valid":true}"#
+        );
         verify(&zero, &program, false);
         verify(&public, &zero, false);
         // A complete proof cannot be passed as a bridge to the prover.

@@ -1,6 +1,31 @@
 use bridge::erc4337_glaux_v2::*;
 use pq_hash::keccak256;
 #[test]
+fn per_op_path_depth() {
+    let mut sig = PerOpSignature {
+        header_hash: [1; 32],
+        leaf_index: 0,
+        scheme_id: SCHEME_ID,
+        valid_until: 123,
+        key_ids: vec![[2; 32]],
+        path: vec![[3; 32]; 7],
+    };
+    assert_eq!(PerOpSignature::decode(&sig.encode().unwrap()).unwrap(), sig);
+    sig.path.push([4; 32]);
+    assert!(sig.encode().is_err());
+    // Supply a canonical depth-eight encoding, which remains valid for v1.
+    let deeper = bridge::erc4337_glaux_v1::PerOpSignature {
+        header_hash: sig.header_hash,
+        leaf_index: sig.leaf_index,
+        scheme_id: sig.scheme_id,
+        valid_until: sig.valid_until,
+        key_ids: sig.key_ids,
+        path: sig.path,
+    };
+    assert!(PerOpSignature::decode(&deeper.encode().unwrap()).is_err());
+}
+
+#[test]
 fn compact_records() {
     assert_eq!(OP_TAG_V2, keccak256(b"glaux.stark.op.v2"));
     assert_eq!(SIG_TAG, keccak256(b"glaux.stark.sig.v1"));
@@ -34,6 +59,10 @@ fn compact_records() {
         da_commitment: [0; 32],
     };
     let b = encode_bridge(&h, &records).unwrap();
+    assert_eq!(
+        h.public_inputs_hash().unwrap(),
+        keccak256(&b[..HEADER_BYTES])
+    );
     assert_eq!(b.len(), 352 + 66 + 99);
     assert_eq!(decode_bridge(&b).unwrap(), (h.clone(), records.to_vec()));
     let verify = |x: &[u8], scheme| {

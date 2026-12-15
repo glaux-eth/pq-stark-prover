@@ -18,6 +18,7 @@ pub struct SoundnessReport {
     pub finite_query_bits: f64,
     pub conjectured_query_bits: f64,
     pub grinding_error: f64,
+    pub composition_error: f64,
     pub proximity_error: f64,
     pub deep_error: f64,
     pub fri_error: f64,
@@ -78,6 +79,7 @@ impl SoundnessReport {
         degree: usize,
         field: ChallengeField,
         batch_factor: usize,
+        num_constraints: usize,
     ) -> Self {
         assert!(rows.is_power_of_two() && rows > 8 && p.blowup.is_power_of_two() && p.blowup > 1);
         assert!(
@@ -86,6 +88,7 @@ impl SoundnessReport {
                 && p.arity.is_power_of_two()
                 && p.arity > 1
                 && batch_factor > 0
+                && num_constraints > 0
         );
         let extension = match field {
             ChallengeField::Base => 1,
@@ -131,13 +134,16 @@ impl SoundnessReport {
         // Remaining geometric sum of proximity errors and fold challenges.
         let fri_error =
             gap / 6.0 + (2.0 * m + 1.0) * (domain + 1.0) * arities as f64 / (sqrt_rho * size);
-        let before = proximity_error + deep_error + fri_error;
+        // Composition batches constraints with successive powers of one challenge.
+        let composition_error = (num_constraints - 1) as f64 / size;
+        let before = composition_error + proximity_error + deep_error + fri_error;
         Self {
             johnson_radius: 1.0 - sqrt_rho,
             limiting_query_bits: bits(query(sqrt_rho)),
             finite_query_bits: bits(finite),
             conjectured_query_bits: bits(conjectured),
             grinding_error,
+            composition_error,
             proximity_error,
             deep_error,
             fri_error,
@@ -161,10 +167,11 @@ fn profiles() {
             dedup_queries: blowup == 512,
             final_len: 64,
         };
-        let r = SoundnessReport::calculate(p, 1 << log_rows, 8, Cubic, 300);
+        let r = SoundnessReport::calculate(p, 1 << log_rows, 8, Cubic, 300, 247);
+        assert_eq!(r.composition_error, 246.0 / power(P as f64, 3));
         assert!(r.proven_johnson_bits >= 100.0 && r.conjectured_bits > r.proven_johnson_bits);
         assert!(
-            SoundnessReport::calculate(p, 1 << log_rows, 8, Base, 1).proven_johnson_bits < 64.0
+            SoundnessReport::calculate(p, 1 << log_rows, 8, Base, 1, 1).proven_johnson_bits < 64.0
         );
     }
     let p = Params {
@@ -175,7 +182,7 @@ fn profiles() {
         dedup_queries: true,
         final_len: 16,
     };
-    let r = SoundnessReport::calculate(p, 1 << 17, 8, Quadratic, 169);
+    let r = SoundnessReport::calculate(p, 1 << 17, 8, Quadratic, 169, 169);
     assert!((r.proven_johnson_bits - 62.0).abs() < 1.0);
     assert!((r.limiting_query_bits - 76.0).abs() < 1e-8);
     let actual = Params {
@@ -186,7 +193,7 @@ fn profiles() {
         dedup_queries: true,
         final_len: 16,
     };
-    let r = SoundnessReport::calculate(actual, 1 << 16, 8, Quadratic, 169);
+    let r = SoundnessReport::calculate(actual, 1 << 16, 8, Quadratic, 169, 169);
     assert_eq!(r.limiting_query_bits, 62.0);
     assert!(r.proven_johnson_bits < 62.0);
 }

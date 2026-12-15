@@ -42,6 +42,7 @@
                     }
                     mstore(add(d,i),v)
                 }
+                mstore(15296, 0)
                 for {let j := 0} lt(j,192) {j := add(j,96)} {
                     mstore(15328,times(mload(6080),mload(add(15136,j))))
                     mstore(15360,times(mload(6080),mload(add(15168,j))))

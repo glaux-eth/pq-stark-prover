@@ -16,6 +16,7 @@ air.workspace = true
 wrap.workspace = true
 stark-core = { workspace = true, features = ["std"] }
 pq-sig.workspace = true
+pq-hash.workspace = true
 bridge.workspace = true
 prover = { workspace = true, features = ["std"] }
 

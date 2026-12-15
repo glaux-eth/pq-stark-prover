@@ -97,6 +97,7 @@ impl Transcript for K384Transcript {
         (u64::from_be_bytes(*self.0.first_chunk().unwrap()) & ((1u64 << bits) - 1)) as u32
     }
     fn valid_nonce(&self, n: u64, bits: u8) -> bool {
+        assert!(bits <= 32);
         // Only the first branch is needed for the leading bits.
         let mut input = [0; 58];
         input[..2].copy_from_slice(&[0x80, TranscriptPow as u8]);
@@ -162,6 +163,12 @@ impl Transcript for K384P2Transcript {
         self.0.valid_nonce(n, bits)
     }
 }
+#[test]
+#[should_panic(expected = "bits <= 32")]
+fn nonce_rejects_more_than_32_bits() {
+    K384Transcript::init(b"nonce").valid_nonce(0, 33);
+}
+
 #[test]
 fn hybrid_commitment_encoding() {
     let a = Poseidon2K384::hash_leaf(&[Fp::ONE; 7]);

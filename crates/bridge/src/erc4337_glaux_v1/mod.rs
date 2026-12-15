@@ -1,7 +1,8 @@
 //! StarkBatchAggregator commitments, openings and packed statement records.
-mod abi;
+pub(crate) mod abi;
 mod records;
-pub use abi::{BatchHeader, HEADER_BYTES, PerOpSignature};
+pub use abi::{BatchHeader, HEADER_BYTES};
+pub type PerOpSignature = abi::PerOpSignature<16>;
 use alloc::{vec, vec::Vec};
 pub use pq_hash::Digest;
 use pq_hash::keccak256;

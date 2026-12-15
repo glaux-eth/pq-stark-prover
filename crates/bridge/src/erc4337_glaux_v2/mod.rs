@@ -1,14 +1,16 @@
 //! Compact scheme 3 records. EntryPoint commits sender and nonce in userOpHash.
 mod records;
 pub use crate::erc4337_glaux_v1::{
-    Address, BatchHeader, BatchTree, Digest, Error, HEADER_BYTES, HEADER_TAG, PerOpSignature,
-    SIG_TAG, Statement, key_id, key_set_hash, op_digest,
+    Address, BatchHeader, BatchTree, Digest, Error, HEADER_BYTES, HEADER_TAG, SIG_TAG, Statement,
+    key_id, key_set_hash, op_digest,
 };
 use alloc::vec::Vec;
 pub use records::*;
 pub const HEADER_VERSION: u32 = 2;
 pub const SCHEME_ID: u8 = 3;
-pub const MAX_BATCH_SIZE: usize = 128;
+pub const MAX_DEPTH: usize = 7;
+pub const MAX_BATCH_SIZE: usize = 1 << MAX_DEPTH;
+pub type PerOpSignature = crate::erc4337_glaux_v1::abi::PerOpSignature<MAX_DEPTH>;
 pub fn program_id() -> Digest {
     pq_hash::keccak256(b"glaux.p2spx.stark.v2.scheme3")
 }
