@@ -8,10 +8,8 @@ repository.workspace = true
 
 [dependencies]
 air.workspace = true
+bridge.workspace = true
 recursion.workspace = true
 pq-field.workspace = true
 pq-hash.workspace = true
 stark-core.workspace = true
-
-[dev-dependencies]
-bridge.workspace = true

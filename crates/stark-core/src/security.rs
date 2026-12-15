@@ -1,6 +1,9 @@
-//! Classical error budgets. See ethSTARK v1.2 §§5.10.2, 6.2 and
-//! BCIKS20 Thm 1.5. Grinding applies only to the query term. These
-//! estimates exclude hash attacks, reduction losses and recursive composition.
+//! Classical Johnson error budgets. See ethSTARK v1.2 §§5.10.2, 6.2 and
+//! BCIKS20 Thm 1.5. Grinding bits add to the query-only soundness bits by
+//! reducing the query error by a factor of 2 to the power of the grinding bits.
+//! The other error terms are independent of grinding.
+//! [SoundnessReport::union_bound_4layer] combines the four SLH proof layers and
+//! includes lookup errors. These estimates exclude hash attacks and reduction losses.
 use super::Params;
 use pq_field::P;
 

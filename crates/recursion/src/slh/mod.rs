@@ -88,7 +88,7 @@ fn check_b<const M: usize>(key: &L1Key) -> Result<()> {
     if key.n != M * PERIOD
         || key.period != PERIOD
         || key.params != L1_PARAMS
-        || key.root.is_none()
+        || key.root != Some(SLH_L1B_PREP_ROOTS[i].map(fp))
         || key.prefix::<RecSlhAggAir<M>>()?.state() != SLH_L1B_VK_DIGESTS[i]
     {
         return Err(Error::Parameters);

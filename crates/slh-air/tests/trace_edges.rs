@@ -77,6 +77,28 @@ fn signed_trace() {
     }
 }
 
+#[test]
+#[ignore = "live non-cached SlhAir prove+verify (runs in release CI via --include-ignored)"]
+fn live_slh_prove_and_verify() {
+    let (main, public) = &*SIGNED_TRACE;
+    let params = stark_core::Params {
+        blowup: 8,
+        queries: 2,
+        grinding: 0,
+        ..SLH_L0_PARAMS
+    };
+    let cache = stark_core::PreprocessedCommit::<pq_hash::K384>::new::<SlhAir>(
+        SLH_L0_ROWS,
+        params,
+        schedule::fixed(),
+    )
+    .unwrap();
+    let now = std::time::Instant::now();
+    let proof = stark_core::prove(&SlhAir, &cache, public, main.clone()).unwrap();
+    stark_core::verify(&SlhAir, &cache.key(), public, &proof).unwrap();
+    println!("live SLH prove+verify took {:?}", now.elapsed());
+}
+
 // Copy just the two rows seen by an AIR frame. Each mutation starts clean.
 struct Edge {
     c: [Fp; MAIN_COLS],
@@ -376,15 +398,13 @@ fn four_layer_budget() {
     let l0 = Report::calculate(SLH_L0_PARAMS, SLH_L0_ROWS, 8, Cubic, 400, 282);
     println!("L0 {}", l0.proven_johnson_bits);
     assert_eq!((l0.proven_johnson_bits * 100.0).round(), 11184.0);
-    // Project the recursive layers with the specified profiles and an
-    // allowance of 400 batched terms for the planned L1a verifier.
     let inner = Params {
         blowup: 64,
         queries: 30,
         final_len: 64,
         ..SLH_L0_PARAMS
     };
-    let l1a = Report::calculate(inner, 4 * 16384, 8, Cubic, 400, 400);
+    let l1a = Report::calculate(inner, 4 * 16384, 8, Cubic, 277, 247);
     let outer = Params {
         blowup: 512,
         queries: 17,

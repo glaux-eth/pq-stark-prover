@@ -52,14 +52,40 @@ fn l1b_layout_and_degrees() {
     assert_eq!(A::NEXT_COLS, RecAir::<4>::NEXT_COLS);
     assert_eq!(ood_len::<A>(), 276);
     geometry(&A::new().unwrap(), 6692);
-    check_b::<1>(&L1Key {
+    let mut key = L1Key {
         n: PERIOD,
         params: L1_PARAMS,
         period: PERIOD,
         root: Some(SLH_L1B_ROOT_M1.map(fp)),
-    })
-    .unwrap();
+    };
+    check_b::<1>(&key).unwrap();
+    key.root.as_mut().unwrap()[0] += Fp::ONE;
+    assert_eq!(check_b::<1>(&key), Err(Error::Parameters));
     assert!(RecSlhAggAir::<8>::new().is_err());
+}
+#[test]
+#[ignore = "recomputes pinned SLH L1a and L1b preprocessing keys"]
+fn pinned_slh_recursion_preprocessing_keys() {
+    let key = preprocess_slh_l1a().unwrap().key();
+    assert_eq!(key.root.unwrap().map(Fp::as_u64), SLH_L1A_PREP_ROOT);
+    assert_eq!(
+        key.prefix::<RecSlhAir>().unwrap().state(),
+        VK_DIGEST_SLH_L1A
+    );
+
+    fn check<const M: usize>(i: usize) {
+        let key = preprocess_slh_l1b::<M>().unwrap().key();
+        assert_eq!(key.root.unwrap().map(Fp::as_u64), SLH_L1B_PREP_ROOTS[i]);
+        assert_eq!(
+            key.prefix::<RecSlhAggAir<M>>().unwrap().state(),
+            SLH_L1B_VK_DIGESTS[i]
+        );
+    }
+    check::<1>(0);
+    check::<2>(1);
+    check::<4>(2);
+    check::<16>(3);
+    check::<32>(4);
 }
 #[test]
 fn four_layer_soundness_budgets() {
@@ -183,13 +209,27 @@ fn range13_excludes_8192() {
 #[path = "../../../../vectors/slh/fixture.rs"]
 mod fixture;
 
+fn repeated_slh_pairs() -> [SlhSlot; 4] {
+    use bridge::erc4337_glaux_slh_v1::{key_id, key_set_hash, op_digest};
+    let (pk, _) = slh_dsa::keygen_internal([1; 16], [2; 16], [3; 16]);
+    let pk = pk.to_bytes();
+    let msg = op_digest([0; 32], key_set_hash(&[key_id(&pk)]).unwrap());
+    [(pk, msg); 4]
+}
+
+fn l1a_fixture() -> SlhL1aProof {
+    fixture::read::<RecSlhAir, _>(
+        include_bytes!("../../../../vectors/slh/n16.l1a"),
+        SLH_L1A_PARAMS,
+        &OPENINGS_SLH_L1A,
+    )
+}
+
 #[test]
 fn l1a_n4_roundtrip() {
     use crate::tests::{FAST, check};
-    use bridge::erc4337_glaux_slh_v1::{key_id, key_set_hash, op_digest};
-    let (pk, _) = slh_dsa::keygen_internal([1; 16], [2; 16], [3; 16]);
-    let msg = op_digest([0; 32], key_set_hash(&[key_id(&pk.to_bytes())]).unwrap());
-    let pairs = [(pk.to_bytes(), msg); 4];
+    let pairs = repeated_slh_pairs();
+    let (pk, msg) = pairs[0];
     let child: SlhProof = fixture::read::<SlhAir, _>(
         include_bytes!("../../../../vectors/slh/n16.l0"),
         SLH_L0_PARAMS,
@@ -208,11 +248,7 @@ fn l1a_n4_roundtrip() {
     let cache = air.preprocess(FAST).unwrap();
     let fast = stark_core::prove(&air, &cache, &public, main).unwrap();
     stark_core::verify(&air, &cache.key(), &public, &fast).unwrap();
-    let a: SlhL1aProof = fixture::read::<RecSlhAir, _>(
-        include_bytes!("../../../../vectors/slh/n16.l1a"),
-        SLH_L1A_PARAMS,
-        &OPENINGS_SLH_L1A,
-    );
+    let a = l1a_fixture();
     verify_slh_l1a(&slh_l1a_key(), &public, &a).unwrap();
     let mut wrong = public.clone();
     wrong[47] += Fp::ONE;
@@ -236,14 +272,47 @@ fn l1a_n4_roundtrip() {
     for change in mutations {
         children[0] = child.clone();
         change(&mut children[0]);
-        assert!(slh_air::verify_slh_l0(&key, &pk.to_bytes(), &msg, &children[0]).is_err());
+        assert!(slh_air::verify_slh_l0(&key, &pk, &msg, &children[0]).is_err());
         assert!(!local(&children[0]));
     }
     children[0].queries[0].aux = None;
     assert_eq!(air.witness(&children, &pairs), Err(Error::Shape));
+}
 
-    let b = RecSlhAggAir::<4>::new().unwrap();
-    let groups = core::array::from_fn(|_| a.clone());
-    let main = b.witness(&groups, &[pairs; 4]).unwrap();
-    assert!(check(&b, &main, &public.repeat(4)));
+#[test]
+fn l1b_rejects_l1a_proof_and_slot_mutations() {
+    use crate::tests::check;
+    let pairs = [repeated_slh_pairs(); 4];
+    let public = slh_public_inputs(pairs.as_flattened());
+    let child = l1a_fixture();
+    let short = &child.queries[0].fri[3];
+    assert_eq!((short.row.len(), short.path.siblings.len()), (6, 12));
+    let mut groups = core::array::from_fn(|_| child.clone());
+    let air = RecSlhAggAir::<4>::new().unwrap();
+    let mut main = air.witness(&groups, &pairs).unwrap();
+    assert!(check(&air, &main, &public));
+    main[174][PERIOD + 2] = Fp::ZERO;
+    assert!(!check(&air, &main, &public), "slot column");
+    drop(main);
+
+    let key = slh_l1a_key();
+    let mut reject = |name, change: fn(&mut SlhL1aProof)| {
+        groups[0] = child.clone();
+        change(&mut groups[0]);
+        assert!(
+            verify_slh_l1a(&key, &public[..48], &groups[0]).is_err(),
+            "{name}"
+        );
+        let main = air.witness(&groups, &pairs).unwrap();
+        assert!(!check(&air, &main, &public), "{name}");
+    };
+    reject("RANGE13", |p| {
+        p.queries[0].fixed.as_mut().unwrap().row[RANGE13] += Fp::ONE;
+    });
+    reject("auxiliary opening", |p| {
+        p.queries[0].aux.as_mut().unwrap().row[20] += Fp::ONE;
+    });
+    reject("short FRI round", |p| p.queries[0].fri[3].row[5] += Fp::ONE);
+    reject("OOD opening", |p| p.ood[276] += Fp3::ONE);
+    reject("nonce", |p| p.nonce ^= 1);
 }

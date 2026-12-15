@@ -56,13 +56,12 @@ mod tests {
             PublicKey::from_bytes(&[2; 32]),
         ];
         keys.sort_by_key(|pk| key_id(&pk.to_bytes()));
-        let mut records = vec![
-            Record {
-                user_op_hash: [7; 32],
-                keys: vec![keys[0]]
-            };
-            4
-        ];
+        let mut records: Vec<_> = (7..11)
+            .map(|i| Record {
+                user_op_hash: [i; 32],
+                keys: vec![keys[0]],
+            })
+            .collect();
         records[0].keys = keys.to_vec();
         let h = header(&records);
         let hash = h.public_inputs_hash().unwrap();
@@ -117,15 +116,34 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_user_op_hash_is_rejected_with_distinct_keys() {
+        let records = [1, 2].map(|i| Record {
+            user_op_hash: [7; 32],
+            keys: vec![PublicKey::from_bytes(&[i; 32])],
+        });
+        assert_ne!(records[0].leaf().unwrap(), records[1].leaf().unwrap());
+        let h = header(&records);
+        let bytes = encode_bridge(&h, &records).unwrap();
+        assert_eq!(
+            reconstruct_statement(
+                h.public_inputs_hash().unwrap(),
+                program_id(),
+                SCHEME_ID,
+                &bytes
+            ),
+            Err(Error::Encoding)
+        );
+    }
+
+    #[test]
     fn signature_capacity() {
         let pk = PublicKey::from_bytes(&[3; 32]);
-        let mut records = vec![
-            Record {
-                user_op_hash: [1; 32],
-                keys: vec![pk]
-            };
-            128
-        ];
+        let mut records: Vec<_> = (0..128)
+            .map(|i| Record {
+                user_op_hash: [i; 32],
+                keys: vec![pk],
+            })
+            .collect();
         let h = header(&records);
         let mut bytes = encode_bridge(&h, &records).unwrap();
         assert_eq!(bytes.len(), 8672);

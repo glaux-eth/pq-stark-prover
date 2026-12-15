@@ -1,5 +1,6 @@
 use super::*;
 use crate::StatementBridge;
+use alloc::collections::BTreeSet;
 use slh_dsa::PublicKey;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +126,7 @@ pub fn decode_bridge(bytes: &[u8]) -> Result<(BatchHeader, Vec<Record>), Error> 
 }
 
 /// Bind the external program and public input before parsing the packed records.
+/// A repeated user operation hash returns [Error::Encoding].
 /// The aggregator checks the deployment context and expiry at submission.
 pub fn reconstruct_statement(
     public_inputs_hash: Digest,
@@ -146,7 +148,11 @@ pub fn reconstruct_statement(
     let records = read_records(body, header.op_count as usize)?;
     let mut inputs = Vec::new();
     let mut leaves = Vec::with_capacity(records.len());
+    let mut op_hashes = BTreeSet::new();
     for record in records {
+        if !op_hashes.insert(record.user_op_hash) {
+            return Err(Error::Encoding);
+        }
         let ids = record.key_ids();
         let digest = op_digest(record.user_op_hash, key_set_hash(&ids)?);
         leaves.push(op_leaf(record.user_op_hash, &ids)?);

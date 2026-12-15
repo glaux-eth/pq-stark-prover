@@ -151,6 +151,7 @@ fn challenge(s: &mut [Step], r: &mut usize) -> usize {
 }
 
 pub fn schedule<S: Spec>() -> (Vec<Step>, Inputs) {
+    const { assert!(S::Child::PUBLIC_INPUTS_LEN.is_multiple_of(6)) };
     let port = |r, j| self::port(S::PERIOD, r, j);
     let ports = |r| [port(r, 0), port(r, 1)];
     let mut s = vec![Step::default(); S::PERIOD];

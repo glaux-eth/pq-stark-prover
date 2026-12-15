@@ -44,12 +44,11 @@ pub fn keys() {
         )
         .unwrap();
     }
-    writeln!(
-        out,
-        "];\n#[rustfmt::skip]\npub const SLH_L1B_ROOT_M1: [u64; 6] = {:?};",
-        keys[0].0
-    )
-    .unwrap();
+    out.push_str("];\n#[rustfmt::skip]\npub const SLH_L1B_PREP_ROOTS: [[u64; 6]; 5] = [\n");
+    for (root, _) in &keys {
+        writeln!(out, "    {root:?},").unwrap();
+    }
+    out.push_str("];\npub const SLH_L1B_ROOT_M1: [u64; 6] = SLH_L1B_PREP_ROOTS[0];\n");
     out.push_str("#[rustfmt::skip]\npub const SLH_L1B_VK_DIGESTS: [[u8; 48]; 5] = [\n");
     for (_, digest) in keys {
         writeln!(out, "    {digest:?},").unwrap();
@@ -109,9 +108,10 @@ fn run<const M: usize>(repeat: bool, fixtures: bool) {
     use bridge_slh::*;
     let start = Instant::now();
     let (pk, sk) = slh_dsa::keygen_internal([1; 16], [2; 16], [3; 16]);
-    let records: Vec<_> = (0..4 * M)
+    let op_count = if repeat { 1 } else { 4 * M };
+    let records: Vec<_> = (0..op_count)
         .map(|i| Record {
-            user_op_hash: [if repeat { 0 } else { i as u8 }; 32],
+            user_op_hash: [i as u8; 32],
             keys: vec![pk],
         })
         .collect();
@@ -119,11 +119,12 @@ fn run<const M: usize>(repeat: bool, fixtures: bool) {
     let bridge = encode_bridge(&header, &records).unwrap();
     let hash = header.public_inputs_hash().unwrap();
     let st = reconstruct_statement(hash, program_id(), SCHEME_ID, &bridge).unwrap();
-    let inputs: Vec<_> = st
+    let mut inputs: Vec<_> = st
         .inputs
         .iter()
         .map(|(pk, msg)| (pk.to_bytes(), *msg))
         .collect();
+    inputs.resize(4 * M, *inputs.last().unwrap());
     let pairs: &[[SlhSlot; 4]; M] = inputs.as_chunks::<4>().0.try_into().unwrap();
     let cache = slh_air::preprocess_slh_l0().unwrap();
     let cache_a = preprocess_slh_l1a().unwrap();
@@ -214,20 +215,16 @@ fn header(records: &[bridge_slh::Record]) -> bridge_slh::BatchHeader {
     }
 }
 
-// Two signatures cover the first operation. The three remaining operations
-// reuse the single-key fixture, as do the eleven repeat-last slots.
+// Two signatures cover the first operation. The last operation and its
+// repeat-last slots reuse the single-key fixtures.
 pub fn mixed_fixture() {
     use bridge_slh::*;
-    use slh_air::{OPENINGS_SLH_L0, SLH_L0_PARAMS, SlhAir};
     let (a, sa) = slh_dsa::keygen_internal([1; 16], [2; 16], [3; 16]);
     let (b, sb) = slh_dsa::keygen_internal([4; 16], [5; 16], [6; 16]);
-    let mut records = vec![
-        Record {
-            user_op_hash: [0; 32],
-            keys: vec![a]
-        };
-        4
-    ];
+    let mut records = [1, 2, 3, 0].map(|i| Record {
+        user_op_hash: [i; 32],
+        keys: vec![a],
+    });
     records[0].keys.push(b);
     records[0].keys.sort_by_key(|pk| key_id(&pk.to_bytes()));
     let header = header(&records);
@@ -238,23 +235,19 @@ pub fn mixed_fixture() {
         .padded_inputs()
         .unwrap();
     let pairs: &[[SlhSlot; 4]; 4] = pairs.as_chunks::<4>().0.try_into().unwrap();
-    let single: slh_air::SlhProof = fixture::read::<SlhAir, _>(
-        &fs::read("vectors/slh/n16.l0").unwrap(),
-        SLH_L0_PARAMS,
-        &OPENINGS_SLH_L0,
-    );
     let repeated: SlhL1aProof = fixture::read::<RecSlhAir, _>(
         &fs::read("vectors/slh/n16.l1a").unwrap(),
         SLH_L1A_PARAMS,
         &OPENINGS_SLH_L1A,
     );
     let cache = slh_air::preprocess_slh_l0().unwrap();
-    let mut children = core::array::from_fn(|_| single.clone());
-    for (out, (pk, msg)) in children.iter_mut().zip(&pairs[0][..2]) {
-        let sk = if pk == &a.to_bytes() { &sa } else { &sb };
-        *out = slh_air::prove_slh_l0(&cache, pk, msg, &slh_dsa::sign_pure(sk, msg, None)).unwrap();
-        println!("Proved one SLH signature on the two-key operation");
-    }
+    let children = pairs[0].map(|(pk, msg)| {
+        let sk = if pk == a.to_bytes() { &sa } else { &sb };
+        let proof =
+            slh_air::prove_slh_l0(&cache, &pk, &msg, &slh_dsa::sign_pure(sk, &msg, None)).unwrap();
+        println!("Proved one SLH signature for the first group");
+        proof
+    });
     drop(cache);
     let first = prove_slh_l1a(&children, &pairs[0], &preprocess_slh_l1a().unwrap()).unwrap();
     let groups = [first, repeated.clone(), repeated.clone(), repeated];

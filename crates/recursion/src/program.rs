@@ -9,6 +9,7 @@ use fp3_alu::{
     Inst,
     Op::{self, *},
 };
+use slh_air::SlhAir;
 
 #[derive(Default)]
 pub struct Program {
@@ -161,19 +162,27 @@ impl Program {
         self.binary(Equal, composition, rhs);
     }
     fn slh_identity<S: Spec>(&mut self, t: &Inputs) {
+        const {
+            assert!(SlhAir::PUBLIC_INPUTS_LEN != RecSlhAir::PUBLIC_INPUTS_LEN);
+            assert!(
+                S::Child::PUBLIC_INPUTS_LEN == SlhAir::PUBLIC_INPUTS_LEN
+                    || S::Child::PUBLIC_INPUTS_LEN == RecSlhAir::PUBLIC_INPUTS_LEN
+            );
+        }
+        let is_l0 = S::Child::PUBLIC_INPUTS_LEN == SlhAir::PUBLIC_INPUTS_LEN;
         let words: Vec<_> = (0..S::Child::PUBLIC_INPUTS_LEN)
             .map(|i| self.word(&t.public, i))
             .collect();
         // Public evaluation takes the first word as the leading coefficient.
-        let public_eval = if words.len() == 48 {
+        let public_eval = if is_l0 {
+            0
+        } else {
             let l = self.lane();
             let mut v = self.begin(l, words[0]);
             for &w in &words[1..] {
                 v = self.push(l, Horner, t.challenges[1], w, Fp::ZERO);
             }
             v
-        } else {
-            0
         };
         let split = t.ood.len() - S::Child::NEXT_COLS.len();
         let width = split - 7;
@@ -186,7 +195,7 @@ impl Program {
             let next = &ood[split..];
             let challenges = t.challenges.map(reg);
             let emit = |v: Reg<'_>| residuals.push(v.id(&cell));
-            if words.len() == 12 {
+            if is_l0 {
                 let public = core::array::from_fn(|i| reg(words[i]));
                 slh_air::constraints::eval_symbolic(current, next, &public, challenges, emit);
             } else {
