@@ -1,6 +1,12 @@
 use super::*;
 use fft::{Fft, Scalar, coset, horner, parallel, unshift};
 
+fn powers(x: Fp3, len: usize) -> Vec<Fp3> {
+    core::iter::successors(Some(Fp3::ONE), |&v| Some(v * x))
+        .take(len)
+        .collect()
+}
+
 pub struct Composition<'a, A> {
     pub air: &'a A,
     pub public: &'a [Fp],
@@ -21,7 +27,7 @@ impl<'a, A: Air> Composition<'a, A> {
         if let Some(d) = aux {
             t.absorb_digest(d);
         }
-        let weights = (0..A::NUM_CONSTRAINTS).map(|_| t.squeeze_fp3()).collect();
+        let weights = powers(t.squeeze_fp3(), A::NUM_CONSTRAINTS);
         Ok(Self {
             air,
             public,
@@ -39,7 +45,7 @@ impl<'a, A: Air> Composition<'a, A> {
         sum
     }
     pub fn check(&self, n: usize, z: Fp3, ood: &[Fp3]) -> Result<()> {
-        if ood.len() != width::<A>() + A::MAX_DEGREE - 1 + A::NEXT_COLS.len() {
+        if ood.len() != ood_len::<A>() {
             return Err(Error::Shape);
         }
         let (current, rest) = ood.split_at(width::<A>());
@@ -58,7 +64,7 @@ impl<'a, A: Air> Composition<'a, A> {
         Ok(())
     }
     /// Evaluate only the nested cosets required by the constraint degree.
-    pub fn quotient(&self, trace: &Polys<'_>) -> Result<Columns<Fp3>> {
+    pub fn quotient<const CHECK: bool>(&self, trace: &Polys<'_>) -> Result<Columns<Fp3>> {
         let n = trace.main[0].len();
         let m = trace.fixed.first().map_or(n, Vec::len);
         let d = A::MAX_DEGREE.next_power_of_two();
@@ -138,7 +144,7 @@ impl<'a, A: Air> Composition<'a, A> {
         }
         Fft::new(n * d, true).apply(&mut q);
         let bound = (A::MAX_DEGREE - 1) * n;
-        if q[bound..].iter().any(|&v| v != Fp3::ZERO) {
+        if CHECK && q[bound..].iter().any(|&v| v != Fp3::ZERO) {
             return Err(Error::Constraint);
         }
         q.truncate(bound);
@@ -201,10 +207,8 @@ pub struct Deep {
 }
 impl Deep {
     pub fn new<A: Air>(t: &mut impl Transcript, n: usize, z: Fp3, ood: &[Fp3]) -> Self {
-        for &v in ood {
-            t.absorb_fp3(v);
-        }
-        let weights: Vec<_> = ood.iter().map(|_| t.squeeze_fp3()).collect();
+        t.absorb_fp3_slice(ood);
+        let weights = powers(t.squeeze_fp3(), ood.len());
         let w = width::<A>() + A::MAX_DEGREE - 1;
         let mut at_z = Fp3::ZERO;
         let mut at_hz = Fp3::ZERO;

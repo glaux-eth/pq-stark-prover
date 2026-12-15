@@ -290,6 +290,9 @@ impl Poseidon2W12Sponge {
 #[derive(Clone)]
 pub struct Poseidon2W12Transcript(Digest);
 impl Poseidon2W12Transcript {
+    pub fn state(&self) -> Digest {
+        self.0
+    }
     fn step(&self, tag: u32, data: &[Fp]) -> Digest {
         let mut s = Poseidon2W12Sponge::new(tag);
         s.absorb(&self.0);
@@ -322,6 +325,17 @@ impl Transcript for Poseidon2W12Transcript {
     }
     fn absorb_fp3(&mut self, x: pq_field::Fp3) {
         self.0 = self.step(5, &x.0);
+    }
+    fn absorb_fp_slice(&mut self, xs: &[Fp]) {
+        self.0 = self.step(11, xs);
+    }
+    fn absorb_fp3_slice(&mut self, xs: &[pq_field::Fp3]) {
+        let mut s = Poseidon2W12Sponge::new(12);
+        s.absorb(&self.0);
+        for x in xs {
+            s.absorb(&x.0);
+        }
+        self.0 = s.finish();
     }
     fn absorb_digest(&mut self, d: Digest) {
         self.0 = self.step(6, &d);
@@ -370,5 +384,22 @@ fn injective_padding() {
         let h = Poseidon2W12::hash_leaf(&x);
         x.push(Fp::ZERO);
         assert_ne!(h, Poseidon2W12::hash_leaf(&x));
+    }
+}
+
+#[test]
+fn slice_domains_and_padding() {
+    use pq_field::Fp3;
+    let t = Poseidon2W12Transcript::init(b"test");
+    for n in 0..=13 {
+        let row: Vec<_> = (0..n).map(Fp::from).collect();
+        let mut single = t.clone();
+        single.absorb_fp_slice(&row);
+        assert_eq!(single.state(), t.step(11, &row));
+        let ext: Vec<_> = row.as_chunks::<3>().0.iter().copied().map(Fp3).collect();
+        let mut cubic = t.clone();
+        cubic.absorb_fp3_slice(&ext);
+        assert_eq!(cubic.state(), t.step(12, &row[..3 * ext.len()]));
+        assert_ne!(cubic.state(), single.state());
     }
 }

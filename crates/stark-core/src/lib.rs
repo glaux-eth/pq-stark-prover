@@ -14,13 +14,15 @@ mod fri;
 pub mod security;
 pub mod sig;
 use algebra::*;
-pub use fft::Columns;
-use fft::{commit, interpolate, position, root};
+pub use fft::{Columns, Fft, root};
+use fft::{commit, interpolate, position};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
     pub blowup: usize,
     pub queries: usize,
+    /// Inner verifiers use a fixed number of independent draws.
+    pub dedup_queries: bool,
     pub grinding: u8,
     pub arity: usize,
     /// Exclusive bound on the final degree.
@@ -66,14 +68,18 @@ pub trait Air: Sync {
         Ok(Vec::new())
     }
 }
-fn width<A: Air>() -> usize {
+const fn width<A: Air>() -> usize {
     A::MAIN_COLS + A::PREP_COLS + A::AUX_COLS
+}
+/// Number of extension words in the current, quotient and shifted openings.
+pub const fn ood_len<A: Air>() -> usize {
+    width::<A>() + A::MAX_DEGREE - 1 + A::NEXT_COLS.len()
 }
 impl Params {
     fn check<A: Air>(self, n: usize) -> Result<()> {
         if !n.is_power_of_two()
             || !matches!(self.blowup, 8 | 16 | 64 | 256)
-            || !matches!(self.arity, 2 | 4)
+            || !matches!(self.arity, 2 | 4 | 8)
             || !self.final_len.is_power_of_two()
             || self.final_len >= n
             || self.grinding > 32
@@ -201,11 +207,11 @@ impl<H: StarkHasher> Proof<H> {
     }
 }
 impl<H: StarkHasher> Key<H> {
-    fn start<A: Air>(&self, public: &[Fp], main: H::Digest) -> Result<(H::Transcript, [Fp3; 2])> {
+    /// Transcript immediately before absorbing the statement.
+    pub fn prefix<A: Air>(&self) -> Result<H::Transcript> {
         let p = self.params;
         p.check::<A>(self.n)?;
-        if public.len() != A::PUBLIC_INPUTS_LEN
-            || self.root.is_some() != (A::PREP_COLS > 0)
+        if self.root.is_some() != (A::PREP_COLS > 0)
             || !self.period.is_power_of_two()
             || self.period > self.n
         {
@@ -218,6 +224,7 @@ impl<H: StarkHasher> Key<H> {
             self.period,
             p.blowup,
             p.queries,
+            p.dedup_queries as usize,
             p.grinding as usize,
             p.arity,
             p.final_len,
@@ -237,9 +244,14 @@ impl<H: StarkHasher> Key<H> {
         if let Some(r) = self.root {
             t.absorb_digest(r);
         }
-        for &v in public {
-            t.absorb_fp(v);
+        Ok(t)
+    }
+    fn start<A: Air>(&self, public: &[Fp], main: H::Digest) -> Result<(H::Transcript, [Fp3; 2])> {
+        if public.len() != A::PUBLIC_INPUTS_LEN {
+            return Err(Error::Shape);
         }
+        let mut t = self.prefix::<A>()?;
+        t.absorb_fp_slice(public);
         t.absorb_digest(main);
         let challenges = if A::AUX_COLS > 0 {
             [t.squeeze_fp3(), t.squeeze_fp3()]
@@ -257,7 +269,7 @@ impl<H: StarkHasher> Key<H> {
         let bits = (self.n * self.params.blowup).ilog2() as u8;
         while ids.len() < self.params.queries {
             let i = t.squeeze_bits(bits) as usize;
-            if !ids.contains(&i) {
+            if !self.params.dedup_queries || !ids.contains(&i) {
                 ids.push(i);
             }
         }
@@ -275,6 +287,27 @@ fn ood_point<H: StarkHasher>(t: &mut H::Transcript, quotient: H::Digest) -> Fp3 
 }
 
 pub fn prove<A: Air, H: StarkHasher>(
+    air: &A,
+    cache: &PreprocessedCommit<H>,
+    public: &[Fp],
+    main: Columns<Fp>,
+) -> Result<Proof<H>> {
+    prove_inner::<A, H, true>(air, cache, public, main)
+}
+
+/// Negative-test harness. Commit even an invalid trace, truncate its quotient
+/// to the advertised width, then run the ordinary DEEP and FRI prover.
+#[cfg(feature = "negative-tests")]
+pub fn commit_invalid_trace<A: Air, H: StarkHasher>(
+    air: &A,
+    cache: &PreprocessedCommit<H>,
+    public: &[Fp],
+    main: Columns<Fp>,
+) -> Result<Proof<H>> {
+    prove_inner::<A, H, false>(air, cache, public, main)
+}
+
+fn prove_inner<A: Air, H: StarkHasher, const CHECK: bool>(
     air: &A,
     cache: &PreprocessedCommit<H>,
     public: &[Fp],
@@ -319,12 +352,14 @@ pub fn prove<A: Air, H: StarkHasher>(
         aux: &aux,
         q: &empty,
     };
-    let chunks = composition.quotient(&trace)?;
+    let chunks = composition.quotient::<CHECK>(&trace)?;
     trace.q = &chunks;
     let quotient = commit::<H, _>(&chunks, n, b, W);
     let z = ood_point::<H>(&mut t, quotient.root());
     let ood = trace.ood::<A>(z);
-    composition.check(n, z, &ood)?;
+    if CHECK {
+        composition.check(n, z, &ood)?;
+    }
     let deep = Deep::new::<A>(&mut t, n, z, &ood);
     let (layers, final_poly) = fri::commit::<H>(&mut t, deep.codeword::<A>(&trace, b), p)?;
     let nonce = t.grind(p.grinding);
@@ -388,9 +423,7 @@ pub fn verify<A: Air, H: StarkHasher>(
             (r, t.squeeze_fp3())
         })
         .collect();
-    for &v in &proof.final_poly {
-        t.absorb_fp3(v);
-    }
+    t.absorb_fp3_slice(&proof.final_poly);
     for (i, q) in key
         .draws(&mut t, proof.nonce)?
         .into_iter()

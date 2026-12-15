@@ -49,10 +49,11 @@ build, = Path("out/build-info").glob("*.json")
 sources = json.loads(build.read_bytes())["source_id_to_path"]
 pending = {"GoldilocksExt3", "K384", "Fp3Vectors", "K384Vectors",
            "V2Vectors", "ProfiledV1", "V1GasProfile"}
+count = len(pending)
 for path, artifact in sorted(prague.items()):
     assert code(artifact) == code(osaka[path]), path
     if path.stem in pending:
         check_instructions(path.stem, artifact, sources)
         pending.remove(path.stem)
 assert not pending, pending
-print(f"{len(prague)} identical runtimes, 7 new runtimes checked, 0 MODEXP, 0 CLZ")
+print(f"{len(prague)} identical runtimes, {count} new runtimes checked, 0 MODEXP, 0 CLZ")

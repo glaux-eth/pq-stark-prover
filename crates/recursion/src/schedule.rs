@@ -1,0 +1,398 @@
+//! One static verifier slot. A row computes a permutation and can also
+//! prepare the next input. The first leaf block travels through the retired
+//! transcript register while the bus is occupied with the preceding root.
+use super::*;
+/// Main, fixed, quotient and the four FRI groups, in proof order.
+pub const OPENINGS: [(usize, usize); 7] = [
+    (62, 22),
+    (38, 20),
+    (21, 22),
+    (24, 19),
+    (24, 16),
+    (24, 13),
+    (24, 10),
+];
+
+pub const START: usize = 0;
+pub const END: usize = 1;
+pub const PUBLIC: usize = 2;
+pub const HEAD: usize = 3;
+pub const UPDATE: usize = 4;
+pub const CONT: usize = 5;
+pub const ABS: usize = 6;
+pub const PAD0: usize = 7;
+pub const PAD2: usize = 8;
+pub const PAD3: usize = 9;
+pub const CHALLENGE: usize = 10;
+pub const Z: usize = 11;
+pub const HIGH: usize = 12;
+pub const POW: usize = 13;
+pub const NONCE: usize = 14;
+pub const POW_END: usize = 15;
+pub const DRAW: usize = 16;
+pub const INDEX: usize = 17;
+pub const LEAF: usize = 18;
+pub const PATH: usize = 19;
+pub const DM: usize = 20;
+pub const FIRST: usize = 21;
+pub const MAIN: usize = 22;
+pub const LO: usize = 23;
+pub const HI: usize = 24;
+pub const POINT: usize = 25;
+pub const ROOT: usize = 26;
+pub const FIXED: usize = 27;
+pub const FREE: usize = 28;
+pub const SHORT: usize = 29;
+pub const MAIN_END: usize = 30;
+pub const FLAGS: usize = 31;
+pub const WEIGHT: usize = FLAGS;
+pub const OFFSET: usize = FLAGS + 1;
+pub const CONTROLS: usize = FLAGS + 2;
+
+#[derive(Default, Clone)]
+pub struct Step {
+    pub flags: u64,
+    pub constant: Fp,
+    pub weight: Fp,
+    pub offset: Fp,
+    pub links: [usize; 2],
+    pub data: Option<Block>,
+    pub bit: Option<(usize, usize)>,
+}
+#[derive(Clone, Copy)]
+pub enum Block {
+    Public(usize),
+    Main,
+    Quotient,
+    Fri(usize),
+    Ood(usize),
+    Poly(usize),
+    Leaf(usize, usize, usize),
+    Sibling(usize, usize, usize),
+}
+impl Step {
+    pub fn has(&self, k: usize) -> bool {
+        self.flags & (1 << k) != 0
+    }
+    fn set(&mut self, k: usize) {
+        self.flags |= 1 << k;
+    }
+    fn absorb(&mut self, data: Block) {
+        self.data = Some(data);
+        self.set(ABS);
+    }
+}
+#[derive(Default)]
+pub struct Inputs {
+    pub public: Vec<usize>,
+    pub alpha: usize,
+    pub z: usize,
+    pub rho: usize,
+    pub linear: usize,
+    pub ood: Vec<usize>,
+    pub betas: Vec<usize>,
+    pub poly: Vec<usize>,
+    pub queries: Vec<Query>,
+}
+#[derive(Default)]
+pub struct Query {
+    pub bits: [usize; 22],
+    pub main: Vec<usize>,
+    pub fixed: Vec<usize>,
+    pub quotient: Vec<usize>,
+    pub x: usize,
+    pub fri: Vec<Fold>,
+}
+pub struct Fold {
+    pub group: Vec<usize>,
+    pub inverse: usize,
+    pub depth: usize,
+}
+pub fn port(r: usize, j: usize) -> usize {
+    2 * PERIOD + 1 + 2 * r + j
+}
+pub fn ports(r: usize) -> [usize; 2] {
+    [port(r, 0), port(r, 1)]
+}
+
+fn duplex(
+    s: &mut [Step],
+    r: &mut usize,
+    tag: u64,
+    n: usize,
+    data: impl Fn(usize) -> Block,
+) -> Vec<usize> {
+    let mut ids = Vec::new();
+    s[*r].set(HEAD);
+    s[*r].constant = fp(tag);
+    for i in 0..=n / 6 {
+        let j = *r;
+        s[j].set(CONT);
+        if i * 6 < n {
+            s[j].absorb(data(i * 6));
+            ids.push(port(j, 0));
+            if i * 6 + 3 < n {
+                ids.push(port(j, 1));
+            }
+        }
+        if i == n / 6 {
+            s[j].set(if n.is_multiple_of(6) { PAD0 } else { PAD3 });
+        }
+        *r += 1;
+    }
+    s[*r].set(UPDATE);
+    *r += 1;
+    ids
+}
+fn challenge(s: &mut [Step], r: &mut usize) -> usize {
+    duplex(s, r, 8, 0, |_| unreachable!());
+    s[*r - 1].set(CHALLENGE);
+    port(*r - 1, 0)
+}
+
+pub fn schedule() -> (Vec<Step>, Inputs) {
+    let mut s = vec![Step::default(); PERIOD];
+    let mut t = Inputs::default();
+    s[0].set(START);
+    s[PERIOD - 1].set(END);
+    for i in 0..8 {
+        s[2 + i].set(PUBLIC);
+        s[2 + i].absorb(Block::Public(6 * i));
+        t.public.extend(ports(2 + i));
+    }
+    let mut r = 10;
+    duplex(&mut s, &mut r, 11, 48, Block::Public);
+    for i in 0..8 {
+        s[10 + i].links = ports(2 + i);
+    }
+    let mut roots = vec![duplex(&mut s, &mut r, 6, 6, |_| Block::Main), vec![]];
+    t.alpha = challenge(&mut s, &mut r);
+    roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Quotient));
+    t.z = challenge(&mut s, &mut r);
+    s[r - 1].set(Z);
+    t.ood = duplex(&mut s, &mut r, 12, 169 * 3, Block::Ood);
+    t.rho = challenge(&mut s, &mut r);
+    t.linear = challenge(&mut s, &mut r);
+    for j in 0..4 {
+        roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Fri(j)));
+        t.betas.push(challenge(&mut s, &mut r));
+    }
+    t.poly = duplex(&mut s, &mut r, 12, 64 * 3, Block::Poly);
+    s[r - 1].set(HIGH);
+    s[r].set(POW);
+    s[r + 1].set(HEAD);
+    s[r + 1].constant = fp(3);
+    s[r + 1].set(NONCE);
+    s[r + 1].set(CONT);
+    s[r + 2].set(POW_END);
+    s[r + 2].set(UPDATE);
+    r += 3;
+    assert_eq!(r, 177);
+    for _ in 0..SIG_PARAMS.queries {
+        s[r].set(HEAD);
+        s[r].constant = fp(9);
+        s[r].set(CONT);
+        s[r].set(DRAW);
+        s[r + 1].set(UPDATE);
+        s[r + 1].set(INDEX);
+        r += 2;
+    }
+    assert_eq!(r, 269);
+    for j in 0..SIG_PARAMS.queries {
+        let mut q = Query::default();
+        for (tree, (len, depth)) in OPENINGS.into_iter().enumerate() {
+            s[r - 1].set(LEAF);
+            s[r - 1].data = Some(Block::Leaf(j, tree, 0));
+            let mut group = vec![0, 0];
+            for k in 1..=len / 6 {
+                s[r].set(CONT);
+                if 6 * k < len {
+                    s[r].absorb(Block::Leaf(j, tree, k * 6));
+                    group.push(port(r, 0));
+                    if 6 * k + 3 < len {
+                        group.push(port(r, 1));
+                    }
+                }
+                if k == len / 6 {
+                    s[r].set(match len % 6 {
+                        0 => PAD0,
+                        2 => PAD2,
+                        _ => PAD3,
+                    });
+                }
+                r += 1;
+            }
+            let size = if tree < 3 { 22 } else { depth + 3 };
+            let g = if tree < 3 {
+                root(1 << size)
+            } else {
+                root(1 << size).inv().unwrap()
+            };
+            for h in 0..depth {
+                // Trace trees commit in coset order, rotating four low
+                // bits to the top. FRI commits the unrotated base index.
+                let bit = if tree < 3 { (h + 4) % depth } else { h };
+                let step = &mut s[r];
+                step.set(PATH);
+                step.data = Some(Block::Sibling(j, tree, h));
+                step.bit = Some((j, bit));
+                step.weight = fp(1 << bit);
+                step.constant = g.pow(1 << bit);
+                if h == 0 {
+                    step.set(FIRST);
+                    step.offset = if tree < 3 {
+                        W
+                    } else {
+                        W.inv().unwrap().pow(1 << (3 * (tree - 3)))
+                    };
+                    if tree == 0 {
+                        step.set(MAIN);
+                        step.links[1] = port(178 + 2 * j, 0);
+                    }
+                } else {
+                    step.set(DM);
+                }
+                if tree == 0 {
+                    q.bits[bit] = port(r, 0);
+                } else {
+                    step.links[0] = q.bits[bit];
+                }
+                if h == 1 || h == 2 {
+                    step.set(if h == 1 { LO } else { HI });
+                    group[h - 1] = port(r, 1);
+                }
+                if h == depth - 1 && (tree == 0 || tree >= 3) {
+                    step.set(POINT);
+                }
+                r += 1;
+            }
+            s[r].set(ROOT);
+            if tree == 0 {
+                s[r].set(MAIN_END);
+            }
+            if tree == 1 {
+                s[r].set(FIXED);
+            } else {
+                s[r].links = roots[tree][..].try_into().unwrap();
+            }
+            match tree {
+                0 => {
+                    q.main = group;
+                    q.x = port(r - 1, 1);
+                }
+                1 => q.fixed = group,
+                2 => q.quotient = group,
+                _ => q.fri.push(Fold {
+                    group,
+                    inverse: port(r - 1, 1),
+                    depth,
+                }),
+            }
+            r += 1;
+        }
+        t.queries.push(q);
+    }
+    assert_eq!(r, 7813);
+    for step in &mut s[268..r] {
+        step.set(FREE);
+    }
+    s[176].links[0] = port(174, 0);
+    // Check the scaled copy as well as the original limb. Scaling alone
+    // would allow modular division by a power of two.
+    for i in 173..269 {
+        let tail = &mut s[7813 + i - 173];
+        tail.set(SHORT);
+        tail.links[1] = port(i, 1);
+    }
+    (s, t)
+}
+
+pub fn eval<const M: usize, F: Field>(f: &Frame<'_, F>, s: &[F], emit: &mut impl FnMut(F)) {
+    let c = f.current;
+    let n = f.next;
+    let k = |v| F::lift(fp(v));
+    let one = k(1);
+    let a = f.x - one;
+    let b = f.x - F::lift(root(M * PERIOD).inv().unwrap());
+    let first = one - a * c[187];
+    let last = one - b * c[188];
+    emit(a * first);
+    emit(b * last);
+    emit(first * c[186]);
+    emit(n[38] - c[186] - s[END] + last * k(M as u64));
+    let out = &c[118..130];
+    let absorb = &c[130..136];
+    let state = &c[139..145];
+    let public = &c[145..157];
+    let bit = c[136];
+    let digest = p2w12_chip::digest(c, s[DM]);
+    let fixed = SIG_ROOTS[2].map(&k);
+    let delta = |i: usize, j: usize| if i == j { one } else { F::default() };
+    for i in 0..6 {
+        emit(s[START] * (state[i] - F::lift(f.public[6 + i])));
+        emit(
+            (one - s[END]) * (n[14 + i] - state[i])
+                - s[UPDATE] * (one - s[FREE]) * (out[i] - state[i])
+                - s[LEAF] * (absorb[i] - state[i]),
+        );
+        emit((s[HEAD] + s[POW]) * (c[i] - state[i]));
+        emit(s[HEAD] * (c[6 + i] - delta(i, 0) * c[MAIN_WIDTH + CONSTANT]));
+        emit(
+            s[POW]
+                * (c[6 + i]
+                    - delta(i, 0) * k(10)
+                    - delta(i, 1) * c[137]
+                    - delta(i, 2) * (c[182] + k(8192) * c[183]) * k(256)
+                    - delta(i, 2) * c[184]),
+        );
+        emit(s[LEAF] * (n[i] - absorb[i]));
+        emit(s[LEAF] * (n[6 + i] - delta(i, 0)));
+        emit(
+            s[PAD0] * (absorb[i] - delta(i, 0))
+                + s[PAD2]
+                    * (if i >= 2 {
+                        absorb[i] - delta(i, 2)
+                    } else {
+                        F::default()
+                    })
+                + s[PAD3]
+                    * (if i >= 3 {
+                        absorb[i] - delta(i, 3)
+                    } else {
+                        F::default()
+                    }),
+        );
+        emit(s[DRAW] * (absorb[i] - delta(i, 0) * k(22) - delta(i, 1)));
+        emit(s[NONCE] * (absorb[i] - delta(i, 0) * c[137] - delta(i, 1) * c[138] - delta(i, 2)));
+        emit(s[PATH] * (n[i] - digest[i] - bit * (absorb[i] - digest[i])));
+        emit(s[PATH] * (n[6 + i] - absorb[i] - bit * (digest[i] - absorb[i])));
+        emit(s[FIXED] * (out[i] + c[i] - fixed[i]));
+        emit(last * (out[i] - F::lift(f.public[i])));
+    }
+    for i in 0..12 {
+        let value = if i < 6 { absorb[i] } else { F::default() };
+        emit(s[CONT] * (n[i] - out[i] - value));
+        emit(first * (public[i] - delta(i, 6) * k(BATCH_TAG.into())));
+        emit(s[PUBLIC] * (c[i] - public[i] - value));
+        emit((one - last) * (n[20 + i] - public[i]) - s[PUBLIC] * (out[i] - public[i]));
+        emit(last * (c[i] - public[i] - delta(i, 0)));
+    }
+    emit(bit * (one - bit));
+    // The main path consumes the sampled index, ending at zero.
+    emit(s[MAIN_END] * c[137]);
+    emit(s[PATH] * (n[12] - c[137] + s[WEIGHT] * bit));
+    emit((s[FIRST] - s[MAIN]) * c[137]);
+    emit(s[FIRST] * (c[138] - s[OFFSET]));
+    emit(s[PATH] * (n[13] - c[138] * (one + bit * (c[MAIN_WIDTH + CONSTANT] - one))));
+    emit(s[Z] * (out[2] * c[185] - one));
+    let top = logup::top(c);
+    emit(s[HIGH] * (n[12] - top));
+    // Byte transcript uses one sentinel per seven bytes and one per final byte.
+    emit(s[POW] * (n[12] - k(1 << 56) - k(1 << 24) * c[137] - c[182] - k(8192) * c[183]));
+    emit(s[POW] * (n[13] - k(256) - c[184]));
+    emit(s[NONCE] * (n[12] - c[182]));
+    emit(s[DRAW] * (n[12] - c[182] - k(8192) * c[183]));
+    emit(s[DRAW] * (n[13] - c[184]));
+    emit(s[INDEX] * (out[0] - c[137] - k(1 << 22) * c[138] - k(1 << 32) * top));
+    emit((s[INDEX] + s[POW_END]) * ((top - k(0xffff_ffff)) * c[185] - one));
+}

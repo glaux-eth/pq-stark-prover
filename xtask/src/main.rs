@@ -1,6 +1,7 @@
 use std::{fmt::Write, fs};
 mod bench;
 mod circuit;
+mod recursion;
 mod v2;
 mod vectors;
 const HEAD: &str = "// SPDX-License-Identifier: MIT
@@ -19,8 +20,12 @@ fn main() {
         Some("precomputed") => precomputed(),
         Some("vectors") => vectors::generate(),
         Some("bench-v2") => bench::run(),
+        Some("recursion-keys") => recursion::keys(),
+        Some("bench-recursion") => recursion::bench(),
         Some("precomputed-v2") => v2::generate(),
-        _ => panic!("expected precomputed, vectors, bench-v2 or precomputed-v2"),
+        _ => panic!(
+            "expected precomputed, vectors, bench-v2, precomputed-v2, recursion-keys or bench-recursion"
+        ),
     }
 }
 fn precomputed() {

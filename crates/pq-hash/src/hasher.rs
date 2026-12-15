@@ -23,6 +23,13 @@ pub trait Transcript: Sync {
     fn absorb_fp3(&mut self, x: Fp3) {
         self.absorb_bytes(&x.to_be_192());
     }
+    fn absorb_fp_slice(&mut self, xs: &[Fp]) {
+        self.absorb_bytes(&words(xs));
+    }
+    fn absorb_fp3_slice(&mut self, xs: &[Fp3]) {
+        let bytes: Vec<_> = xs.iter().flat_map(|x| x.to_be_192()).collect();
+        self.absorb_bytes(&bytes);
+    }
     fn absorb_digest(&mut self, d: Self::Digest);
     fn squeeze_fp(&mut self) -> Fp;
     fn squeeze_fp3(&mut self) -> Fp3 {

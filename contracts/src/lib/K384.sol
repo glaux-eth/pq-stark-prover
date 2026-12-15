@@ -13,6 +13,10 @@ library K384 {
     uint8 internal constant QUERY = 6;
     uint8 internal constant POW = 7;
     uint8 internal constant PUBLIC_INPUTS = 8;
+    uint8 internal constant ABSORB_FP = 9;
+    uint8 internal constant ABSORB_FP3 = 10;
+    uint8 internal constant ABSORB_FP_SLICE = 11;
+    uint8 internal constant ABSORB_FP3_SLICE = 12;
 
     struct State {
         bytes32 hi;
@@ -92,6 +96,26 @@ library K384 {
 
     function absorb(State memory s, bytes memory data) internal pure {
         step(s, ABSORB, data);
+    }
+
+    function absorbFp(State memory s, uint64 x) internal pure {
+        step(s, ABSORB_FP, abi.encodePacked(x));
+    }
+
+    function absorbFp3(State memory s, uint192 x) internal pure {
+        step(s, ABSORB_FP3, abi.encodePacked(x));
+    }
+
+    /// Consecutive big-endian uint64 limbs without ABI padding.
+    function absorbFpSlice(State memory s, bytes memory data) internal pure {
+        require(data.length % 8 == 0);
+        step(s, ABSORB_FP_SLICE, data);
+    }
+
+    /// Consecutive big-endian uint192 elements without ABI padding.
+    function absorbFp3Slice(State memory s, bytes memory data) internal pure {
+        require(data.length % 24 == 0);
+        step(s, ABSORB_FP3_SLICE, data);
     }
 
     function squeeze(State memory s) internal pure returns (uint256 x) {

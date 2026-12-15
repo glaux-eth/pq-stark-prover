@@ -27,8 +27,8 @@ impl Round {
     fn count(self) -> usize {
         self.size / self.k
     }
-    fn group(self, data: &[Fp3], i: usize) -> [Fp3; 4] {
-        let mut group = [Fp3::ZERO; 4];
+    fn group(self, data: &[Fp3], i: usize) -> [Fp3; 8] {
+        let mut group = [Fp3::ZERO; 8];
         for (j, v) in group[..self.k].iter_mut().enumerate() {
             *v = data[i + j * self.count()];
         }
@@ -43,7 +43,7 @@ impl Round {
     fn point(self, i: usize) -> Fp {
         self.offset * root(self.size).pow(i as u64)
     }
-    fn fold(self, inv: &Fft, mut group: [Fp3; 4], beta: Fp3, inverse_x: Fp) -> Fp3 {
+    fn fold(self, inv: &Fft, mut group: [Fp3; 8], beta: Fp3, inverse_x: Fp) -> Fp3 {
         inv.apply(&mut group[..self.k]);
         horner(&group[..self.k], beta.mul_base(inverse_x))
     }
@@ -103,9 +103,7 @@ pub fn commit<H: StarkHasher>(
     }
     data.truncate(p.final_len);
     unshift(&mut data, offset);
-    for &v in &data {
-        t.absorb_fp3(v);
-    }
+    t.absorb_fp3_slice(&data);
     Ok((layers, data))
 }
 pub fn verify<H: StarkHasher>(
@@ -122,7 +120,7 @@ pub fn verify<H: StarkHasher>(
     for ((&(r, beta), &d), opening) in steps.iter().zip(&proof.fri).zip(&q.fri) {
         let base = i % r.count();
         opening.check(d, 3 * r.k, base, r.count())?;
-        let mut group = [Fp3::ZERO; 4];
+        let mut group = [Fp3::ZERO; 8];
         for (dst, &v) in group.iter_mut().zip(opening.row.as_chunks::<3>().0) {
             *dst = Fp3(v);
         }
@@ -141,7 +139,7 @@ pub fn verify<H: StarkHasher>(
 
 #[test]
 fn fold_matches_coefficient_grouping() {
-    for k in [2, 4] {
+    for k in [2, 4, 8] {
         let round = Round {
             size: 32,
             k,

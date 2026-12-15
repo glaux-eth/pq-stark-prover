@@ -13,7 +13,7 @@ fn bench<const N: usize>() {
     use stark_core::security::{ChallengeField, SoundnessReport};
     println!(
         "{:?}",
-        SoundnessReport::calculate(SIG_PARAMS, N * air::SLOT, 8, ChallengeField::Cubic, 1)
+        SoundnessReport::calculate(SIG_PARAMS, N * air::SLOT, 8, ChallengeField::Cubic, 242)
     );
     let kp = pq_sig::keygen_from_seed([66; 32]);
     let public = core::array::from_fn::<_, N, _>(|i| (kp.public_key, [0xaa + i as u8; 32]));
@@ -53,7 +53,7 @@ fn bench<const N: usize>() {
     target_pointer_width = "64",
     any(target_os = "macos", target_os = "linux")
 ))]
-fn peak_rss() -> u64 {
+pub fn peak_rss() -> u64 {
     unsafe extern "C" {
         fn getrusage(who: i32, usage: *mut core::ffi::c_void) -> i32;
     }

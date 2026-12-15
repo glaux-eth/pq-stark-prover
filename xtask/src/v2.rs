@@ -45,6 +45,14 @@ pub fn generate() {
     let init = t.state();
     t.absorb_bytes(b"abc");
     let absorb = t.state();
+    t.absorb_fp(max);
+    let fp = t.state();
+    t.absorb_fp3(mixed);
+    let fp3 = t.state();
+    t.absorb_fp_slice(&row);
+    let fp_slice = t.state();
+    t.absorb_fp3_slice(&[Fp3([row[0], row[1], row[2]]), Fp3([row[3], row[4], row[5]])]);
+    let fp3_slice = t.state();
     let x = t.squeeze_fp3();
     let squeezed = t.state();
     t.absorb_digest(leaf);
@@ -57,6 +65,10 @@ pub fn generate() {
         ("PAIR", K384::hash_pair(leaf, short)),
         ("INIT", init),
         ("ABSORB", absorb),
+        ("ABSORB_FP", fp),
+        ("ABSORB_FP3", fp3),
+        ("ABSORB_FP_SLICE", fp_slice),
+        ("ABSORB_FP3_SLICE", fp3_slice),
         ("SQUEEZED", squeezed),
         ("QUERY", t.state()),
     ] {

@@ -38,13 +38,23 @@ pub trait Field:
     Copy + Default + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self>
 {
     fn lift(x: Fp) -> Self;
+    /// Optional exact projection for caching periodic polynomial evaluations.
+    fn as_base(self) -> Option<Fp> {
+        None
+    }
 }
 impl Field for Fp {
+    fn as_base(self) -> Option<Fp> {
+        Some(self)
+    }
     fn lift(x: Fp) -> Self {
         x
     }
 }
 impl Field for pq_field::Fp3 {
+    fn as_base(self) -> Option<Fp> {
+        (self.0[1..] == [Fp::ZERO; 2]).then_some(self.0[0])
+    }
     fn lift(x: Fp) -> Self {
         Self::from_base(x)
     }

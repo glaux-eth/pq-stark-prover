@@ -6,9 +6,10 @@ use pq_sig::Signature;
 
 pub const SIG_PARAMS: Params = Params {
     blowup: 16,
-    queries: 43,
-    grinding: 22,
-    arity: 4,
+    queries: 46,
+    dedup_queries: false,
+    grinding: 23,
+    arity: 8,
     final_len: 64,
 };
 pub type SigProof = Proof<Poseidon2W12>;
