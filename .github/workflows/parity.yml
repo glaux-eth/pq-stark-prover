@@ -18,6 +18,7 @@ jobs:
         with:
           version: "1.7.1"
       - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo run --release -p xtask -- precomputed-v2 --check
       - run: cargo run --release -p xtask -- precomputed
       - run: git diff --exit-code contracts/src/generated/
       - run: git diff --exit-code crates/prover/src/roots.rs

@@ -19,6 +19,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo check --locked --offline -p xtask
+      - run: cargo check -p stark-core --no-default-features --offline
       - run: cargo check -p prover --no-default-features --offline
       - run: cargo test --workspace --offline
       - run: cargo test --workspace --release --offline -- --include-ignored
