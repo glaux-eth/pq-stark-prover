@@ -14,6 +14,8 @@ mod fri;
 pub mod multiproof;
 pub mod security;
 pub mod sig;
+#[cfg(feature = "negative-tests")]
+pub use algebra::Deep;
 pub use algebra::check_identity;
 use algebra::*;
 pub use fft::{Columns, Fft, root};

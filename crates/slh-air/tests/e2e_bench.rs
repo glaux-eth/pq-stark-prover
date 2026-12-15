@@ -1,9 +1,10 @@
+mod support;
 use pq_field::{Fp, Fp3};
 use slh_air::*;
 use std::time::Instant;
 
 #[test]
-#[ignore = "full 2^22-domain proof and grinding"]
+#[ignore = "production proof, signature mutations and preprocessing"]
 fn e2e_bench() {
     let (pk, sk) = slh_dsa::keygen_internal([1; 16], [2; 16], [3; 16]);
     let pk = pk.to_bytes();
@@ -19,9 +20,12 @@ fn e2e_bench() {
         vk_digest_slh_l0()
     );
     let now = Instant::now();
-    let proof = prove_slh_l0(&cache, &pk, &msg, &sig).unwrap();
+    let digest = support::trace_digest(&build_slh_trace(&pk, &msg, &sig).unwrap());
+    let proof = support::production("signed", digest, || {
+        prove_slh_l0(&cache, &pk, &msg, &sig).unwrap()
+    });
     println!(
-        "prove_slh_l0 {:?}, {} bytes",
+        "L0 trace and proof {:?}, {} bytes",
         now.elapsed(),
         proof.to_bytes().len()
     );

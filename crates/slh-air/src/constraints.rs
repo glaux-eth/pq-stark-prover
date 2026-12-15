@@ -177,10 +177,22 @@ fn compression<F: Field>(c: &[F], p: &[F], n: &[F], mut emit: impl FnMut(F)) {
     }
 }
 
-pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) {
-    let c = frame.current;
+pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, emit: impl FnMut(F)) {
+    let public = core::array::from_fn(|i| F::lift(frame.public[i]));
+    eval_symbolic(frame.current, frame.next, &public, frame.challenges, emit)
+}
+
+/// The recursive verifier supplies public words as wires in the same field as the openings.
+pub fn eval_symbolic<F: Field>(
+    current: &[F],
+    next: &[F],
+    public: &[F; 12],
+    challenges: [F; 2],
+    mut emit: impl FnMut(F),
+) {
+    let c = current;
     let p = &c[MAIN_COLS..AUX];
-    let n = frame.next;
+    let n = next;
     compression(c, p, n, &mut emit);
     let one = k::<F>(1);
     let lo = c[W_LO];
@@ -260,6 +272,6 @@ pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) 
     emit(p[P_WOTS_POOL_STEP] * more * (n[90] - step - one));
     emit(p[P_R63] * (n[94] - active * c[STEP14]));
     emit(p[P_R63] * (n[95] - active * c[STEP14] * chain));
-    serial::eval(c, p, n, frame.public, sh, sl, &mut emit);
-    logup::eval(c, p, n[98], frame.challenges, emit)
+    serial::eval(c, p, n, public, sh, sl, &mut emit);
+    logup::eval(c, p, n[98], challenges, emit)
 }

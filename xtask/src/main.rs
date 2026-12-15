@@ -1,5 +1,6 @@
 mod recursive;
 mod recursive_codegen;
+mod slh_recursion;
 use std::{fmt::Write, fs};
 mod bench;
 mod circuit;
@@ -25,11 +26,14 @@ fn main() {
         Some("precomputed") => precomputed(),
         Some("vectors") => vectors::generate(),
         Some("bench-v2") => bench::run(),
+        Some("slh-mixed-fixture") => slh_recursion::mixed_fixture(),
+        Some("bench-slh-recursion") => slh_recursion::bench(),
+        Some("slh-recursion-keys") => slh_recursion::keys(),
         Some("recursion-keys") => recursion::keys(),
         Some("bench-recursion") => recursion::bench(),
         Some("precomputed-v2") => v2::generate(),
         _ => panic!(
-            "expected precomputed, vectors, bench-v2, precomputed-v2, recursion-keys, bench-recursion, precomputed-recursive, recursive-runtime or recursive-vectors"
+            "expected precomputed, vectors, bench-v2, precomputed-v2, slh-recursion-keys, bench-slh-recursion, slh-mixed-fixture, recursion-keys, bench-recursion, precomputed-recursive, recursive-runtime or recursive-vectors"
         ),
     }
 }

@@ -63,6 +63,7 @@ pub struct Step {
 pub enum Block {
     Public(usize),
     Main,
+    Aux,
     Quotient,
     Fri(usize),
     Ood(usize),
@@ -85,6 +86,7 @@ impl Step {
 #[derive(Default)]
 pub struct Inputs {
     pub public: Vec<usize>,
+    pub challenges: [usize; 2],
     pub alpha: usize,
     pub z: usize,
     pub rho: usize,
@@ -99,6 +101,7 @@ pub struct Query {
     pub bits: [usize; 22],
     pub main: Vec<usize>,
     pub fixed: Vec<usize>,
+    pub aux: Vec<usize>,
     pub quotient: Vec<usize>,
     pub x: usize,
     pub fri: Vec<Fold>,
@@ -108,11 +111,8 @@ pub struct Fold {
     pub inverse: usize,
     pub depth: usize,
 }
-pub fn port(r: usize, j: usize) -> usize {
-    2 * PERIOD + 1 + 2 * r + j
-}
-pub fn ports(r: usize) -> [usize; 2] {
-    [port(r, 0), port(r, 1)]
+pub fn port(period: usize, r: usize, j: usize) -> usize {
+    2 * period + 1 + 2 * r + j
 }
 
 fn duplex(
@@ -130,9 +130,9 @@ fn duplex(
         s[j].set(CONT);
         if i * 6 < n {
             s[j].absorb(data(i * 6));
-            ids.push(port(j, 0));
+            ids.push(port(s.len(), j, 0));
             if i * 6 + 3 < n {
-                ids.push(port(j, 1));
+                ids.push(port(s.len(), j, 1));
             }
         }
         if i == n / 6 {
@@ -147,38 +147,56 @@ fn duplex(
 fn challenge(s: &mut [Step], r: &mut usize) -> usize {
     duplex(s, r, 8, 0, |_| unreachable!());
     s[*r - 1].set(CHALLENGE);
-    port(*r - 1, 0)
+    port(s.len(), *r - 1, 0)
 }
 
-pub fn schedule() -> (Vec<Step>, Inputs) {
-    let mut s = vec![Step::default(); PERIOD];
+pub fn schedule<S: Spec>() -> (Vec<Step>, Inputs) {
+    const { assert!(S::Child::PUBLIC_INPUTS_LEN.is_multiple_of(6)) };
+    let port = |r, j| self::port(S::PERIOD, r, j);
+    let ports = |r| [port(r, 0), port(r, 1)];
+    let mut s = vec![Step::default(); S::PERIOD];
+    let public = S::Child::PUBLIC_INPUTS_LEN;
+    let fri_start = 3 + usize::from(S::AUX);
+    let rotation = S::PARAMS.blowup.ilog2() as usize;
     let mut t = Inputs::default();
     s[0].set(START);
-    s[PERIOD - 1].set(END);
-    for i in 0..8 {
+    s[S::PERIOD - 1].set(END);
+    for i in 0..public / 6 {
         s[2 + i].set(PUBLIC);
         s[2 + i].absorb(Block::Public(6 * i));
         t.public.extend(ports(2 + i));
     }
-    let mut r = 10;
-    duplex(&mut s, &mut r, 11, 48, Block::Public);
-    for i in 0..8 {
-        s[10 + i].links = ports(2 + i);
+    let absorb_start = 2 + public / 6;
+    let mut r = absorb_start;
+    duplex(&mut s, &mut r, 11, public, Block::Public);
+    for i in 0..public / 6 {
+        s[absorb_start + i].links = ports(2 + i);
     }
     let mut roots = vec![duplex(&mut s, &mut r, 6, 6, |_| Block::Main), vec![]];
+    if S::AUX {
+        t.challenges = core::array::from_fn(|_| challenge(&mut s, &mut r));
+        roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Aux));
+    }
     t.alpha = challenge(&mut s, &mut r);
     roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Quotient));
     t.z = challenge(&mut s, &mut r);
     s[r - 1].set(Z);
-    t.ood = duplex(&mut s, &mut r, 12, 169 * 3, Block::Ood);
+    t.ood = duplex(
+        &mut s,
+        &mut r,
+        12,
+        stark_core::ood_len::<S::Child>() * 3,
+        Block::Ood,
+    );
     t.rho = challenge(&mut s, &mut r);
     t.linear = challenge(&mut s, &mut r);
     for j in 0..4 {
         roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Fri(j)));
         t.betas.push(challenge(&mut s, &mut r));
     }
-    t.poly = duplex(&mut s, &mut r, 12, 64 * 3, Block::Poly);
-    s[r - 1].set(HIGH);
+    t.poly = duplex(&mut s, &mut r, 12, S::PARAMS.final_len * 3, Block::Poly);
+    let high = r - 1;
+    s[high].set(HIGH);
     s[r].set(POW);
     s[r + 1].set(HEAD);
     s[r + 1].constant = fp(3);
@@ -187,8 +205,8 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
     s[r + 2].set(POW_END);
     s[r + 2].set(UPDATE);
     r += 3;
-    assert_eq!(r, 177);
-    for _ in 0..SIG_PARAMS.queries {
+    let first_index = r + 1;
+    for _ in 0..S::PARAMS.queries {
         s[r].set(HEAD);
         s[r].constant = fp(9);
         s[r].set(CONT);
@@ -197,10 +215,10 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
         s[r + 1].set(INDEX);
         r += 2;
     }
-    assert_eq!(r, 269);
-    for j in 0..SIG_PARAMS.queries {
+    let end_draws = r;
+    for j in 0..S::PARAMS.queries {
         let mut q = Query::default();
-        for (tree, (len, depth)) in OPENINGS.into_iter().enumerate() {
+        for (tree, (len, depth)) in S::OPENINGS.iter().copied().enumerate() {
             s[r - 1].set(LEAF);
             s[r - 1].data = Some(Block::Leaf(j, tree, 0));
             let mut group = vec![0, 0];
@@ -222,16 +240,24 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
                 }
                 r += 1;
             }
-            let size = if tree < 3 { 22 } else { depth + 3 };
-            let g = if tree < 3 {
+            let size = if tree < fri_start {
+                22
+            } else {
+                depth + (len / 3).ilog2() as usize
+            };
+            let g = if tree < fri_start {
                 root(1 << size)
             } else {
                 root(1 << size).inv().unwrap()
             };
             for h in 0..depth {
-                // Trace trees commit in coset order, rotating four low
+                // Trace trees commit in coset order, rotating the low
                 // bits to the top. FRI commits the unrotated base index.
-                let bit = if tree < 3 { (h + 4) % depth } else { h };
+                let bit = if tree < fri_start {
+                    (h + rotation) % depth
+                } else {
+                    h
+                };
                 let step = &mut s[r];
                 step.set(PATH);
                 step.data = Some(Block::Sibling(j, tree, h));
@@ -240,14 +266,14 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
                 step.constant = g.pow(1 << bit);
                 if h == 0 {
                     step.set(FIRST);
-                    step.offset = if tree < 3 {
+                    step.offset = if tree < fri_start {
                         W
                     } else {
-                        W.inv().unwrap().pow(1 << (3 * (tree - 3)))
+                        W.inv().unwrap().pow(1 << (3 * (tree - fri_start)))
                     };
                     if tree == 0 {
                         step.set(MAIN);
-                        step.links[1] = port(178 + 2 * j, 0);
+                        step.links[1] = port(first_index + 2 * j, 0);
                     }
                 } else {
                     step.set(DM);
@@ -261,7 +287,7 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
                     step.set(if h == 1 { LO } else { HI });
                     group[h - 1] = port(r, 1);
                 }
-                if h == depth - 1 && (tree == 0 || tree >= 3) {
+                if h == depth - 1 && (tree == 0 || tree >= fri_start) {
                     step.set(POINT);
                 }
                 r += 1;
@@ -281,7 +307,8 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
                     q.x = port(r - 1, 1);
                 }
                 1 => q.fixed = group,
-                2 => q.quotient = group,
+                2 if S::AUX => q.aux = group,
+                t if t == fri_start - 1 => q.quotient = group,
                 _ => q.fri.push(Fold {
                     group,
                     inverse: port(r - 1, 1),
@@ -292,22 +319,21 @@ pub fn schedule() -> (Vec<Step>, Inputs) {
         }
         t.queries.push(q);
     }
-    assert_eq!(r, 7813);
-    for step in &mut s[268..r] {
+    for step in &mut s[end_draws - 1..r] {
         step.set(FREE);
     }
-    s[176].links[0] = port(174, 0);
+    s[high + 3].links[0] = port(high + 1, 0);
     // Check the scaled copy as well as the original limb. Scaling alone
     // would allow modular division by a power of two.
-    for i in 173..269 {
-        let tail = &mut s[7813 + i - 173];
+    for i in high..end_draws {
+        let tail = &mut s[r + i - high];
         tail.set(SHORT);
         tail.links[1] = port(i, 1);
     }
     (s, t)
 }
 
-pub fn eval<const M: usize, F: Field>(
+pub fn eval<const M: usize, S: Spec, F: Field>(
     vk: &Digest,
     f: &Frame<'_, F>,
     s: &[F],
@@ -318,7 +344,7 @@ pub fn eval<const M: usize, F: Field>(
     let k = |v| F::lift(fp(v));
     let one = k(1);
     let a = f.x - one;
-    let b = f.x - F::lift(root(M * PERIOD).inv().unwrap());
+    let b = f.x - F::lift(root(M * S::PERIOD).inv().unwrap());
     let first = one - a * c[175];
     let last = one - b * c[176];
     emit(a * first);
@@ -331,7 +357,7 @@ pub fn eval<const M: usize, F: Field>(
 
     let bit = c[136];
     let digest = p2w12_chip::digest(c, s[DM]);
-    let fixed = SIG_ROOTS[2].map(&k);
+    let fixed = S::ROOT.map(&k);
     let delta = |i: usize, j: usize| if i == j { one } else { F::default() };
     for i in 0..6 {
         emit(s[START] * (state[i] - F::lift(vk[i])));
@@ -382,7 +408,7 @@ pub fn eval<const M: usize, F: Field>(
     let beta = f.challenges[1];
     let b3 = beta * beta * beta;
     let block = absorb.iter().fold(F::default(), |acc, &x| acc * beta + x);
-    let acc = c[AUX_START + 6];
+    let acc = c[S::AUX_START + 6];
     emit(first * acc);
     emit(n[29] - acc - s[PUBLIC] * (b3 * b3 * acc + block - acc) + last * f.public_eval);
     emit(bit * (one - bit));

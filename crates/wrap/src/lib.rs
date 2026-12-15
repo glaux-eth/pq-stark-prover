@@ -13,8 +13,12 @@ use stark_core::{
 mod keys;
 mod p2w12_4row;
 pub mod schedule;
+mod slh;
+mod slh_keys;
 mod witness;
 use schedule::*;
+pub use slh::*;
+pub use slh_keys::*;
 pub const ROWS: usize = 32768;
 pub const L2_PARAMS: Params = Params {
     blowup: 512,
@@ -39,7 +43,23 @@ pub const NEXT: &[usize] = &[
 fn fp(v: u64) -> Fp {
     Fp::from_canonical_checked(v).unwrap()
 }
+/// Keep the key, transcript domain, OOD identity and shifted columns paired.
+trait Inner<const M: usize>: Air + Sized {
+    const ROOTS: [[u64; 6]; 3];
+    const PREFIXES: [[u8; 48]; 5];
+    fn air() -> Result<Self>;
+}
+impl<const M: usize> Inner<M> for RecAir<M> {
+    const ROOTS: [[u64; 6]; 3] = keys::ROOTS;
+    const PREFIXES: [[u8; 48]; 5] = L1_VK_DIGESTS;
+    fn air() -> Result<Self> {
+        Self::new()
+    }
+}
 pub fn l1_key<const M: usize>() -> Result<L1Key> {
+    inner_key::<M, RecAir<M>>()
+}
+fn inner_key<const M: usize, A: Inner<M>>() -> Result<L1Key> {
     let i = [4, 16, 32]
         .iter()
         .position(|&n| n == M)
@@ -48,9 +68,9 @@ pub fn l1_key<const M: usize>() -> Result<L1Key> {
         n: M * PERIOD,
         params: L1_PARAMS,
         period: PERIOD,
-        root: Some(keys::ROOTS[i].map(fp)),
+        root: Some(A::ROOTS[i].map(fp)),
     };
-    if key.prefix::<RecAir<M>>()?.state() != L1_VK_DIGESTS[i + 2] {
+    if key.prefix::<A>()?.state() != A::PREFIXES[i + 2] {
         return Err(Error::Parameters);
     }
     Ok(key)
@@ -81,8 +101,12 @@ fn context(proof: &L1Proof) -> Vec<Fp> {
 }
 /// Replay the L1 verifier through the nonce. Bind the full state to L2
 /// before drawing the independent L1 queries.
-fn derive<const M: usize>(p: &[Fp], nonce: u64, statement: &[Fp]) -> Result<([Fp; 12], L1Derived)> {
-    let mut t = l1_key::<M>()?.prefix::<RecAir<M>>()?;
+fn derive<const M: usize, A: Inner<M>>(
+    p: &[Fp],
+    nonce: u64,
+    statement: &[Fp],
+) -> Result<([Fp; 12], L1Derived)> {
+    let mut t = inner_key::<M, A>()?.prefix::<A>()?;
     if p.len() != CONTEXT || (M == 4 && p[36..42].iter().any(|&v| v != Fp::ZERO)) {
         return Err(Error::Shape);
     }
@@ -130,7 +154,7 @@ fn derive<const M: usize>(p: &[Fp], nonce: u64, statement: &[Fp]) -> Result<([Fp
     let draws =
         core::array::from_fn(|_| t.squeeze_bits((M * PERIOD * L1_PARAMS.blowup).ilog2() as u8));
     stark_core::check_identity(
-        &RecAir::<M>::new()?,
+        &A::air()?,
         M * PERIOD,
         statement,
         challenges,
@@ -177,18 +201,26 @@ pub fn prove_wrap<const M: usize>(
     public_inputs_hash: [u8; 32],
     l1: &L1Proof,
 ) -> Result<Vec<u8>> {
-    let statement = recursion::public_inputs(pairs);
-    recursion::verify_l1::<M>(&l1_key::<M>()?, &statement, l1)?;
-    let ctx = context(l1);
-    let (p, d) = derive::<M>(&ctx, l1.nonce, &statement)?;
-    let mut air = WrapAir::<M> {
+    prove_for::<M, RecAir<M>, WrapAir<M>>(&recursion::public_inputs(pairs), l1, |table| WrapAir {
         public_inputs_hash,
-        table: Table::new::<M>(&ctx, &d)?,
-    };
-    let main = air.witness(l1)?;
-    check_rows(&air, &main, &p)?;
-    air.table.cache();
-    let cache = PreprocessedCommit::<K384>::new::<WrapAir<M>>(ROWS, L2_PARAMS, vec![])?;
+        table,
+    })
+}
+
+fn prove_for<const M: usize, A: Inner<M>, B: Air>(
+    statement: &[Fp],
+    l1: &L1Proof,
+    outer: impl FnOnce(Table) -> B,
+) -> Result<Vec<u8>> {
+    stark_core::verify(&A::air()?, &inner_key::<M, A>()?, statement, l1)?;
+    let ctx = context(l1);
+    let (p, d) = derive::<M, A>(&ctx, l1.nonce, statement)?;
+    let mut table = Table::for_inner::<M, A>(&ctx, &d)?;
+    let main = table.witness(l1)?;
+    check_rows(&table, &main, &p)?;
+    table.cache();
+    let air = outer(table);
+    let cache = PreprocessedCommit::<K384>::new::<B>(ROWS, L2_PARAMS, vec![])?;
     let proof = stark_core::prove(&air, &cache, &p, main)?;
     let mut bytes: Vec<_> = ctx.iter().flat_map(|x| x.to_be_bytes()).collect();
     bytes.extend(l1.nonce.to_be_bytes());
@@ -202,6 +234,18 @@ pub fn verify_wrap<const M: usize>(
     public_inputs_hash: [u8; 32],
     bytes: &[u8],
 ) -> Result<()> {
+    verify_for::<M, RecAir<M>, WrapAir<M>>(&recursion::public_inputs(pairs), bytes, |table| {
+        WrapAir {
+            public_inputs_hash,
+            table,
+        }
+    })
+}
+fn verify_for<const M: usize, A: Inner<M>, B: Air>(
+    statement: &[Fp],
+    bytes: &[u8],
+    outer: impl FnOnce(Table) -> B,
+) -> Result<()> {
     let (prefix, wire) = bytes.split_at_checked(CONTEXT * 8).ok_or(Error::Shape)?;
     let (nonce, wire) = wire.split_at_checked(8).ok_or(Error::Shape)?;
     let ctx = prefix
@@ -210,21 +254,17 @@ pub fn verify_wrap<const M: usize>(
         .iter()
         .map(|&v| Fp::from_be_bytes_checked(v).ok_or(Error::Shape))
         .collect::<Result<Vec<_>>>()?;
-    let (p, d) = derive::<M>(
+    let (p, d) = derive::<M, A>(
         &ctx,
         u64::from_be_bytes(nonce.try_into().unwrap()),
-        &recursion::public_inputs(pairs),
+        statement,
     )?;
-    let air = WrapAir::<M> {
-        public_inputs_hash,
-        table: Table::new::<M>(&ctx, &d)?,
-    };
-
+    let air = outer(Table::for_inner::<M, A>(&ctx, &d)?);
     let proof = Proof::from_multiproof_bytes(&air, &l2_key(), &p, wire)?;
     stark_core::verify(&air, &l2_key(), &p, &proof)
 }
 /// Check every row before investing in the full-size commitment and grind.
-fn check_rows<const M: usize>(air: &WrapAir<M>, main: &Columns<Fp>, p: &[Fp]) -> Result<()> {
+fn check_rows(table: &Table, main: &Columns<Fp>, p: &[Fp]) -> Result<()> {
     for i in 0..ROWS {
         let current: [Fp; WIDTH] = core::array::from_fn(|j| main[j][i]);
         let next: [Fp; NEXT.len()] = core::array::from_fn(|j| main[NEXT[j]][(i + 1) % ROWS]);
@@ -242,9 +282,9 @@ fn check_rows<const M: usize>(air: &WrapAir<M>, main: &Columns<Fp>, p: &[Fp]) ->
                 challenges: [Fp::ZERO; 2],
             },
             phase,
-            &air.table.q[i / 4 % 256],
-            &air.table.s[i / 4],
-            &air.table.constants,
+            &table.q[i / 4 % 256],
+            &table.s[i / 4],
+            &table.constants,
             |v| {
                 valid &= v == Fp::ZERO;
                 count += 1;

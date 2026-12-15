@@ -5,7 +5,7 @@ const WIDTH: usize = AUX_START + RecAir::<1>::AUX_COLS;
 // Upper bound in units of one trace column. Fixed columns and x count
 // as variables, while challenges and public inputs are constants.
 #[derive(Clone, Copy, Default)]
-struct Degree(usize);
+pub(crate) struct Degree(pub(crate) usize);
 impl Field for Degree {
     fn lift(_: Fp) -> Self {
         Self(0)
@@ -147,36 +147,45 @@ fn fixture() -> (SigProof, [PublicSlot; 4]) {
         })
         .clone()
 }
-fn check<const M: usize>(air: &RecAir<M>, cols: &Columns<Fp>, public: &[Fp]) -> bool {
+pub(crate) fn check<const M: usize, const D: usize, S: Spec>(
+    air: &Engine<M, D, S>,
+    cols: &Columns<Fp>,
+    public: &[Fp],
+) -> bool {
     let challenges = challenges();
     let aux = air.auxiliary(cols, public, challenges).unwrap();
-    let n = PERIOD * M;
+    let n = S::PERIOD * M;
     let g = root(n);
     let mut x = Fp::ONE;
     let mut bad = 0;
+    let mut storage = [Fp3::ZERO; WIDTH + 1];
+    let current = &mut storage[..S::AUX_START + 7];
+    let public_eval = air.public_eval(public, challenges);
     for r in 0..n {
-        let current: [Fp3; WIDTH] = core::array::from_fn(|i| match i {
-            0..MAIN_WIDTH => Fp3::from_base(cols[i][r]),
-            MAIN_WIDTH..AUX_START => Fp3::from_base(air.fixed[r % PERIOD][i - MAIN_WIDTH]),
-            _ => aux[i - AUX_START][r],
-        });
+        for (i, v) in current.iter_mut().enumerate() {
+            *v = match i {
+                0..MAIN_WIDTH => Fp3::from_base(cols[i][r]),
+                _ if i < S::AUX_START => Fp3::from_base(air.fixed[r % S::PERIOD][i - MAIN_WIDTH]),
+                _ => aux[i - S::AUX_START][r],
+            };
+        }
         let next: [Fp3; 30] = core::array::from_fn(|j| {
-            let i = RecAir::<M>::NEXT_COLS[j];
+            let i = Engine::<M, D, S>::NEXT_COLS[j];
             let k = (r + 1) % n;
             if i < MAIN_WIDTH {
                 Fp3::from_base(cols[i][k])
             } else {
-                aux[i - AUX_START][k]
+                aux[i - S::AUX_START][k]
             }
         });
         let mut j = 0;
         air.eval_constraints(
             Frame {
                 x: Fp3::from_base(x),
-                current: &current,
+                current,
                 next: &next,
                 public,
-                public_eval: air.public_eval(public, challenges),
+                public_eval,
                 challenges,
             },
             |v| {
@@ -189,11 +198,12 @@ fn check<const M: usize>(air: &RecAir<M>, cols: &Columns<Fp>, public: &[Fp]) -> 
                 j += 1;
             },
         );
+        assert_eq!(j, 247);
         x *= g;
     }
     bad == 0
 }
-const FAST: Params = Params {
+pub(crate) const FAST: Params = Params {
     blowup: 8,
     queries: 4,
     grinding: 0,
@@ -374,7 +384,7 @@ fn recommitted_mutations() {
     let copy = air
         .steps
         .iter()
-        .position(|s| s.has(SHORT) && s.links[1] == port(high, 1))
+        .position(|s| s.has(SHORT) && s.links[1] == port(PERIOD, high, 1))
         .unwrap();
     let mut bad = main.clone();
     for (r, value) in [(high, 64), (copy, PERIOD)] {
@@ -429,16 +439,19 @@ fn recommitted_mutations() {
 
 #[test]
 fn exact_range_endpoints() {
+    endpoints::<Sig4>(9)
+}
+pub(crate) fn endpoints<S: Spec>(pow_shift: usize) {
     // Isolate the range equations from the permutation producing the sample.
-    let x = root(PERIOD);
-    for (flag, shift) in [(POW_END, 9), (INDEX, 32)] {
+    let x = root(S::PERIOD);
+    for (flag, shift) in [(POW_END, pow_shift), (INDEX, 32)] {
         let limit = (pq_field::P - 1) >> (32 - shift);
         for value in [limit - 1, limit] {
             let mut s = [Fp::ZERO; CONTROLS];
             s[flag] = Fp::ONE;
-            let mut c = [Fp::ZERO; WIDTH];
+            let mut c = vec![Fp::ZERO; S::AUX_START + 7];
             c[175] = (x - Fp::ONE).inv().unwrap();
-            c[176] = (x - root(PERIOD).inv().unwrap()).inv().unwrap();
+            c[176] = (x - root(S::PERIOD).inv().unwrap()).inv().unwrap();
             let high = value >> shift;
             c[170] = fp(high & 8191);
             c[171] = fp((high >> 13) & 8191);
@@ -450,12 +463,12 @@ fn exact_range_endpoints() {
                 c[137] = fp(value & 0x3fffff);
                 c[138] = fp((value >> 22) & 1023);
             } else {
-                c[137] = fp(value & 511);
-                assert_eq!(logup::bridge(&c, &n, &s)[0][0], fp(value));
+                c[137] = fp(value & ((1 << shift) - 1));
+                assert_eq!(logup::bridge::<S, _>(&c, &n, &s)[0][0], fp(value));
             }
             let mut residuals = Vec::new();
-            schedule::eval::<1, _>(
-                &vk_digest_l0(),
+            schedule::eval::<1, S, _>(
+                &S::vk(),
                 &Frame {
                     x,
                     current: &c,

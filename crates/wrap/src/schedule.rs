@@ -55,7 +55,10 @@ pub struct L1Derived {
 }
 impl Table {
     pub fn new<const M: usize>(p: &[Fp], d: &L1Derived) -> Result<Self> {
-        let key = l1_key::<M>()?;
+        Self::for_inner::<M, RecAir<M>>(p, d)
+    }
+    pub(super) fn for_inner<const M: usize, A: Inner<M>>(p: &[Fp], d: &L1Derived) -> Result<Self> {
+        let key = inner_key::<M, A>()?;
         if p.len() != CONTEXT {
             return Err(Error::Shape);
         }
@@ -82,7 +85,7 @@ impl Table {
             cubic(&mut constants, 15 + 3 * j, b);
         }
         let mut next = [Fp3::ZERO; 246];
-        for (i, &j) in RecAir::<M>::NEXT_COLS.iter().enumerate() {
+        for (i, &j) in A::NEXT_COLS.iter().enumerate() {
             next[j] = weights[246 + i];
         }
         let mut r = 1;
