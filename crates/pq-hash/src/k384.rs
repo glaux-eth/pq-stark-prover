@@ -1,7 +1,7 @@
 //! Twin Keccak-256. All integers and field limbs are big-endian.
 use crate::{StarkHasher, Transcript, hasher::words, keccak256};
 use alloc::vec::Vec;
-use pq_field::Fp;
+use pq_field::{Fp, Fp3};
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug)]
@@ -14,6 +14,10 @@ pub enum K384Tag {
     TranscriptQuery = 0x06,
     TranscriptPow = 0x07,
     PublicInputs = 0x08,
+    AbsorbFp = 0x09,
+    AbsorbFp3 = 0x0a,
+    AbsorbFpSlice = 0x0b,
+    AbsorbFp3Slice = 0x0c,
 }
 use K384Tag::*;
 pub type Digest384 = [u8; 48];
@@ -61,6 +65,19 @@ impl Transcript for K384Transcript {
     fn absorb_bytes(&mut self, b: &[u8]) {
         self.step(TranscriptAbsorb, b)
     }
+    fn absorb_fp(&mut self, x: Fp) {
+        self.step(AbsorbFp, &x.to_be_bytes());
+    }
+    fn absorb_fp3(&mut self, x: Fp3) {
+        self.step(AbsorbFp3, &x.to_be_192());
+    }
+    fn absorb_fp_slice(&mut self, xs: &[Fp]) {
+        self.step(AbsorbFpSlice, &words(xs));
+    }
+    fn absorb_fp3_slice(&mut self, xs: &[Fp3]) {
+        let bytes: Vec<_> = xs.iter().flat_map(|x| x.to_be_192()).collect();
+        self.step(AbsorbFp3Slice, &bytes);
+    }
     fn absorb_digest(&mut self, d: Digest384) {
         self.absorb_bytes(&d)
     }
@@ -86,6 +103,30 @@ impl Transcript for K384Transcript {
         u32::from_be_bytes(*keccak256(&input).first_chunk().unwrap()).leading_zeros()
             >= u32::from(bits)
     }
+}
+#[test]
+fn typed_absorptions() {
+    let mut t = K384Transcript::init(b"slices");
+    let row = [Fp::ONE; 9];
+    let expected = |t: &K384Transcript, tag, data: &[Fp]| {
+        K384::hash(tag, &[&t.state()[..], &words(data)].concat())
+    };
+    let fp = expected(&t, AbsorbFp, &row[..1]);
+    t.absorb_fp(row[0]);
+    assert_eq!(t.state(), fp);
+    let fp3 = expected(&t, AbsorbFp3, &row[..3]);
+    t.absorb_fp3(Fp3([Fp::ONE; 3]));
+    assert_eq!(t.state(), fp3);
+
+    // Identical bytes under two different slice types, one step per slice.
+    let mut cubic = t.clone();
+    let base_slice = expected(&t, AbsorbFpSlice, &row);
+    let cubic_slice = expected(&t, AbsorbFp3Slice, &row);
+    t.absorb_fp_slice(&row);
+    cubic.absorb_fp3_slice(&[Fp3([Fp::ONE; 3]); 3]);
+    assert_eq!(t.state(), base_slice);
+    assert_eq!(cubic.state(), cubic_slice);
+    assert_ne!(t.state(), cubic.state());
 }
 #[test]
 fn twin_prefix() {

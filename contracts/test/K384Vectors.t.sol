@@ -45,6 +45,15 @@ contract K384Vectors {
         require(s.hi == V.INIT_HI && s.lo == V.INIT_LO);
         K.absorb(s, "abc");
         require(s.hi == V.ABSORB_HI && s.lo == V.ABSORB_LO);
+        K.absorbFp(s, 0xffffffff00000000);
+        require(s.hi == V.ABSORB_FP_HI && s.lo == V.ABSORB_FP_LO);
+        K.absorbFp3(s, 0xffffffff00000000_0000000000000007_0000000012345678);
+        require(s.hi == V.ABSORB_FP3_HI && s.lo == V.ABSORB_FP3_LO);
+        bytes memory row = abi.encodePacked(uint64(1), uint64(2), uint64(3), uint64(4), uint64(5), uint64(6));
+        K.absorbFpSlice(s, row);
+        require(s.hi == V.ABSORB_FP_SLICE_HI && s.lo == V.ABSORB_FP_SLICE_LO);
+        K.absorbFp3Slice(s, row);
+        require(s.hi == V.ABSORB_FP3_SLICE_HI && s.lo == V.ABSORB_FP3_SLICE_LO);
         uint256 x = K.squeezeFp3(s);
         require(x == V.CHALLENGE && s.hi == V.SQUEEZED_HI && s.lo == V.SQUEEZED_LO);
         K.absorb(s, abi.encodePacked(V.LEAF_HI, V.LEAF_LO));

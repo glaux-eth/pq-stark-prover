@@ -37,6 +37,7 @@ fn test_logup_two_phase_roundtrip_and_negative_mutation() {
             queries: 5,
             grinding: 4,
             arity,
+            dedup_queries: true,
             final_len: 2,
         };
         let cache = PreprocessedCommit::<H>::new::<Lookup>(16, p, vec![]).unwrap();
@@ -53,7 +54,7 @@ fn test_logup_two_phase_roundtrip_and_negative_mutation() {
     }
     run::<K384>(2, 8);
     run::<Poseidon2W12>(4, 16);
-    run::<K384>(4, 64);
+    run::<K384>(8, 64);
     run::<K384>(2, 256);
 }
 
@@ -80,6 +81,7 @@ fn reuse_periodic_commitment_and_check_shape() {
         queries: 4,
         grinding: 0,
         arity: 4,
+        dedup_queries: true,
         final_len: 1,
     };
     let values = [Fp::ONE, Fp::from(2), Fp::from(3), Fp::from(4)];
@@ -108,6 +110,7 @@ fn reject_invalid_parameters() {
         queries: 3,
         grinding: 0,
         arity: 2,
+        dedup_queries: true,
         final_len: 1,
     };
     for bad in [
@@ -119,4 +122,34 @@ fn reject_invalid_parameters() {
     ] {
         assert_eq!(bad.check::<Lookup>(16), Err(Error::Parameters));
     }
+}
+
+#[test]
+fn independent_draws_and_deduplication() {
+    let mut key = Key::<K384> {
+        n: 16,
+        period: 16,
+        params: Params {
+            blowup: 8,
+            queries: 128,
+            dedup_queries: false,
+            grinding: 0,
+            arity: 8,
+            final_len: 2,
+        },
+        root: None,
+    };
+    let mut transcript = <K384 as StarkHasher>::Transcript::init(b"sampling");
+    let mut direct = transcript.clone();
+    direct.absorb_bytes(&0u64.to_be_bytes());
+    let expected: Vec<_> = (0..128).map(|_| direct.squeeze_bits(7) as usize).collect();
+    let raw = key.draws(&mut transcript, 0).unwrap();
+    assert_eq!(raw, expected);
+    assert_eq!(transcript.state(), direct.state());
+    assert!(raw.iter().enumerate().any(|(i, x)| raw[..i].contains(x)));
+    key.params.dedup_queries = true;
+    let mut transcript = <K384 as StarkHasher>::Transcript::init(b"sampling");
+    let mut unique = key.draws(&mut transcript, 0).unwrap();
+    unique.sort_unstable();
+    assert_eq!(unique, (0..128).collect::<Vec<_>>());
 }

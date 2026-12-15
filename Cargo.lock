@@ -59,6 +59,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "recursion"
+version = "0.1.0"
+dependencies = [
+ "air",
+ "pq-field",
+ "pq-hash",
+ "pq-sig",
+ "stark-core",
+]
+
+[[package]]
 name = "stark-core"
 version = "0.1.0"
 dependencies = [
@@ -78,5 +89,6 @@ dependencies = [
  "pq-hash",
  "pq-sig",
  "prover",
+ "recursion",
  "stark-core",
 ]

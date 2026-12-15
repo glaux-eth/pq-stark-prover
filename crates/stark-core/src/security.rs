@@ -21,7 +21,9 @@ pub struct SoundnessReport {
     pub proximity_error: f64,
     pub deep_error: f64,
     pub fri_error: f64,
+    pub total_error: f64,
     pub proven_johnson_bits: f64,
+    /// Informational only. Excluded from the acceptance budget.
     pub conjectured_bits: f64,
 }
 
@@ -61,6 +63,12 @@ fn power(mut x: f64, mut n: usize) -> f64 {
     y
 }
 impl SoundnessReport {
+    /// Classical three-layer union bound in bits, including the lookup error.
+    pub fn union_bound(children: usize, l0: &Self, l1: &Self, l2: &Self) -> f64 {
+        // Eight memory tuples of degree four and four scalar range terms per row.
+        let lookup = 36.0 * 8192.0 * children as f64 / power(P as f64, 3);
+        bits(children as f64 * l0.total_error + l1.total_error + l2.total_error + lookup)
+    }
     /// Use batch_factor = 1 for independent weights or the number of
     /// batched terms for powers of one challenge. m = 4 throughout.
     pub fn calculate(
@@ -102,14 +110,15 @@ impl SoundnessReport {
         let finite = query(sqrt_rho * (1.0 + 0.5 / m));
         let conjectured = query(rho);
         let gap = power(m + 0.5, 7) * domain * domain / (rho * sqrt_rho * size);
-        let proximity_error = batch_factor as f64 * gap / 3.0;
+        // Power batching, plus a separate gap for the (x + lambda) adjustment.
+        let proximity_error = (batch_factor as f64 + 1.0) * gap / 3.0;
         // Two opening points. The cubic sampler excludes a zero top limb.
         let ood_size = if extension == 1 {
             size
         } else {
             size - size / base
         };
-        let deep_error = list / size
+        let deep_error = batch_factor as f64 * list / size
             + ((degree as f64 + 1.0) * n + 2.0) * list * list / (ood_size - 2.0 * domain - n);
         let mut d = rows;
         let mut arities = 0;
@@ -131,6 +140,7 @@ impl SoundnessReport {
             proximity_error,
             deep_error,
             fri_error,
+            total_error: before + finite,
             proven_johnson_bits: bits(before + finite),
             conjectured_bits: bits(before + conjectured),
         }
@@ -140,16 +150,17 @@ impl SoundnessReport {
 fn profiles() {
     use ChallengeField::*;
     for (blowup, queries, grinding, log_rows) in
-        [(16, 43, 22, 18), (64, 27, 24, 18), (256, 19, 30, 15)]
+        [(16, 46, 23, 18), (64, 28, 24, 18), (256, 19, 30, 15)]
     {
         let p = Params {
             blowup,
             queries,
             grinding,
-            arity: 4,
+            arity: 8,
+            dedup_queries: blowup == 256,
             final_len: 64,
         };
-        let r = SoundnessReport::calculate(p, 1 << log_rows, 8, Cubic, 1);
+        let r = SoundnessReport::calculate(p, 1 << log_rows, 8, Cubic, 300);
         assert!(r.proven_johnson_bits >= 100.0 && r.conjectured_bits > r.proven_johnson_bits);
         assert!(
             SoundnessReport::calculate(p, 1 << log_rows, 8, Base, 1).proven_johnson_bits < 64.0
@@ -160,6 +171,7 @@ fn profiles() {
         queries: 40,
         grinding: 16,
         arity: 4,
+        dedup_queries: true,
         final_len: 16,
     };
     let r = SoundnessReport::calculate(p, 1 << 17, 8, Quadratic, 169);
@@ -170,6 +182,7 @@ fn profiles() {
         queries: 19,
         grinding: 24,
         arity: 16,
+        dedup_queries: true,
         final_len: 16,
     };
     let r = SoundnessReport::calculate(actual, 1 << 16, 8, Quadratic, 169);
