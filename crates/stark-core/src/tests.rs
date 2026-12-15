@@ -140,16 +140,18 @@ fn independent_draws_and_deduplication() {
         root: None,
     };
     let mut transcript = <K384 as StarkHasher>::Transcript::init(b"sampling");
+    let witness = transcript.grind(0);
     let mut direct = transcript.clone();
-    direct.absorb_bytes(&0u64.to_be_bytes());
+    direct.absorb_bytes(&witness.to_be_bytes());
     let expected: Vec<_> = (0..128).map(|_| direct.squeeze_bits(7) as usize).collect();
-    let raw = key.draws(&mut transcript, 0).unwrap();
+    let raw = key.draws(&mut transcript, witness).unwrap();
     assert_eq!(raw, expected);
     assert_eq!(transcript.state(), direct.state());
     assert!(raw.iter().enumerate().any(|(i, x)| raw[..i].contains(x)));
     key.params.dedup_queries = true;
     let mut transcript = <K384 as StarkHasher>::Transcript::init(b"sampling");
-    let mut unique = key.draws(&mut transcript, 0).unwrap();
+    let witness = transcript.grind(0);
+    let mut unique = key.draws(&mut transcript, witness).unwrap();
     unique.sort_unstable();
     assert_eq!(unique, (0..128).collect::<Vec<_>>());
 }
