@@ -1,0 +1,178 @@
+//! Classical error budgets. See ethSTARK v1.2 §§5.10.2, 6.2 and
+//! BCIKS20 Thm 1.5. Grinding applies only to the query term. These
+//! estimates exclude hash attacks, reduction losses and recursive composition.
+use super::Params;
+use pq_field::P;
+
+#[derive(Clone, Copy, Debug)]
+pub enum ChallengeField {
+    Base,
+    Quadratic,
+    Cubic,
+}
+
+#[derive(Debug)]
+pub struct SoundnessReport {
+    pub johnson_radius: f64,
+    pub limiting_query_bits: f64,
+    pub finite_query_bits: f64,
+    pub conjectured_query_bits: f64,
+    pub grinding_error: f64,
+    pub proximity_error: f64,
+    pub deep_error: f64,
+    pub fri_error: f64,
+    pub proven_johnson_bits: f64,
+    pub conjectured_bits: f64,
+}
+
+// Binary logarithm by repeated squaring, also available without libm.
+fn bits(mut probability: f64) -> f64 {
+    if probability >= 1.0 {
+        return 0.0;
+    }
+    if probability == 0.0 {
+        return f64::INFINITY;
+    }
+    let mut result = 0.0;
+    while probability < 1.0 {
+        probability *= 2.0;
+        result += 1.0;
+    }
+    let mut unit = 0.5;
+    for _ in 0..53 {
+        probability *= probability;
+        if probability >= 2.0 {
+            result -= unit;
+            probability *= 0.5;
+        }
+        unit *= 0.5;
+    }
+    result
+}
+fn power(mut x: f64, mut n: usize) -> f64 {
+    let mut y = 1.0;
+    while n > 0 {
+        if n & 1 != 0 {
+            y *= x;
+        }
+        x *= x;
+        n >>= 1;
+    }
+    y
+}
+impl SoundnessReport {
+    /// Use batch_factor = 1 for independent weights or the number of
+    /// batched terms for powers of one challenge. m = 4 throughout.
+    pub fn calculate(
+        p: Params,
+        rows: usize,
+        degree: usize,
+        field: ChallengeField,
+        batch_factor: usize,
+    ) -> Self {
+        assert!(rows.is_power_of_two() && rows > 8 && p.blowup.is_power_of_two() && p.blowup > 1);
+        assert!(
+            p.final_len.is_power_of_two()
+                && p.final_len < rows
+                && p.arity.is_power_of_two()
+                && p.arity > 1
+                && batch_factor > 0
+        );
+        let extension = match field {
+            ChallengeField::Base => 1,
+            ChallengeField::Quadratic => 2,
+            ChallengeField::Cubic => 3,
+        };
+        let base = P as f64;
+        let size = power(base, extension);
+        let rho = 1.0 / p.blowup as f64;
+        let log_b = p.blowup.ilog2();
+        let sqrt_rho = power(0.5, (log_b / 2) as usize)
+            * if log_b % 2 == 1 {
+                core::f64::consts::FRAC_1_SQRT_2
+            } else {
+                1.0
+            };
+        let n = rows as f64;
+        let domain = n / rho;
+        let m = 4.0;
+        let list = m / (rho - 2.0 * m / domain);
+        let grinding_error = power(0.5, p.grinding as usize);
+        let query = |a| power(a, p.queries) * grinding_error;
+        let finite = query(sqrt_rho * (1.0 + 0.5 / m));
+        let conjectured = query(rho);
+        let gap = power(m + 0.5, 7) * domain * domain / (rho * sqrt_rho * size);
+        let proximity_error = batch_factor as f64 * gap / 3.0;
+        // Two opening points. The cubic sampler excludes a zero top limb.
+        let ood_size = if extension == 1 {
+            size
+        } else {
+            size - size / base
+        };
+        let deep_error = list / size
+            + ((degree as f64 + 1.0) * n + 2.0) * list * list / (ood_size - 2.0 * domain - n);
+        let mut d = rows;
+        let mut arities = 0;
+        while d > p.final_len {
+            let k = p.arity.min(d / p.final_len);
+            arities += k;
+            d /= k;
+        }
+        // Remaining geometric sum of proximity errors and fold challenges.
+        let fri_error =
+            gap / 6.0 + (2.0 * m + 1.0) * (domain + 1.0) * arities as f64 / (sqrt_rho * size);
+        let before = proximity_error + deep_error + fri_error;
+        Self {
+            johnson_radius: 1.0 - sqrt_rho,
+            limiting_query_bits: bits(query(sqrt_rho)),
+            finite_query_bits: bits(finite),
+            conjectured_query_bits: bits(conjectured),
+            grinding_error,
+            proximity_error,
+            deep_error,
+            fri_error,
+            proven_johnson_bits: bits(before + finite),
+            conjectured_bits: bits(before + conjectured),
+        }
+    }
+}
+#[test]
+fn profiles() {
+    use ChallengeField::*;
+    for (blowup, queries, grinding, log_rows) in
+        [(16, 43, 22, 18), (64, 27, 24, 18), (256, 19, 30, 15)]
+    {
+        let p = Params {
+            blowup,
+            queries,
+            grinding,
+            arity: 4,
+            final_len: 64,
+        };
+        let r = SoundnessReport::calculate(p, 1 << log_rows, 8, Cubic, 1);
+        assert!(r.proven_johnson_bits >= 100.0 && r.conjectured_bits > r.proven_johnson_bits);
+        assert!(
+            SoundnessReport::calculate(p, 1 << log_rows, 8, Base, 1).proven_johnson_bits < 64.0
+        );
+    }
+    let p = Params {
+        blowup: 8,
+        queries: 40,
+        grinding: 16,
+        arity: 4,
+        final_len: 16,
+    };
+    let r = SoundnessReport::calculate(p, 1 << 17, 8, Quadratic, 169);
+    assert!((r.proven_johnson_bits - 62.0).abs() < 1.0);
+    assert!((r.limiting_query_bits - 76.0).abs() < 1e-8);
+    let actual = Params {
+        blowup: 16,
+        queries: 19,
+        grinding: 24,
+        arity: 16,
+        final_len: 16,
+    };
+    let r = SoundnessReport::calculate(actual, 1 << 16, 8, Quadratic, 169);
+    assert_eq!(r.limiting_query_bits, 62.0);
+    assert!(r.proven_johnson_bits < 62.0);
+}

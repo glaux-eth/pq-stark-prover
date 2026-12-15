@@ -44,6 +44,11 @@ impl Field for Fp {
         x
     }
 }
+impl Field for pq_field::Fp3 {
+    fn lift(x: Fp) -> Self {
+        Self::from_base(x)
+    }
+}
 impl Field for Fp2 {
     fn lift(x: Fp) -> Self {
         Self([x, Fp::ZERO])

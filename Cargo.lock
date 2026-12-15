@@ -59,6 +59,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stark-core"
+version = "0.1.0"
+dependencies = [
+ "air",
+ "pq-field",
+ "pq-hash",
+ "pq-sig",
+]
+
+[[package]]
 name = "xtask"
 version = "0.1.0"
 dependencies = [
@@ -68,4 +78,5 @@ dependencies = [
  "pq-hash",
  "pq-sig",
  "prover",
+ "stark-core",
 ]

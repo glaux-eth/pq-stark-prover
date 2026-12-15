@@ -1,0 +1,428 @@
+//! Two-phase STARK over Goldilocks with cubic extension challenges.
+#![no_std]
+#![forbid(unsafe_code)]
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+use air::Field;
+use alloc::{vec, vec::Vec};
+use pq_field::{Fp, Fp3, W};
+use pq_hash::{GenericMerkleProof, GenericMerkleTree as Tree, StarkHasher, Transcript};
+mod algebra;
+mod fft;
+mod fri;
+pub mod security;
+pub mod sig;
+use algebra::*;
+pub use fft::Columns;
+use fft::{commit, interpolate, position, root};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Params {
+    pub blowup: usize,
+    pub queries: usize,
+    pub grinding: u8,
+    pub arity: usize,
+    /// Exclusive bound on the final degree.
+    pub final_len: usize,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Shape,
+    Parameters,
+    Witness,
+    Constraint,
+    Merkle,
+    Grinding,
+    Fri,
+}
+pub type Result<T> = core::result::Result<T, Error>;
+
+/// Current columns are main, fixed, then auxiliary. Next holds only
+/// NEXT_COLS, in the declared order. All constraints vanish on every trace row.
+pub struct Frame<'a, F> {
+    pub x: F,
+    pub current: &'a [F],
+    pub next: &'a [F],
+    pub public: &'a [Fp],
+    pub challenges: [F; 2],
+}
+pub trait Air: Sync {
+    const DOMAIN: &'static [u8];
+    const MAIN_COLS: usize;
+    const PREP_COLS: usize;
+    const AUX_COLS: usize;
+    const NEXT_COLS: &'static [usize];
+    const NUM_CONSTRAINTS: usize;
+    const PUBLIC_INPUTS_LEN: usize;
+    const MAX_DEGREE: usize;
+    fn eval_constraints<F: Field>(&self, frame: Frame<'_, F>, emit: impl FnMut(F));
+    fn auxiliary(
+        &self,
+        _main: &Columns<Fp>,
+        _public: &[Fp],
+        _challenges: [Fp3; 2],
+    ) -> Result<Columns<Fp3>> {
+        Ok(Vec::new())
+    }
+}
+fn width<A: Air>() -> usize {
+    A::MAIN_COLS + A::PREP_COLS + A::AUX_COLS
+}
+impl Params {
+    fn check<A: Air>(self, n: usize) -> Result<()> {
+        if !n.is_power_of_two()
+            || !matches!(self.blowup, 8 | 16 | 64 | 256)
+            || !matches!(self.arity, 2 | 4)
+            || !self.final_len.is_power_of_two()
+            || self.final_len >= n
+            || self.grinding > 32
+            || n.checked_mul(self.blowup)
+                .is_none_or(|m| m > u32::MAX as usize || self.queries == 0 || self.queries > m)
+            || A::MAIN_COLS == 0
+            || A::NUM_CONSTRAINTS == 0
+            || !(2..=self.blowup).contains(&A::MAX_DEGREE)
+            || A::NEXT_COLS
+                .iter()
+                .enumerate()
+                .any(|(i, &j)| j >= width::<A>() || A::NEXT_COLS[..i].contains(&j))
+        {
+            return Err(Error::Parameters);
+        }
+        Ok(())
+    }
+}
+/// Trusted verifier key. The fixed columns may repeat with a power-of-two period.
+#[derive(Clone, Copy)]
+pub struct Key<H: StarkHasher> {
+    pub n: usize,
+    pub params: Params,
+    pub period: usize,
+    pub root: Option<H::Digest>,
+}
+pub struct PreprocessedCommit<H: StarkHasher> {
+    key: Key<H>,
+    fixed: Columns<Fp>,
+    tree: Option<Tree<H>>,
+}
+impl<H: StarkHasher> PreprocessedCommit<H> {
+    pub fn new<A: Air>(n: usize, params: Params, mut fixed: Columns<Fp>) -> Result<Self> {
+        params.check::<A>(n)?;
+        let period = fixed.first().map_or(n, Vec::len);
+        if fixed.len() != A::PREP_COLS || !period.is_power_of_two() || period > n {
+            return Err(Error::Shape);
+        }
+        let tree = if fixed.is_empty() {
+            None
+        } else {
+            interpolate(&mut fixed, period)?;
+            Some(commit::<H, _>(
+                &fixed,
+                period,
+                params.blowup,
+                W.pow((n / period) as u64),
+            ))
+        };
+        let key = Key {
+            n,
+            params,
+            period,
+            root: tree.as_ref().map(Tree::root),
+        };
+        Ok(Self { key, fixed, tree })
+    }
+    pub fn key(&self) -> Key<H> {
+        self.key
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Opening<H: StarkHasher> {
+    pub row: Vec<Fp>,
+    pub path: GenericMerkleProof<H>,
+}
+impl<H: StarkHasher> Opening<H> {
+    fn check(&self, d: H::Digest, len: usize, i: usize, size: usize) -> Result<()> {
+        if self.row.len() != len || !self.path.verify(d, size, i, &self.row) {
+            Err(Error::Merkle)
+        } else {
+            Ok(())
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Query<H: StarkHasher> {
+    pub main: Opening<H>,
+    pub fixed: Option<Opening<H>>,
+    pub aux: Option<Opening<H>>,
+    pub quotient: Opening<H>,
+    pub fri: Vec<Opening<H>>,
+}
+#[derive(Clone, Debug)]
+pub struct Proof<H: StarkHasher> {
+    pub main: H::Digest,
+    pub aux: Option<H::Digest>,
+    pub quotient: H::Digest,
+    /// Current, quotient chunks, then masked next values.
+    pub ood: Vec<Fp3>,
+    pub fri: Vec<H::Digest>,
+    pub final_poly: Vec<Fp3>,
+    pub nonce: u64,
+    pub queries: Vec<Query<H>>,
+}
+impl<H: StarkHasher> Proof<H> {
+    /// Fixed layout with lengths and optional sections determined by the trusted key and AIR.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        H::encode(self.main, &mut out);
+        if let Some(d) = self.aux {
+            H::encode(d, &mut out);
+        }
+        H::encode(self.quotient, &mut out);
+        out.extend(self.ood.iter().flat_map(|x| x.to_be_192()));
+        for &d in &self.fri {
+            H::encode(d, &mut out);
+        }
+        out.extend(self.final_poly.iter().flat_map(|x| x.to_be_192()));
+        out.extend(self.nonce.to_be_bytes());
+        for q in &self.queries {
+            for o in core::iter::once(&q.main)
+                .chain(&q.fixed)
+                .chain(&q.aux)
+                .chain([&q.quotient])
+                .chain(&q.fri)
+            {
+                out.extend(o.row.iter().flat_map(|x| x.to_be_bytes()));
+                for &d in &o.path.siblings {
+                    H::encode(d, &mut out);
+                }
+            }
+        }
+        out
+    }
+}
+impl<H: StarkHasher> Key<H> {
+    fn start<A: Air>(&self, public: &[Fp], main: H::Digest) -> Result<(H::Transcript, [Fp3; 2])> {
+        let p = self.params;
+        p.check::<A>(self.n)?;
+        if public.len() != A::PUBLIC_INPUTS_LEN
+            || self.root.is_some() != (A::PREP_COLS > 0)
+            || !self.period.is_power_of_two()
+            || self.period > self.n
+        {
+            return Err(Error::Shape);
+        }
+        let mut t = H::Transcript::init(b"glaux.stark.v2");
+        t.absorb_bytes(A::DOMAIN);
+        for v in [
+            self.n,
+            self.period,
+            p.blowup,
+            p.queries,
+            p.grinding as usize,
+            p.arity,
+            p.final_len,
+            A::MAIN_COLS,
+            A::PREP_COLS,
+            A::AUX_COLS,
+            A::MAX_DEGREE,
+            A::NUM_CONSTRAINTS,
+            A::PUBLIC_INPUTS_LEN,
+            A::NEXT_COLS.len(),
+        ]
+        .iter()
+        .chain(A::NEXT_COLS)
+        {
+            t.absorb_bytes(&(*v as u64).to_be_bytes());
+        }
+        if let Some(r) = self.root {
+            t.absorb_digest(r);
+        }
+        for &v in public {
+            t.absorb_fp(v);
+        }
+        t.absorb_digest(main);
+        let challenges = if A::AUX_COLS > 0 {
+            [t.squeeze_fp3(), t.squeeze_fp3()]
+        } else {
+            [Fp3::ZERO; 2]
+        };
+        Ok((t, challenges))
+    }
+    fn draws(&self, t: &mut H::Transcript, nonce: u64) -> Result<Vec<usize>> {
+        if !t.valid_nonce(nonce, self.params.grinding) {
+            return Err(Error::Grinding);
+        }
+        t.absorb_bytes(&nonce.to_be_bytes());
+        let mut ids = Vec::new();
+        let bits = (self.n * self.params.blowup).ilog2() as u8;
+        while ids.len() < self.params.queries {
+            let i = t.squeeze_bits(bits) as usize;
+            if !ids.contains(&i) {
+                ids.push(i);
+            }
+        }
+        Ok(ids)
+    }
+}
+fn ood_point<H: StarkHasher>(t: &mut H::Transcript, quotient: H::Digest) -> Fp3 {
+    t.absorb_digest(quotient);
+    loop {
+        let z = t.squeeze_fp3();
+        if z.0[2] != Fp::ZERO {
+            return z;
+        }
+    }
+}
+
+pub fn prove<A: Air, H: StarkHasher>(
+    air: &A,
+    cache: &PreprocessedCommit<H>,
+    public: &[Fp],
+    mut main: Columns<Fp>,
+) -> Result<Proof<H>> {
+    let key = cache.key;
+    let n = key.n;
+    let p = key.params;
+    let b = p.blowup;
+    p.check::<A>(n)?;
+    if main.len() != A::MAIN_COLS
+        || cache.fixed.len() != A::PREP_COLS
+        || public.len() != A::PUBLIC_INPUTS_LEN
+    {
+        return Err(Error::Shape);
+    }
+    // Keep original witness columns only when the second phase needs them.
+    let original = (A::AUX_COLS > 0).then(|| main.clone());
+    interpolate(&mut main, n)?;
+    let tree = commit::<H, _>(&main, n, b, W);
+    let (mut t, challenges) = key.start::<A>(public, tree.root())?;
+    let mut aux = if let Some(cols) = original {
+        air.auxiliary(&cols, public, challenges)?
+    } else {
+        vec![]
+    };
+    if aux.len() != A::AUX_COLS {
+        return Err(Error::Shape);
+    }
+    let aux_tree = if aux.is_empty() {
+        None
+    } else {
+        interpolate(&mut aux, n)?;
+        Some(commit::<H, _>(&aux, n, b, W))
+    };
+    let aux_root = aux_tree.as_ref().map(Tree::root);
+    let composition = Composition::new(air, public, challenges, &mut t, aux_root)?;
+    let empty = vec![];
+    let mut trace = Polys {
+        main: &main,
+        fixed: &cache.fixed,
+        aux: &aux,
+        q: &empty,
+    };
+    let chunks = composition.quotient(&trace)?;
+    trace.q = &chunks;
+    let quotient = commit::<H, _>(&chunks, n, b, W);
+    let z = ood_point::<H>(&mut t, quotient.root());
+    let ood = trace.ood::<A>(z);
+    composition.check(n, z, &ood)?;
+    let deep = Deep::new::<A>(&mut t, n, z, &ood);
+    let (layers, final_poly) = fri::commit::<H>(&mut t, deep.codeword::<A>(&trace, b), p)?;
+    let nonce = t.grind(p.grinding);
+    let ids = key.draws(&mut t, nonce)?;
+    let queries = ids
+        .into_iter()
+        .map(|i| Query {
+            main: fft::open(&tree, &main, i, b, W),
+            fixed: cache.tree.as_ref().map(|tr| {
+                fft::open(
+                    tr,
+                    &cache.fixed,
+                    i % (key.period * b),
+                    b,
+                    W.pow((n / key.period) as u64),
+                )
+            }),
+            aux: aux_tree.as_ref().map(|tr| fft::open(tr, &aux, i, b, W)),
+            quotient: fft::open(&quotient, &chunks, i, b, W),
+            fri: layers.iter().map(|layer| layer.open(i)).collect(),
+        })
+        .collect();
+    Ok(Proof {
+        main: tree.root(),
+        aux: aux_root,
+        quotient: quotient.root(),
+        ood,
+        fri: layers.iter().map(fri::Layer::root).collect(),
+        final_poly,
+        nonce,
+        queries,
+    })
+}
+
+pub fn verify<A: Air, H: StarkHasher>(
+    air: &A,
+    key: &Key<H>,
+    public: &[Fp],
+    proof: &Proof<H>,
+) -> Result<()> {
+    let n = key.n;
+    let p = key.params;
+    let b = p.blowup;
+    let (mut t, challenges) = key.start::<A>(public, proof.main)?;
+    let composition = Composition::new(air, public, challenges, &mut t, proof.aux)?;
+    let z = ood_point::<H>(&mut t, proof.quotient);
+    composition.check(n, z, &proof.ood)?;
+    let deep = Deep::new::<A>(&mut t, n, z, &proof.ood);
+    let rounds = fri::rounds(n, p);
+    if proof.fri.len() != rounds.len()
+        || proof.final_poly.len() != p.final_len
+        || proof.queries.len() != p.queries
+    {
+        return Err(Error::Shape);
+    }
+    let steps: Vec<_> = rounds
+        .into_iter()
+        .zip(&proof.fri)
+        .map(|(r, &d)| {
+            t.absorb_digest(d);
+            (r, t.squeeze_fp3())
+        })
+        .collect();
+    for &v in &proof.final_poly {
+        t.absorb_fp3(v);
+    }
+    for (i, q) in key
+        .draws(&mut t, proof.nonce)?
+        .into_iter()
+        .zip(&proof.queries)
+    {
+        let index = position(i, n, b);
+        q.main.check(proof.main, A::MAIN_COLS, index, n * b)?;
+        let mut row: Vec<_> = q.main.row.iter().copied().map(Fp3::lift).collect();
+        match (key.root, &q.fixed) {
+            (Some(d), Some(o)) => {
+                let size = key.period * b;
+                o.check(d, A::PREP_COLS, position(i % size, key.period, b), size)?;
+                row.extend(o.row.iter().copied().map(Fp3::lift));
+            }
+            (None, None) => {}
+            _ => return Err(Error::Shape),
+        }
+        let mut extend = |d, o: &Opening<H>, width| -> Result<()> {
+            o.check(d, 3 * width, index, n * b)?;
+            row.extend(o.row.as_chunks::<3>().0.iter().copied().map(Fp3));
+            Ok(())
+        };
+        match (proof.aux, &q.aux) {
+            (Some(d), Some(o)) => extend(d, o, A::AUX_COLS)?,
+            (None, None) => {}
+            _ => return Err(Error::Shape),
+        }
+        extend(proof.quotient, &q.quotient, A::MAX_DEGREE - 1)?;
+        let x = W * root(n * b).pow(i as u64);
+        fri::verify(proof, &steps, q, i, deep.value::<A>(x, &row))?;
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests;

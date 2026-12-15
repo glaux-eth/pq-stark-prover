@@ -1,7 +1,10 @@
-//! Canonical Goldilocks arithmetic and its quadratic extension.
+//! Canonical Goldilocks arithmetic and its quadratic and cubic extensions.
 #![no_std]
 #![forbid(unsafe_code)]
+extern crate alloc;
+pub mod fp3;
 use core::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
+pub use fp3::Fp3;
 
 pub const P: u64 = 0xFFFF_FFFF_0000_0001;
 const EPSILON: u64 = (1 << 32) - 1;
@@ -177,6 +180,7 @@ macro_rules! field_ops {
 }
 field_ops!(Fp);
 field_ops!(Fp2);
+field_ops!(Fp3);
 
 /// Entry k has order 2^k.
 pub const TWO_ADIC_GENERATORS: [Fp; 33] = {

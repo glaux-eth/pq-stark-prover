@@ -37,5 +37,6 @@ jobs:
                   print(name, len(code))
                   assert len(code) <= 24576, name
           PY
+      - run: python3 check_runtime.py
       - run: forge test --offline -vv
       - run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --offline --out out-osaka --cache-path cache/osaka -vv

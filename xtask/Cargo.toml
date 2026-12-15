@@ -13,3 +13,4 @@ pq-field.workspace = true
 bridge.workspace = true
 air.workspace = true
 prover = { workspace = true, features = ["std"] }
+stark-core = { workspace = true, features = ["std"] }

@@ -148,13 +148,13 @@ pub const PARTIAL: [u64; 22] = [
     0xFBB7865901A1EC41,
 ];
 #[inline]
-fn sbox(x: Fp) -> Fp {
+pub(crate) fn sbox(x: Fp) -> Fp {
     let x2 = x.square();
     x2.square() * (x2 * x)
 }
 
 #[inline]
-fn block([a, b, c, d]: [u128; 4]) -> [u128; 4] {
+pub(crate) fn block([a, b, c, d]: [u128; 4]) -> [u128; 4] {
     let sum = (a + b) + (c + d);
     [
         sum + a + b + b,
