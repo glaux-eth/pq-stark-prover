@@ -48,7 +48,7 @@ target/release/pqsp verify-recursive --proof batch-v2.proof --public-inputs-hash
 
 All four [fixtures](vectors/v2) passed native verification and the mock v0.7 EntryPoint tests on Prague and Osaka. The five-signature fixture includes a two-key operation and repeats the last pair to fill 16 slots.
 
-At 128 signatures, verification used 3,070,482 gas. The encoded submission occupied 107,800 bytes and cost 4,904,109 gas, or 38,314 per signature rounded up. Both forks passed all four limits. The recursive verifier runtime measures 24,203 bytes, leaving 373 bytes under EIP-170. The classical Johnson union bound is 101.027347 bits at this capacity with 512× blowup, 17 distinct queries and 29 grinding bits. See the [measurements](docs/evidence-v2.md) and [security assumptions](docs/security-budget.md).
+At 128 signatures, verification used 3,070,482 gas. The encoded submission occupied 107,800 bytes and cost 4,904,109 gas, or 38,314 per signature rounded up. Both forks passed all four limits. The recursive verifier runtime measures 24,203 bytes, leaving 373 bytes under EIP-170. The classical Johnson union bound is 101.027347 bits at this capacity with 512× blowup, 17 distinct queries and 29 grinding bits. See the [measurements](docs/evidence-v2.md), [security assumptions](docs/security-budget.md), and [cryptographic security analysis](docs/security-reduction.md).
 
 ## V1 batch proofs
 
