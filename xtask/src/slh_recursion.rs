@@ -3,7 +3,7 @@ use pq_field::Fp;
 use recursion::*;
 use std::{fmt::Write, fs, time::Instant};
 #[path = "../../vectors/slh/fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 
 fn digest<const M: usize>() -> ([u64; 6], [u8; 48]) {
     let k = preprocess_slh_l1b::<M>().unwrap().key();
@@ -197,7 +197,7 @@ fn run<const M: usize>(repeat: bool, fixtures: bool) {
     println!("total={:?}", start.elapsed());
 }
 
-fn header(records: &[bridge_slh::Record]) -> bridge_slh::BatchHeader {
+pub(super) fn header(records: &[bridge_slh::Record]) -> bridge_slh::BatchHeader {
     use bridge_slh::*;
     let leaves: Vec<_> = records.iter().map(|r| r.leaf().unwrap()).collect();
     BatchHeader {
@@ -257,4 +257,48 @@ pub fn mixed_fixture() {
     wrap::verify_wrap_slh(pairs, hash, &wire).unwrap();
     bridge.extend(wire);
     fs::write("vectors/slh/n5.bin", bridge).unwrap();
+}
+
+// The benchmark uses synthetic hashes. Prove a real EntryPoint v0.7 operation
+// separately so account validation exercises the deployed aggregator unchanged.
+pub fn entrypoint_fixture() {
+    use bridge_slh::*;
+    let (pk, sk) = slh_dsa::keygen_internal([1; 16], [2; 16], [3; 16]);
+    let record = Record {
+        user_op_hash: super::vectors::operation(0).user_op_hash,
+        keys: vec![pk],
+    };
+    let msg = op_digest(
+        record.user_op_hash,
+        key_set_hash(&record.key_ids()).unwrap(),
+    );
+    let mut h = header(std::slice::from_ref(&record));
+    h.entry_point = [0x11; 20];
+    h.aggregator = [0x22; 20];
+    fs::create_dir_all("target").unwrap();
+    fs::write("target/slh.bridge", encode_bridge(&h, &[record]).unwrap()).unwrap();
+    fs::write(
+        "target/slh.sigs",
+        slh_dsa::sign_pure(&sk, &msg, None).as_bytes(),
+    )
+    .unwrap();
+    let status = std::process::Command::new("cargo")
+        .args([
+            "run",
+            "--release",
+            "--offline",
+            "-p",
+            "pqsp-cli",
+            "--",
+            "prove-slh-recursive",
+            "--bridge",
+            "target/slh.bridge",
+            "--signatures",
+            "target/slh.sigs",
+            "--out",
+            "vectors/slh/entrypoint.bin",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
 }

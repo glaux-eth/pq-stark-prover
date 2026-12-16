@@ -58,3 +58,86 @@ The standard release suite checks the trace digests and the pinned Keccak-256 di
 ```sh
 cargo test --release --offline -p slh-air --features reprove -- --ignored
 ```
+
+## Prove and verify from the CLI
+
+Pass a header and packed records in `batch.bridge`. Concatenate the 7,856-byte
+Pure signatures in record order, then key-ID order within each record. Supply
+one signature per real slot. The prover derives all padding and verifies the
+result before returning the combined bridge and proof.
+
+```sh
+cargo run --release --offline -p pqsp-cli -- prove-slh-recursive \
+  --bridge batch.bridge --signatures batch.sigs --out batch.bin
+cargo run --release --offline -p pqsp-cli -- verify-slh-recursive \
+  --program-id 8051004fae53fb3d5b18eeb0251e0c29724a3e9809743656ef1a5263ee0e85db \
+  --proof batch.bin
+```
+
+Add `--public-inputs-hash HEX64` to check the header hash against an independent
+commitment. Verification alone does not enforce a deployment's expiry window.
+
+## Solidity and test vectors
+
+```sh
+cargo run --release --offline -p xtask -- precomputed-slh-recursive --check
+cargo run --release --offline -p xtask -- slh-recursive-runtime --check
+cargo run --release --offline -p xtask -- slh-recursive-vectors --check
+```
+
+Omit `--check` on the first two commands to regenerate the Solidity AIR and
+runtime pins, in that order. The runtime command requires Foundry and a cached
+Solidity 0.8.28 compiler. It compares both forks before pinning each runtime.
+Deploy `SlhWrapBindingAndAir` and `SlhRecAirEval` first. Pass those addresses in
+that order to `SlhRecursiveBatchVerifier`. The constructor writes `WRAP` and
+`REC` to storage slots 0 and 1. This keeps both deployment addresses out of
+the runtime bytecode and gives it one hash across deployments. The security boundary is the runtime guard
+`WRAP.codehash != WRAP_HASH || REC.codehash != REC_HASH` on every
+`verifyProof` call. `StarkBatchAggregatorSlh` also verifies the code
+hashes of both stored addresses at deployment, alongside the verifier runtime
+hash and scheme 1 program ID.
+
+The vector check requires all six binary fixtures, including the three
+distinct-operation batches and the EntryPoint fixture. To generate
+distinct-operation proofs, reuse the same cache directory to resume work.
+
+```sh
+cargo run --release --offline -p xtask -- slh-recursive-vectors \
+  --cache-dir target/slh-recursive --max-batch 128
+```
+
+The supported ceilings are 16, 64 and 128. Each operation uses the same
+public key and a distinct hash `[i; 32]`. Slot zero reuses `n16.l0`. The
+generator verifies cached `l0-XXX.proof`, `l1a-XX.proof` and `l1b-N.proof`
+against their inputs. It writes completed batches to `n16-distinct.bin`,
+`n64.bin` and `n128.bin`, preserving the padded `n16.bin` fixture.
+
+The synthetic hashes allow registration and gas tests. The separate
+`slh-entrypoint-fixture` command runs the CLI prover for an actual packed
+operation and writes `vectors/slh/entrypoint.bin`. The EntryPoint test uses
+this proof for registration, account validation, execution and nonce replay.
+Run `python3 check_recursive_gas.py` from `contracts/` after both builds to
+measure isolated submissions including calldata and the transaction floor.
+The 39,000 gas per signature limit applies at 128 signatures. See the
+[release measurements](evidence-v3.md) for all six fixtures.
+
+## Re-wrap a cached aggregation proof
+
+`rewrap-slh-l1b` takes the cached `l1b-128.proof` for the deterministic
+128-operation batch. It verifies the cached proof for those exact keys and
+messages, binds the new header in L2, verifies the combined bundle, and
+atomically writes it to the output path. Standard output contains one JSON
+object with the header, public inputs hash and byte counts.
+
+```sh
+cargo run --release --offline -p xtask -- rewrap-slh-l1b \
+  --l1b target/slh-recursive/l1b-128.proof --chain-id 1 \
+  --entry-point "$ENTRY_POINT" --aggregator "$AGGREGATOR" \
+  --batch-seq 1 --valid-until "$VALID_UNTIL" \
+  --da-commitment "$DA_COMMITMENT" --out target/slh-mainnet.bin
+```
+
+Use the target deployment's EntryPoint and aggregator addresses and an expiry
+inside its submission window. The addresses and commitment accept hex with or
+without a `0x` prefix. The sequence defaults to one. The predecessor hash is
+zero and the operation hashes are synthetic.

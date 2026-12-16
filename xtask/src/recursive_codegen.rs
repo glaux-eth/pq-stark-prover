@@ -1,7 +1,7 @@
 use super::{HEAD, hex};
 use air::Field;
 use pq_field::{Fp, Fp3};
-use recursion::RecAir;
+use recursion::{RecAir, RecSlhAggAir};
 use stark_core::{Air, Frame, root};
 use std::{
     cell::RefCell,
@@ -98,13 +98,16 @@ impl Field for Reg {
 fn regs<const N: usize>(i: usize) -> [Reg; N] {
     core::array::from_fn(|j| Reg(i + j))
 }
-fn rec<const M: usize>(dynamic: Vec<[u64; 3]>) -> Trace {
+fn rec<const M: usize, A: Air>(air: &A, dynamic: Vec<[u64; 3]>) -> Trace {
+    assert_eq!(A::PUBLIC_INPUTS_LEN, M * 48);
+    assert_eq!(A::NEXT_COLS, RecAir::<M>::NEXT_COLS);
+    assert_eq!(stark_core::ood_len::<A>(), 276);
     TRACE.set(Trace {
         rec: true,
         dynamic,
         ..Trace::default()
     });
-    RecAir::<M>::new().unwrap().eval_constraints(
+    air.eval_constraints(
         Frame {
             x: Reg(276),
             current: &regs::<239>(0),
@@ -125,17 +128,36 @@ fn data(out: &mut String, name: &str, v: &[u8]) {
     out.pop();
     out.push_str(";\n");
 }
-fn constants<const M: usize>(out: &mut String) {
-    let key = l1_key::<M>().unwrap();
+fn constants<const M: usize, A: Air, B: Air>(
+    out: &mut String,
+    prefix: &str,
+    key: recursion::L1Key,
+    expected: [u8; 48],
+) {
+    assert_eq!(key.n, M * recursion::PERIOD);
     data(
         out,
-        &format!("L1_PREFIX_{M}"),
-        &key.prefix::<RecAir<M>>().unwrap().state(),
+        &format!("{prefix}L1_PREFIX_{M}"),
+        &key.prefix::<A>().unwrap().state(),
     );
     data(
         out,
-        &format!("KEY_{M}"),
+        &format!("{prefix}KEY_{M}"),
         key.root.unwrap().map(Fp::to_be_bytes).as_flattened(),
+    );
+    let state = wrap::l2_key().prefix::<B>().unwrap().state();
+    assert_eq!(state, expected);
+    if M == 4 {
+        data(out, &format!("{prefix}L2_PREFIX"), &state);
+    }
+}
+
+fn v2_constants<const M: usize>(out: &mut String) {
+    constants::<M, RecAir<M>, WrapAir<M>>(
+        out,
+        "",
+        l1_key::<M>().unwrap(),
+        wrap::l2_key().prefix::<WrapAir<4>>().unwrap().state(),
     );
     use stark_core::security::{ChallengeField::Cubic, SoundnessReport};
     use stark_core::sig::{SIG_PARAMS, SigAir};
@@ -162,15 +184,6 @@ fn constants<const M: usize>(out: &mut String) {
         mid.proven_johnson_bits,
         high.proven_johnson_bits
     );
-    let state = wrap::l2_key().prefix::<WrapAir<M>>().unwrap().state();
-    // Capacity is bound through the L1 prefix and the resulting state.
-    assert_eq!(
-        state,
-        wrap::l2_key().prefix::<WrapAir<4>>().unwrap().state()
-    );
-    if M == 4 {
-        data(out, "L2_PREFIX", &state);
-    }
     let t = Table::new::<M>(&[Fp::ZERO; wrap::CONTEXT], &L1Derived::default()).unwrap();
     println!("M={M} slots={} total={}", t.slots, 28 * t.slots);
 }
@@ -297,9 +310,24 @@ const PHASE: usize = SHIFT + NEXT.len();
 const QUERY: usize = PHASE + 4;
 const SPARSE: usize = QUERY + Q;
 const CONSTANTS: usize = SPARSE + S;
+fn rec_circuit(a: &impl Air, b: &impl Air, c: &impl Air) -> Trace {
+    let lifts = [
+        rec::<4, _>(a, vec![]),
+        rec::<16, _>(b, vec![]),
+        rec::<32, _>(c, vec![]),
+    ]
+    .map(|t| t.lifts);
+    let [x, y, z] = lifts;
+    assert_eq!(x.len(), y.len());
+    assert_eq!(x.len(), z.len());
+    rec::<4, _>(a, (0..x.len()).map(|i| [x[i], y[i], z[i]]).collect())
+}
 fn circuits() -> (Trace, Trace) {
-    let [a, b, c] = [rec::<4>(vec![]), rec::<16>(vec![]), rec::<32>(vec![])].map(|t| t.lifts);
-    let rec = rec::<4>((0..a.len()).map(|i| [a[i], b[i], c[i]]).collect());
+    let rec = rec_circuit(
+        &RecAir::<4>::new().unwrap(),
+        &RecAir::<16>::new().unwrap(),
+        &RecAir::<32>::new().unwrap(),
+    );
     evaluate(
         &Frame {
             x: Reg(0),
@@ -337,7 +365,7 @@ fn schedule(t: &Trace, skip: usize) -> Vec<u32> {
     compact(&trace)
 }
 
-fn native(out: &mut String, name: &str, t: &Trace, n: usize) {
+fn native(out: &mut String, name: &str, size_name: &str, rounds: &str, t: &Trace, n: usize) {
     use pq_hash::poseidon2_w12::DIAG;
     let skip = if t.rec { 118 } else { 36 };
     let code = schedule(t, skip);
@@ -346,9 +374,13 @@ fn native(out: &mut String, name: &str, t: &Trace, n: usize) {
     let (ops, outputs) = packed.split_at(4 * len);
     let size = TEMP + len;
     let words = if t.rec { size } else { 544 };
-    writeln!(out, "    uint256 internal constant {name}_SIZE = {words};").unwrap();
+    writeln!(
+        out,
+        "    uint256 internal constant {size_name}_SIZE = {words};"
+    )
+    .unwrap();
     writeln!(out,"    function eval{name}(uint256[] memory registers, uint256 alpha) internal pure returns(uint256 sum) {{
-        bytes memory rounds = ROUNDS;
+        bytes memory rounds = {rounds};
         assembly (\"memory-safe\") {{").unwrap();
     out.push_str(include_str!("cubic.yul"));
     let total = (0..12)
@@ -600,13 +632,37 @@ fn dot_kernels() -> String {
         .replace("@HORNER@", horner.trim_end())
 }
 
+fn field_constants(out: &mut String) {
+    out.push_str(
+        "    uint256 private constant P = 0xffffffff00000001;
+    uint256 private constant MASK = 0xffffffffffffffff;
+    uint256 private constant BIAS_32P = 0x7fffffff80000000800003fffffffc0000000400001fffffffe000000020;
+    uint256 private constant WIDE = 0x1fffffffffffffffffffff;
+",
+    );
+}
+
+fn residual_example(out: &mut String, name: &str, residuals: &[Fp3]) {
+    let alpha = Fp3([17u32, 19, 23].map(Fp::from));
+    let oracle = residuals
+        .iter()
+        .rev()
+        .fold(Fp3::ZERO, |s, &v| s * alpha + v);
+    writeln!(
+        out,
+        "    uint192 internal constant {name}_EXAMPLE = 0x{};",
+        hex(&oracle.to_be_192())
+    )
+    .unwrap();
+}
+
 pub fn generate() {
     let (rec, wrap) = circuits();
     let mut out =
         format!("{HEAD}library P2SpxRecursivePrecomputed {{\n    // forgefmt: disable-start\n");
-    constants::<4>(&mut out);
-    constants::<16>(&mut out);
-    constants::<32>(&mut out);
+    v2_constants::<4>(&mut out);
+    v2_constants::<16>(&mut out);
+    v2_constants::<32>(&mut out);
     assert!(NEXT.iter().copied().eq((0..12).chain(36..53).chain(54..69)));
     data(
         &mut out,
@@ -625,33 +681,17 @@ pub fn generate() {
         .flat_map(u64::to_be_bytes)
         .collect();
     data(&mut out, "ROUNDS", &rc);
-    out.push_str(
-        "    uint256 private constant P = 0xffffffff00000001;
-    uint256 private constant MASK = 0xffffffffffffffff;
-    uint256 private constant BIAS_32P = 0x7fffffff80000000800003fffffffc0000000400001fffffffe000000020;
-    uint256 private constant WIDE = 0x1fffffffffffffffffffff;
-",
-    );
+    field_constants(&mut out);
     for (name, t, n) in [("REC", rec, 247), ("WRAP", wrap, RESIDUALS)] {
         assert_eq!(t.code.len() / 4 - t.ops.len(), n);
-        native(&mut out, name, &t, n);
+        native(&mut out, name, name, "ROUNDS", &t, n);
         // Cross-language fixtures also exercise residuals that vanish on valid rows.
         let (_, residuals) = if t.rec {
-            rec_example::<32>()
+            rec_example::<32>(&RecAir::<32>::new().unwrap())
         } else {
             wrap_example()
         };
-        let alpha = Fp3([17u32, 19, 23].map(Fp::from));
-        let oracle = residuals
-            .iter()
-            .rev()
-            .fold(Fp3::ZERO, |s, &v| s * alpha + v);
-        writeln!(
-            out,
-            "    uint192 internal constant {name}_EXAMPLE = 0x{};",
-            hex(&oracle.to_be_192())
-        )
-        .unwrap();
+        residual_example(&mut out, name, &residuals);
     }
     out.push_str(&dot_kernels());
     // Kernel oracles use the same inverse FFT and coefficient order as FRI.
@@ -678,56 +718,141 @@ pub fn generate() {
         .unwrap();
     }
     out.push_str("    // forgefmt: disable-end\n}\n");
-    let path = "contracts/src/generated/P2SpxRecursivePrecomputed.sol";
-    if std::env::args().nth(2).as_deref() == Some("--check") {
-        assert_eq!(out, fs::read_to_string(path).unwrap());
-    } else {
-        fs::write(path, out).unwrap();
+    output(
+        "contracts/src/generated/P2SpxRecursivePrecomputed.sol",
+        &out,
+    );
+}
+
+fn slh_constants<const M: usize>(out: &mut String) {
+    constants::<M, RecSlhAggAir<M>, wrap::WrapSlhAir<M>>(
+        out,
+        "SLH_",
+        wrap::slh_l1b_key::<M>().unwrap(),
+        wrap::SLH_L2_PREFIX,
+    );
+    let union = recursion::slh_union_bits::<M>();
+    assert!(union >= 101.0);
+    println!("N={} SLH union bits={union:.6}", 4 * M);
+}
+
+fn slh_circuit() -> Trace {
+    rec_circuit(
+        &RecSlhAggAir::<4>::new().unwrap(),
+        &RecSlhAggAir::<16>::new().unwrap(),
+        &RecSlhAggAir::<32>::new().unwrap(),
+    )
+}
+
+pub fn generate_slh() {
+    let mut out = format!(
+        "{HEAD}import {{P2SpxRecursivePrecomputed as Shared}} from \"./P2SpxRecursivePrecomputed.sol\";\n\nlibrary SlhRecursivePrecomputed {{\n    // forgefmt: disable-start\n"
+    );
+    slh_constants::<4>(&mut out);
+    slh_constants::<16>(&mut out);
+    slh_constants::<32>(&mut out);
+    field_constants(&mut out);
+    let t = slh_circuit();
+    let n = RecSlhAggAir::<4>::NUM_CONSTRAINTS;
+    assert_eq!(t.code.len() / 4 - t.ops.len(), n);
+    native(&mut out, "SlhRec", "SLH_REC", "Shared.ROUNDS", &t, n);
+    let (_, residuals) = rec_example::<32>(&RecSlhAggAir::<32>::new().unwrap());
+    residual_example(&mut out, "SLH_REC", &residuals);
+    out.push_str("    // forgefmt: disable-end\n}\n");
+    output("contracts/src/generated/SlhRecursivePrecomputed.sol", &out);
+}
+
+fn output(path: &str, out: &str) {
+    match std::env::args().nth(2).as_deref() {
+        Some("--check") => assert_eq!(out, fs::read_to_string(path).unwrap(), "stale {path}"),
+        None => fs::write(path, out).unwrap(),
+        _ => panic!("expected [--check]"),
     }
 }
+
+fn deployed(contract: &str, osaka: bool) -> Vec<u8> {
+    let mut forge = std::process::Command::new("forge");
+    forge
+        .current_dir("contracts")
+        .args(["inspect", "--offline", contract, "deployedBytecode"]);
+    if osaka {
+        forge.env("FOUNDRY_CONFIG", "foundry.osaka.toml").args([
+            "--out",
+            "out-osaka",
+            "--cache-path",
+            "cache/osaka",
+        ]);
+    } else {
+        forge.env("FOUNDRY_CONFIG", "foundry.toml");
+    }
+    let result = forge.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let text = std::str::from_utf8(&result.stdout)
+        .unwrap()
+        .trim()
+        .strip_prefix("0x")
+        .unwrap();
+    assert!(text.len().is_multiple_of(2) && (48..=49152).contains(&text.len()));
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn pin(out: &mut String, name: &str, contract: &str, both: bool) {
+    let bytes = deployed(contract, false);
+    if both {
+        assert_eq!(
+            bytes,
+            deployed(contract, true),
+            "{contract} differs between Prague and Osaka"
+        );
+    }
+    writeln!(
+        out,
+        "    bytes32 internal constant {name} = 0x{};",
+        hex(&pq_hash::keccak256(&bytes))
+    )
+    .unwrap();
+    println!("{contract} bytes={}", bytes.len());
+}
+const END: &str = "    // forgefmt: disable-end\n}\n";
 
 /// Pin both callees without embedding their runtimes in verifier initcode.
 pub fn runtime() {
     let mut out = format!("{HEAD}library RecursiveRuntime {{\n    // forgefmt: disable-start\n");
-    for (name, contract) in [
-        ("WRAP_HASH", "WrapBindingAndAir"),
-        ("REC_HASH", "RecAirEval"),
-    ] {
-        let result = std::process::Command::new("forge")
-            .current_dir("contracts")
-            .args(["inspect", "--offline", contract, "deployedBytecode"])
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let text = std::str::from_utf8(&result.stdout)
-            .unwrap()
-            .trim()
-            .strip_prefix("0x")
-            .unwrap();
-        assert!(text.len().is_multiple_of(2) && (48..=49152).contains(&text.len()));
-        let bytes: Vec<_> = (0..text.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-            .collect();
-        writeln!(
-            out,
-            "    bytes32 internal constant {name} = 0x{};",
-            hex(&pq_hash::keccak256(&bytes))
+    pin(&mut out, "WRAP_HASH", "WrapBindingAndAir", false);
+    pin(&mut out, "REC_HASH", "RecAirEval", false);
+    out.push_str(END);
+    output("contracts/src/generated/RecursiveRuntime.sol", &out);
+}
+
+pub fn slh_runtime() {
+    let path = "contracts/src/generated/SlhRecursiveRuntime.sol";
+    let mut out = format!("{HEAD}library SlhRecursiveRuntime {{\n    // forgefmt: disable-start\n");
+    pin(&mut out, "SLH_WRAP_HASH", "SlhWrapBindingAndAir", true);
+    pin(&mut out, "SLH_REC_HASH", "SlhRecAirEval", true);
+    // Recompile the verifier against the new evaluator pins before hashing it.
+    // Only the aggregator references the verifier pin.
+    if std::env::args().nth(2).is_none() {
+        fs::write(
+            path,
+            format!("{out}    bytes32 internal constant SLH_VERIFIER_HASH = 0;\n{END}"),
         )
         .unwrap();
-        println!("{contract} bytes={}", bytes.len());
     }
-    out.push_str("    // forgefmt: disable-end\n}\n");
-    let path = "contracts/src/generated/RecursiveRuntime.sol";
-    if std::env::args().nth(2).as_deref() == Some("--check") {
-        assert_eq!(out, fs::read_to_string(path).unwrap());
-    } else {
-        fs::write(path, out).unwrap();
-    }
+    pin(
+        &mut out,
+        "SLH_VERIFIER_HASH",
+        "SlhRecursiveBatchVerifier",
+        true,
+    );
+    out.push_str(END);
+    output(path, &out);
 }
 
 fn inputs() -> Vec<Fp3> {
@@ -740,12 +865,12 @@ fn inputs() -> Vec<Fp3> {
         })
         .collect()
 }
-fn rec_example<const M: usize>() -> (Vec<Fp3>, Vec<Fp3>) {
+fn rec_example<const M: usize>(air: &impl Air) -> (Vec<Fp3>, Vec<Fp3>) {
     let mut r = inputs();
     r[280] = Fp3::from_base(Fp::from(M as u32));
     r[281] = Fp3::from_base(root(M * 8192).inv().unwrap());
     let mut expected = Vec::new();
-    RecAir::<M>::new().unwrap().eval_constraints(
+    air.eval_constraints(
         Frame {
             x: r[276],
             current: &r[..239],
@@ -811,8 +936,19 @@ mod tests {
             .collect()
     }
     fn check<const M: usize>(t: &Trace) {
-        let (r, expected) = rec_example::<M>();
+        let (r, expected) = rec_example::<M>(&RecAir::<M>::new().unwrap());
         assert_eq!(run(t, r, 247), expected);
+    }
+    #[test]
+    fn slh_compiled_residuals() {
+        fn check<const M: usize>(t: &Trace) {
+            let (r, expected) = rec_example::<M>(&RecSlhAggAir::<M>::new().unwrap());
+            assert_eq!(run(t, r, expected.len()), expected);
+        }
+        let t = slh_circuit();
+        check::<4>(&t);
+        check::<16>(&t);
+        check::<32>(&t);
     }
     #[test]
     fn every_compiled_residual() {
