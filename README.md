@@ -6,7 +6,7 @@ Prove batches of hash-based signatures in Rust and verify them natively or in th
 
 The [Solidity verifier](contracts/src/P2SpxBatchVerifier.sol) accepts [v1 proofs](docs/wire-format.md) of one to four P2SPX-C-GL8-128s signatures, including two-signer operations. The [batch AIR](docs/air.md) binds keys and messages to the scheme 3 ERC-4337 statement. A fixed-column Merkle commitment lets both verifiers check the program without rebuilding its 65,536 rows.
 
-The signature scheme is experimental. Its security proof is pending. See the [scheme specification](docs/scheme.md) for the encoding, verification cost and test vector.
+P2SPX is experimental and its security proof is pending. See the [scheme specification](docs/scheme.md) for the encoding, verification cost and test vector. The Solidity contracts are unaudited.
 
 ## Try it
 
@@ -37,7 +37,18 @@ target/release/pqsp verify --pk "$pk" --msg "$msg" --sig "$sig"
 
 A valid signature produces `{"valid":true,"perm_count":2042}` and exit status zero. The benchmark reports mean milliseconds for key generation, signing with the cached top tree, and verification.
 
-## Recursive batches
+## Recursive SLH-DSA batches
+
+The [v0.3.0 verifier](contracts/src/SlhRecursiveBatchVerifier.sol) verifies recursive proofs of NIST FIPS 205 SLH-DSA-SHA2-128s signatures with 16, 64 or 128 signature slots. Use the [SLH bridge](docs/slh-recursion.md) with one raw Pure signature per key in record order. The CLI pads the batch and binds `publicInputsHash = keccak256(proof[0..352])` in the outer K384 transcript.
+
+```sh
+target/release/pqsp prove-slh-recursive --bridge batch-slh.bridge --signatures signatures.bin --out batch-slh.proof
+target/release/pqsp verify-slh-recursive --proof batch-slh.proof --public-inputs-hash "$PUBLIC_HASH" --program-id "$SLH_PROGRAM_ID"
+```
+
+At 128 signatures, verification used 3,110,856 gas. The encoded submission occupied 107,544 bytes and cost 4,940,029 gas, or 38,594 per signature rounded up. Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound is 101.424695 bits at this capacity. See the [release measurements](docs/evidence-v3.md) and [SLH recursion specification](docs/slh-recursion.md).
+
+## Recursive P2SPX batches
 
 The [v2 verifier](contracts/src/P2SpxRecursiveBatchVerifier.sol) accepts [recursive proofs](docs/recursion.md) with 16, 64 or 128 signature slots. Supply a [v2 bridge](docs/wire-format-v2.md) and one raw signature per key in record order. The CLI pads the batch internally. The outer K384 transcript binds `publicInputsHash = keccak256(proof[0..352])` before the L1 state. The CLI computes this hash and checks it against `--public-inputs-hash` when supplied. Use an independently obtained value to verify a specific header.
 
@@ -84,7 +95,7 @@ Benchmark times exclude key generation and signing. Peak trace cells count the b
 
 ## V1 EVM verification
 
-The full Foundry suite passed 241 tests on both Prague and Osaka. The runtime artifacts are byte-identical across builds. Deployed code measures 14,264 bytes for `P2SpxBatchVerifier` and 9,482 bytes for `P2SpxAirEval`.
+The runtime artifacts are byte-identical across Prague and Osaka. Deployed code measures 14,264 bytes for `P2SpxBatchVerifier` and 9,482 bytes for `P2SpxAirEval`.
 
 All [four Rust vectors](vectors/v1/manifest.json) ran through registration and execution on the mock v0.7 EntryPoint. Gas matched across forks. The E2E total sums `submitBatch` and `handleAggregatedOps`. Registration already includes verification.
 

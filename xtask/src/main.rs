@@ -26,6 +26,7 @@ fn main() {
         Some("slh-recursive-runtime") => recursive_codegen::slh_runtime(),
         Some("recursive-runtime") => recursive_codegen::runtime(),
         Some("slh-recursive-vectors") => slh_vectors::generate(),
+        Some("rewrap-slh-l1b") => slh_vectors::rewrap(),
         Some("recursive-vectors") => recursive::generate(),
         Some("precomputed") => precomputed(),
         Some("vectors") => vectors::generate(),
@@ -38,7 +39,7 @@ fn main() {
         Some("bench-recursion") => recursion::bench(),
         Some("precomputed-v2") => v2::generate(),
         _ => panic!(
-            "expected slh-recursive-vectors, slh-recursive-runtime, precomputed-slh-recursive, slh-entrypoint-fixture, precomputed, vectors, bench-v2, precomputed-v2, slh-recursion-keys, bench-slh-recursion, slh-mixed-fixture, recursion-keys, bench-recursion, precomputed-recursive, recursive-runtime or recursive-vectors"
+            "expected slh-recursive-vectors, rewrap-slh-l1b, slh-recursive-runtime, precomputed-slh-recursive, slh-entrypoint-fixture, precomputed, vectors, bench-v2, precomputed-v2, slh-recursion-keys, bench-slh-recursion, slh-mixed-fixture, recursion-keys, bench-recursion, precomputed-recursive, recursive-runtime or recursive-vectors"
         ),
     }
 }

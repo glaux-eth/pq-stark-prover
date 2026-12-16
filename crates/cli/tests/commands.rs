@@ -164,7 +164,7 @@ fn recursive_commands() {
             ),
             r#"{"valid":true}"#
         );
-        verify(&zero, &program, false);
+        assert_eq!(verify(&zero, &program, false), r#"{"valid":false}"#);
         verify(&public, &zero, false);
         // A complete proof cannot be passed as a bridge to the prover.
         run(
@@ -200,7 +200,10 @@ fn slh_recursive_commands() {
             )
         };
         assert_eq!(verify(&public, &program, true), r#"{"valid":true}"#);
-        verify(&"00".repeat(32), &program, false);
+        assert_eq!(
+            verify(&"00".repeat(32), &program, false),
+            r#"{"valid":false}"#
+        );
         verify(&public, &other, false);
         run(
             &["verify-recursive", "--program-id", &other, "--proof", &path],

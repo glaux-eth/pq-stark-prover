@@ -12,6 +12,7 @@ import {RecursiveAir as A} from "../src/lib/RecursiveAir.sol";
 import {SlhRecursiveTranscript} from "../src/SlhRecursiveBatchVerifier.sol";
 import {K384} from "../src/lib/K384.sol";
 import {SlhRecursivePrecomputed as C} from "../src/generated/SlhRecursivePrecomputed.sol";
+import {StarkBatchAggregatorSlh as Aggregator} from "./StarkBatchAggregatorSlh.sol";
 
 abstract contract SlhNegativeBase is SlhRecursiveBase, SlhRecursiveTranscript {
     uint256 constant CTX = 352 + 65;
@@ -230,7 +231,7 @@ contract SlhRecursiveVerifierNegative is SlhNegativeBase {
         reject(p);
     }
 
-    function testDuplicateKeys() public view {
+    function testDuplicateKeysInProof() public view {
         bytes memory p = vector(5);
         assembly ("memory-safe") { mcopy(add(p, 449), add(p, 417), 32) }
         reject(p);
@@ -297,6 +298,69 @@ contract SlhRecursiveVerifierNegative is SlhNegativeBase {
         // Last real slot follows a two-key record and three single-key records.
         p[352 + 97 + 3 * 65 - 1] ^= 0x01;
         reject(p);
+    }
+}
+
+contract SlhBridgeNegative is SlhRecursiveBase {
+    function _orderedKeys() private pure returns (bytes32 first, bytes32 second) {
+        first = keccak256("first");
+        second = keccak256("second");
+        if (keccak256(abi.encode(first)) > keccak256(abi.encode(second))) (first, second) = (second, first);
+    }
+
+    // Hash the supplied key IDs in wire order, even when that order is invalid.
+    // The operation hashes remain distinct when the single-key records repeat.
+    function _bridge(uint32 count, bytes32 first, bytes32 second) private pure returns (bytes memory) {
+        bytes32[] memory ids = new bytes32[](second == 0 ? 1 : 2);
+        ids[0] = keccak256(abi.encode(first));
+        bytes memory records = abi.encodePacked(bytes32(0), uint8(ids.length), first);
+        if (second != 0) {
+            ids[1] = keccak256(abi.encode(second));
+            records = bytes.concat(records, second);
+        }
+        bytes32[] memory nodes = new bytes32[](count);
+        nodes[0] = node(0, ids);
+        for (uint256 i = 1; i < count; ++i) {
+            records = bytes.concat(records, abi.encodePacked(bytes32(i), uint8(1), first));
+            nodes[i] = node(bytes32(i), first);
+        }
+        for (uint256 width = count; width > 1; width >>= 1) {
+            for (uint256 i; i < width; i += 2) {
+                nodes[i / 2] = keccak256(abi.encodePacked(hex"01", nodes[i], nodes[i + 1]));
+            }
+        }
+        Aggregator.BatchHeader memory h;
+        h.version = 2;
+        h.programId = Bridge.SLH_PROGRAM_ID;
+        h.batchSeq = 1;
+        h.opCount = count;
+        h.validUntil = 1;
+        h.merkleBatchRoot = nodes[0];
+        return bytes.concat(abi.encode(h), records);
+    }
+
+    function testDuplicateKeys() public view {
+        (bytes32 first, bytes32 second) = _orderedKeys();
+        (bool ok,) = this.parse(_bridge(1, first, second));
+        require(ok);
+        (ok,) = this.parse(_bridge(1, first, first));
+        require(!ok);
+    }
+
+    function testDescendingKeyIds() public view {
+        (bytes32 first, bytes32 second) = _orderedKeys();
+        (bool ok,) = this.parse(_bridge(1, first, second));
+        require(ok);
+        (ok,) = this.parse(_bridge(1, second, first));
+        require(!ok);
+    }
+
+    function testTooManySignatureSlots() public view {
+        (bytes32 first, bytes32 second) = _orderedKeys();
+        (bool ok,) = this.parse(_bridge(128, first, 0));
+        require(ok);
+        (ok,) = this.parse(_bridge(128, first, second));
+        require(!ok);
     }
 }
 
@@ -623,13 +687,11 @@ contract SlhRecursiveAirNegative is SlhNegativeBase {
         reject(p);
     }
 
-    function test64FourthRoundArityFour() public {
-        optional(64);
+    function test64FourthRoundArityFour() public view {
         _fourthRound(64);
     }
 
-    function test128FourthRoundArityEight() public {
-        optional(128);
+    function test128FourthRoundArityEight() public view {
         _fourthRound(128);
     }
 

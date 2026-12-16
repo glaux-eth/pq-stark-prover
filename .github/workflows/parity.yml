@@ -23,6 +23,7 @@ jobs:
       - run: cargo run --release -p xtask -- precomputed-v2 --check
       - run: cargo run --release -p xtask -- precomputed-recursive --check
       - run: cargo run --release -p xtask -- recursive-vectors --check
+      - run: cargo run --release --offline -p xtask -- slh-recursion-keys --check
       - run: cargo run --release -p xtask -- precomputed-slh-recursive --check
       - run: cargo run --release -p xtask -- slh-recursive-vectors --check
       - run: cargo run --release -p xtask -- precomputed

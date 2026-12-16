@@ -4,6 +4,8 @@ import {SlhRecursiveBase} from "./SlhRecursiveVerifierVectors.t.sol";
 import {MockEntryPointV07} from "./E2EAggregatorEntryPoint.t.sol";
 import {PackedUserOperation} from "./StarkBatchAggregatorScheme3.sol";
 import {StarkBatchAggregatorSlh as Aggregator} from "./StarkBatchAggregatorSlh.sol";
+import {SlhRecursiveBatchVerifier} from "../src/SlhRecursiveBatchVerifier.sol";
+import {SlhRecursiveRuntime as R} from "../src/generated/SlhRecursiveRuntime.sol";
 
 import {TransactionCost} from "./E2EAggregatorEntryPointV2.t.sol";
 
@@ -69,15 +71,17 @@ contract E2EAggregatorEntryPointSlh is SlhRecursiveBase {
         return Aggregator(h.aggregator);
     }
 
-    function run(uint256 n) private {
+    function detectIsolation() private {
         this.probe();
         _isolated = callGas() >= 21000;
-        bytes memory proof = vector(n);
+    }
+
+    function run(bytes memory proof, uint256 n) private {
+        detectIsolation();
         Aggregator.BatchHeader memory h = abi.decode(proof, (Aggregator.BatchHeader));
         Aggregator agg = setupAggregator(h);
         require(agg.publicInputsHash(h) == publicHash(proof));
         if (n == 5) require(h.opCount == 4 && uint8(proof[384]) == 2);
-        else if (n == 16) require(h.opCount == 1 || h.opCount == 16);
         else require(h.opCount == n);
         bytes32 hash = agg.submitBatch(h, proof);
         uint256 gasUsed = callGas();
@@ -90,12 +94,15 @@ contract E2EAggregatorEntryPointSlh is SlhRecursiveBase {
     // Benchmark records contain synthetic [i;32] hashes. This separate proof
     // signs a real v0.7 operation and exercises the whole validation path.
     function testEntryPoint() public {
+        detectIsolation();
         bytes memory proof = vm.readFileBinary("../vectors/slh/entrypoint.bin");
         Aggregator.BatchHeader memory h = abi.decode(proof, (Aggregator.BatchHeader));
         Aggregator agg = setupAggregator(h);
         vm.etch(h.entryPoint, address(new MockEntryPointV07()).code);
         MockEntryPointV07 ep = MockEntryPointV07(h.entryPoint);
         bytes32 hash = agg.submitBatch(h, proof);
+        uint256 submit = callGas();
+        _measure(1, h.aggregator, abi.encodeCall(Aggregator.submitBatch, (h, proof)), submit);
         bytes32[] memory ids = new bytes32[](1);
         bytes32 expected;
         assembly ("memory-safe") {
@@ -117,6 +124,7 @@ contract E2EAggregatorEntryPointSlh is SlhRecursiveBase {
         MockEntryPointV07.UserOpsPerAggregator[] memory groups = new MockEntryPointV07.UserOpsPerAggregator[](1);
         groups[0] = MockEntryPointV07.UserOpsPerAggregator(ops, agg, agg.aggregateSignatures(ops));
         ep.handleAggregatedOps(groups, payable(address(this)));
+        emit log_named_uint("handleAggregatedOps", callGas());
         require(MinimalSlhStarkAccount(sender).executions() == 1 && ep.nonces(sender) == 1);
         vm.expectRevert(MockEntryPointV07.InvalidNonce.selector);
         ep.handleAggregatedOps(groups, payable(address(this)));
@@ -160,20 +168,33 @@ contract E2EAggregatorEntryPointSlh is SlhRecursiveBase {
     }
 
     function testPaddedTwoKeys() public {
-        run(5);
+        run(vector(5), 5);
     }
 
     function test16() public {
-        run(16);
+        run(vector(16), 1);
+    }
+
+    function test16Distinct() public {
+        run(vm.readFileBinary("../vectors/slh/n16-distinct.bin"), 16);
     }
 
     function test64() public {
-        optional(64);
-        run(64);
+        run(vector(64), 64);
     }
 
     function test128() public {
-        optional(128);
-        run(128);
+        run(vector(128), 128);
+    }
+}
+
+contract SlhAggregatorConfiguration is SlhRecursiveBase {
+    function testUninitializedVerifierStorage() public {
+        address fakeAddr = address(0xBEEF);
+        vm.etch(fakeAddr, address(recursive).code);
+        require(fakeAddr.codehash == R.SLH_VERIFIER_HASH);
+        bytes32 program = recursive.PROGRAM_ID();
+        vm.expectRevert(Aggregator.InvalidVerifier.selector);
+        new Aggregator(address(1), SlhRecursiveBatchVerifier(fakeAddr), R.SLH_VERIFIER_HASH, program, 0);
     }
 }

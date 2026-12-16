@@ -5,12 +5,8 @@ import {SlhRecursiveBatchVerifier as Verifier} from "../src/SlhRecursiveBatchVer
 import {BatchBridgeSlh as Bridge} from "../src/lib/BatchBridgeSlh.sol";
 import {StarkBatchAggregatorSlh as Aggregator} from "./StarkBatchAggregatorSlh.sol";
 
-interface SlhVm is Vm {
-    function skip(bool) external;
-}
-
 abstract contract SlhRecursiveBase {
-    SlhVm internal constant vm = SlhVm(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D);
+    Vm internal constant vm = Vm(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D);
     event log_named_uint(string key, uint256 value);
     Verifier internal recursive;
 
@@ -27,15 +23,9 @@ abstract contract SlhRecursiveBase {
     }
 
     function vector(uint256 n) internal view returns (bytes memory) {
-        return vm.readFileBinary(path(n));
-    }
-
-    function path(uint256 n) internal pure returns (string memory) {
-        return string.concat("../vectors/slh/n", n == 5 ? "5" : n == 16 ? "16" : n == 64 ? "64" : "128", ".bin");
-    }
-
-    function optional(uint256 n) internal {
-        if (!vm.exists(path(n))) vm.skip(true);
+        return vm.readFileBinary(
+            string.concat("../vectors/slh/n", n == 5 ? "5" : n == 16 ? "16" : n == 64 ? "64" : "128", ".bin")
+        );
     }
 
     function publicHash(bytes memory p) internal pure returns (bytes32) {
@@ -53,9 +43,13 @@ abstract contract SlhRecursiveBase {
     function node(bytes32 op, bytes32 pk) internal pure returns (bytes32) {
         bytes32[] memory ids = new bytes32[](1);
         ids[0] = keccak256(abi.encode(pk));
+        return node(op, ids);
+    }
+
+    function node(bytes32 op, bytes32[] memory ids) internal pure returns (bytes32) {
         bytes32 set = keccak256(abi.encode(ids));
         bytes32 digest = keccak256(abi.encode(keccak256("glaux.stark.sig.v1"), op, set));
-        bytes32 leaf = keccak256(abi.encode(keccak256("glaux.stark.op.v2"), digest, uint8(1), uint8(1), set));
+        bytes32 leaf = keccak256(abi.encode(keccak256("glaux.stark.op.v2"), digest, uint8(1), ids.length, set));
         return keccak256(abi.encodePacked(hex"00", leaf));
     }
 
@@ -84,8 +78,7 @@ abstract contract SlhRecursiveBase {
 }
 
 contract SlhRecursiveVerifierVectors is SlhRecursiveBase {
-    function check(uint256 n) internal {
-        bytes memory p = vector(n);
+    function check(bytes memory p) private {
         require(recursive.verifyProof(publicHash(p), p), "roundtrip");
         uint256 gasUsed = callGas();
         emit log_named_uint("verifyProof", gasUsed);
@@ -93,21 +86,27 @@ contract SlhRecursiveVerifierVectors is SlhRecursiveBase {
     }
 
     function testPaddedTwoKeys() public {
-        check(5);
+        check(vector(5));
     }
 
     function test16() public {
-        check(16);
+        check(vector(16));
+    }
+
+    function test16Distinct() public {
+        check(vm.readFileBinary("../vectors/slh/n16-distinct.bin"));
+    }
+
+    function testEntryPoint() public {
+        check(vm.readFileBinary("../vectors/slh/entrypoint.bin"));
     }
 
     function test64() public {
-        optional(64);
-        check(64);
+        check(vector(64));
     }
 
     function test128() public {
-        optional(128);
-        check(128);
+        check(vector(128));
     }
 
     function checkLimbs(bytes memory data, uint256 at, bytes32 raw) private pure {

@@ -84,6 +84,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
     if let Ok(hash) = flag("--public-inputs-hash")
         && decode::<32>(hash)? != public_inputs_hash
     {
+        println!("{{\"valid\":false}}");
         return Err("unexpected public inputs hash");
     }
     let result = if cmd.contains("-slh-") {

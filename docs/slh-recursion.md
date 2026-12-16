@@ -89,14 +89,17 @@ Omit `--check` on the first two commands to regenerate the Solidity AIR and
 runtime pins, in that order. The runtime command requires Foundry and a cached
 Solidity 0.8.28 compiler. It compares both forks before pinning each runtime.
 Deploy `SlhWrapBindingAndAir` and `SlhRecAirEval` first. Pass those addresses in
-that order to `SlhRecursiveBatchVerifier`. The constructor writes them once to
-storage so the verifier bytecode has one hash across deployments. The verifier
-checks both code hashes on each call. `StarkBatchAggregatorSlh` checks the
-verifier hash and scheme 1 program ID at construction.
+that order to `SlhRecursiveBatchVerifier`. The constructor writes `WRAP` and
+`REC` to storage slots 0 and 1. This keeps both deployment addresses out of
+the runtime bytecode and gives it one hash across deployments. The security boundary is the runtime guard
+`WRAP.codehash != WRAP_HASH || REC.codehash != REC_HASH` on every
+`verifyProof` call. `StarkBatchAggregatorSlh` also verifies the code
+hashes of both stored addresses at deployment, alongside the verifier runtime
+hash and scheme 1 program ID.
 
-The vector check always verifies the padded N=5 and N=16 fixtures. It also
-checks distinct-operation batches when present. To generate those expensive
-proofs, run the following command and reuse the same cache directory to resume.
+The vector check requires all six binary fixtures, including the three
+distinct-operation batches and the EntryPoint fixture. To generate
+distinct-operation proofs, reuse the same cache directory to resume work.
 
 ```sh
 cargo run --release --offline -p xtask -- slh-recursive-vectors \
@@ -115,4 +118,26 @@ operation and writes `vectors/slh/entrypoint.bin`. The EntryPoint test uses
 this proof for registration, account validation, execution and nonce replay.
 Run `python3 check_recursive_gas.py` from `contracts/` after both builds to
 measure isolated submissions including calldata and the transaction floor.
-Only a full N=128 batch is subject to the 39,000 gas per signature limit.
+The 39,000 gas per signature limit applies at 128 signatures. See the
+[release measurements](evidence-v3.md) for all six fixtures.
+
+## Re-wrap a cached aggregation proof
+
+`rewrap-slh-l1b` takes the cached `l1b-128.proof` for the deterministic
+128-operation batch. It verifies the cached proof for those exact keys and
+messages, binds the new header in L2, verifies the combined bundle, and
+atomically writes it to the output path. Standard output contains one JSON
+object with the header, public inputs hash and byte counts.
+
+```sh
+cargo run --release --offline -p xtask -- rewrap-slh-l1b \
+  --l1b target/slh-recursive/l1b-128.proof --chain-id 1 \
+  --entry-point "$ENTRY_POINT" --aggregator "$AGGREGATOR" \
+  --batch-seq 1 --valid-until "$VALID_UNTIL" \
+  --da-commitment "$DA_COMMITMENT" --out target/slh-mainnet.bin
+```
+
+Use the target deployment's EntryPoint and aggregator addresses and an expiry
+inside its submission window. The addresses and commitment accept hex with or
+without a `0x` prefix. The sequence defaults to one. The predecessor hash is
+zero and the operation hashes are synthetic.

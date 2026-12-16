@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {BatchBridgeSlh as Bridge} from "../src/lib/BatchBridgeSlh.sol";
 import {SlhRecursiveRuntime as R} from "../src/generated/SlhRecursiveRuntime.sol";
 import {IStarkBatchVerifier} from "../src/IStarkBatchVerifier.sol";
+import {SlhRecursiveBatchVerifier} from "../src/SlhRecursiveBatchVerifier.sol";
 
 import {PackedUserOperation, GlauxState, IAggregator} from "./StarkBatchAggregatorScheme3.sol";
 
@@ -75,6 +76,7 @@ contract StarkBatchAggregatorSlh is IAggregator {
     event BatchSubmitted(bytes32 indexed headerHash, BatchHeader header);
 
     error InvalidConfiguration();
+    error InvalidVerifier();
     error BatchAlreadySubmitted(bytes32 headerHash);
     /// @dev 1 version, 2 chainId, 3 entryPoint, 4 aggregator, 5 programId, 6 batchSeq,
     /// 8 opCount, 9 merkleBatchRoot, 10 validUntil.
@@ -108,6 +110,8 @@ contract StarkBatchAggregatorSlh is IAggregator {
             entryPoint == address(0) || programId != PROGRAM_ID || verifierHash != R.SLH_VERIFIER_HASH
                 || !GlauxState.admissible(address(verifier), verifierHash)
         ) revert InvalidConfiguration();
+        SlhRecursiveBatchVerifier slh = SlhRecursiveBatchVerifier(address(verifier));
+        if (slh.WRAP().codehash != R.SLH_WRAP_HASH || slh.REC().codehash != R.SLH_REC_HASH) revert InvalidVerifier();
         ENTRY_POINT = entryPoint;
         VERIFIER = verifier;
         VERIFIER_HASH = verifierHash;
