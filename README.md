@@ -46,7 +46,9 @@ target/release/pqsp prove-slh-recursive --bridge batch-slh.bridge --signatures s
 target/release/pqsp verify-slh-recursive --proof batch-slh.proof --public-inputs-hash "$PUBLIC_HASH" --program-id "$SLH_PROGRAM_ID"
 ```
 
-At 128 signatures, verification used 3,110,856 gas. The encoded submission occupied 107,544 bytes and cost 4,940,029 gas, or 38,594 per signature rounded up. Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound is 101.424695 bits at this capacity. See the [release measurements](docs/evidence-v3.md) and [SLH recursion specification](docs/slh-recursion.md).
+At 128 signatures, local verification used 3,110,856 gas. The encoded submission occupied 107,544 bytes and cost 4,940,029 gas, or 38,594 per signature rounded up. Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound is 101.424695 bits at this capacity.
+
+An unaudited verification-only demo on Ethereum Mainnet (block `26640928`, tx [`0x7cd00245...`](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32)) verified 128 `SLH-DSA-SHA2-128s` signatures in `4,899,342` total gas (`38,277` gas per signature rounded up), `3,097,972` gas for `verifyProof`, and `105,842` signed RLP bytes. All four contracts are verified on Etherscan (`SlhRecursiveBatchVerifier` at [`0xF54f7a39...`](https://etherscan.io/address/0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9#code)) and match on Sourcify (partial match because metadata hashing is disabled). See the [release measurements](docs/evidence-v3.md) and [SLH recursion specification](docs/slh-recursion.md).
 
 ## Recursive P2SPX batches
 

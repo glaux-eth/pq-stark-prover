@@ -4,8 +4,42 @@ The six [SLH-DSA-SHA2-128s fixtures](../vectors/slh) passed native verification,
 
 | 128 signatures | Verification gas | Effective submission gas | Gas per signature, rounded up | RLP bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Prague and Osaka | 3,110,856 | 4,940,029 | 38,594 | 107,544 |
+| Prague and Osaka (local fixture `n128.bin`) | 3,110,856 | 4,940,029 | 38,594 | 107,544 |
+| Ethereum Mainnet (`block 26640928`) | 3,097,972 | 4,899,342 | 38,277 | 105,842 |
 | Limit | 3,500,000 | 5,000,000 | 39,000 | 131,072 |
+
+## Ethereum Mainnet demonstration
+
+A verification-only demo of the 128-signature `SLH-DSA-SHA2-128s` batch ran on Ethereum Mainnet on 2026-12-16 (`status = 1`, finalized). The contracts are unaudited, hold no user funds and serve only to demonstrate on-chain verification. The 128 operations use synthetic distinct operation hashes under one key, bound to `chainId = 1`, canonical EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`), `batchSeq = 1`, `validUntil = 1797917929` and `daCommitment = 0x546865206f776c20666c696573206174206475736b206f662045434453410000` (the 30-byte ASCII tag `"The owl flies at dusk of ECDSA"`, right-padded with two zero bytes).
+
+All four contracts were compiled with `solc 0.8.28`, `evm_version = "prague"`, `optimizer_runs = 10000`, `via_ir = false`, `bytecode_hash = "none"` and `cbor_metadata = false`. All four are verified on Etherscan and match on Sourcify (partial match, because metadata hashing is disabled).
+
+| Contract | Mainnet address | Block | Runtime bytes | Deploy gas | Deploy tx |
+| --- | --- | ---: | ---: | ---: | --- |
+| `SlhWrapBindingAndAir` | `0x6131a5D040583057A521b28455cd103f79EF82af` | 26640900 | 24,173 | 5,257,251 | `0x5478daf22edd98aee04e080d24614f739a6c78131a36465f6657ee66295d8d2d` |
+| `SlhRecAirEval` | `0xe8BE5d5a2b9358f656a508a84fA08B9B486D758A` | 26640906 | 21,416 | 4,668,551 | `0x546f22da1266e651a9e2be265800863bf0991fb35a19fcb285a409d7ab529306` |
+| `SlhRecursiveBatchVerifier` | `0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9` | 26640914 | 24,153 | 5,314,967 | `0xeb4eb5f2a972ae1f86f4fe265693e1cbf044884cb7fd08e6e044964062416118` |
+| `StarkBatchAggregatorSlh` (demo) | `0xDecCafba613998cD227E9B9b01bad181ad19a7D5` | 26640920 | 8,721 | 1,951,972 | `0xbc8cd5075310ff8efaf8c54b0f5ffc509653e42cc6764ee020d4e8923f693251` |
+
+- Submission transaction: `0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32` (block `26640928`)
+- `headerHash`: `0xf4633b385a8a6049d872c48e8b7df9220dd7653c789532d199964a052cfff0a7`
+- `publicInputsHash`: `0xafcd3f9859bf55a4bc6153f261dac46295465e548f1fcad859ae717cc8c50435`
+- Total `gasUsed`: `4,899,342` (`38,277` gas per signature rounded up, including intrinsic gas and calldata)
+- `verifyProof` staticcall: `3,097,972` gas (`SlhRecAirEval.evaluate`: `449,571`; `SlhWrapBindingAndAir.evaluate`: `1,048,841`)
+- Signed Type 2 transaction RLP size: `105,842` bytes (compared with `1,005,568` bytes for 128 raw 7,856-byte signatures)
+
+Check the live Mainnet state against any archive RPC:
+
+```sh
+TX=0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32
+cast receipt "$TX" --rpc-url "$RPC_URL"
+cast tx "$TX" --raw --rpc-url "$RPC_URL" | awk '{print (length($0)-2)/2}'
+cast call 0xDecCafba613998cD227E9B9b01bad181ad19a7D5 \
+  "batches(bytes32)(bytes32,uint32,uint48)" \
+  0xf4633b385a8a6049d872c48e8b7df9220dd7653c789532d199964a052cfff0a7 \
+  --rpc-url "$RPC_URL"
+cast run "$TX" --rpc-url "$RPC_URL"
+```
 
 ## Transaction sizes
 

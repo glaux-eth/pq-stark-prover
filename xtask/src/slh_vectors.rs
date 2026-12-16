@@ -340,7 +340,7 @@ pub fn rewrap() {
         concat!(
             "{{\"version\":{},\"chain_id\":{},\"entry_point\":\"0x{}\",\"aggregator\":\"0x{}\",",
             "\"batch_seq\":{},\"op_count\":{},\"merkle_batch_root\":\"0x{}\",\"valid_until\":{},",
-            "\"prev_batch_hash\":\"0x{}\",\"da_commitment\":\"0x{}\",\"program_id\":\"0x{}\",",
+            "\"prev_header_hash\":\"0x{}\",\"da_commitment\":\"0x{}\",\"program_id\":\"0x{}\",",
             "\"public_inputs_hash\":\"0x{}\",\"bridge_bytes\":{},\"wire_bytes\":{},\"total_bytes\":{},\"out\":{}}}"
         ),
         h.version,
