@@ -1,4 +1,5 @@
 mod recursive;
+mod slh;
 mod stark;
 use pq_sig::{
     PUBLIC_KEY_BYTES, PublicKey, SIGNATURE_BYTES, Signature, keygen_from_seed, verify_counting,
@@ -20,7 +21,9 @@ pqsp prove-batch --bridge FILE --signatures FILE [--out FILE]
 pqsp verify-batch --public-inputs-hash HEX64 --program-id HEX64 --proof FILE
 pqsp bench-stark --slots N
 pqsp prove-recursive --bridge FILE --signatures FILE [--out FILE]
-pqsp verify-recursive [--public-inputs-hash HEX64] --program-id HEX64 --proof FILE";
+pqsp verify-recursive [--public-inputs-hash HEX64] --program-id HEX64 --proof FILE
+pqsp prove-slh-recursive --bridge FILE --signatures FILE [--out FILE]
+pqsp verify-slh-recursive [--public-inputs-hash HEX64] --program-id HEX64 --proof FILE";
 
 fn decode<const N: usize>(input: &str) -> Result<[u8; N], &'static str> {
     let s = input.strip_prefix("0x").unwrap_or(input);
@@ -83,7 +86,10 @@ fn run() -> Result<(), &'static str> {
             .ok_or(USAGE)
     };
     match (cmd.as_str(), flags.len()) {
-        ("prove-recursive" | "verify-recursive", _) => return recursive::run(cmd, flags),
+        (
+            "prove-recursive" | "verify-recursive" | "prove-slh-recursive" | "verify-slh-recursive",
+            _,
+        ) => return recursive::run(cmd, flags),
         ("prove" | "prove-batch" | "verify-batch" | "bench-stark", _) => {
             return stark::run(cmd, flags);
         }

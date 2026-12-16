@@ -51,10 +51,11 @@ def check_harness_call(name, pc, op, expression):
     # Test-only entry points are never allowed in production artifacts.
     if op == 0xF1:
         assert expression.startswith((
-            "vm.warp(", "vm.chainId(", "vm.etch(", "vm.expectRevert(", "vm.readLine(",
+            "vm.skip(", "vm.warp(", "vm.chainId(", "vm.etch(", "vm.expectRevert(", "vm.readLine(",
             "agg.submitBatch(", "ep.handleAggregatedOps(", "this.probe(",
         )), (name, pc, expression)
     elif expression.startswith((
+        "ep.getUserOpHash(", "agg.validateUserOpSignature(", "MinimalSlhStarkAccount(sender).executions(",
         "this.parse(", "this.binding(", "this.malformed(", "agg.publicInputsHash(",
         "agg.hashHeader(", "agg.aggregateSignatures(", "ep.nonces(",
         "MinimalStarkAccount(ops[i].sender).executions(",
@@ -76,6 +77,7 @@ def check_static_call(name, pc, op, expression):
         "this.inverse(", "P2SpxAirEval(AIR_EVAL).evaluate(",
         "verifier.verifyProof(", "profiler.profile(", "vm.getCode(",
         "vm.readFileBinary(", "vm.lastCallGas(",
+        "SlhRecAirEval(REC).evaluate(", "SlhWrapBindingAndAir(WRAP).evaluate(",
         "RecAirEval(REC).evaluate(", "WrapBindingAndAir(WRAP).evaluate(",
         "staticcall(gas(), verifier,",
     )), (name, pc, expression)
@@ -92,6 +94,9 @@ pending = {"GoldilocksExt3", "K384", "Fp3Vectors", "K384Vectors",
            "K384Multiproof", "BatchBridgeV2", "OuterFri", "RecursiveAir", "Cubic",
            "P2SpxRecursivePrecomputed", "RecursiveRuntime", "StarkBatchAggregatorV2"}
 pending.update({"StarkBatchAggregatorScheme3", "MockEntryPointV07", "MinimalStarkAccount"})
+pending.update({"SlhRecursiveBatchVerifier", "SlhWrapBindingAndAir", "SlhRecAirEval",
+                "BatchBridgeSlh", "SlhRecursivePrecomputed", "SlhRecursiveRuntime",
+                "StarkBatchAggregatorSlh", "MinimalSlhStarkAccount"})
 production = {p.name for p in Path("src").rglob("*.sol")}
 count = 0
 for path, artifact in sorted(prague.items()):

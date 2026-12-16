@@ -58,3 +58,61 @@ The standard release suite checks the trace digests and the pinned Keccak-256 di
 ```sh
 cargo test --release --offline -p slh-air --features reprove -- --ignored
 ```
+
+## Prove and verify from the CLI
+
+Pass a header and packed records in `batch.bridge`. Concatenate the 7,856-byte
+Pure signatures in record order, then key-ID order within each record. Supply
+one signature per real slot. The prover derives all padding and verifies the
+result before returning the combined bridge and proof.
+
+```sh
+cargo run --release --offline -p pqsp-cli -- prove-slh-recursive \
+  --bridge batch.bridge --signatures batch.sigs --out batch.bin
+cargo run --release --offline -p pqsp-cli -- verify-slh-recursive \
+  --program-id 8051004fae53fb3d5b18eeb0251e0c29724a3e9809743656ef1a5263ee0e85db \
+  --proof batch.bin
+```
+
+Add `--public-inputs-hash HEX64` to check the header hash against an independent
+commitment. Verification alone does not enforce a deployment's expiry window.
+
+## Solidity and test vectors
+
+```sh
+cargo run --release --offline -p xtask -- precomputed-slh-recursive --check
+cargo run --release --offline -p xtask -- slh-recursive-runtime --check
+cargo run --release --offline -p xtask -- slh-recursive-vectors --check
+```
+
+Omit `--check` on the first two commands to regenerate the Solidity AIR and
+runtime pins, in that order. The runtime command requires Foundry and a cached
+Solidity 0.8.28 compiler. It compares both forks before pinning each runtime.
+Deploy `SlhWrapBindingAndAir` and `SlhRecAirEval` first. Pass those addresses in
+that order to `SlhRecursiveBatchVerifier`. The constructor writes them once to
+storage so the verifier bytecode has one hash across deployments. The verifier
+checks both code hashes on each call. `StarkBatchAggregatorSlh` checks the
+verifier hash and scheme 1 program ID at construction.
+
+The vector check always verifies the padded N=5 and N=16 fixtures. It also
+checks distinct-operation batches when present. To generate those expensive
+proofs, run the following command and reuse the same cache directory to resume.
+
+```sh
+cargo run --release --offline -p xtask -- slh-recursive-vectors \
+  --cache-dir target/slh-recursive --max-batch 128
+```
+
+The supported ceilings are 16, 64 and 128. Each operation uses the same
+public key and a distinct hash `[i; 32]`. Slot zero reuses `n16.l0`. The
+generator verifies cached `l0-XXX.proof`, `l1a-XX.proof` and `l1b-N.proof`
+against their inputs. It writes completed batches to `n16-distinct.bin`,
+`n64.bin` and `n128.bin`, preserving the padded `n16.bin` fixture.
+
+The synthetic hashes allow registration and gas tests. The separate
+`slh-entrypoint-fixture` command runs the CLI prover for an actual packed
+operation and writes `vectors/slh/entrypoint.bin`. The EntryPoint test uses
+this proof for registration, account validation, execution and nonce replay.
+Run `python3 check_recursive_gas.py` from `contracts/` after both builds to
+measure isolated submissions including calldata and the transaction floor.
+Only a full N=128 batch is subject to the 39,000 gas per signature limit.

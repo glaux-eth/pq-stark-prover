@@ -173,3 +173,48 @@ fn recursive_commands() {
         );
     }
 }
+
+#[test]
+fn slh_recursive_commands() {
+    use bridge::erc4337_glaux_slh_v1::{BatchHeader, HEADER_BYTES, program_id};
+    let encode = |v: [u8; 32]| v.map(|b| format!("{b:02x}")).concat();
+    let program = encode(program_id());
+    let other = encode(bridge::erc4337_glaux_v2::program_id());
+    for name in ["n5", "n16", "entrypoint"] {
+        let path = format!("../../vectors/slh/{name}.bin");
+        let bytes = std::fs::read(&path).unwrap();
+        let h = BatchHeader::decode(&bytes[..HEADER_BYTES]).unwrap();
+        let public = encode(h.public_inputs_hash().unwrap());
+        let verify = |hash: &str, id: &str, ok| {
+            run(
+                &[
+                    "verify-slh-recursive",
+                    "--public-inputs-hash",
+                    hash,
+                    "--program-id",
+                    id,
+                    "--proof",
+                    &path,
+                ],
+                ok,
+            )
+        };
+        assert_eq!(verify(&public, &program, true), r#"{"valid":true}"#);
+        verify(&"00".repeat(32), &program, false);
+        verify(&public, &other, false);
+        run(
+            &["verify-recursive", "--program-id", &other, "--proof", &path],
+            false,
+        );
+        run(
+            &[
+                "prove-slh-recursive",
+                "--bridge",
+                &path,
+                "--signatures",
+                &path,
+            ],
+            false,
+        );
+    }
+}

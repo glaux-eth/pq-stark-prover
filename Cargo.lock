@@ -49,6 +49,8 @@ dependencies = [
  "pq-sig",
  "prover",
  "recursion",
+ "slh-air",
+ "slh-dsa",
  "stark-core",
  "wrap",
 ]

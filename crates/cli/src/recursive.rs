@@ -47,7 +47,7 @@ fn process<const M: usize>(
     Ok(result)
 }
 pub fn run(cmd: &str, args: &[String]) -> Result<()> {
-    let prove = cmd == "prove-recursive";
+    let prove = cmd.starts_with("prove-");
     let allowed = if prove {
         ["--bridge", "--signatures", "--out"]
     } else {
@@ -70,48 +70,32 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
     };
     let read = |name: &str| fs::read(flag(name)?).map_err(|_| "cannot read input");
     let data = read(if prove { "--bridge" } else { "--proof" })?;
-    let (bridge, wire) = split_bridge(&data).map_err(|_| "invalid bridge length")?;
-    let public_inputs_hash = pq_hash::keccak256(&bridge[..HEADER_BYTES]);
-    let (program, sigs) = if prove {
-        if !wire.is_empty() {
-            return Err("trailing bridge data");
-        }
-        let header = BatchHeader::decode(&bridge[..HEADER_BYTES]).map_err(|_| "invalid header")?;
-        let raw = read("--signatures")?;
-        let (chunks, tail) = raw.as_chunks::<SIGNATURE_BYTES>();
-        if !tail.is_empty() || chunks.len() > 128 {
-            return Err("invalid signature length");
-        }
-        let sigs = chunks
-            .iter()
-            .map(|b| Signature::from_bytes(b).map_err(|_| "invalid signature"))
-            .collect::<Result<Vec<_>>>()?;
-        (header.program_id, Some(sigs))
+    let signatures = if prove {
+        Some(read("--signatures")?)
     } else {
-        if let Ok(expected) = flag("--public-inputs-hash")
-            && decode::<32>(expected)? != public_inputs_hash
-        {
-            return Err("unexpected public inputs hash");
-        }
-        (decode(flag("--program-id")?)?, None)
+        None
     };
-    if program != program_id() {
-        return Err("unexpected recursive program ID");
+    let expected = if prove {
+        None
+    } else {
+        Some(decode::<32>(flag("--program-id")?)?)
+    };
+    let public_inputs_hash = pq_hash::keccak256(data.get(..HEADER_BYTES).ok_or("short header")?);
+    if let Ok(hash) = flag("--public-inputs-hash")
+        && decode::<32>(hash)? != public_inputs_hash
+    {
+        return Err("unexpected public inputs hash");
     }
-    let inputs = reconstruct_statement(public_inputs_hash, program, SCHEME_ID, bridge)
-        .map_err(|_| "invalid bridge statement")?
-        .inputs;
-    let result = match inputs.len() {
-        1..=16 => process::<4>(inputs, sigs, public_inputs_hash, wire),
-        17..=64 => process::<16>(inputs, sigs, public_inputs_hash, wire),
-        65..=128 => process::<32>(inputs, sigs, public_inputs_hash, wire),
-        _ => return Err("invalid batch size"),
+    let result = if cmd.contains("-slh-") {
+        crate::slh::process(&data, signatures.as_deref(), expected, public_inputs_hash)
+    } else {
+        scheme3(&data, signatures.as_deref(), expected, public_inputs_hash)
     };
     if !prove {
         println!("{{\"valid\":{}}}", result.is_ok());
         return result.map(|_| ());
     }
-    let proof = [bridge, &result?].concat();
+    let proof = [data.as_slice(), &result?].concat();
     if let Ok(path) = flag("--out") {
         fs::write(path, &proof).map_err(|_| "cannot write proof")?;
         println!(
@@ -123,4 +107,41 @@ pub fn run(cmd: &str, args: &[String]) -> Result<()> {
         println!("{{\"proof\":\"{}\"}}", hex(&proof));
     }
     Ok(())
+}
+fn scheme3(
+    data: &[u8],
+    signatures: Option<&[u8]>,
+    expected: Option<[u8; 32]>,
+    public_inputs_hash: [u8; 32],
+) -> Result<Vec<u8>> {
+    let (bridge, wire) = split_bridge(data).map_err(|_| "invalid bridge length")?;
+    let (program, sigs) = if let Some(raw) = signatures {
+        if !wire.is_empty() {
+            return Err("trailing bridge data");
+        }
+        let header = BatchHeader::decode(&bridge[..HEADER_BYTES]).map_err(|_| "invalid header")?;
+        let (chunks, tail) = raw.as_chunks::<SIGNATURE_BYTES>();
+        if !tail.is_empty() || chunks.len() > 128 {
+            return Err("invalid signature length");
+        }
+        let sigs = chunks
+            .iter()
+            .map(|b| Signature::from_bytes(b).map_err(|_| "invalid signature"))
+            .collect::<Result<Vec<_>>>()?;
+        (header.program_id, Some(sigs))
+    } else {
+        (expected.ok_or(USAGE)?, None)
+    };
+    if program != program_id() {
+        return Err("unexpected recursive program ID");
+    }
+    let inputs = reconstruct_statement(public_inputs_hash, program, SCHEME_ID, bridge)
+        .map_err(|_| "invalid bridge statement")?
+        .inputs;
+    match inputs.len() {
+        1..=16 => process::<4>(inputs, sigs, public_inputs_hash, wire),
+        17..=64 => process::<16>(inputs, sigs, public_inputs_hash, wire),
+        65..=128 => process::<32>(inputs, sigs, public_inputs_hash, wire),
+        _ => Err("invalid batch size"),
+    }
 }

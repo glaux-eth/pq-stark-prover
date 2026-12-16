@@ -1,6 +1,7 @@
 mod recursive;
 mod recursive_codegen;
 mod slh_recursion;
+mod slh_vectors;
 use std::{fmt::Write, fs};
 mod bench;
 mod circuit;
@@ -20,12 +21,16 @@ fn hex(data: &[u8]) -> String {
 }
 fn main() {
     match std::env::args().nth(1).as_deref() {
+        Some("precomputed-slh-recursive") => recursive_codegen::generate_slh(),
         Some("precomputed-recursive") => recursive_codegen::generate(),
+        Some("slh-recursive-runtime") => recursive_codegen::slh_runtime(),
         Some("recursive-runtime") => recursive_codegen::runtime(),
+        Some("slh-recursive-vectors") => slh_vectors::generate(),
         Some("recursive-vectors") => recursive::generate(),
         Some("precomputed") => precomputed(),
         Some("vectors") => vectors::generate(),
         Some("bench-v2") => bench::run(),
+        Some("slh-entrypoint-fixture") => slh_recursion::entrypoint_fixture(),
         Some("slh-mixed-fixture") => slh_recursion::mixed_fixture(),
         Some("bench-slh-recursion") => slh_recursion::bench(),
         Some("slh-recursion-keys") => slh_recursion::keys(),
@@ -33,7 +38,7 @@ fn main() {
         Some("bench-recursion") => recursion::bench(),
         Some("precomputed-v2") => v2::generate(),
         _ => panic!(
-            "expected precomputed, vectors, bench-v2, precomputed-v2, slh-recursion-keys, bench-slh-recursion, slh-mixed-fixture, recursion-keys, bench-recursion, precomputed-recursive, recursive-runtime or recursive-vectors"
+            "expected slh-recursive-vectors, slh-recursive-runtime, precomputed-slh-recursive, slh-entrypoint-fixture, precomputed, vectors, bench-v2, precomputed-v2, slh-recursion-keys, bench-slh-recursion, slh-mixed-fixture, recursion-keys, bench-recursion, precomputed-recursive, recursive-runtime or recursive-vectors"
         ),
     }
 }

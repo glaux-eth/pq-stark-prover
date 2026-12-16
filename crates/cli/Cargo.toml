@@ -11,6 +11,8 @@ name = "pqsp"
 path = "src/main.rs"
 
 [dependencies]
+slh-air.workspace = true
+slh-dsa.workspace = true
 recursion.workspace = true
 air.workspace = true
 wrap.workspace = true

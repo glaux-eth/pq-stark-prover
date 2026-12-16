@@ -5,10 +5,17 @@ import re
 import subprocess
 
 
-def measure(osaka):
+SUITES = {
+    "v2": "RecursiveVerifierVectors|E2EAggregatorEntryPointV2",
+    "slh": "SlhRecursiveVerifierVectors|E2EAggregatorEntryPointSlh",
+}
+
+
+def measure(osaka, scheme, n):
+    test = "testPaddedTwoKeys" if n == 5 else f"test{n}"
     args = ["forge", "test", "--offline", "--isolate", "--color", "never",
-            "--match-contract", "^(RecursiveVerifierVectors|E2EAggregatorEntryPointV2)$",
-            "--match-test", "^test128", "-vv"]
+            "--match-contract", f"^({SUITES[scheme]})$",
+            "--match-test", fr"^{test}\(\)$", "-vv"]
     env = dict(os.environ, FOUNDRY_CONFIG="foundry.toml")
     if osaka:
         env["FOUNDRY_CONFIG"] = "foundry.osaka.toml"
@@ -20,7 +27,7 @@ def measure(osaka):
         return int(value)
 
     total = max(number("standard"), number("floor"))
-    per_signature = (total + 127) // 128
+    per_signature = (total + n - 1) // n
     if number("gas/sig ceiling") != per_signature:
         raise ValueError("inconsistent submission cost")
     return number("verifyProof"), total, per_signature, number("RLP bytes")
@@ -28,13 +35,22 @@ def measure(osaka):
 
 if __name__ == "__main__":
     failed = False
-    for fork in ("prague", "osaka"):
-        values = measure(fork == "osaka")
-        for field, measured, limit in zip(
-            ("verifyProof", "submitBatch", "gas/sig", "RLP"),
-            values, (3500000, 5000000, 39000, 131072), strict=True
-        ):
-            failed |= measured > limit
-            status = "FAIL" if measured > limit else "PASS"
-            print(f"{fork} {field} {measured} limit {limit} {status}")
+    batches = [("v2", 128), ("slh", 5), ("slh", 16)]
+    for n in (64, 128):
+        if (Path(__file__).parent.parent / f"vectors/slh/n{n}.bin").exists():
+            batches.append(("slh", n))
+        else:
+            print(f"slh N={n} skipped (vector absent)")
+    for scheme, n in batches:
+        for fork in ("prague", "osaka"):
+            values = measure(fork == "osaka", scheme, n)
+            for field, measured, limit in zip(
+                ("verifyProof", "submitBatch", "gas/sig", "RLP"),
+                values, (3500000, 5000000, 39000, 131072), strict=True
+            ):
+                if n != 128 and field == "gas/sig":
+                    continue
+                failed |= measured > limit
+                status = "FAIL" if measured > limit else "PASS"
+                print(f"{scheme} N={n} {fork} {field} {measured} limit {limit} {status}")
     raise SystemExit(int(failed))
