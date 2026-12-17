@@ -39,16 +39,62 @@ A valid signature produces `{"valid":true,"perm_count":2042}` and exit status ze
 
 ## Recursive SLH-DSA batches
 
-The [v0.3.0 verifier](contracts/src/SlhRecursiveBatchVerifier.sol) verifies recursive proofs of NIST FIPS 205 SLH-DSA-SHA2-128s signatures with 16, 64 or 128 signature slots. Use the [SLH bridge](docs/slh-recursion.md) with one raw Pure signature per key in record order. The CLI pads the batch and binds `publicInputsHash = keccak256(proof[0..352])` in the outer K384 transcript.
+The `v0.3.0` verifier checks four-layer (`L0 -> L1a -> L1b -> L2`) recursive proofs of NIST FIPS 205 `SLH-DSA-SHA2-128s` signatures with `16`, `64`, or `128` signature slots. See the [Solidity verifier](contracts/src/SlhRecursiveBatchVerifier.sol).
+
+Supply one raw Pure signature per key in SLH bridge record order. The CLI pads the batch and binds `publicInputsHash = keccak256(proof[0..352])` in the outer K384 transcript.
 
 ```sh
 target/release/pqsp prove-slh-recursive --bridge batch-slh.bridge --signatures signatures.bin --out batch-slh.proof
 target/release/pqsp verify-slh-recursive --proof batch-slh.proof --public-inputs-hash "$PUBLIC_HASH" --program-id "$SLH_PROGRAM_ID"
 ```
 
-At 128 signatures, local verification used 3,110,856 gas. The encoded submission occupied 107,544 bytes and cost 4,940,029 gas, or 38,594 per signature rounded up. Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound is 101.424695 bits at this capacity.
+### Verify Mainnet in 10 seconds
 
-An unaudited verification-only demo on Ethereum Mainnet (block `26640928`, tx [`0x7cd00245...`](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32)) verified 128 `SLH-DSA-SHA2-128s` signatures in `4,899,342` total gas (`38,277` gas per signature rounded up), `3,097,972` gas for `verifyProof`, and `105,842` signed RLP bytes. All four contracts are verified on Etherscan (`SlhRecursiveBatchVerifier` at [`0xF54f7a39...`](https://etherscan.io/address/0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9#code)) and match on Sourcify (partial match because metadata hashing is disabled). See the [release measurements](docs/evidence-v3.md) and [SLH recursion specification](docs/slh-recursion.md).
+The unaudited, verification-only demo verified 128 signatures on Ethereum Mainnet. Run these commands with Foundry's `cast` to check the transaction. Any public archive RPC can replace `RPC_URL`. [Mainnet transaction](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32)
+
+```sh
+RPC_URL=https://ethereum-rpc.publicnode.com
+TX=0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32
+cast receipt "$TX" blockNumber --rpc-url "$RPC_URL"
+cast receipt "$TX" gasUsed --rpc-url "$RPC_URL"
+cast tx "$TX" --raw --rpc-url "$RPC_URL" | awk '{print (length($0)-2)/2}'
+cast call 0xDecCafba613998cD227E9B9b01bad181ad19a7D5 \
+  "batches(bytes32)(bytes32,uint32,uint48)" \
+  0xf4633b385a8a6049d872c48e8b7df9220dd7653c789532d199964a052cfff0a7 \
+  --rpc-url "$RPC_URL"
+cast to-ascii "0x$(cast tx "$TX" input --rpc-url "$RPC_URL" | cut -c 651-714)"
+```
+
+The commands returned these values on 2026-12-17.
+
+- `blockNumber` = `26640928`
+- `gasUsed` = `4899342` (`38,277` gas per signature rounded up)
+- Signed Type 2 RLP size = `105842` bytes
+- `batches(headerHash)` returned `merkleBatchRoot = 0xcc8ce829d4f517e4a382b5eee1d5b0350a023ecb874917c0c3c21c1711661470`, `opCount = 128`, and `validUntil = 1797917929`.
+- `daCommitment` ASCII tag = `The owl flies at dusk of ECDSA`
+
+`cast run "$TX" --rpc-url "$RPC_URL"` replays the full `verifyProof` staticcall, which used `3,097,972` gas. All four contracts are verified on Etherscan and match on Sourcify (partial match because metadata hashing is disabled). [Verifier on Etherscan](https://etherscan.io/address/0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9#code)
+
+### Local gas and prover benchmarks
+
+The gas and RLP sizes below come from the local Prague and Osaka fixtures. Gas per signature divides effective submission gas by `N`, the number of real signatures, and rounds up. Timing and memory come from the `--repeat` run for each padded capacity on an 8-core Apple M1 Pro on 2026-12-17. [Release measurements](docs/evidence-v3.md)
+
+| `N` | Fixture | Padded slots (`M`) | Distinct `L0` / `L1a` proofs | `verifyProof` gas | Effective submission gas | Gas/sig | Type 2 RLP bytes | `--repeat` time | Max RSS / peak footprint (GiB) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `entrypoint.bin` | 16 (4) | 1 / 1 | 2,807,692 | 4,480,292 | 4,480,292 | 98,104 | 5m 45s | 2.21 / 3.74 |
+| 1 | `n16.bin` | 16 (4) | 1 / 1 | 2,795,196 | 4,486,872 | 4,486,872 | 99,288 | 5m 45s | 2.21 / 3.74 |
+| 5 | `n5.bin` | 16 (4) | 5 / 2 | 2,807,979 | 4,500,149 | 900,030 | 99,320 | 5m 45s | 2.21 / 3.74 |
+| 16 | `n16-distinct.bin` | 16 (4) | 16 / 4 | 2,822,155 | 4,537,513 | 283,595 | 100,696 | 5m 45s | 2.21 / 3.74 |
+| 64 | `n64.bin` | 64 (16) | 64 / 16 | 2,953,875 | 4,684,555 | 73,197 | 101,592 | 6m 33s | 2.03 / 3.74 |
+| 128 | `n128.bin` | 128 (32) | 128 / 32 | 3,110,856 | 4,940,029 | 38,594 | 107,544 | 8m 18s | 4.09 / 5.74 |
+
+`--repeat` proves one `L0` and one `L1a` and reuses them across slots, then proves `L1b` and `L2` at full capacity. Its wall time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`) when enough workers run the independent proofs concurrently within each layer. It excludes worker IPC and network transfers of the 502 KiB `L0` and 296 KiB `L1a` proofs. The memory figures describe the local benchmark process.
+
+On one 8-core laptop proving distinct signatures serially, the work scales as `N * L0 + min(M, ceil((N + 3) / 4)) * L1a + L1b + L2` (repeat-last padding adds one all-padding `L1a` group whenever `ceil(N / 4) < M` and `N % 4 != 1`). Use `xtask slh-recursive-vectors --cache-dir ...` to cache and resume distinct fixture generation. [SLH recursion specification](docs/slh-recursion.md)
+
+Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound at 128 slots is 101.424695 bits.
+
+Independently verify the Mainnet result with `cast` above and reproduce the local Rust and Foundry measurements with the [reproduction commands](docs/evidence-v3.md#reproduction) and [SLH recursion specification](docs/slh-recursion.md).
 
 ## Recursive P2SPX batches
 
