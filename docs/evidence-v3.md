@@ -28,18 +28,23 @@ All four contracts were compiled with `solc 0.8.28`, `evm_version = "prague"`, `
 - `verifyProof` staticcall: `3,097,972` gas (`SlhRecAirEval.evaluate`: `449,571`; `SlhWrapBindingAndAir.evaluate`: `1,048,841`)
 - Signed Type 2 transaction RLP size: `105,842` bytes (compared with `1,005,568` bytes for 128 raw 7,856-byte signatures)
 
-Check the live Mainnet state against any archive RPC:
+Check the Mainnet state with `cast`. These commands were checked on 2026-12-17. Any public archive RPC can replace `RPC_URL`.
 
 ```sh
+RPC_URL=https://ethereum-rpc.publicnode.com
 TX=0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32
-cast receipt "$TX" --rpc-url "$RPC_URL"
+cast receipt "$TX" blockNumber --rpc-url "$RPC_URL"
+cast receipt "$TX" gasUsed --rpc-url "$RPC_URL"
 cast tx "$TX" --raw --rpc-url "$RPC_URL" | awk '{print (length($0)-2)/2}'
 cast call 0xDecCafba613998cD227E9B9b01bad181ad19a7D5 \
   "batches(bytes32)(bytes32,uint32,uint48)" \
   0xf4633b385a8a6049d872c48e8b7df9220dd7653c789532d199964a052cfff0a7 \
   --rpc-url "$RPC_URL"
+cast to-ascii "0x$(cast tx "$TX" input --rpc-url "$RPC_URL" | cut -c 651-714)"
 cast run "$TX" --rpc-url "$RPC_URL"
 ```
+
+`batches(headerHash)` returned `batchRoot = 0xcc8ce829d4f517e4a382b5eee1d5b0350a023ecb874917c0c3c21c1711661470`, `opCount = 128`, and `validUntil = 1797917929`. `cast run` replays the full `verifyProof` staticcall.
 
 ## Transaction sizes
 
@@ -73,6 +78,28 @@ The [mock v0.7 EntryPoint test](../contracts/test/E2EAggregatorEntryPointSlh.t.s
 
 The bridge tests recompute the Merkle root and header hash for equal keys, decreasing key IDs and excess signature slots. The deployment test copies the verifier runtime to an address with empty storage and checks that the aggregator constructor rejects it.
 
+## Off-chain prover timing and memory
+
+The `--repeat` benchmark ran on 2026-12-17 on one Apple M1 Pro with 8 CPU cores and 16 GB RAM, running macOS arm64 and Rust 1.100.1. The Rust prover ran on the CPU with `std` scoped threads, without GPU acceleration or SIMD assembly. Each run proved and verified one `L0` and one `L1a`, then reused them across slots. It performed full `L1b` and `L2` proving and native verification. Times vary with machine load and the grinding nonce.
+
+| Measurement | 16 slots (`M = 4`) | 64 slots (`M = 16`) | 128 slots (`M = 32`) |
+| --- | ---: | ---: | ---: |
+| `L0` prove and verify (1 signature) | 163.91 s | 128.39 s | 114.97 s |
+| `L0` proof size | 514,136 B | 514,136 B | 514,136 B |
+| `L1a` prove and verify (4 `L0` proofs) | 76.41 s | 70.81 s | 63.96 s |
+| `L1a` proof size | 303,488 B | 303,488 B | 303,488 B |
+| `L1b` prove and verify (`M` `L1a` proofs) | 33.88 s | 129.43 s | 260.00 s |
+| `L1b` proof size | 256,648 B | 291,640 B | 302,392 B |
+| `L2` wrap prove | 45.70 s | 37.74 s | 33.14 s |
+| `L2` native verify | 11.75 ms | 13.48 ms | 9.14 ms |
+| Total `--repeat` | 345.38 s (5m 45s) | 393.50 s (6m 33s) | 498.32 s (8m 18s) |
+| Max RSS | 2.21 GiB (2,368,225,280 B) | 2.03 GiB (2,176,237,568 B) | 4.09 GiB (4,388,732,928 B) |
+| Peak memory footprint | 3.74 GiB (4,011,364,576 B) | 3.74 GiB (4,020,195,480 B) | 5.73 GiB (6,157,981,024 B) |
+
+The benchmark reports total wall time including setup. `/usr/bin/time -l` reports memory for the local run. The `--repeat` time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`). For a full batch of `N` distinct signatures, a worker pool must run `N` independent `L0` proofs and `N / 4` independent `L1a` proofs concurrently within their respective layers. The benchmark excludes worker IPC and network transfers of the 514 KB `L0` and 303 KB `L1a` proofs.
+
+With `N` distinct signatures proved serially on one 8-core laptop, total work scales as `N * L0 + ceil(N / 4) * L1a + L1b + L2`. To cache and resume distinct fixture generation, use `xtask slh-recursive-vectors --cache-dir ...`. [Fixture generation commands](slh-recursion.md#solidity-and-test-vectors)
+
 ## Deployed bytecode
 
 Both profiles use optimization with 10,000 runs, `via_ir = false` and metadata disabled. The scanner compares the compiled artifacts, checks each runtime against the EIP-170 limit and follows source-mapped instructions to inspect external call sites.
@@ -103,7 +130,17 @@ SlhRec native schedule ops=1148, residuals=247
 
 ## Reproduction
 
-Use Rust 1.100.1, Foundry 1.7.1 and a locally cached Solidity 0.8.28 compiler. The vector check verifies the committed bundles and compares the decoded records to the deterministic inputs.
+Independently check the transaction using the [Mainnet commands](#ethereum-mainnet-demonstration). Reproduce the local measurements with Rust 1.100.1, Foundry 1.7.1 and a locally cached Solidity 0.8.28 compiler.
+
+From the workspace root on macOS, run the three `--repeat` benchmarks with memory reporting.
+
+```sh
+for n in 16 64 128; do
+  /usr/bin/time -l cargo run --release --offline -p xtask -- bench-slh-recursion --n "$n" --repeat
+done
+```
+
+The vector check verifies the committed bundles and compares the decoded records to the deterministic inputs.
 
 ```sh
 cargo fmt --check
