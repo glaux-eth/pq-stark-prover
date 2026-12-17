@@ -2,8 +2,9 @@
 
 **Proposed profile.** Target at least 128 classical Johnson bits per padded batch.
 Use `Fp4 = Goldilocks^4` for challenges and openings throughout L0 → L1a → L1b → L2.
-Keep Goldilocks traces and 48-byte commitments. The proposed schedules clear
-the soundness target but exceed the transaction budget in the examples below.
+Keep Goldilocks traces and 48-byte commitments. The 128-bit candidates clear
+the projected soundness target. They require a new L2 schedule and exceed
+the transaction budget in the examples below.
 
 ## Why the challenge field must grow
 
@@ -103,8 +104,10 @@ transcripts and a separate quartic squeeze tag in Poseidon2-W12. Take its
 first four output lanes. K384 must perform four successive `squeeze_fp`
 calls with the existing rejection of noncanonical limbs.
 
-For out-of-domain (OOD) points require `d != 0`, excluding the quadratic
-subfield and leaving `p^4 - p^3` choices. Replay the entire draw on rejection.
+For out-of-domain (OOD) points require `d != 0`. This excludes the entire
+three-dimensional hyperplane `{d = 0}`, which contains the quadratic subfield
+`Fp2 = {b = d = 0}`. The [estimator](../crates/stark-core/src/security.rs#L154)
+therefore counts `p^4 - p^3` choices. Replay the entire draw on rejection.
 Static child circuits accept first-try OOD and query draws only. Preserve
 that restriction or constrain every retry. Absorb final coefficients before
 grinding and the eight-byte nonce before drawing queries.
@@ -141,24 +144,72 @@ them after widening the memory tuples, trace columns and fold constraints.
 
 | Target | L0 | L1a | L1b | L2 | Johnson bits |
 | --- | --- | --- | --- | --- | ---: |
-| Width change only | (16,48,24) | (64,30,24) | (64,28,24) | (512,17,29) | 101.43 |
-| 128 | (16,63,24) | (64,40,24) | (64,38,24) | (512,24,29) | 130.16 |
-| 128, deeper trees | (16,63,24) | (64,40,24) | (256,28,24) | (512,24,29) | 130.04 |
-| 128, more grinding | (16,63,24) | (64,40,24) | (256,28,24) | (512,23,31) | 129.41 |
-| 160, exploratory | (16,80,24) | (64,51,24) | (64,49,24) | (512,31,29) | 161.13 |
+| Field change only | (16,48,24) | (64,30,24) | (64,28,24) | (512,17,29) | 101.430301 |
+| 128, 38 L1b queries | (16,63,24) | (256,30,24) | (64,38,24) | (512,24,29) | 130.423028 |
+| 128, deeper L1b trees | (16,63,24) | (256,30,24) | (256,28,24) | (512,24,29) | 130.276821 |
+| 128, more grinding | (16,63,24) | (256,30,24) | (256,28,24) | (512,23,31) | 129.559585 |
+| 160, exploratory | (16,80,24) | (64,51,24) | (64,49,24) | (512,31,29) | 161.130546 |
 
-L1a and L1b currently use 11,316 of 16,384 and 6,692 of 8,192 rows per
-child respectively. Rebuild both schedules. At L2, 38 windows of 256
-slots exceed the 8,192 available. With 28 windows, raising L1b blowup
-from 64 to 256 adds two levels to eight trees, taking 234 slots to 250.
-At six limbs per padded absorption, the two 21-limb leaves grow to 28
-and four 24-limb leaves grow to 32. That adds six slots, reaching exactly
-256 before any additional arithmetic. [The schedule](../crates/wrap/src/schedule.rs)
-must handle quartic values crossing rate boundaries and recheck all folds.
+### Recursive rows per child
+
+The [recursive schedule](../crates/recursion/src/schedule.rs) currently uses
+11,316 of 16,384 rows in L1a and 6,692 of 8,192 in L1b. At the same trace
+widths, the 128-bit candidates use 15,216 rows in L1a for 63 L0 queries.
+
+In L1b each [L1a tree](../crates/recursion/src/slh/mod.rs#L12) costs
+`floor(leaf limbs / 6) + depth + 1` Poseidon2 rows per query. At blowup 64,
+the auxiliary and quotient leaves grow from 21 to 28 limbs and the first
+three FRI leaves from 24 to 32. Each costs one extra row. The last FRI
+leaf grows from 6 to 8 limbs at no extra cost. This raises the total from
+211 to 216 rows. **40 queries overflow the 8,192-row period** even before
+transcript work (`40 × 216 = 8,640`). The full count is 9,098 rows in Fp4
+and 8,842 even with the cubic layout.
+
+All three 128-bit candidates use **L1a = (256,30,24)**. Two more levels on
+each of eight trees bring the cost to `216 + 2 × 8 = 232` rows per query.
+The 294 rows through the nonce include `floor(277 × 4 / 6) + 2 = 186` for
+OOD and `floor(64 × 4 / 6) + 2 = 44` for the final polynomial.
+With 60 draw rows and a 64-row range-check tail, L1b uses
+**`294 + 60 + 30 × 232 + 64 = 7,378` rows per child**, leaving 814.
+
+L1b must extend L1a query indices **from 22 to 24 bits** because
+`65,536 × 256 = 2^24`. L0 indices remain 22 bits.
+Parameterize the [engine assertion](../crates/recursion/src/engine.rs#L43)
+`S::ROWS * S::PARAMS.blowup == 1 << 22`, the bit array,
+[domain size](../crates/recursion/src/schedule.rs#L244),
+[draw width](../crates/recursion/src/schedule.rs#L396),
+[index decomposition](../crates/recursion/src/schedule.rs#L430)
+and [witness masks](../crates/recursion/src/witness.rs#L182).
+
+### L2 query windows
+
+The [WrapAir schedule](../crates/wrap/src/schedule.rs) has 8,192 slots.
+The 38-query L1b profile needs `38 × 256 = 9,728` and cannot fit. For the
+28-query profiles, raising L1b blowup from 64 to 256 adds two levels to
+eight trees, taking each window from 234 to 250 slots. Two 21-limb leaves
+grow to 28 limbs and four 24-limb leaves to 32. At six limbs per padded
+absorption, hashing alone now uses **256 / 256 slots** at unchanged widths.
+
+Doubling the [L1b period](../crates/recursion/src/lib.rs#L44) from 8,192
+to 16,384 would quadruple the `n_1b²` factor in the proximity error. One
+extra level on the seven non-fixed trees alone would require at least
+`256 + 7 = 263` slots.
+
+Even at the current period, directly widening the four extension registers
+in each of the [two arithmetic lanes](../crates/recursion/src/witness.rs#L236)
+raises `RecSlhAggAir` from `MAIN_WIDTH = 177` to 185. Its main leaf needs
+one more absorption, taking the window to **257 slots**. Both 28-query
+profiles therefore require a change to the `WrapAir` packing, schedule or
+window size. Recheck folds and quartic values that cross six-limb blocks.
+
+The same widening in L1a adds one main-leaf row per query and seven OOD
+rows in L1b (277 to 287 openings). With all other columns fixed, L1b still
+fits at `7,378 + 30 + 7 = 7,415` rows per child.
 
 ## Proof size and transaction limits
 
-Only the bridge, L1b context and L2 proof travel on chain. Under the
+Only the bridge, L1b context and L2 proof travel on chain. The following
+baseline holds trace widths and OOD counts fixed. Under the
 [current layout](wire-format-v2.md) each extension value grows from 24 B
 to 32 B. The context becomes `336 + 340 × 32 + 8 = 11,224 B` (was 8,504).
 The outer prefix becomes `240 + 184 × 32 + 8 = 6,136 B` (was 4,664).
@@ -166,8 +217,8 @@ Keep the zero fourth context root for 16 slots and reject trailing bytes.
 
 For `q` distinct L2 draws let `f` count distinct FRI leaves summed over the
 three trees after mapping and `s` count all transmitted sibling digests.
-Main leaves stay 552 B. Quotient leaves grow from 168 to 224 B and FRI
-leaves from 192 to 256 B. For unchanged column counts the exact sizing is
+At fixed widths main leaves stay at 552 B. Quotient leaves grow from 168 to
+224 B and FRI leaves from 192 to 256 B. Compute the baseline sizes in bytes.
 
 ```text
 wire4 = 17360 + (552 + 224) q + 256 f + 48 s
@@ -176,6 +227,16 @@ tx    = 536 + 32 ceil((bridge + wire4) / 32)
 room  = 131072 - tx
 ```
 
+**Direct register widening increases `wire4`.** The six extension registers
+in [WrapAir](../crates/wrap/src/lib.rs#L32) grow from 18 to 24 columns.
+This raises `WIDTH` from 69 to 75 and the main leaf from 552 B to 600 B.
+Keeping the same shifted registers raises the shifted count from 44 to 50
+and [OOD openings](../crates/stark-core/src/lib.rs#L88) from 120 to
+`75 + 50 + 7 = 132`. L1b adds eight current columns and two shifted
+accumulator columns, raising its OOD count from 276 to 286. At identical
+positions these changes add `48 q + 32 (12 + 10) = 48 q + 704` bytes to
+the baseline below. Recompute sizes after rescheduling.
+
 The [Type 2 fixture](evidence-v3.md) adds 420 ABI and 116 envelope bytes.
 Apply [Geth's 128 KiB pool limit](https://github.com/ethereum/go-ethereum/blob/master/core/txpool/legacypool/legacypool.go)
 to the entire transaction for devp2p propagation. This leaves 130,528 B
@@ -183,7 +244,8 @@ for the payload. Re-encode if the envelope changes.
 
 Replay [n128.bin](../vectors/slh/n128.bin) with its 8,672 B bridge and continue
 the cubic transcript's distinct draws for larger examples. Here `f = 3q`.
-Only the first row is measured. A new transcript can change path sharing.
+Only the first row is measured. Fp4 rows use the fixed-width baseline.
+A new transcript can change path sharing.
 
 | Encoding | q | s | Wire B | Transaction B | Room B |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -209,10 +271,19 @@ and recursion evaluator occupy 24,153, 24,173 and 21,416 B, leaving only
 retain per-call checks. Measure quartic runtime deltas on Prague and Osaka.
 
 At 128 signatures verification has `3,500,000 - 3,110,856 = 389,144` gas free.
-Submission has 59,971 gas free under five million, but only 51,971 under
-`128 × 39,000`. At 17 draws the extra 8,408 bytes alone cost 134,528 gas
-if all nonzero at standard pricing. Measure execution and calldata together
-and apply the [EIP-7623 floor](https://eips.ethereum.org/EIPS/eip-7623).
+On [n128.bin](evidence-v3.md#isolated-gas), `submitBatch` uses 4,940,029 gas.
+That leaves 59,971 under 5,000,000 and 51,971 under `128 × 39,000 = 4,992,000`.
+**The calldata increase alone exceeds both release gates at `q = 17`**
+if the extra 8,408 B are nonzero. Holding execution and other bytes fixed,
+the standard total rises by 134,528 to 5,074,557 gas. The
+[EIP-7623 floor](https://eips.ethereum.org/EIPS/eip-7623) rises separately
+by 336,320 from 4,290,160 to 4,626,480 gas. Charge the higher total.
+
+At `q = 24` the baseline transaction has `150,552 - 116 = 150,436` calldata
+bytes. Even pricing every byte as nonzero and holding execution at 3,211,365
+gas gives `max(5,639,341, 6,038,440) = 6,038,440` gas, comfortably within
+the [EIP-7825 cap](https://eips.ethereum.org/EIPS/eip-7825) of 16,777,216.
+Measure the final quartic execution and encoded calldata together.
 
 Keep the signature scheme independent of the proof profile. Preserve the
 header ABI and bind each scheme to its own statement, verifier and aggregator.
