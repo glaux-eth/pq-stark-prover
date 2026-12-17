@@ -53,6 +53,8 @@ def check_harness_call(name, pc, op, expression):
         assert expression.startswith((
             "vm.skip(", "vm.warp(", "vm.chainId(", "vm.etch(", "vm.expectRevert(", "vm.readLine(",
             "agg.submitBatch(", "ep.handleAggregatedOps(", "this.probe(",
+            # Raw submitBatch calldata keeps dirty header words for the header corpus.
+            "address(agg).call(",
         )), (name, pc, expression)
     elif expression.startswith((
         "ep.getUserOpHash(", "agg.validateUserOpSignature(", "MinimalSlhStarkAccount(sender).executions(",
@@ -66,6 +68,7 @@ def check_harness_call(name, pc, op, expression):
         "recursive.REC(", "recursive.REC_HASH(", "recursive.WRAP_HASH(",
         "recursive.PROGRAM_ID(", "eval.evaluate(", "recursive.verifyProof(",
         "P2SpxBatchVerifier(v1).verifyProof(", "this.canonical(",
+        "json.readFile(", "json.toString(", "json.parseJson",
     )):
         assert op == 0xFA, (name, pc, expression)
     else:
