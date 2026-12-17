@@ -112,7 +112,7 @@ Both profiles use optimization with 10,000 runs, `via_ir = false` and metadata d
 | `StarkBatchAggregatorSlh` | 8,721 | 15,855 |
 
 ```text
-74 identical runtimes, 63 nonempty runtimes within EIP-170, 0 CLZ, 63 call-site scans, 0 MODEXP
+76 identical runtimes, 64 nonempty runtimes within EIP-170, 0 CLZ, 64 call-site scans, 0 MODEXP
 ```
 
 The [deployment boundary](slh-recursion.md#solidity-and-test-vectors) checks evaluator code hashes in the verifier and aggregator constructors. The verifier checks them again on each proof call. The contracts are unaudited.
@@ -150,6 +150,8 @@ cargo run --release --offline -p xtask -- slh-recursion-keys --check
 cargo run --release --offline -p xtask -- precomputed-slh-recursive --check
 cargo run --release --offline -p xtask -- slh-recursive-vectors --check
 cargo test --workspace --release --offline
+python3 vectors/slh/header-negatives/gen_header_negatives.py --check
+python3 vectors/slh/header-negatives/cross_check.py
 cd contracts
 forge fmt --check
 forge build --offline --force
@@ -171,4 +173,4 @@ capacity=64 ops=64 wire=96544 total=101056
 capacity=128 ops=128 wire=98320 total=106992
 ```
 
-The full Solidity suite passed 383 tests across 27 suites on each fork, with zero failures and zero skips.
+The full Solidity suite passed 388 tests across 28 suites on each fork, with zero failures and zero skips.
