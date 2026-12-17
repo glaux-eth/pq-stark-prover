@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import {QuorumWire as Wire} from "./QuorumWire.sol";
+import {QuorumRuntime as Runtime} from "./generated/QuorumRuntime.sol";
+
+interface IQuorumProofVerifier {
+    function verifyQuorumProof(bytes32 statementHash, uint256 policyWord, bytes calldata proof)
+        external
+        view
+        returns (bool);
+}
+
+contract ZeroDkgQuorumController {
+    error InvalidVerifier();
+    error InvalidProof();
+    error InvalidPolicy();
+    error InvalidEpoch();
+    error InvalidTarget();
+    error InvalidCalldata();
+    error OutsideValidityWindow();
+    error NonceUsed();
+    error Reentrant();
+    error Unauthorized();
+    error InsufficientGas();
+    error TargetCallFailed();
+
+    event Executed(uint64 indexed nonce, address indexed target, bytes32 indexed digest);
+    event NonceCancelled(uint64 indexed nonce, bytes32 indexed digest);
+    event RosterRotated(bytes32 indexed rosterRoot, uint256 policyWord);
+
+    struct Action {
+        uint64 nonce;
+        address target;
+        uint256 value;
+        uint64 gasLimit;
+        bytes32 calldataHash;
+        uint64 validAfter;
+        uint64 validUntil;
+    }
+
+    uint256 private constant GAS_RESERVE = 50_000;
+    // Covers a cold, value-bearing call to a new account and the instructions before CALL.
+    uint256 private constant CALL_OVERHEAD = 40_000;
+
+    address public immutable VERIFIER;
+    bytes32 public immutable VERIFIER_CODE_HASH;
+    address public immutable ROSTER_ADMIN;
+
+    bytes32 public rosterRoot;
+    uint256 public policyWord;
+    mapping(uint64 nonce => bool used) public nonceUsed;
+    bool private locked;
+
+    constructor(address verifier, bytes32 initialRoot, uint256 initialPolicy, address rosterAdmin) {
+        uint256 size = verifier.code.length;
+        if (size == 0) revert InvalidVerifier();
+        if (size == 23) {
+            uint256 prefix;
+            assembly ("memory-safe") {
+                extcodecopy(verifier, 0, 0, 3)
+                prefix := shr(232, mload(0))
+            }
+            if (prefix == 0xef0100) revert InvalidVerifier();
+        }
+        if (Wire.capacity(initialPolicy) == 0) revert InvalidPolicy();
+        if (rosterAdmin == address(0)) revert Unauthorized();
+        VERIFIER = verifier;
+        VERIFIER_CODE_HASH = verifier.codehash;
+        ROSTER_ADMIN = rosterAdmin;
+        rosterRoot = initialRoot;
+        policyWord = initialPolicy;
+    }
+
+    modifier nonReentrant() {
+        if (locked) revert Reentrant();
+        locked = true;
+        _;
+        locked = false;
+    }
+
+    receive() external payable {}
+
+    function execute(Action calldata action, bytes calldata data, bytes calldata proof) external nonReentrant {
+        if (action.target == address(this) || action.target == address(5)) revert InvalidTarget();
+        if (block.timestamp < action.validAfter || block.timestamp > action.validUntil) revert OutsideValidityWindow();
+        if (keccak256(data) != action.calldataHash) revert InvalidCalldata();
+        bytes32 digest = keccak256(
+            abi.encode(
+                Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, rosterRoot, policyWord, action
+            )
+        );
+        _authorize(action.nonce, digest, proof);
+        _callTarget(action.target, action.value, action.gasLimit, data);
+        emit Executed(action.nonce, action.target, digest);
+    }
+
+    function cancelNonce(uint64 nonce, uint64 validUntil, bytes calldata proof) external nonReentrant {
+        if (block.timestamp > validUntil) revert OutsideValidityWindow();
+        bytes32 digest = keccak256(
+            abi.encode(
+                Wire.CANCEL_TAG,
+                block.chainid,
+                address(this),
+                Runtime.PROGRAM_ID,
+                rosterRoot,
+                policyWord,
+                nonce,
+                validUntil
+            )
+        );
+        _authorize(nonce, digest, proof);
+        emit NonceCancelled(nonce, digest);
+    }
+
+    function rotateRoster(bytes32 newRoot, uint256 newPolicy) external nonReentrant {
+        if (msg.sender != ROSTER_ADMIN) revert Unauthorized();
+        if (Wire.capacity(newPolicy) == 0) revert InvalidPolicy();
+        if (Wire.epoch(newPolicy) <= Wire.epoch(policyWord)) revert InvalidEpoch();
+        rosterRoot = newRoot;
+        policyWord = newPolicy;
+        emit RosterRotated(newRoot, newPolicy);
+    }
+
+    function _authorize(uint64 nonce, bytes32 digest, bytes calldata proof) private {
+        if (nonceUsed[nonce]) revert NonceUsed();
+        address verifier = VERIFIER;
+        if (verifier.codehash != VERIFIER_CODE_HASH) revert InvalidVerifier();
+        uint256 policy = policyWord;
+        bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRoot, digest, policy));
+        bytes memory input = abi.encodeCall(IQuorumProofVerifier.verifyQuorumProof, (statementHash, policy, proof));
+        bool valid;
+        assembly ("memory-safe") {
+            let success := staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)
+            valid := and(and(success, eq(returndatasize(), 32)), eq(mload(0), 1))
+        }
+        if (!valid) revert InvalidProof();
+        nonceUsed[nonce] = true;
+    }
+
+    function _callTarget(address target, uint256 value, uint64 requestedGas, bytes memory data) private {
+        bool attempted;
+        bool success;
+        assembly ("memory-safe") {
+            let remaining := gas()
+            if gt(remaining, CALL_OVERHEAD) {
+                let available := sub(remaining, CALL_OVERHEAD)
+                if and(
+                    iszero(lt(available, add(requestedGas, GAS_RESERVE))),
+                    iszero(gt(requestedGas, sub(available, div(available, 64))))
+                ) {
+                    attempted := 1
+                    success := call(requestedGas, target, value, add(data, 32), mload(data), 0, 0)
+                }
+            }
+        }
+        if (!attempted) revert InsufficientGas();
+        if (!success) revert TargetCallFailed();
+    }
+}

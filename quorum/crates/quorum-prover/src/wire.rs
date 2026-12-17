@@ -1,0 +1,404 @@
+//! Canonical execute and cancel proofs for the quorum verifier.
+use crate::{Capacity, ParentStatement, by_capacity};
+use pq_field::{Fp, Fp3, W};
+use pq_hash::{K384, Transcript, keccak256};
+use quorum_air::{
+    Word,
+    encoding::{Policy, TREE_DEPTH, VERSION},
+    wrap::{CONTEXT, CONTEXT_BYTES, L1Transcript, QuorumWrapAir, l2_key},
+};
+use stark_core::{Air, Error, Fft, Key, Proof, root};
+
+/// Keccak-256 of `glaux.quorum.stark.v1`.
+pub const PROGRAM_ID: Word = [
+    0xb8, 0x85, 0xee, 0x0b, 0xba, 0x72, 0xd5, 0x86, 0xf1, 0x89, 0xe9, 0x22, 0xbf, 0xd7, 0x65, 0xe9,
+    0x3d, 0x26, 0x2d, 0x20, 0x15, 0x3f, 0xed, 0xc8, 0xf7, 0xbe, 0x30, 0xea, 0x3b, 0xa0, 0xba, 0x7a,
+];
+/// Keccak-256 of `glaux.quorum.action.v1`.
+pub const ACTION_TAG: Word = [
+    0xd7, 0x54, 0x82, 0x58, 0x37, 0x94, 0x92, 0x96, 0xfc, 0x2a, 0x81, 0x09, 0x84, 0xff, 0x06, 0xf9,
+    0x31, 0xe3, 0xb9, 0x17, 0x63, 0xe2, 0x29, 0xcf, 0x77, 0xc7, 0xb3, 0xbd, 0x8b, 0x44, 0xe0, 0xb3,
+];
+/// Keccak-256 of `glaux.quorum.cancel.v1`.
+pub const CANCEL_TAG: Word = [
+    0x9a, 0xaa, 0x94, 0x11, 0x08, 0x50, 0xc6, 0xae, 0x19, 0x4b, 0xb7, 0x1b, 0x6c, 0xd7, 0xe4, 0x05,
+    0x26, 0xb4, 0xf0, 0x6d, 0x22, 0x50, 0xc7, 0x69, 0x7e, 0xa0, 0xa9, 0xec, 0x95, 0x08, 0x30, 0xd2,
+];
+/// Keccak-256 of `glaux.quorum.rotate.v1`.
+pub const ROTATE_TAG: Word = [
+    0xbd, 0x75, 0xaa, 0x47, 0xe1, 0x01, 0xfd, 0x4e, 0x9c, 0xdd, 0x95, 0x14, 0x43, 0x19, 0xe4, 0x0f,
+    0x4e, 0x7a, 0x79, 0x48, 0x1a, 0x9b, 0xc3, 0xe1, 0x72, 0x7b, 0xcc, 0xbb, 0x89, 0xdb, 0xe5, 0x22,
+];
+
+const EXECUTE: u8 = 0;
+const CANCEL: u8 = 1;
+const STATEMENT_BYTES: usize = 96;
+const PREFIX_BYTES: usize = STATEMENT_BYTES + 1;
+const EXECUTE_WORDS: usize = 13;
+const CANCEL_WORDS: usize = 8;
+const L2_HEADER_BYTES: usize = 4664;
+const L2_OOD: core::ops::Range<usize> = 96..2976;
+const L2_FINAL: core::ops::Range<usize> = 3120..4656;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ActionPreimage {
+    Execute([Word; EXECUTE_WORDS]),
+    Cancel([Word; CANCEL_WORDS]),
+}
+
+impl ActionPreimage {
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Execute(words) => words.as_flattened(),
+            Self::Cancel(words) => words.as_flattened(),
+        }
+    }
+
+    fn tag(&self) -> u8 {
+        match self {
+            Self::Execute(_) => EXECUTE,
+            Self::Cancel(_) => CANCEL,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WireError {
+    Shape,
+    Tag,
+    Statement,
+    Policy,
+    Preimage,
+    RotationRefused,
+    ModexpTarget,
+    Canonical,
+    UnusedRoot,
+    Grinding,
+    Transcript,
+    Multiproof,
+    Fri,
+    OodL1b,
+    OodL2,
+    Capacity,
+}
+
+type Result<T> = core::result::Result<T, WireError>;
+
+pub fn statement_hash(statement: &[u8; STATEMENT_BYTES]) -> Word {
+    let mut preimage = [0; 32 + STATEMENT_BYTES];
+    preimage[..32].copy_from_slice(&PROGRAM_ID);
+    preimage[32..].copy_from_slice(statement);
+    keccak256(&preimage)
+}
+
+/// Encode a statement and ABI preimage with the context and proof returned by
+/// [quorum_air::wrap::prove_wrap].
+pub fn encode_quorum_proof(
+    statement: &[u8; STATEMENT_BYTES],
+    preimage: &ActionPreimage,
+    wrapped_proof: &[u8],
+) -> Vec<u8> {
+    let mut wire =
+        Vec::with_capacity(PREFIX_BYTES + preimage.as_bytes().len() + wrapped_proof.len());
+    wire.extend_from_slice(statement);
+    wire.push(preimage.tag());
+    wire.extend_from_slice(preimage.as_bytes());
+    wire.extend_from_slice(wrapped_proof);
+    wire
+}
+
+pub fn verify_quorum_proof(expected_hash: Word, policy_word: Word, proof: &[u8]) -> Result<()> {
+    let body = Body::parse(expected_hash, policy_word, proof)?;
+    by_capacity!(body.capacity, verify_body(expected_hash, &body))
+}
+
+struct Body<'a> {
+    capacity: Capacity,
+    statement: ParentStatement,
+    context: &'a [u8; CONTEXT_BYTES],
+    outer: &'a [u8],
+}
+
+impl<'a> Body<'a> {
+    fn parse(expected_hash: Word, policy_word: Word, proof: &'a [u8]) -> Result<Self> {
+        let tag = *proof.get(STATEMENT_BYTES).ok_or(WireError::Shape)?;
+        let words = match tag {
+            EXECUTE => EXECUTE_WORDS,
+            CANCEL => CANCEL_WORDS,
+            _ => return Err(WireError::Tag),
+        };
+        let preimage_end = PREFIX_BYTES + words * 32;
+        if proof.len() < preimage_end + CONTEXT_BYTES + L2_HEADER_BYTES {
+            return Err(WireError::Shape);
+        }
+        let (statement, _) = proof.split_first_chunk().unwrap();
+        if statement_hash(statement) != expected_hash {
+            return Err(WireError::Statement);
+        }
+        let statement = ParentStatement::from_bytes(*statement);
+        if policy_word != statement.policy_word {
+            return Err(WireError::Policy);
+        }
+        if policy_word[0] != VERSION || policy_word[1] > 1 || policy_word[2] != TREE_DEPTH as u8 {
+            return Err(WireError::Policy);
+        }
+        let capacity = Capacity::ALL
+            .into_iter()
+            .find(|&capacity| capacity as u8 == policy_word[3])
+            .ok_or(WireError::Capacity)?;
+        Policy::from_bytes(&policy_word).map_err(|_| WireError::Policy)?;
+        check_preimage(tag, &statement, &proof[PREFIX_BYTES..preimage_end])?;
+        let (context, outer) = proof[preimage_end..].split_first_chunk().unwrap();
+        Ok(Self {
+            capacity,
+            statement,
+            context,
+            outer,
+        })
+    }
+}
+
+fn check_preimage(tag: u8, statement: &ParentStatement, preimage: &[u8]) -> Result<()> {
+    let words = preimage.as_chunks::<32>().0;
+    if words[0] == ROTATE_TAG {
+        return Err(WireError::RotationRefused);
+    }
+    let execute = tag == EXECUTE;
+    if words[0] != if execute { ACTION_TAG } else { CANCEL_TAG }
+        || words[2][..12] != [0; 12]
+        || words[6][..24] != [0; 24]
+        || words.last().unwrap()[..24] != [0; 24]
+        || words[3] != PROGRAM_ID
+        || words[4] != statement.roster_root
+        || words[5] != statement.policy_word
+    {
+        return Err(WireError::Preimage);
+    }
+    if execute {
+        if words[7][..12] != [0; 12] || words[9][..24] != [0; 24] || words[11][..24] != [0; 24] {
+            return Err(WireError::Preimage);
+        }
+        let mut modexp = [0; 32];
+        modexp[31] = 5;
+        if words[7] == modexp {
+            return Err(WireError::ModexpTarget);
+        }
+    }
+    if keccak256(preimage) != statement.action_digest {
+        return Err(WireError::Preimage);
+    }
+    Ok(())
+}
+
+fn field(bytes: &[u8; 8]) -> Result<Fp> {
+    Fp::from_be_bytes_checked(*bytes).ok_or(WireError::Canonical)
+}
+
+fn cubic(bytes: &[u8]) -> Result<Vec<Fp3>> {
+    bytes
+        .as_chunks::<24>()
+        .0
+        .iter()
+        .map(|&word| Fp3::from_be_192(word).ok_or(WireError::Canonical))
+        .collect()
+}
+
+fn transcript_error(error: Error) -> WireError {
+    match error {
+        Error::Grinding => WireError::Grinding,
+        _ => WireError::Transcript,
+    }
+}
+
+fn verify_body<const M: usize>(hash: Word, body: &Body<'_>) -> Result<()> {
+    let (context_bytes, nonce) = body.context.split_at(CONTEXT * 8);
+    let mut context = [Fp::ZERO; CONTEXT];
+    for (out, word) in context.iter_mut().zip(context_bytes.as_chunks().0) {
+        *out = field(word)?;
+    }
+    let outer = L2Header::parse(body.outer)?;
+    if M == 4 && context[36..42] != [Fp::ZERO; 6] {
+        return Err(WireError::UnusedRoot);
+    }
+    let nonce = u64::from_be_bytes(nonce.try_into().unwrap());
+    let inner =
+        L1Transcript::<M>::replay(&context, nonce, &body.statement).map_err(transcript_error)?;
+    let key = l2_key();
+    let replay = outer.replay::<M>(&key, hash, inner.public())?;
+    let air = inner.outer_air(hash).map_err(transcript_error)?;
+    let proof = decode_multiproof(&air, &key, inner.public(), body.outer)?;
+    replay.check_fri::<M>(&key, &proof)?;
+    check_l1b_identity(&inner)?;
+    replay.check_identity(&air, &key, inner.public(), &proof.ood)
+}
+
+fn check_l1b_identity<const M: usize>(inner: &L1Transcript<'_, M>) -> Result<()> {
+    inner.check_identity().map_err(|_| WireError::OodL1b)
+}
+
+fn decode_multiproof<const M: usize>(
+    air: &QuorumWrapAir<M>,
+    key: &Key<K384>,
+    public: &[Fp; 12],
+    bytes: &[u8],
+) -> Result<Proof<K384>> {
+    Proof::from_multiproof_bytes(air, key, public, bytes).map_err(|_| WireError::Multiproof)
+}
+
+struct L2Header<'a> {
+    bytes: &'a [u8],
+    ood: Vec<Fp3>,
+    final_poly: Vec<Fp3>,
+}
+
+impl<'a> L2Header<'a> {
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Ok(Self {
+            bytes,
+            ood: cubic(&bytes[L2_OOD])?,
+            final_poly: cubic(&bytes[L2_FINAL])?,
+        })
+    }
+
+    fn replay<const M: usize>(
+        &self,
+        key: &Key<K384>,
+        hash: Word,
+        public: &[Fp; 12],
+    ) -> Result<L2Transcript> {
+        let mut t = key.prefix::<QuorumWrapAir<M>>().map_err(transcript_error)?;
+        t.absorb_bytes(&hash);
+        t.absorb_fp_slice(public);
+        t.absorb_digest(self.bytes[..48].try_into().unwrap());
+        let alpha = t.squeeze_fp3();
+        t.absorb_digest(self.bytes[48..96].try_into().unwrap());
+        let z = loop {
+            let z = t.squeeze_fp3();
+            if z.0[2] != Fp::ZERO {
+                break z;
+            }
+        };
+        t.absorb_fp3_slice(&self.ood);
+        let rho = t.squeeze_fp3();
+        let linear = t.squeeze_fp3();
+        let beta = core::array::from_fn(|i| {
+            let start = L2_OOD.end + 48 * i;
+            t.absorb_digest(self.bytes[start..start + 48].try_into().unwrap());
+            t.squeeze_fp3()
+        });
+        t.absorb_fp3_slice(&self.final_poly);
+        let nonce = self.bytes[L2_FINAL.end..L2_HEADER_BYTES]
+            .try_into()
+            .unwrap();
+        if !t.valid_nonce(u64::from_be_bytes(nonce), key.params.grinding) {
+            return Err(WireError::Grinding);
+        }
+        t.absorb_bytes(&nonce);
+        let bits = (key.n * key.params.blowup).ilog2() as u8;
+        let mut draws = Vec::with_capacity(key.params.queries);
+        while draws.len() < key.params.queries {
+            let draw = t.squeeze_bits(bits) as usize;
+            if !draws.contains(&draw) {
+                draws.push(draw);
+            }
+        }
+        Ok(L2Transcript {
+            alpha,
+            z,
+            rho,
+            linear,
+            beta,
+            draws,
+        })
+    }
+}
+
+struct L2Transcript {
+    alpha: Fp3,
+    z: Fp3,
+    rho: Fp3,
+    linear: Fp3,
+    beta: [Fp3; 3],
+    draws: Vec<usize>,
+}
+
+impl L2Transcript {
+    /// The multiproof decoder has authenticated every row in transcript order.
+    fn check_fri<const M: usize>(&self, key: &Key<K384>, proof: &Proof<K384>) -> Result<()> {
+        let arity = key.params.arity;
+        let inverse = Fft::new(arity, true);
+        let domain = key.n * key.params.blowup;
+        let width = QuorumWrapAir::<M>::MAIN_COLS + QuorumWrapAir::<M>::MAX_DEGREE - 1;
+        let (current, shifted) = proof.ood.split_at(width);
+        let at_z = horner(current, self.rho);
+        let shift_scale = self.rho.pow(width as u64);
+        let at_shifted = horner(shifted, self.rho);
+        let hz = self.z.mul_base(root(key.n));
+        for (&draw, query) in self.draws.iter().zip(&proof.queries) {
+            let row: Vec<_> = query
+                .main
+                .row
+                .iter()
+                .copied()
+                .map(Fp3::from_base)
+                .chain(
+                    query
+                        .quotient
+                        .row
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .copied()
+                        .map(Fp3),
+                )
+                .collect();
+            let mut size = domain;
+            let mut x = W * root(size).pow(draw as u64);
+            let point = Fp3::from_base(x);
+            let at_x = horner(&row, self.rho);
+            let at_shifted_x = QuorumWrapAir::<M>::NEXT_COLS
+                .iter()
+                .rev()
+                .fold(Fp3::ZERO, |a, &col| a * self.rho + row[col]);
+            let mut value = (point + self.linear)
+                * ((at_x - at_z) * (point - self.z).inv().unwrap()
+                    + shift_scale * (at_shifted_x - at_shifted) * (point - hz).inv().unwrap());
+            for (opening, &beta) in query.fri.iter().zip(&self.beta) {
+                let stride = size / arity;
+                let lane = (draw % size) / stride;
+                let words: &[[Fp; 3]; 8] = opening.row.as_chunks::<3>().0.try_into().unwrap();
+                let mut group = words.map(Fp3);
+                if group[lane] != value {
+                    return Err(WireError::Fri);
+                }
+                let base = x * root(arity).inv().unwrap().pow(lane as u64);
+                inverse.apply(&mut group);
+                value = horner(&group, beta.mul_base(base.inv().unwrap()));
+                x = x.pow(arity as u64);
+                size = stride;
+            }
+            if horner(&proof.final_poly, Fp3::from_base(x)) != value {
+                return Err(WireError::Fri);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_identity<const M: usize>(
+        &self,
+        air: &QuorumWrapAir<M>,
+        key: &Key<K384>,
+        public: &[Fp; 12],
+        ood: &[Fp3],
+    ) -> Result<()> {
+        stark_core::check_identity(air, key.n, public, [Fp3::ZERO; 2], self.alpha, self.z, ood)
+            .map_err(|_| WireError::OodL2)
+    }
+}
+
+fn horner(values: &[Fp3], x: Fp3) -> Fp3 {
+    values.iter().rev().fold(Fp3::ZERO, |a, &v| a * x + v)
+}
+
+#[cfg(test)]
+mod tests;

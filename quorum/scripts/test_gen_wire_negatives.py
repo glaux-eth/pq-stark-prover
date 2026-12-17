@@ -1,0 +1,318 @@
+"""Tests for corpus generation and wire mutation replay."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import gen_wire_negatives as gen
+
+REQUIRED_CLASSES = {
+    "wire.empty", "wire.short-prefix", "wire.unknown-tag", "wire.truncated",
+    "wire.trailing-byte", "wire.oversized", "wire.noncanonical-l1b", "wire.noncanonical-l2",
+    "wire.unused-fri-root", "statement.hash-arg", "statement.prefix-mutated",
+    "statement.rehashed-stale-proof", "policy.arg-mismatch", "policy.field-invalid",
+    "policy.alternate-valid-stale", "policy.capacity-geometry", "preimage.tag",
+    "preimage.rotate-refused", "preimage.dirty-width", "preimage.program", "preimage.root",
+    "preimage.policy", "preimage.digest", "preimage.field-rehashed-stale",
+    "preimage.modexp-target", "l1b.root", "l1b.final", "l1b.grinding", "ood.l1b-base",
+    "ood.l1b-quorum", "ood.l2", "l2.root", "l2.fri-root", "l2.final", "l2.grinding",
+    "l2.statement-binding",
+}
+WIRE_ERRORS = {
+    "Shape", "Tag", "Statement", "Policy", "Preimage", "RotationRefused", "ModexpTarget",
+    "Canonical", "UnusedRoot", "Grinding", "Transcript", "Multiproof", "Fri", "OodL1b",
+    "OodL2", "Capacity",
+}
+OPS = {
+    "flip", "set", "truncate", "append", "splice", "rehashPreimage",
+    "argStatementHash", "argPolicyWord",
+}
+
+SCRIPT = Path(gen.__file__).resolve()
+POLICY = bytes.fromhex("0100071000000000000000010000000000000001" + "00" * 12)
+
+
+def synthetic_base(kind):
+    execute = kind == "execute"
+    root = bytes(range(32))
+    domain = b"glaux.quorum.action.v1" if execute else b"glaux.quorum.cancel.v1"
+    words = [
+        gen.keccak256(domain),
+        (1).to_bytes(32, "big"),
+        (0x11).to_bytes(32, "big"),
+        gen.PROGRAM_ID,
+        root,
+        POLICY,
+        (1).to_bytes(32, "big"),
+    ]
+    words.extend([(0x22).to_bytes(32, "big"), *([bytes(32)] * 4)] if execute else [])
+    words.append((2).to_bytes(32, "big"))
+    preimage = b"".join(words)
+    return (
+        root + gen.keccak256(preimage) + POLICY + bytes([0 if execute else 1])
+        + preimage + bytes(8_888 + 4_664) + b"\x91\x82\x73\x64"
+    )
+
+
+def statement_hash(proof):
+    return gen.keccak256(gen.PROGRAM_ID + proof[:96])
+
+
+class KeccakTests(unittest.TestCase):
+    def test_known_answers(self):
+        vectors = {
+            b"": "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+            b"abc": "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+            b"a" * 200: "96ea54061def936c4be90b518992fdc6f12f535068a256229aca54267b4d084d",
+        }
+        for data, digest in vectors.items():
+            with self.subTest(length=len(data)):
+                self.assertEqual(gen.keccak256(data), bytes.fromhex(digest))
+        gen.self_test()
+
+
+class CorpusTests(unittest.TestCase):
+    def test_layouts(self):
+        sections = (
+            "statement", "tag", "preimage", "l1b.roots", "l1b.ood", "l1b.final",
+            "l1b.nonce", "l2.roots", "l2.ood", "l2.friRoots", "l2.final", "l2.nonce",
+            "l2.multiproof", "end",
+        )
+        for kind, starts in (
+            ("execute", (0, 96, 97, 513, 849, 7857, 9393, 9401, 9497, 12377,
+                         12521, 14057, 14065)),
+            ("cancel", (0, 96, 97, 353, 689, 7697, 9233, 9241, 9337, 12217,
+                        12361, 13897, 13905)),
+        ):
+            with self.subTest(kind=kind):
+                length = len(synthetic_base(kind))
+                self.assertEqual(gen.section_offsets(kind), dict(zip(sections, (*starts, None))))
+                self.assertEqual(gen.section_offsets(kind, length)["end"], starts[-1] + 4)
+                with self.assertRaises(ValueError):
+                    gen.section_offsets(kind, starts[-1] - 1)
+
+    def test_corpus_schema(self):
+        corpus = gen.build_corpus()
+        self.assertEqual(set(corpus), {"version", "programId", "runtimeHashes", "bases", "cases"})
+        self.assertEqual(corpus["version"], 1)
+        self.assertEqual(corpus["programId"],
+                         "0xb885ee0bba72d586f189e922bfd765e93d262d20153fedc8f7be30ea3ba0ba7a")
+        self.assertEqual(corpus["runtimeHashes"], dict.fromkeys(
+            ("transcriptAndFri", "wrapBinding", "wrapAirEval", "recAirEval", "foldEval")
+        ))
+        bases = corpus["bases"]
+        self.assertEqual(set(bases), {"execute", "cancel"})
+        for kind, tag, length in (("execute", 0, 416), ("cancel", 1, 256)):
+            self.assertEqual(bases[kind], {
+                "tag": tag, "capacity": 16, "preimageBytes": length,
+                "offsets": gen.section_offsets(kind),
+            })
+
+        cases = corpus["cases"]
+        self.assertEqual(len(REQUIRED_CLASSES), 36)
+        self.assertEqual({case["class"] for case in cases}, REQUIRED_CLASSES)
+        self.assertEqual(len(cases), len({case["id"] for case in cases}))
+        self.assertEqual({op["op"] for case in cases for op in case["ops"]}, OPS)
+        for case in cases:
+            with self.subTest(case=case["id"]):
+                self.assertEqual(set(case), {"id", "class", "base", "ops", "expect"})
+                self.assertIn(case["base"], bases)
+                self.assertTrue(case["id"].startswith(f"{case['base']}/{case['class']}"))
+                self.assertIsInstance(case["ops"], list)
+                self.assertTrue(case["ops"])
+                expect = case["expect"]
+                self.assertEqual(expect["solidity"], "reject")
+                self.assertIn(expect["rust"], WIRE_ERRORS)
+                self.assertIn(expect["layer"], {"wire", "statement", "policy", "preimage", "l1b", "l2"})
+                self.assertLessEqual(set(expect), {"solidity", "rust", "layer", "maxGas", "controller"})
+                if "maxGas" in expect:
+                    self.assertIsInstance(expect["maxGas"], int)
+                    self.assertGreater(expect["maxGas"], 0)
+                    self.assertLessEqual(expect["maxGas"], 60_000)
+                    self.assertIn(expect["layer"], {"wire", "statement", "policy", "preimage"})
+                if "controller" in expect:
+                    self.assertIsInstance(expect["controller"], str)
+        self.assertEqual(gen.build_corpus(), corpus)
+
+    def test_every_case_replays(self):
+        bases = {kind: synthetic_base(kind) for kind in ("execute", "cancel")}
+        for case in gen.build_corpus()["cases"]:
+            with self.subTest(case=case["id"]):
+                base = bases[case["base"]]
+                result = gen.apply_case(case, base)
+                self.assertNotEqual(result, (statement_hash(base), POLICY, base))
+                self.assertEqual(result, gen.apply_case(case, base))
+                self.assertEqual(len(result[0]), 32)
+                self.assertEqual(len(result[1]), 32)
+
+    def test_coherent_rebindings_keep_stark_bytes(self):
+        rebound = {
+            "statement.rehashed-stale-proof", "policy.alternate-valid-stale",
+            "preimage.field-rehashed-stale", "l2.statement-binding",
+        }
+        for case in gen.build_corpus()["cases"]:
+            if case["class"] not in rebound:
+                continue
+            with self.subTest(case=case["id"]):
+                base = synthetic_base(case["base"])
+                end_preimage = 513 if case["base"] == "execute" else 353
+                digest, policy, mutated = gen.apply_case(case, base)
+                self.assertEqual(digest, statement_hash(mutated))
+                self.assertNotEqual(digest, statement_hash(base))
+                self.assertEqual(mutated[32:64], gen.keccak256(mutated[97:end_preimage]))
+                self.assertEqual(mutated[:32], mutated[225:257])
+                self.assertEqual(policy, mutated[64:96])
+                self.assertEqual(policy, mutated[257:289])
+                self.assertEqual(mutated[end_preimage:], base[end_preimage:])
+
+    def test_alternate_policy_keeps_boundary_epoch_nonzero(self):
+        case = next(case for case in gen.build_corpus()["cases"]
+                    if case["id"] == "execute/policy.alternate-valid-stale")
+        base = bytearray(synthetic_base("execute"))
+        base[76:84] = base[269:277] = b"\x80" + bytes(7)
+        base[32:64] = gen.keccak256(base[97:513])
+        digest, policy, mutated = gen.apply_case(case, bytes(base))
+        self.assertEqual(policy, POLICY[:12] + b"\x00\x80" + bytes(6) + POLICY[20:])
+        self.assertEqual(mutated[257:289], policy)
+        self.assertEqual(mutated[32:64], gen.keccak256(mutated[97:513]))
+        self.assertEqual(digest, statement_hash(mutated))
+
+    def test_canonical_mutations_keep_boundary_limb_canonical(self):
+        cases = {case["id"]: case for case in gen.build_corpus()["cases"]}
+        for category, offset in (
+            ("l1b.root", 513), ("ood.l1b-base", 849), ("ood.l1b-quorum", 5097),
+            ("l1b.final", 7857), ("ood.l2", 9497), ("l2.final", 12521),
+        ):
+            with self.subTest(category=category):
+                base = bytearray(synthetic_base("execute"))
+                base[offset:offset + 8] = bytes.fromhex("ffffffff00000000")
+                digest, policy, mutated = gen.apply_case(cases[f"execute/{category}"], bytes(base))
+                self.assertEqual(digest, statement_hash(base))
+                self.assertEqual(policy, POLICY)
+                self.assertEqual(mutated, base[:offset] + bytes.fromhex("00ffffff00000001")
+                                 + base[offset + 8:])
+
+
+class MutationTests(unittest.TestCase):
+    def setUp(self):
+        self.base = synthetic_base("execute")
+        self.hash = statement_hash(self.base)
+
+    def assert_replay(self, op, expected):
+        self.assertEqual(gen.apply_ops(self.base, [op]), (self.hash, POLICY, expected))
+
+    def test_flip(self):
+        self.assert_replay({"op": "flip", "offset": 1, "mask": 0xA0},
+                           b"\x00\xa1" + self.base[2:])
+
+    def test_set(self):
+        self.assert_replay({"op": "set", "offset": 2, "hex": "0xfefd"},
+                           self.base[:2] + b"\xfe\xfd" + self.base[4:])
+
+    def test_truncate(self):
+        for length in (0, 3, 96, len(self.base)):
+            with self.subTest(length=length):
+                self.assert_replay({"op": "truncate", "length": length}, self.base[:length])
+
+    def test_append(self):
+        self.assert_replay({"op": "append", "hex": "0xfefd"}, self.base + b"\xfe\xfd")
+        self.assert_replay({"op": "append", "hex": "0x12ff", "repeat": 3},
+                           self.base + b"\x12\xff" * 3)
+
+    def test_splice_uses_original_source_range_even_on_overlap(self):
+        self.assert_replay(
+            {"op": "splice", "offset": 1, "delete": 2, "source": 2, "length": 4},
+            b"\x00\x02\x03\x04\x05" + self.base[3:],
+        )
+
+    def test_rehash_preimage(self):
+        for kind, end in (("execute", 513), ("cancel", 353)):
+            with self.subTest(kind=kind):
+                base = synthetic_base(kind)
+                ops = [{"op": "set", "offset": end - 1, "hex": "0xff"}, {"op": "rehashPreimage"}]
+                changed = base[:end - 1] + b"\xff" + base[end:]
+                digest = gen.keccak256(changed[97:end])
+                self.assertEqual(gen.apply_ops(base, ops), (
+                    statement_hash(base), POLICY, changed[:32] + digest + changed[64:]
+                ))
+
+    def test_argument_operations_evaluate_current_prefix(self):
+        ops = [
+            {"op": "set", "offset": 64, "hex": "0x02"},
+            {"op": "argStatementHash", "value": "recompute"},
+            {"op": "argPolicyWord", "value": "fromPrefix"},
+            {"op": "set", "offset": 64, "hex": "0x03"},
+        ]
+        intermediate = self.base[:64] + b"\x02" + self.base[65:]
+        final = self.base[:64] + b"\x03" + self.base[65:]
+        self.assertEqual(gen.apply_ops(self.base, ops),
+                         (statement_hash(intermediate), intermediate[64:96], final))
+
+    def test_argument_operations_accept_literals(self):
+        ops = [
+            {"op": "truncate", "length": 0},
+            {"op": "argStatementHash", "value": "0x" + "87" * 32},
+            {"op": "argPolicyWord", "value": "0x" + "fe" * 32},
+        ]
+        self.assertEqual(gen.apply_ops(self.base, ops), (b"\x87" * 32, b"\xfe" * 32, b""))
+
+    def test_invalid_operation_ranges_and_arguments(self):
+        for op in (
+            {"op": "flip", "offset": -1, "mask": 1},
+            {"op": "set", "offset": len(self.base), "hex": "0xff"},
+            {"op": "truncate", "length": len(self.base) + 1},
+            {"op": "splice", "offset": 0, "delete": 1, "source": len(self.base), "length": 1},
+            {"op": "argStatementHash", "value": "0x00"},
+        ):
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                gen.apply_ops(self.base, [op])
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        # Keep test artifacts in the worktree on systems with a restricted /tmp.
+        temporary = tempfile.TemporaryDirectory(dir=SCRIPT.parent)
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(SCRIPT), *args],
+                              check=False, capture_output=True)
+
+    def test_out_and_check_detect_byte_drift(self):
+        target = self.directory / "corpus.json"
+        result = self.cli("--out", target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = target.read_bytes()
+        self.assertEqual(json.loads(data), gen.build_corpus())
+        self.assertEqual(self.cli().stdout, data)
+        result = self.cli("--check", target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        target.write_bytes(data[:-1] + b" ")
+        self.assertEqual(json.loads(target.read_bytes()), json.loads(data))
+        result = self.cli("--check", target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"differs from generator output", result.stderr)
+        self.assertEqual(target.read_bytes(), data[:-1] + b" ")
+
+    def test_apply_case_json_contains_replay_tuple(self):
+        target = self.directory / "base.bin"
+        base = synthetic_base("cancel")
+        target.write_bytes(base)
+        result = self.cli("--apply-case", "cancel/wire.trailing-byte", "--base-bin", target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "statementHash": "0x" + statement_hash(base).hex(),
+            "policyWord": "0x" + POLICY.hex(),
+            "proofBytes": "0x" + (base + b"\x00").hex(),
+        })
+        result = self.cli("--apply-case", "execute/wire.trailing-byte", "--base-bin", target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"needs a capacity-16 execute proof", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

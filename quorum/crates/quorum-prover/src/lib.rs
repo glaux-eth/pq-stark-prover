@@ -1,0 +1,55 @@
+//! Native validation and recursive proof construction for quorum certificates.
+#![forbid(unsafe_code)]
+
+pub mod codegen;
+pub mod keys;
+pub mod prove;
+pub mod wire;
+
+use pq_field::Fp;
+use quorum_air::{Word, encoding::TREE_DEPTH, l1b::L1Proof, roster::Roster};
+use slh_air::SlhProof;
+
+pub use prove::{Caches, prove, verify};
+pub use quorum_air::{by_capacity, fold::Statement as ParentStatement, l1b::Capacity};
+pub use wire::{ActionPreimage, WireError, encode_quorum_proof, verify_quorum_proof};
+
+pub struct Approval {
+    pub public_key: Word,
+    pub weight: u32,
+    pub index: u8,
+    pub path: [[Fp; 4]; TREE_DEPTH],
+    pub l0: SlhProof,
+}
+
+pub struct ProveRequest {
+    pub stmt: ParentStatement,
+    pub roster: Roster,
+    pub approvals: Vec<Approval>,
+}
+
+pub struct QuorumCertificate {
+    pub capacity: Capacity,
+    pub statement: [u8; 96],
+    pub l1b: L1Proof,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProveError {
+    Policy,
+    Capacity,
+    EmptyQuorum,
+    Threshold,
+    DuplicateKey,
+    NotEnrolled,
+    BadSignature,
+    DummyKeyEnrolled,
+    Sampling,
+    Proof(stark_core::Error),
+}
+
+impl From<stark_core::Error> for ProveError {
+    fn from(error: stark_core::Error) -> Self {
+        Self::Proof(error)
+    }
+}
