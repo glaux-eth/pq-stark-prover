@@ -1,0 +1,553 @@
+#![forbid(unsafe_code)]
+
+use std::fmt::Write;
+
+use pq_field::{Fp, Fp3, P};
+use pq_hash::keccak256;
+use quorum_air::{
+    QuorumFoldAir,
+    encoding::{Mode, Policy, encode_hash},
+    fold::{FoldError, GroupSummary, Slot, summarize},
+    l1b::summarize_parent,
+    roster::{Member, Roster, RosterError, key_id},
+    wrap::prove_wrap,
+};
+use quorum_prover::{
+    ActionPreimage, Approval, Caches, Capacity, ParentStatement, ProveError, ProveRequest,
+    QuorumCertificate, WireError, encode_quorum_proof,
+    keys::{DUMMY_KEY_ID, DUMMY_L0_BYTES, DUMMY_L0_KECCAK, DUMMY_MSG, DUMMY_PK, load_dummy_l0},
+    prove, verify, verify_quorum_proof,
+    wire::{ACTION_TAG, PROGRAM_ID, statement_hash},
+};
+use slh_air::{OPENINGS_SLH_L0, SLH_L0_PARAMS, SlhAir, SlhProof};
+
+#[path = "../../../../vectors/slh/fixture.rs"]
+mod fixture;
+
+const DIGEST: [u8; 32] = [
+    39, 7, 144, 41, 197, 125, 215, 64, 69, 160, 135, 162, 125, 213, 148, 105, 251, 145, 206, 138,
+    248, 117, 169, 110, 92, 76, 156, 2, 242, 240, 84, 18,
+];
+
+fn request(capacity: Capacity) -> ProveRequest {
+    request_with(capacity, u32::MAX, u32::MAX)
+}
+
+fn request_with(capacity: Capacity, weight: u32, threshold: u32) -> ProveRequest {
+    let vectors = [
+        include_bytes!("../../../../vectors/slh/n16.l0").as_slice(),
+        include_bytes!("fixtures/approval-l0.bin").as_slice(),
+    ];
+    make_request(capacity, weight, threshold, vectors, |_, _| DIGEST)
+}
+
+fn make_request(
+    capacity: Capacity,
+    weight: u32,
+    threshold: u32,
+    proofs: [&[u8]; 2],
+    digest: impl FnOnce([u8; 32], [u8; 32]) -> [u8; 32],
+) -> ProveRequest {
+    let mut proofs = proofs.into_iter();
+    build_request(capacity, weight, threshold, digest, |_, _, _| {
+        fixture::read::<SlhAir, _>(proofs.next().unwrap(), SLH_L0_PARAMS, &OPENINGS_SLH_L0)
+    })
+}
+
+fn build_request(
+    capacity: Capacity,
+    weight: u32,
+    threshold: u32,
+    digest: impl FnOnce([u8; 32], [u8; 32]) -> [u8; 32],
+    mut prove_l0: impl FnMut(&[u8; 32], &slh_dsa::SecretKey, &[u8; 32]) -> SlhProof,
+) -> ProveRequest {
+    let keys = [[1, 2, 3], [4, 5, 6]].map(|[a, b, c]| {
+        let (public, secret) = slh_dsa::keygen_internal([a; 16], [b; 16], [c; 16]);
+        (
+            Member {
+                public_key: public.to_bytes(),
+                weight,
+            },
+            secret,
+        )
+    });
+    let members = keys.each_ref().map(|(member, _)| *member);
+    let roster = Roster::new(&members).unwrap();
+    let roster_root = encode_hash(roster.root());
+    let policy_word = Policy::new(Mode::Weighted, capacity as u8, threshold, 1)
+        .unwrap()
+        .to_bytes();
+    let stmt = ParentStatement {
+        roster_root,
+        action_digest: digest(roster_root, policy_word),
+        policy_word,
+    };
+    let mut approvals: Vec<_> = keys
+        .iter()
+        .map(|(member, secret)| {
+            let path = roster
+                .path(&encode_hash(key_id(&member.public_key)))
+                .unwrap();
+            Approval {
+                public_key: member.public_key,
+                weight: member.weight,
+                index: path.index,
+                path: path.siblings,
+                l0: prove_l0(&member.public_key, secret, &stmt.action_digest),
+            }
+        })
+        .collect();
+    approvals.sort_unstable_by_key(|a| core::cmp::Reverse(a.index));
+    ProveRequest {
+        stmt,
+        roster,
+        approvals,
+    }
+}
+
+#[test]
+fn dummy() {
+    let (pk, _) = slh_dsa::keygen_internal([0x51; 16], [0x52; 16], [0x53; 16]);
+    assert_eq!(pk.to_bytes(), DUMMY_PK);
+    assert_eq!(key_id(&DUMMY_PK), DUMMY_KEY_ID);
+    assert_eq!(keccak256(b"glaux.quorum.dummy.l0.v1"), DUMMY_MSG);
+    assert_eq!(keccak256(DUMMY_L0_BYTES), DUMMY_L0_KECCAK);
+    let proof = load_dummy_l0().unwrap();
+    let member = Member {
+        public_key: DUMMY_PK,
+        weight: 1,
+    };
+    assert!(matches!(
+        Roster::new(&[member]),
+        Err(RosterError::DummyKeyEnrolled)
+    ));
+
+    let roster = Roster::new(&[]).unwrap();
+    let statement = ParentStatement {
+        roster_root: encode_hash(roster.root()),
+        action_digest: DUMMY_MSG,
+        policy_word: Policy::new(Mode::Unweighted, 16, 1, 1).unwrap().to_bytes(),
+    };
+    let pairs = [(DUMMY_PK, DUMMY_MSG); 4];
+    let empty = [Slot::default(); 4];
+    let air = QuorumFoldAir::new().unwrap();
+    let (summary, _) = air
+        .witness(&statement, [&proof; 4], &pairs, &empty)
+        .unwrap();
+    assert_eq!(summary, GroupSummary::default());
+    let mut active = empty;
+    active[0] = Slot::active(1, Default::default());
+    assert_eq!(
+        summarize(&statement, &pairs, &active),
+        Err(FoldError::DummyKeyEnrolled)
+    );
+}
+
+/// Each defective request is refused before any recursive proof is built.
+fn reject_requests(capacity: Capacity, caches: &Caches) {
+    type MutationCase = (&'static str, fn(&mut ProveRequest), ProveError);
+    let cases: [MutationCase; 9] = [
+        (
+            "no approvals",
+            |r| r.approvals.clear(),
+            ProveError::EmptyQuorum,
+        ),
+        (
+            "policy version",
+            |r| r.stmt.policy_word[0] = 2,
+            ProveError::Policy,
+        ),
+        (
+            "capacity of another key",
+            |r| r.stmt.policy_word[3] = if r.stmt.policy_word[3] == 16 { 64 } else { 16 },
+            ProveError::Capacity,
+        ),
+        (
+            "foreign roster root",
+            |r| r.stmt.roster_root[31] ^= 1,
+            ProveError::NotEnrolled,
+        ),
+        (
+            "claimed weight",
+            |r| r.approvals[0].weight -= 1,
+            ProveError::NotEnrolled,
+        ),
+        (
+            "leaf index",
+            |r| r.approvals[0].index ^= 1,
+            ProveError::NotEnrolled,
+        ),
+        (
+            "sibling",
+            |r| r.approvals[0].path[0][0] += Fp::ONE,
+            ProveError::NotEnrolled,
+        ),
+        (
+            "signature over another digest",
+            |r| r.stmt.action_digest[0] ^= 1,
+            ProveError::BadSignature,
+        ),
+        (
+            "repeated signer",
+            |r| {
+                let repeated = request(Capacity::C16).approvals.remove(0);
+                r.approvals.push(repeated);
+            },
+            ProveError::DuplicateKey,
+        ),
+    ];
+    for (label, change, error) in cases {
+        let mut req = request(capacity);
+        change(&mut req);
+        assert!(
+            matches!(prove(&req, caches), Err(actual) if actual == error),
+            "{label}"
+        );
+    }
+    // Two unit weights cannot reach a threshold of three.
+    let short = request_with(capacity, 1, 3);
+    assert!(matches!(prove(&short, caches), Err(ProveError::Threshold)));
+}
+
+/// The proof binds every statement field and the capacity, and no section
+/// of the proof can be altered.
+fn reject_tampering(mut certificate: QuorumCertificate) {
+    // Roster root, action digest, mode, capacity, threshold and epoch.
+    for byte in [0, 32, 65, 67, 75, 82] {
+        certificate.statement[byte] ^= 1;
+        assert!(verify(&certificate).is_err(), "statement byte {byte}");
+        certificate.statement[byte] ^= 1;
+    }
+
+    let genuine = certificate.capacity;
+    let other = Capacity::ALL.into_iter().find(|&c| c != genuine).unwrap();
+    certificate.capacity = other;
+    assert_eq!(verify(&certificate), Err(ProveError::Capacity));
+    certificate.statement[67] = other as u8;
+    assert!(verify(&certificate).is_err(), "proof under another key");
+    certificate.statement[67] = genuine as u8;
+    certificate.capacity = genuine;
+
+    certificate.l1b.nonce ^= 1;
+    assert!(verify(&certificate).is_err(), "nonce");
+    certificate.l1b.nonce ^= 1;
+
+    certificate.l1b.main[0] += Fp::ONE;
+    assert!(verify(&certificate).is_err(), "main commitment");
+    certificate.l1b.main[0] -= Fp::ONE;
+
+    certificate.l1b.ood[0] += Fp3::ONE;
+    assert!(verify(&certificate).is_err(), "out-of-domain value");
+    certificate.l1b.ood[0] -= Fp3::ONE;
+
+    certificate.l1b.final_poly[0] += Fp3::ONE;
+    assert!(verify(&certificate).is_err(), "final polynomial");
+    certificate.l1b.final_poly[0] -= Fp3::ONE;
+
+    certificate.l1b.queries[0].main.row[0] += Fp::ONE;
+    assert!(verify(&certificate).is_err(), "main opening");
+    certificate.l1b.queries[0].main.row[0] -= Fp::ONE;
+
+    verify(&certificate).unwrap();
+}
+
+fn e2e<const M: usize>(mut req: ProveRequest, capacity: Capacity) -> QuorumCertificate {
+    let members = req.roster.members();
+    assert!(members[0].0 < members[1].0);
+    let mut groups = [GroupSummary::default(); M];
+    groups[0] = GroupSummary {
+        count: 2,
+        weight: 2 * u64::from(u32::MAX),
+        min: key_id(&members[0].1.public_key),
+        max: key_id(&members[1].1.public_key),
+    };
+    assert_eq!(summarize_parent(&req.stmt, &groups).unwrap(), groups[0]);
+    let caches = Caches::new(capacity).unwrap();
+    reject_requests(capacity, &caches);
+    let certificate = prove(&req, &caches).unwrap();
+    assert_eq!(certificate.statement, req.stmt.to_bytes());
+    verify(&certificate).unwrap();
+
+    req.approvals[0].public_key = DUMMY_PK;
+    req.approvals[0].l0 = load_dummy_l0().unwrap();
+    assert!(matches!(
+        prove(&req, &caches),
+        Err(ProveError::DummyKeyEnrolled)
+    ));
+    certificate
+}
+
+fn execute_preimage(root: [u8; 32], policy: [u8; 32]) -> ActionPreimage {
+    let mut words = [[0u8; 32]; 13];
+    words[0] = ACTION_TAG;
+    words[1][31] = 1;
+    words[2][31] = 0x11;
+    words[3] = PROGRAM_ID;
+    words[4] = root;
+    words[5] = policy;
+    words[7][31] = 0x22;
+    words[9][24..].copy_from_slice(&100_000u64.to_be_bytes());
+    words[10] = keccak256(b"");
+    words[12][24..].copy_from_slice(&3600u64.to_be_bytes());
+    ActionPreimage::Execute(words)
+}
+
+const CONTROLLER_CALLDATA: &[u8] = b"quorum";
+const CONTROLLER_WIRE_BYTES: usize = 100_177;
+
+fn controller_fixture_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/quorum")
+}
+
+fn controller_preimage(root: [u8; 32], policy: [u8; 32]) -> ActionPreimage {
+    let ActionPreimage::Execute(mut words) = execute_preimage(root, policy) else {
+        unreachable!()
+    };
+    // The test deploys five helpers and the verifier before creating the controller.
+    words[2][12..].copy_from_slice(&[
+        0x1d, 0x14, 0x99, 0xe6, 0x22, 0xd6, 0x96, 0x89, 0xcd, 0xf9, 0x00, 0x4d, 0x05, 0xec, 0x54,
+        0x7d, 0x65, 0x0f, 0xf2, 0x11,
+    ]);
+    words[6][31] = 1;
+    words[7][30..].copy_from_slice(&0x1000u16.to_be_bytes());
+    words[8][31] = 1;
+    words[10] = keccak256(CONTROLLER_CALLDATA);
+    ActionPreimage::Execute(words)
+}
+
+fn controller_fixture_metadata(action: &ActionPreimage, hash: [u8; 32], wire: &[u8]) -> String {
+    let ActionPreimage::Execute(words) = action else {
+        unreachable!()
+    };
+    let hex = |bytes: &[u8]| {
+        let mut output = String::from("0x");
+        for byte in bytes {
+            write!(output, "{byte:02x}").unwrap();
+        }
+        output
+    };
+    let number = |word: usize| u64::from_be_bytes(words[word][24..].try_into().unwrap());
+    format!(
+        r#"{{
+  "statementHash": "{}",
+  "policyWord": "{}",
+  "rosterRoot": "{}",
+  "wireBytes": {},
+  "wireKeccak256": "{}",
+  "chainId": {},
+  "controller": "{}",
+  "calldata": "{}",
+  "action": {{
+    "nonce": {},
+    "target": "{}",
+    "value": {},
+    "gasLimit": {},
+    "calldataHash": "{}",
+    "validAfter": {},
+    "validUntil": {}
+  }}
+}}
+"#,
+        hex(&hash),
+        hex(&words[5]),
+        hex(&words[4]),
+        wire.len(),
+        hex(&keccak256(wire)),
+        number(1),
+        hex(&words[2][12..]),
+        hex(CONTROLLER_CALLDATA),
+        number(6),
+        hex(&words[7][12..]),
+        number(8),
+        number(9),
+        hex(&words[10]),
+        number(11),
+        number(12)
+    )
+}
+
+#[test]
+fn verify_committed_controller_fixture() {
+    let dir = controller_fixture_dir();
+    let wire = std::fs::read(dir.join("controller-execute.bin")).unwrap();
+    assert_eq!(wire.len(), CONTROLLER_WIRE_BYTES);
+
+    let statement = wire.first_chunk::<96>().unwrap();
+    let ParentStatement {
+        roster_root,
+        action_digest,
+        policy_word,
+    } = ParentStatement::from_bytes(*statement);
+    let action = controller_preimage(roster_root, policy_word);
+    assert_eq!(keccak256(action.as_bytes()), action_digest);
+    assert_eq!(&wire[97..97 + 416], action.as_bytes());
+
+    // The final eight bytes of the L2 header carry the grinding witness, pinned by wire_sha256.
+    let outer = 97 + 416 + quorum_air::wrap::CONTEXT_BYTES;
+    assert_ne!(&wire[outer + 4656..outer + 4664], &[0u8; 8]);
+
+    let hash = statement_hash(statement);
+    verify_quorum_proof(hash, policy_word, &wire).unwrap();
+    reject_wire_tampering(hash, policy_word, &wire);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("controller-execute.json")).unwrap(),
+        controller_fixture_metadata(&action, hash, &wire)
+    );
+}
+
+#[test]
+#[ignore = "regenerates the Solidity integration fixture"]
+fn export_controller_fixture() {
+    let capacity = Capacity::C16;
+    let l0_cache = slh_air::preprocess_slh_l0().unwrap();
+    let request = build_request(
+        capacity,
+        u32::MAX,
+        u32::MAX,
+        |root, policy| keccak256(controller_preimage(root, policy).as_bytes()),
+        |public, secret, digest| {
+            let signature = slh_dsa::sign_pure(secret, digest, None);
+            let proof = slh_air::prove_slh_l0(&l0_cache, public, digest, &signature).unwrap();
+            eprintln!("Proved one L0 approval");
+            proof
+        },
+    );
+    drop(l0_cache);
+    let certificate = prove(&request, &Caches::new(capacity).unwrap()).unwrap();
+    eprintln!("Proved the L1a and L1b folds");
+    let hash = statement_hash(&certificate.statement);
+    let wrapped = match std::env::var("QUORUM_L2_GRIND_WITNESS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        Some(witness) => quorum_air::wrap::prove_wrap_with_nonce::<4>(
+            &request.stmt,
+            hash,
+            &certificate.l1b,
+            witness,
+        )
+        .unwrap(),
+        None => quorum_air::wrap::prove_wrap::<4>(&request.stmt, hash, &certificate.l1b).unwrap(),
+    };
+    let action = controller_preimage(request.stmt.roster_root, request.stmt.policy_word);
+    let wire = encode_quorum_proof(&certificate.statement, &action, &wrapped);
+    assert_eq!(wire.len(), CONTROLLER_WIRE_BYTES);
+    verify_quorum_proof(hash, request.stmt.policy_word, &wire).unwrap();
+    let dir = controller_fixture_dir();
+    std::fs::write(
+        dir.join("controller-execute.json"),
+        controller_fixture_metadata(&action, hash, &wire),
+    )
+    .unwrap();
+    std::fs::write(dir.join("controller-execute.bin"), &wire).unwrap();
+    println!(
+        "Verified controller execute wire proof: {} bytes",
+        wire.len()
+    );
+}
+
+/// Every section of a complete execute proof is bound, and each check that
+/// precedes proof verification reports its own error.
+fn reject_wire_tampering(hash: [u8; 32], policy: [u8; 32], wire: &[u8]) {
+    const PREIMAGE: usize = 97;
+    const CONTEXT: usize = PREIMAGE + 416;
+    const OUTER: usize = CONTEXT + 8888;
+    const MULTIPROOF: usize = OUTER + 4664;
+    let check = |bad: &[u8]| verify_quorum_proof(hash, policy, bad);
+    let set = |at: usize, bytes: &[u8]| {
+        let mut bad = wire.to_vec();
+        bad[at..at + bytes.len()].copy_from_slice(bytes);
+        check(&bad)
+    };
+    let flip = |at: usize| set(at, &[wire[at] ^ 1]);
+
+    let mut other = hash;
+    other[0] ^= 1;
+    assert_eq!(
+        verify_quorum_proof(other, policy, wire),
+        Err(WireError::Statement)
+    );
+    let mut other = policy;
+    other[11] ^= 1;
+    assert_eq!(
+        verify_quorum_proof(hash, other, wire),
+        Err(WireError::Policy)
+    );
+    for at in [0, 32, 64, 95] {
+        assert_eq!(flip(at), Err(WireError::Statement), "statement byte {at}");
+    }
+    assert_eq!(set(96, &[2]), Err(WireError::Tag));
+    // The cancel shape reads the action tag where it requires the cancel tag.
+    assert_eq!(set(96, &[1]), Err(WireError::Preimage));
+    assert_eq!(flip(PREIMAGE + 63), Err(WireError::Preimage));
+
+    let modulus = P.to_be_bytes();
+    for at in [CONTEXT, CONTEXT + 8872, OUTER + 96, OUTER + 4648] {
+        assert_eq!(set(at, &modulus), Err(WireError::Canonical), "word {at}");
+    }
+    assert_eq!(flip(CONTEXT + 335), Err(WireError::UnusedRoot));
+
+    // Roots, the first and last bytes of each field section, and both nonces.
+    for at in [0, 48, 96, 144, 336, 7343, 7344, 8879, 8880, 8887] {
+        assert!(flip(CONTEXT + at).is_err(), "context byte {at}");
+    }
+    for at in [0, 48, 96, 2975, 2976, 3120, 4655, 4656, 4663] {
+        assert!(flip(OUTER + at).is_err(), "outer byte {at}");
+    }
+
+    // The header is intact, so these reach the multiproof decoder.
+    assert_eq!(set(MULTIPROOF, &modulus), Err(WireError::Multiproof));
+    assert_eq!(flip(MULTIPROOF + 7), Err(WireError::Multiproof));
+    assert_eq!(flip(wire.len() - 1), Err(WireError::Multiproof));
+}
+
+#[test]
+fn e2e_m4() {
+    let capacity = Capacity::C16;
+    let request = make_request(
+        capacity,
+        u32::MAX,
+        u32::MAX,
+        [
+            include_bytes!("fixtures/wire-approval-1.bin"),
+            include_bytes!("fixtures/wire-approval-2.bin"),
+        ],
+        |root, policy| keccak256(execute_preimage(root, policy).as_bytes()),
+    );
+    let statement = request.stmt;
+    let certificate = e2e::<4>(request, capacity);
+    let hash = statement_hash(&certificate.statement);
+    let wrapped = prove_wrap::<4>(&statement, hash, &certificate.l1b).unwrap();
+    let action = execute_preimage(statement.roster_root, statement.policy_word);
+    let mut wire = encode_quorum_proof(&certificate.statement, &action, &wrapped);
+    verify_quorum_proof(hash, statement.policy_word, &wire).unwrap();
+    println!(
+        "Complete quorum wire proof (capacity 16): {} bytes",
+        wire.len()
+    );
+    reject_wire_tampering(hash, statement.policy_word, &wire);
+    wire.push(0);
+    assert_eq!(
+        verify_quorum_proof(hash, statement.policy_word, &wire),
+        Err(WireError::Multiproof)
+    );
+    wire.pop();
+    wire.pop();
+    assert_eq!(
+        verify_quorum_proof(hash, statement.policy_word, &wire),
+        Err(WireError::Multiproof)
+    );
+    reject_tampering(certificate);
+}
+
+#[test]
+#[ignore = "full proving at capacity 64"]
+fn e2e_m16() {
+    reject_tampering(e2e::<16>(request(Capacity::C64), Capacity::C64));
+}
+
+#[test]
+#[ignore = "full proving at capacity 128"]
+fn e2e_m32() {
+    reject_tampering(e2e::<32>(request(Capacity::C128), Capacity::C128));
+}
