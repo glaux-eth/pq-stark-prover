@@ -42,6 +42,10 @@ ADAPTER = "ZeroDkgQuorumVerifierAdapter"
 SIGNER = "SafeQuorumErc1271Signer"
 SAFE_TX = "ZeroDkgSafeTxSigner"
 EXAMPLE_STATIC = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
+OTHER_STATIC = (
+    "function other(address target, bytes memory input) view returns (bool ok) "
+    f"{{ assembly {{ ok := {EXAMPLE_STATIC} }} }}"
+)
 INTERFACES = "\n".join(f"interface {prefix.split('(')[0]} {{}}" for prefix in DISPATCH)
 STATUS_LOCK = """
     uint256 private constant _NOT_ENTERED = 1;
@@ -1008,21 +1012,16 @@ class RuntimeChecks(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def examples(self) -> str:
+    def examples(self, *, edit: tuple[str, str, str] | None = None) -> str:
         """Model the shared source files and the inlined VerifierCall.check call site."""
-        self.source("IQuorumVerifier", "interface IERC165 {} interface IQuorumVerifier is IERC165 {}", "../examples")
-        self.source(ADAPTER, f"""
-            library VerifierCall {{
-                function check(address target, bytes32 codeHash, bytes memory input) internal view returns (bool) {{
-                    if (target.codehash != codeHash) return false;
-                    assembly {{ let success := {EXAMPLE_STATIC} }}
-                }}
-            }}
-            contract {ADAPTER} {{}}
-        """, "../examples")
-        self.source(SIGNER, f"interface IERC1271 {{}} contract {SIGNER} {{}} contract {SAFE_TX} is {SIGNER} {{}}",
-                    "../examples")
+        examples = Path(__file__).resolve().parents[1] / "examples"
         for name in ("IQuorumVerifier", ADAPTER, SIGNER):
+            text = (examples / f"{name}.sol").read_text(encoding="utf-8")
+            if edit and name == edit[0]:
+                _, old, new = edit
+                self.assertIn(old, text)
+                text = text.replace(old, new, 1)
+            self.source(name, text, "../examples")
             self.sources[str(self.ids[name])] = f"quorum/examples/{name}.sol"
         for fork in ("prague", "osaka"):
             self.write_build(fork)
@@ -1059,6 +1058,108 @@ class RuntimeChecks(unittest.TestCase):
         source.rename(foreign)
         source.symlink_to(foreign)
         self.assert_rejected("unexpected example path")
+
+    def test_src_symlink_into_examples(self) -> None:
+        self.examples()
+        source = self.contracts / "src" / "QuorumFoldEval.sol"
+        target = self.contracts.parent / "examples" / source.name
+        source.rename(target)
+        source.symlink_to(target)
+        self.assert_rejected("unexpected example path")
+
+    def test_symlinked_examples_directory(self) -> None:
+        self.examples()
+        examples = self.contracts.parent / "examples"
+        target = self.root / "elsewhere"
+        examples.rename(target)
+        examples.symlink_to(target, target_is_directory=True)
+        self.assert_rejected("unexpected example path")
+
+    def test_example_rejects_production_names(self) -> None:
+        self.examples()
+        for name in (RECURSIVE, CONTROLLER):
+            with self.subTest(name=name):
+                self.write_artifact(name, b"\x00", "0:1:0:-:0", source=ADAPTER)
+                self.assert_rejected(f"{name}: unknown example")
+                for fork in ("prague", "osaka"):
+                    self.artifact_path(name, fork, ADAPTER).unlink()
+
+    def test_example_rejects_staticcall_mapped_to_signer(self) -> None:
+        self.examples()
+        self.source(SIGNER, self.solidity[SIGNER].decode() + OTHER_STATIC, "../examples")
+        location = self.locations(SIGNER, (EXAMPLE_STATIC,))
+        self.write_artifact(SIGNER, bytes.fromhex("875afa"), location + ";;")
+        self.assert_rejected("VerifierCall.check")
+
+    def test_example_rejects_identical_staticcall_outside_check(self) -> None:
+        # locations() maps the first occurrence, leaving the real library intact.
+        self.examples(edit=(ADAPTER, "library VerifierCall", OTHER_STATIC + "\nlibrary VerifierCall"))
+        self.assert_rejected("VerifierCall.check")
+
+    def test_example_checks_each_artifact_even_with_duplicate_names(self) -> None:
+        self.examples()
+        data = self.solidity[ADAPTER]
+        self.source(ADAPTER, data.decode() + OTHER_STATIC, "../examples")
+        offset = len(data) + OTHER_STATIC.index(EXAMPLE_STATIC)
+        location = f"{offset}:{len(EXAMPLE_STATIC)}:{self.ids[ADAPTER]}:-:0;;"
+        for out in (self.out, self.osaka):
+            self.write_json(out / "A" / f"{SIGNER}.sol" / f"{SIGNER}.json", {
+                "deployedBytecode": {"object": "0x875afa", "sourceMap": location},
+            })
+        self.assert_rejected("VerifierCall.check")
+
+    def test_example_pins_verifier_check(self) -> None:
+        guard = "if (target.codehash != codeHash) return false;"
+        for replacement in ("", guard + " target = address(5);"):
+            with self.subTest(replacement=replacement):
+                self.examples(edit=(ADAPTER, guard, replacement))
+                self.assert_rejected("VerifierCall.check")
+
+    def test_example_allows_comments_and_spacing_in_verifier_check(self) -> None:
+        self.examples(edit=(ADAPTER, "return false;", "return /* café } */\n    false;"))
+        self.assert_accepted()
+
+    def test_example_requires_immutable_verifier_arguments(self) -> None:
+        for source in (ADAPTER, SIGNER):
+            for old, new, reason in (
+                ("immutable verifier;", "verifier;", "verifier must be a contract-level immutable"),
+                ("immutable verifierCodeHash;", "verifierCodeHash;",
+                 "verifierCodeHash must be a contract-level immutable"),
+                ("bytes32 public immutable verifierCodeHash", "address public immutable verifierCodeHash",
+                 "verifierCodeHash must be bytes32"),
+                ("address(verifier)", "address(5)", "VerifierCall.check"),
+                ("verifierCodeHash, input", "bytes32(0), input", "VerifierCall.check"),
+                ("bytes memory input =", "address verifier = address(5); bytes memory input =", "verifier"),
+                ("bytes memory input =", "bytes32 verifierCodeHash; bytes memory input =", "verifierCodeHash"),
+            ):
+                with self.subTest(source=source, replacement=new):
+                    self.examples(edit=(source, old, new))
+                    self.assert_rejected(reason)
+
+    def test_example_requires_safe_tx_to_inherit_checked_signer(self) -> None:
+        self.examples(edit=(SIGNER, f"is {SIGNER}", ""))
+        self.assert_rejected(SAFE_TX)
+
+    def test_example_requires_signer_to_import_pinned_library(self) -> None:
+        self.examples(edit=(SIGNER, f"./{ADAPTER}.sol", "./Other.sol"))
+        self.assert_rejected("VerifierCall.check")
+
+    def test_example_rejects_ast_reference_to_another_declaration(self) -> None:
+        self.examples()
+        nodes = [
+            self.ast_node(SIGNER, "VariableDeclaration", "IQuorumVerifier public immutable verifier",
+                          name="verifier", id=1, mutability="immutable", stateVariable=True),
+            self.ast_node(SIGNER, "VariableDeclaration", "bytes32 public immutable verifierCodeHash",
+                          name="verifierCodeHash", id=2, mutability="immutable", stateVariable=True),
+            self.ast_node(SIGNER, "Identifier", "verifier)", name="verifier", referencedDeclaration=1),
+            self.ast_node(SIGNER, "Identifier", "verifierCodeHash, input", name="verifierCodeHash",
+                          referencedDeclaration=2),
+        ]
+        self.write_ast(SIGNER, nodes, build_out=self.osaka)
+        self.assert_accepted()
+        nodes[-1]["referencedDeclaration"] = 1
+        self.write_ast(SIGNER, nodes, build_out=self.osaka)
+        self.assert_rejected("AST reference")
 
     def test_example_interface_and_library_runtimes(self) -> None:
         location = self.examples()

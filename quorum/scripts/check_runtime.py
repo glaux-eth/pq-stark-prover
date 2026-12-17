@@ -45,6 +45,28 @@ EXAMPLE_INTERFACES = {
     "IQuorumVerifier": "IQuorumVerifier.sol", "IERC165": "IQuorumVerifier.sol", "IERC1271": SIGNER_SOURCE,
 }
 EXAMPLE_STATIC = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
+# Pin the complete library, including the codehash guard and the assembly target.
+VERIFIER_CALL = b" ".join(b"""
+    library VerifierCall {
+        error InvalidVerifier();
+        function pin(address target) internal view returns (bytes32) {
+            uint256 size = target.code.length;
+            if (size == 0 || (size == 23 && bytes3(target.code) == hex"ef0100")) revert InvalidVerifier();
+            return target.codehash;
+        }
+        function check(address target, bytes32 codeHash, bytes memory input) internal view returns (bool valid) {
+            if (target.codehash != codeHash) return false;
+            assembly ("memory-safe") {
+                let success := staticcall(gas(), target, add(input, 32), mload(input), 0, 32)
+                valid := and(and(success, eq(returndatasize(), 32)), eq(mload(0), 1))
+            }
+        }
+    }
+""".split())
+EXAMPLE_CHECK = re.compile(
+    rb"(?<![\w$])VerifierCall\s*\.\s*check\s*\(\s*address\s*\(\s*(?P<verifier>verifier)\s*\)\s*,"
+    rb"\s*(?P<verifierCodeHash>verifierCodeHash)\s*,\s*input\s*\)"
+)
 # solc 0.8.30 emits this reverting stub for the inlined internal library.
 VERIFIER_CALL_STUB = bytes.fromhex("73" + "00" * 20 + "301460806040525f5ffd")
 STORAGE = {0x54, 0x55, 0x5C, 0x5D}
@@ -65,7 +87,9 @@ IDENTIFIER_PATH = IDENTIFIER + rb"(?:\s*\.\s*" + IDENTIFIER + rb")*"
 YUL_POINTER_WRITE = re.compile(rb"\.\s*(?:slot|offset)(?:\s*,\s*" + IDENTIFIER_PATH + rb")*\s*:=")
 REVERT_ARGS = rb"(?:\s+" + IDENTIFIER_PATH + rb")?\s*\("
 SOURCE_TOKEN = re.compile(IDENTIFIER + rb"|[^\s]")
-CONTRACT = re.compile(rb"(?<![\w$])(?P<kind>contract|interface)\s+(?P<name>" + IDENTIFIER + rb")(?P<header>[^{};]*)\{")
+CONTRACT = re.compile(
+    rb"(?<![\w$])(?P<kind>contract|interface|library)\s+(?P<name>" + IDENTIFIER + rb")(?P<header>[^{};]*)\{"
+)
 ASSEMBLY = re.compile(rb"(?<![\w$])assembly\s*(?:\([^()]*\)\s*)?\{")
 MODIFIER = re.compile(rb"(?<![\w$])modifier\s+(nonReentrant)(?![\w$])")
 LITERAL = rb"(?:true|false|0x[\da-fA-F_]+|[0-9][\d_]*)"
@@ -246,7 +270,7 @@ def call_site(
 
 def check_example(
     examples: Path, source: Path, name: str, runtime: bytes, artifact: dict, sources: dict[str, Path],
-) -> None:
+) -> CallSite | None:
     """Allow only the exact example source/contract pairs, including compiler stubs."""
     if source != source.resolve() or source.parent != examples:
         raise ValueError(f"{name}: unexpected example path {source}")
@@ -280,9 +304,9 @@ def check_example(
     if operands != (0x87, 0x5A):
         raise ValueError(f"{name}: expected DUP8 GAS before verifier STATICCALL")
     adapter = examples / ADAPTER_SOURCE
-    if (site.path != adapter or adapter.resolve() != adapter or site.expression != EXAMPLE_STATIC
-            or not mask(adapter.read_bytes()).startswith(EXAMPLE_STATIC.encode(), site.start)):
+    if site.path != adapter or adapter.resolve() != adapter or site.expression != EXAMPLE_STATIC:
         raise ValueError(f"{name}: STATICCALL must come from VerifierCall.check")
+    return site
 
 
 def check_harness_call(name: str, pc: int, site: CallSite) -> None:
@@ -986,6 +1010,71 @@ def check_instructions(
     return calls
 
 
+def example_function(data: bytes, body: tuple[int, int], name: bytes) -> tuple[int, int, int]:
+    """Return the header start and body delimiters of a unique direct member."""
+    functions = members(data, body, rb"function\s+" + name + rb"\s*\([^;{}]*\)[^;{}]*\{")
+    if len(functions) != 1:
+        raise ValueError(f"expected one example function {name.decode()}")
+    start = functions[0].end() - 1
+    return functions[0].start(), start, closing_delimiter(data, start, ord("{"), ord("}"))
+
+
+def check_example_bindings(project: Project, ast: Ast, calls: list[tuple[str, Path, CallSite]]) -> None:
+    """Bind the inlined library call and the wrapper arguments for this fork."""
+    if not calls:
+        return
+    adapter = project.src.parent.parent / "examples" / ADAPTER_SOURCE
+    data = project.data[adapter]
+    library = project.definition(adapter, b"VerifierCall")
+    start = library.end() - 1
+    end = closing_delimiter(data, start, ord("{"), ord("}"))
+    # Keep string literals in the pin, but use masked, byte-aligned data for source maps.
+    raw = adapter.read_bytes()[library.start():end + 1]
+    stripped = MASKED.sub(lambda match: b" " if match[0].startswith(b"/") else match[0], raw)
+    if b" ".join(stripped.split()) != VERIFIER_CALL:
+        raise ValueError(f"{adapter}: unexpected library source for VerifierCall.check")
+    _, left, right = example_function(data, (start, end), b"check")
+    for name, source, site in calls:
+        if not left < site.start < right or not data.startswith(EXAMPLE_STATIC.encode(), site.start):
+            raise ValueError(f"{name}: STATICCALL must be inside VerifierCall.check")
+        if project.resolve(source, b"VerifierCall") != {(adapter, b"VerifierCall")}:
+            raise ValueError(f"{name}: expected VerifierCall.check from {ADAPTER_SOURCE}")
+        check_example_wrapper(project, ast, source, name)
+
+
+def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -> None:
+    """Require the wrapper's verification method to pass its own immutable fields."""
+    data = project.data[source]
+    owner = name.encode()
+    if name == "ZeroDkgSafeTxSigner":
+        # Both the method and its fields are inherited from the ERC-1271 signer.
+        derived = project.definition(source, owner)
+        if derived["kind"] != b"contract" or derived["header"].split() != [b"is", b"SafeQuorumErc1271Signer"]:
+            raise ValueError(f"{name}: expected to inherit SafeQuorumErc1271Signer")
+        owner = b"SafeQuorumErc1271Signer"
+    body = contract_bodies(data)[owner]
+    adapter = source.name == ADAPTER_SOURCE
+    method = b"verifyQuorum" if adapter else b"isValidSignature"
+    header, start, end = example_function(data, body, method)
+    # Each file has just one call, even when two artifacts share the signer method.
+    uses = list(re.finditer(rb"(?<![\w$])VerifierCall\s*\.\s*check(?![\w$])", data))
+    call = EXAMPLE_CHECK.match(data, uses[0].start(), end) if len(uses) == 1 else None
+    if not call or call.start() <= start:
+        raise ValueError(f"{name}: expected VerifierCall.check with immutable verifier arguments")
+
+    verifier_type = b"IQuorumProofVerifier" if adapter else b"IQuorumVerifier"
+    for field, expected in ((b"verifier", verifier_type), (b"verifierCodeHash", b"bytes32")):
+        member = immutable(project, source, body, field, expected)
+        if field == b"verifierCodeHash" and member["type"] != expected:
+            raise ValueError(f"{name}: verifierCodeHash must be bytes32")
+        # Without a compiler AST, disallow even a parameter or local shadowing the field.
+        offset = call.start(field.decode())
+        occurrences = [token.start() for token in SOURCE_TOKEN.finditer(data, header, end) if token[0] == field]
+        if occurrences != [offset]:
+            raise ValueError(f"{name}: ambiguous reference to immutable {field.decode()}")
+        ast.reference(source, offset, Definition(source, member.start("name"), field, "VariableDeclaration"))
+
+
 def check_bindings(
     project: Project, ast: Ast, recursive: tuple[Path, list[CallSite]], controller: tuple[Path, list[CallSite]],
 ) -> tuple[set[Definition], set[int]]:
@@ -1068,6 +1157,7 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
     required = VERIFIERS | {CONTROLLER}
     present = set()
     checked = {}
+    example_calls = {"prague": [], "osaka": []}
     for path, artifact in sorted(prague.items()):
         runtime = code(artifact)
         if path not in osaka:
@@ -1083,8 +1173,12 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
         resolved = source.resolve()
         if (contracts_dir.parts[-2:] == ("quorum", "contracts")
                 and (source.is_relative_to(examples) or resolved.is_relative_to(examples))):
-            check_example(examples, source, name, runtime, artifact, sources)
-            check_example(examples, source, name, runtime, osaka[path], osaka_sources)
+            for fork, built, fork_sources in (
+                ("prague", artifact, sources), ("osaka", osaka[path], osaka_sources),
+            ):
+                site = check_example(examples, source, name, runtime, built, fork_sources)
+                if site is not None:
+                    example_calls[fork].append((name, source, site))
             continue
         if not runtime:
             continue
@@ -1129,6 +1223,7 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
     allowed = set()
     for fork, units in trees.items():
         ast = Ast(units)
+        check_example_bindings(project, ast, example_calls[fork])
         names, offsets = check_bindings(project, ast, checked[fork, RECURSIVE], checked[fork, CONTROLLER])
         allowed.update(names)
         invocations.append((ast, offsets))
