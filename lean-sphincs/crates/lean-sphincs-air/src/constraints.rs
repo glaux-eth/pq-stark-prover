@@ -141,9 +141,19 @@ fn chains<F: Field>(c: &[F], p: &[F], next: &[F], mut emit: impl FnMut(F)) {
     emit(p[TIP] * c[Q]);
 }
 
-pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) {
-    let c = frame.current;
-    let next = frame.next;
+pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, emit: impl FnMut(F)) {
+    let words = core::array::from_fn(|i| F::lift(frame.public[i]));
+    eval_symbolic(frame.current, frame.next, &words, frame.challenges, emit);
+}
+
+/// Evaluate the same constraints with public inputs supplied as recursion wires.
+pub fn eval_symbolic<F: Field>(
+    c: &[F],
+    next: &[F],
+    words: &[F; crate::PUBLIC_INPUTS_LEN],
+    challenges: [F; 2],
+    mut emit: impl FnMut(F),
+) {
     let p = &c[MAIN_COLS..AUX];
     rounds(c, p, next, &mut emit);
 
@@ -167,13 +177,13 @@ pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) 
         .as_chunks::<40>()
         .0
         .iter()
-        .zip(frame.public.as_chunks::<7>().0.iter())
+        .zip(words.as_chunks::<7>().0.iter())
     {
         for (part, &word) in input.chunks(6).zip(words) {
             let limb = part
                 .iter()
                 .fold(F::default(), |acc, &b| acc * constant(256) + b);
-            emit(p[H_MSG] * (limb - F::lift(word)));
+            emit(p[H_MSG] * (limb - word));
         }
     }
     for i in 0..40 {
@@ -205,5 +215,5 @@ pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) 
         emit(final_row * (digest[i] - c[KEY + N + i]));
     }
     framing::eval(c, p, &private, &public, &mut emit);
-    logup::eval(c, p, next[NEXT_ACC], frame.challenges, emit);
+    logup::eval(c, p, next[NEXT_ACC], challenges, emit);
 }

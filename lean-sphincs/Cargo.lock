@@ -39,6 +39,18 @@ name = "lean-sphincs-core"
 version = "0.1.0"
 
 [[package]]
+name = "lean-sphincs-recursion"
+version = "0.1.0"
+dependencies = [
+ "air",
+ "lean-sphincs-air",
+ "lean-sphincs-core",
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
 name = "pq-field"
 version = "0.1.0"
 

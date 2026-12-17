@@ -7,7 +7,7 @@ concerns the hash suffix. The pinned verifier uses `DomainPad::Keccak256` (`0x01
 `verify_with_pad` and `verify_with_trace_and_pad` can select `DomainPad::Shake256`
 (`0x1f`) for every verifier hash. Both use a 136-byte rate.
 
-All three crates use `no_std`, forbid unsafe code and have no registry dependencies.
+All four crates use `no_std`, forbid unsafe code and have no registry dependencies.
 The workspace has its own lockfile. Tests enable the local STARK backend's
 `std` feature for parallel execution.
 
@@ -53,6 +53,41 @@ steps, the per-layer digit sum and the final public root. The release suite
 checks all rows on ten upstream signatures and a synthetic SHAKE256 signature.
 It also proves and verifies one upstream signature. Allow several GiB of
 free memory for that run.
+
+## Recursive verification
+
+`lean-sphincs-recursion` uses local path dependencies. Its two-lane compiler,
+Poseidon2 chip and LogUp bus are adapted from the parent workspace's
+`recursion` crate at `c235de3`. Both workspaces keep separate programs and keys.
+
+* `LeanSphincsL0Transcript::replay` verifies an initial 72-query proof against
+  the key selected by the statement's trusted pad. `InitialL1a` compiles this
+  test profile. Its four-layer Johnson estimate falls below 101 bits.
+* For recursion use `L0Statement::prove_recursive` and
+  `LeanSphincsL0Transcript::replay_profile(Profile::Recursive, ...)`. This
+  profile increases L0 to 84 independent queries with zero grinding. The
+  fixed root stays the same for each pad and the key prefix changes.
+* `L1a` consumes four 84-query proofs. `L1b<M>` consumes M of those L1a proofs.
+  Both require first-try OOD and query samples. The last two public words
+  enter Horner before the sponge adds padding at offset two. The 25-bit
+  L1a query domain uses five folds of arities 8, 8, 8, 8 and 2.
+* `BatchStatement` commits to the actual ordered pairs and reconstructs the
+  repeat-last padded public words. `L2Statement::replay` requires trusted
+  L1a and L1b preprocessing keys for the selected profile and fan-in. It
+  verifies L1b and derives the header hash and twelve post-nonce limbs for
+  the outer verifier. The outer AIR and bridge codec remain separate work.
+
+| Children per L1b | Signatures | L2 slots per query | Four-layer Johnson bits |
+| ---: | ---: | ---: | ---: |
+| 4 | 16 | 198 | 101.810764 |
+| 16 | 64 | 226 | 101.603147 |
+| 32 | 128 | 234 | 101.365774 |
+
+These estimates use `stark_core::security::SoundnessReport` with the recursive
+profile, the parent wrapper's parameters and scheme-specific lookup bounds.
+They exclude hash attacks and reduction losses. The release tests generate
+real L0 proofs for both pads, check the L1a witness row by row and compile
+L1b. They do not generate full recursive proofs.
 
 ## Standalone Keccak proof
 
