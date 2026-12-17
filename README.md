@@ -208,3 +208,9 @@ Deploy `P2SpxAirEval` first. The verifier constructor checks its runtime hash an
 The [bridge](crates/bridge/src/erc4337_glaux_v1) reproduces the aggregator's scheme 1 commitment vectors. Packed statement records use scheme 3 and carry one or two 33-byte P2SPX public keys per operation. Reconstruction checks the header commitment, program ID, key ordering and batch root, then returns ordered public key and digest pairs for signature verification.
 
 [MIT license](LICENSE) · [Security reports](SECURITY.md)
+
+---
+
+Author: Samuele Martinalli ([@bernalli](https://github.com/bernalli))
+
+AI tools assisted with implementation and review.
