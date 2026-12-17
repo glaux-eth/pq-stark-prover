@@ -7,7 +7,7 @@ concerns the hash suffix. The pinned verifier uses `DomainPad::Keccak256` (`0x01
 `verify_with_pad` and `verify_with_trace_and_pad` can select `DomainPad::Shake256`
 (`0x1f`) for every verifier hash. Both use a 136-byte rate.
 
-Both crates use `no_std`, forbid unsafe code and have no registry dependencies.
+All three crates use `no_std`, forbid unsafe code and have no registry dependencies.
 The workspace has its own lockfile. Tests enable the local STARK backend's
 `std` feature for parallel execution.
 
@@ -33,7 +33,28 @@ Each accepted digit vector sums to 375, leaving 40 × 15 − 375 = 225 chain
 steps per layer. The [EVM fixtures](crates/lean-sphincs-core/tests/vectors)
 cover ten valid signatures, six invalid digit sums and 21 root mismatches.
 
-## Proof statement
+## Signature proof
+
+`lean-sphincs-air` proves one successful scheme 2 verification. The public
+statement consists of the 40-byte key and 40-byte message, packed separately
+as seven big-endian limbs each. The 6,772-byte signature is a witness.
+**There is no zero-knowledge guarantee.**
+
+Pass the same `DomainPad` to `prove_lean_sphincs_l0(pk, msg, sig, pad)` and
+`verify_lean_sphincs_l0(pk, msg, pad, &proof)`. Each profile has a pinned fixed
+commitment and transcript prefix. The prover checks the signature with the
+core verifier before allocating the main trace.
+
+The [AIR](docs/lean-sphincs-air-spec.md) uses 22,080 round rows, 2,145
+semantic rows and 8,543 padding rows. A 52-port LogUp bus connects the
+rate blocks, digests and ordered FORS roots and WOTS+C tips. The semantic
+rows enforce framing, address construction, authentication paths, chain
+steps, the per-layer digit sum and the final public root. The release suite
+checks all rows on ten upstream signatures and a synthetic SHAKE256 signature.
+It also proves and verifies one upstream signature. Allow several GiB of
+free memory for that run.
+
+## Standalone Keccak proof
 
 `keccak-air` proves an ordered public batch of absorb blocks and claimed full
 outputs. Use `sponge_permutations` for a message or `KeccakPermInput::from`

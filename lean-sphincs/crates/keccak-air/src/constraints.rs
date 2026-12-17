@@ -12,6 +12,39 @@ fn xor<F: Field>(a: F, b: F) -> F {
 pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) {
     let (main, p) = frame.current.split_at(MAIN_COLS);
     let next = frame.next;
+    // Carry the entire output within a permutation and across chained blocks.
+    // The cyclic edge from padding to the first block always starts at zero.
+    let last = p[IS_ROUND_23];
+    let carry = p[ACTIVE] - last + next[NEXT_CHAINED];
+    eval_round(main, p, next, carry, |check| match check {
+        RoundCheck::Local(v) => emit(v),
+        RoundCheck::Limb {
+            limb,
+            absorbed,
+            output,
+        } => {
+            emit(absorbed - next[NEXT_FIRST] * next[NEXT_IO + limb]);
+            emit(last * (output - p[IO + limb]) - p[FINAL] * F::lift(frame.public[limb]));
+        }
+    });
+}
+
+/// Local identities and packed limbs have different gates in a mixed trace.
+pub enum RoundCheck<F> {
+    Local(F),
+    Limb { limb: usize, absorbed: F, output: F },
+}
+
+/// Both sponge AIRs share the same first 3,584 columns, round constants
+/// and shifted input bits. The caller supplies the boundary conditions.
+pub fn eval_round<F: Field>(
+    main: &[F],
+    p: &[F],
+    next: &[F],
+    carry: F,
+    mut check: impl FnMut(RoundCheck<F>),
+) {
+    let mut emit = |v| check(RoundCheck::Local(v));
     let a = &main[INPUT..PARITY];
     let c = &main[PARITY..THETA_RHO_PI];
     let b = &main[THETA_RHO_PI..CHI_0];
@@ -41,10 +74,6 @@ pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) 
         }
     }
 
-    // Carry the entire output within a permutation and across chained blocks.
-    // The cyclic edge from padding to the first block always starts at zero.
-    let last = p[IS_ROUND_23];
-    let carry = p[ACTIVE] - last + next[NEXT_CHAINED];
     for limb in 0..LIMBS {
         let lane = limb / 2;
         let row = lane / 5 * 5;
@@ -59,7 +88,7 @@ pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) 
             );
             let bit = if lane == 0 {
                 let witness = main[CHI_0 + z];
-                emit(witness - chi);
+                check(RoundCheck::Local(witness - chi));
                 xor(witness, p[RC_BITS + z])
             } else {
                 chi
@@ -68,7 +97,10 @@ pub fn eval_constraints<F: Field>(frame: Frame<'_, F>, mut emit: impl FnMut(F)) 
             output = output + output + bit;
             absorbed = absorbed + absorbed + xor(next[64 * lane + z], carry * bit);
         }
-        emit(absorbed - next[NEXT_FIRST] * next[NEXT_IO + limb]);
-        emit(last * (output - p[IO + limb]) - p[FINAL] * F::lift(frame.public[limb]));
+        check(RoundCheck::Limb {
+            limb,
+            absorbed,
+            output,
+        });
     }
 }

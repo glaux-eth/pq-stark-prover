@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lean-sphincs-core", "crates/keccak-air"]
+members = ["crates/lean-sphincs-core", "crates/keccak-air", "crates/lean-sphincs-air"]
 resolver = "3"
 
 [workspace.package]

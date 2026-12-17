@@ -23,6 +23,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "lean-sphincs-air"
+version = "0.1.0"
+dependencies = [
+ "air",
+ "keccak-air",
+ "lean-sphincs-core",
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
 name = "lean-sphincs-core"
 version = "0.1.0"
 
