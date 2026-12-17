@@ -2,7 +2,7 @@
 
 Zero-dependency Rust transparent post-quantum STARK prover (`no_std` + `alloc`, optional `std` parallelism) and pure-Solidity batch verifiers (`via_ir = false`, `0 CLZ`, `0 MODEXP`) for NIST FIPS 205 `SLH-DSA-SHA2-128s` and experimental `P2SPX-C-GL8-128s`.
 
-> **Mainnet demo & limits:** On 2026-12-17, the 4-layer recursive STARK verified **128 `SLH-DSA-SHA2-128s` signatures** on Ethereum Mainnet (`4,899,342` `submitBatch` gas / **`38,277` gas/sig** rounded up, `3,097,972` `verifyProof` gas, ~`101.42`-bit classical Johnson bound). Contracts are **unaudited**, proofs carry **no zero-knowledge masking**, and distinct `SLH-DSA` proving is CPU-heavy off-chain (see [local prover benchmarks](#local-gas-and-prover-benchmarks) and [Verify Mainnet in 10 seconds](#verify-mainnet-in-10-seconds)).
+> **Mainnet demo & limits:** On 2026-12-16, the 4-layer recursive STARK verified **128 `SLH-DSA-SHA2-128s` signatures** on Ethereum Mainnet (`4,899,342` `submitBatch` gas / **`38,277` gas/sig** rounded up, `3,097,972` `verifyProof` gas, ~`101.42`-bit classical Johnson bound). Contracts are **unaudited**, proofs carry **no zero-knowledge masking**, and distinct `SLH-DSA` proving is CPU-heavy off-chain (see [local prover benchmarks](#local-gas-and-prover-benchmarks) and [Verify Mainnet in 10 seconds](#verify-mainnet-in-10-seconds)).
 
 ## Status
 
