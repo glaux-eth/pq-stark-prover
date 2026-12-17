@@ -1,0 +1,19 @@
+{
+  "statementHash": "0x07a54a170de9c88dc52c935a056770a7d27b6ab02c0d845fb2248fc794da572c",
+  "policyWord": "0x0101071000000000ffffffff0000000000000001000000000000000000000000",
+  "rosterRoot": "0xacbea8953b9c7941435539d8a8db90e1483ff9e2f2ad2f97f9f64c7622391ab9",
+  "wireBytes": 100177,
+  "wireKeccak256": "0xbc7c57809026f7352631d7abefe066deb5960e7235b4ea522ce1162a71decb38",
+  "chainId": 1,
+  "controller": "0x1d1499e622d69689cdf9004d05ec547d650ff211",
+  "calldata": "0x71756f72756d",
+  "action": {
+    "nonce": 1,
+    "target": "0x0000000000000000000000000000000000001000",
+    "value": 1,
+    "gasLimit": 100000,
+    "calldataHash": "0x30e85ae205656781c1a951cba9f9f53f884833c049d377a2a7046eb5e6d14b26",
+    "validAfter": 0,
+    "validUntil": 3600
+  }
+}

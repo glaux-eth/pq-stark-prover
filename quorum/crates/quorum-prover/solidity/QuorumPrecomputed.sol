@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MIT
+pragma solidity =0.8.30;
+
+library QuorumPrecomputed {
+    // forgefmt: disable-start
+    bytes internal constant QUORUM_VK_4 =
+        hex"11c3971f4e70ea0571e78b0cc71f1f722f1c24ee4fe0043a0a35ff980264df09032c55e2725f3789d989b55359257829";
+    bytes internal constant QUORUM_L1B_VK_DIGEST_4 =
+        hex"33be2f8885d0ad95b0e0b9e5ebb5f2b2f4a88fe7e90c337e759ac2a0351bd5debc4e893b1a913656b8651f5ceb46772d";
+    bytes internal constant QUORUM_VK_16 =
+        hex"8d6697bc2ac8d820db7323d17eb57e4efadc1bd848f6cb9897276ca0f8c313383ea16c9dbbb0b6d388e6c2866f1b8509";
+    bytes internal constant QUORUM_L1B_VK_DIGEST_16 =
+        hex"232789ab26c438b05defbd96af08d7548aacaf7b1ee3f09a1a15062f895a2dd9f78ad4b7aaaf230a22a84a5bc71255ce";
+    bytes internal constant QUORUM_VK_32 =
+        hex"1d1516fdda438d41e3e3298f468ddb9681c404f1a28a5a7fbac4124d36eeb1a45ea3b2e70461e36a0f2a77f79f916ec0";
+    bytes internal constant QUORUM_L1B_VK_DIGEST_32 =
+        hex"2def31e76e9bf8baf14bb53b1d856cf4959880af5c243556627c254529376fad9a62c09afa62e07ecc1c9dbbaa5f33e2";
+    bytes internal constant L1B_NEXT =
+        hex"000102030405060708090a0b898a8b8c8d8e8f909a9b9ca6a7a8aeb1b2b3b4b5b6f2f7f8";
+    bytes internal constant L2_PREFIX =
+        hex"a3947754347a54c199196dde1cf9ba2b25bce538a701e01890351d5bac099004b3beb38f4c93efbdfb083fc8fe562302";
+    bytes internal constant L2_NEXT =
+        hex"000102030405060708090a0b2425262728292a2b2c2d2e2f3031323334363738393a3b3c3d3e3f4041424344";
+    uint256 internal constant L2_ROWS = 32768;
+    uint256 internal constant L2_MAIN = 69;
+    uint256 internal constant L2_OOD = 120;
+    uint256 internal constant L2_RESIDUALS = 114;
+    uint256 internal constant L2_BLOWUP = 512;
+    uint256 internal constant L2_QUERIES = 17;
+    uint256 internal constant L2_GRINDING = 29;
+    uint256 internal constant L2_ARITY = 8;
+    uint256 internal constant L2_FINAL_LEN = 64;
+    uint256 internal constant L1B_CONTEXT_BYTES = 8888;
+    bytes32 internal constant PROGRAM_ID = 0xb885ee0bba72d586f189e922bfd765e93d262d20153fedc8f7be30ea3ba0ba7a;
+
+    bytes internal constant ROUNDS =
+        hex"13dcf33aba214f4630b3b654a1da6d831fc634ada6159b56937459964dc03466edd2ef2ca7949924ede9affde0e22f68"
+        hex"8515b9d6bac9282d6b5c07b4e9e900d81ec66368838c8a089042367d80d1fbab400283564a3c37994a00be0466bca75e"
+        hex"7913beee58e3817ff545e88532237d9022f8cb87360420056f04990e247a2623fe22e87ba37c38cdd20e32c85ffe2815"
+        hex"117227674048fe734e9fb7ea98a6b145e0866c232b8af08b00bbc779168849647031c0fb990d7116240a9e87cf35108f"
+        hex"2e6363a5a12244b35e1c3787d1b5011c4132660e2a196e8b3a013b648d3d4327f79839f49888ea43fe85658ebafe1439"
+        hex"b6889825a14240bd578453605541382b4508cda8f6b63ce99c3ef35848684c910812bde23c87178cfe49638f7f722c14"
+        hex"8e3f688ce885cbf5b8e110acf746a87db4b2e8973a6dabef9e714c5da3d462ec6438f9033d3d0c1524312f7cf1a27199"
+        hex"23f843bb47acbf719183f11a34be9f01839062fbb9d45dbf24b56e7e6c2e43fae1683da61c962a72a95c63971a19bfa7"
+        hex"4adf842aa75d4316f8fbb871aa4ab4eb68e85b6eb2dd6aeb07a0b06b2d270380d94e0228bd282de48bdd91d3250c5278"
+        hex"209c68b88bba778fb5e18cdab77f3877b296a3e808da93fa8370ecbda11a327e3f9075283775dad8b78095bb23c6aa84"
+        hex"3f36b9fe72ad4e5f69bc96780b10b5533f1d341f2eb7b8814e939e9815838818da366b3ae2a31604bc89db1e7287d509"
+        hex"6102f411f9ef565958725c5e7ac1f0ab0df5856c798883e7f7bb62a8da4c961bc68be7c94882a24daf996d5d5cdaedd9"
+        hex"9717f025e7daf6a56436679e6e7216f48a223d99047af267bb512e35a133ba9afbbf44097671aa03f04058ebf6811e61"
+        hex"5cca84703fac7ffb9b55c7945de6469f8e05bf09808e934f2ea900de876307d77748fff2b38dfb896b99a676dd3b5d81"
+        hex"ac4bb7c627cf7c13adb6ebe5e9e2f5ba2d33378cafa24ae31e5b73807543f8c209208814bfebb10f782e64b6bb5b93dd"
+        hex"add5a48eac90b50fadd4c54c736ea4b1d58dbb86ed817fd86d5ed1a533f34ddd28686aa3e36b7cb9591abd3476689f36"
+        hex"047d766678f13875a2a11112625f5b4921fd10a3f8304958f9b40711443b0280d2697eb8b2bde88e3493790b51731b3f"
+        hex"11caf9dd737640237acfb8f72878164e744ec4db23cefc261e00e58f422c634021dd28d906a62ddaf32a46ab5f465b5f"
+        hex"bfce13201f3f7e6bf30d2e7adb5304e2ecdf4ee4abad48e9f94e82182d3950194ee52e3744d887c5a1341c7cac0083b2"
+        hex"2302fb26c30c834aaea3c587273bf7d3f798e24961823ec7962deba3e9a2cd94";
+
+    uint256 private constant P = 0xffffffff00000001;
+    uint256 private constant MASK = 0xffffffffffffffff;
+    uint256 private constant WIDE = 0x1fffffffffffffffffffff;
+
+    function validInput(bytes calldata context, uint256 m, uint256 z) internal pure returns (bool) {
+        return context.length == L1B_CONTEXT_BYTES && (m == 4 || m == 16 || m == 32) && uint64(z) != 0;
+    }
+
+    function openings(bytes calldata context) internal pure returns (bytes calldata) {
+        return context[336:7344];
+    }
+
+    function traceBits(uint256 m) internal pure returns (uint256) {
+        return m == 4 ? 15 : m == 16 ? 17 : 18;
+    }
+
+    function prepare(
+        uint256[] memory r,
+        bytes calldata context,
+        uint256 m,
+        uint256 z,
+        uint256 gamma,
+        uint256 beta,
+        uint256 publicEval
+    ) internal pure {
+        loadWide(r, openings(context));
+        r[292] = wide(z);
+        r[293] = wide(gamma);
+        r[294] = wide(beta);
+        r[295] = wide(publicEval);
+        r[296] = m << 170;
+        r[297] = uint256(m == 4 ? 0x158ee068c8241329 : m == 16 ? 0xcc9e5a57b8343b3f : 0x22e1fbf03f8b95d6) << 170;
+    }
+
+    function squareN(uint256 x, uint256 bits) internal pure returns (uint256) {
+        assembly ("memory-safe") {
+            let a := shr(128, x)
+            let b := and(shr(64, x), MASK)
+            let c := and(x, MASK)
+            for {} bits { bits := sub(bits, 1) } {
+                let u := mod(add(mul(a, a), shl(2, mul(b, c))), P)
+                let v := mod(shl(1, add(mul(a, b), mul(c, c))), P)
+                c := mod(add(shl(1, mul(a, c)), mul(b, b)), P)
+                a := u
+                b := v
+            }
+            x := or(shl(128, a), or(shl(64, b), c))
+        }
+        return x;
+    }
+
+    function wide(uint256 v) internal pure returns (uint256 out) {
+        assembly ("memory-safe") {
+            out := or(shl(170, shr(128, v)), or(shl(85, and(shr(64, v), MASK)), and(v, MASK)))
+        }
+    }
+
+    function loadWide(uint256[] memory r, bytes calldata ood) internal pure {
+        assembly ("memory-safe") {
+            function open(src) -> u {
+                let v := calldataload(src)
+                u := or(shl(170, shr(192, v)), or(shl(85, and(shr(128, v), MASK)), and(shr(64, v), MASK)))
+            }
+            let d := add(r, 32)
+            for { let src := ood.offset } lt(src, add(ood.offset, ood.length)) { src := add(src, 96) } {
+                mstore(d, open(src))
+                mstore(add(d, 32), open(add(src, 24)))
+                mstore(add(d, 64), open(add(src, 48)))
+                mstore(add(d, 96), open(add(src, 72)))
+                d := add(d, 128)
+            }
+        }
+    }
+
+    function quotient(bytes calldata ood, uint256 start, uint256 zn) internal pure returns (uint256 value) {
+        assembly ("memory-safe") {
+            function step(q, x, y, z, k) -> v {
+                let a := shr(128, q)
+                let b := and(shr(64, q), MASK)
+                let c := and(q, MASK)
+                let u := mod(add(shr(128, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
+                let h := mod(add(and(shr(64, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)
+                let w := mod(add(and(k, MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
+                v := or(shl(128, u), or(shl(64, h), w))
+            }
+            let begin := add(ood.offset, mul(24, start))
+            let x := shr(128, zn)
+            let y := and(shr(64, zn), MASK)
+            let z := and(zn, MASK)
+            value := shr(64, calldataload(add(begin, 144)))
+            for { let d := add(begin, 144) } gt(d, begin) {} {
+                d := sub(d, 24)
+                value := step(value, x, y, z, shr(64, calldataload(d)))
+            }
+            value := step(value, add(x, sub(P, 1)), y, z, 0)
+        }
+    }
+
+    function checkFold(uint256 base, uint256 quorum, uint256 rhs, uint256 alpha) internal pure returns (bool valid) {
+        assembly ("memory-safe") {
+            function wide(a, b, c) -> v { v := or(shl(170, a), or(shl(85, b), c)) }
+            function expand(v) -> u { u := or(shl(170,shr(128, v)),or(shl(85, and(shr(64, v), MASK)), and(v, MASK))) }
+            function reduce(v) -> u {
+                u := or(shl(170,mod(shr(170, v), P)),or(shl(85, mod(and(shr(85, v), WIDE), P)), mod(and(v, WIDE), P)))
+            }
+            function narrow(v) -> u {
+                u := or(shl(128, mod(shr(170, v), P)), or(shl(64, mod(and(shr(85, v), WIDE), P)), mod(and(v, WIDE), P)))
+            }
+            function times(v, w) -> result {
+                // Keep one shared multiplier under the legacy optimizer.
+                if iszero(v) { leave }
+                let a := shr(170, v)
+                let b := and(shr(85, v), WIDE)
+                let c := and(v, WIDE)
+                let x := shr(170, w)
+                let y := and(shr(85, w), WIDE)
+                let z := and(w, WIDE)
+                result := or(shl(170,
+                    mod(add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))), P)),or(shl(85,
+                    mod(add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))), P)),
+                    mod(add(add(mul(a, z), mul(b, y)), mul(c, x)), P)))
+            }
+            let power := shl(170, 1)
+            alpha := expand(alpha)
+            for { let e := 247 } e { e := shr(1, e) } {
+                if and(e, 1) { power := times(power, alpha) }
+                alpha := times(alpha, alpha)
+            }
+            valid := eq(narrow(add(expand(base), times(power, expand(quorum)))), rhs)
+        }
+    }
+    // forgefmt: disable-end
+}

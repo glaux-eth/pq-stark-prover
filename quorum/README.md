@@ -1,0 +1,170 @@
+# Zero-DKG STARK Quorum for post-quantum SLH-DSA multisigs on Ethereum
+
+Zero-DKG uses a four-layer STARK to prove that enough independent `SLH-DSA-SHA2-128s` signers approved an action. Each member generates a key and signs the action digest independently. A coordinator combines the approvals into one proof that meets a threshold by signer count or by total weight. The design requires no distributed key generation (DKG), pairings or trusted setup. Potential uses include rollup security councils and Safe/Zodiac integrations.
+
+## Status
+
+**Unaudited research prototype.** The transparent profile has **no zero-knowledge blinding**. The coordinator sees who signed. Public signer anonymity is future work. Do not use this prototype to authorize real funds.
+
+At commit `7ba2aea`, Zero-DKG STARK Quorum supports approval capacities `C = 16 / 64 / 128` with **101.82 / 101.64 / 101.42 bits** of proven classical Johnson soundness, respectively.
+
+All six Solidity verifier contracts and `ZeroDkgQuorumController` are wired together. [QuorumRuntime.sol](contracts/src/generated/QuorumRuntime.sol) pins the compiled runtime code hashes of the five helpers. The controller pins the verifier's runtime code hash at deployment.
+
+Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. **24/24 tests passed on Prague and 24/24 on Osaka**, with identical gas measurements.
+
+The [quorum GitHub Actions workflow](../.github/workflows/quorum.yml) checks the isolated [Rust workspace](Cargo.toml), Python scripts and Solidity builds for Prague and Osaka. Off-chain quorum proving time and peak RAM remain unbenchmarked.
+
+## Why aggregate signatures?
+
+Against direct Solidity verification of raw SLH-DSA signatures, the quorum proof saves total gas starting at **5 signers** and calldata starting at **13 signers**. The two thresholds differ because each raw signature adds both verification work and 7,856 bytes.
+
+### Measured EVM gas and transaction size
+
+The [end-to-end test](contracts/test/QuorumFullE2E.t.sol) uses two active approvals at capacity 16. The controller sends one wei to a test target with the six bytes `quorum`. The test measures execution gas and computes transaction gas from the ABI-encoded call under [EIP-7623](https://eips.ethereum.org/EIPS/eip-7623).
+
+| Operation | Gas on Prague and Osaka |
+| --- | ---: |
+| `verifyQuorumProof` execution | 2,966,675 |
+| `ZeroDkgQuorumController.execute` execution, including verification and the target call | 3,095,101 |
+| `execute` transaction, actual byte mix after refund | **4,692,557** |
+| `execute` transaction, worst-case all-nonzero calldata with no refund | **4,725,381** |
+
+The 100,580 B of calldata contain 1,077 zero bytes and 99,503 nonzero bytes. Intrinsic gas is 1,617,356, so the total is `3,095,101 + 1,617,356 - 19,900 = 4,692,557` gas. This exceeds the calldata floor of 4,011,890 gas. The conservative estimate uses `3,095,101 + 21,000 + 16 × 100,580`. The two totals use **28.0%** and **28.2%**, respectively, of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825).
+
+| Encoding | Size | Contents |
+| --- | ---: | --- |
+| Wire proof | 100,177 B | 96 B statement, 1 B discriminant, 416 B action preimage, 8,888 B L1b context and 90,776 B L2 proof |
+| `execute` calldata | 100,580 B | 4 B selector, nine ABI head words, two length words, 32 B padded target data and 100,192 B padded proof |
+| Signed Type 2 transaction | **100,696 B** | Calldata plus 116 B for the [RLP envelope](../contracts/test/E2EAggregatorEntryPointV2.t.sol) |
+
+The signed transaction fits under [Geth's 128 KiB transaction pool limit](https://github.com/ethereum/go-ethereum/blob/master/core/txpool/legacypool/legacypool.go) for devp2p propagation, with 30,376 B to spare.
+
+### Break-even against raw signatures
+
+The comparison assumes **856,821 execution gas** per [SLH-DSA-SHA2-128s signature](../crates/slh-dsa/README.md) for [slh-dsa-verifier](https://github.com/glaux-eth/slh-dsa-verifier). The [fips205-evm-bench results](https://github.com/glaux-eth/fips205-evm-bench/blob/main/reports/reproduction.md) show how verification cost varies by signature.
+
+For `t` signers, the raw transaction carries only the signatures, with all bytes priced as nonzero. This excludes application logic, keys and ABI overhead. Total raw gas is `21,000 + t × (856,821 + 16 × 7,856) = 21,000 + 982,517 × t`.
+
+| Comparison | First signer count | Boundary |
+| --- | ---: | --- |
+| Total gas | **`t* = 5`** | Four signatures cost 3,951,068 gas. Five cost 4,933,585 gas versus 4,725,381 for the quorum. |
+| Calldata | **`t* = 13`** | 12 signatures take 94,272 B. 13 take 102,128 B versus 100,580 B for `execute`. |
+| 128 KiB propagation limit | **17** | 16 signatures take 125,696 B. 17 take 133,552 B before the transaction envelope, exceeding 131,072 B. |
+| EIP-7825 gas cap | **18** | 17 signatures cost 16,723,789 gas. 18 cost 17,706,306 gas. |
+
+### Council and committee examples
+
+Each row assumes exactly the required number of signers and uses **4.73M gas / 100.7 KB** as the quorum reference. Only the capacity-16 fixture was measured. Proof length, capacity and target execution can change the actual cost. The council names illustrate thresholds.
+
+The size columns give signed Type 2 transaction bytes for raw signatures, including the RLP envelope. The two draft [leanSPHINCS parameter sets](https://github.com/ethereum/lean-sphincs/pull/90) use 5,646 B per 144-bit signature and 6,772 B per 160-bit signature. The gas ratio divides raw SLH-DSA gas by the quorum estimate.
+
+| Threshold | Raw SLH-DSA gas | Gas ratio | SLH-DSA (B) | leanSPHINCS 144-bit (B) | leanSPHINCS 160-bit (B) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3-of-5 | 2.97M | 0.63x | 23,682 | 17,052 | 20,430 |
+| 8-of-11 (Base-style) | 7.88M | 1.67x | 62,962 | 45,282 | 54,290 |
+| 9-of-12 (Arbitrum-style) | 8.86M | **1.88x** | 70,820 | 50,928 | 61,062 |
+| 10-of-13 (Optimism-style) | 9.85M | 2.08x | 78,676 | 56,574 | 67,836 |
+| 16-of-21 | 15.74M | 3.33x | 125,812 | 90,452 | 108,468 |
+| 20-of-32 | 19.67M | 4.16x | 157,236 | 113,036 | 135,556 |
+| 64-of-128 | 62.90M | 13.31x | 502,900 | 361,460 | 433,524 |
+| 100-of-100 | 98.27M | **20.8x** | 785,716 | 564,716 | 677,316 |
+
+At **20-of-32**, raw SLH-DSA exceeds both the size and gas limits. The draft 160-bit leanSPHINCS transaction also exceeds 128 KiB at just over 135.5 KB. At **100-of-100**, all three raw schemes exceed both limits. Even the smallest raw payload incurs an EIP-7623 floor of `21,000 + 40 × 564,600 = 22,605,000` gas under the all-nonzero assumption.
+
+## Architecture
+
+### Four-layer recursive STARK
+
+| Layer | What it proves |
+| --- | --- |
+| L0 · `SlhAir` | One Pure SLH-DSA signature is valid for its public key and message. |
+| L1a · `QuorumFoldAir` | A four-slot group verifies its L0 proofs, checks each active signer's roster membership and action digest, and emits a group summary. |
+| L1b · `QuorumL1bAir<M>` | The fold verifies the group proofs for a common statement and enforces the count or weight threshold. `M` is the group count and `C = 4M` is the approval capacity. |
+| L2 · `QuorumWrapAir` | The outer proof checks the L1b commitment openings, DEEP consistency and FRI folds for the EVM verifier. |
+
+The [roster](PROFILE.md#roster) is a 128-leaf Poseidon2-W12 Merkle tree. Occupied leaves bind each signer's `keyId` to its weight, are sorted by `keyId`, and are followed by empty leaves. L1a requires strictly increasing IDs within a group. L1b requires each nonempty group's minimum ID to exceed the preceding maximum. Together those constraints prevent double-counting across the entire quorum. Dummy proofs fill unused slots and contribute zero approvals and zero weight.
+
+### Six-contract star verifier and controller
+
+In the star verifier, [`QuorumRecursiveVerifier`](contracts/src/QuorumRecursiveVerifier.sol) is the hub. It parses the wire proof and dispatches directly to five stateless helper contracts via `STATICCALL`. It checks their runtime code hashes at construction and again during verification. All six contracts are storage-free.
+
+Both [Solidity 0.8.30 build profiles](foundry.toml) produce the same runtime sizes. Each contract fits within [EIP-170's 24,576-byte limit](https://eips.ethereum.org/EIPS/eip-170).
+
+| Verifier contract | Runtime size | Role |
+| --- | ---: | --- |
+| `QuorumRecursiveVerifier` | 5,153 B | Wire validation and helper dispatch |
+| `QuorumTranscriptAndFri` | 19,907 B | Transcript replay and outer FRI checks |
+| `QuorumWrapBinding` | 12,997 B | Bind the statement and L1b context to the wrap AIR |
+| `QuorumWrapAirEval` | 11,942 B | Check the L2 AIR identity |
+| `QuorumRecAirEval` | 21,522 B | Evaluate the recursive portion of the L1b AIR |
+| `QuorumFoldEval` | 4,148 B | Complete the L1b AIR identity with the quorum fold constraints |
+
+[`ZeroDkgQuorumController`](contracts/src/ZeroDkgQuorumController.sol) pins the verifier address and runtime code hash, rejects an [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) delegation indicator (`0xef0100`) at construction, and rechecks the code hash before authorization. The controller binds execution and cancellation to the chain, controller, program, active roster and policy. Both paths consume the same nonce space to prevent replay.
+
+## Classical soundness budget
+
+Layer and union figures are proven finite classical Johnson soundness bounds in bits. The [union bound](crates/quorum-air/src/security.rs) includes lookup terms and counts every physical L0 slot and L1a group, including padding. [Wrap slots](crates/quorum-air/src/wrap.rs) count the permutation slots used per L1b query in L2.
+
+| Capacity `C` | L0 | L1a | L1b | L2 | Union | Wrap slots per query |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 111.837583 | 108.897480 | 103.242077 | 102.602516 | 101.820608 | 199 |
+| 64 | 111.837583 | 108.897480 | 103.241737 | 102.602516 | 101.637535 | 227 |
+| 128 | 111.837583 | 108.897480 | 103.240648 | 102.602516 | 101.424597 | 235 |
+
+## Scope and limitations
+
+### Roster administration
+
+**`ROSTER_ADMIN` is a root of trust.** This single privileged address can call [`rotateRoster`](contracts/src/ZeroDkgQuorumController.sol) to replace `rosterRoot` and `policyWord`, including the threshold, **without a quorum proof**. The new policy must be valid and advance the epoch. This profile's [wire parser](contracts/src/QuorumWire.sol) rejects the rotation tag, so the quorum cannot rotate itself. The controller's post-quantum security is bounded by the post-quantum custody of `ROSTER_ADMIN`.
+
+### Signer privacy
+
+The controller receives the proof, the public statement (`rosterRoot`, `actionDigest`, `policyWord`) and the ABI action or cancellation preimage. Calldata omits explicit signer identities, raw signatures and roster paths. A coordinator collecting signatures sees who signed. Proof commitments and openings depend on the signer witness, so the transparent profile offers no formal guarantee of public signer anonymity.
+
+### Cryptographic assumptions
+
+The proof and roster use Poseidon2-W12 over Goldilocks (`p = 2^64 - 2^32 + 1`). The truncated roster digest requires a separate collision-binding analysis. The proof system also uses [`K384`](../crates/pq-hash/src/k384.rs), a 384-bit hash formed from 32 bytes of one domain-separated Keccak-256 output and 16 bytes of another. Signatures use SHA-256 as instantiated in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
+
+The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. A future quartic extension field (`Fp4`) profile targets **>= 128 bits** of proven classical Johnson soundness. The [extension-field analysis](../docs/security-reduction.md) gives 129.84 and 129.74 bits for two proposed three-layer core profiles. The four-layer quorum would need its own bound.
+
+## Offline reproduction
+
+The quorum workspace uses the frozen `pq-stark-prover` core at commit `7131cb2`. All changes from that baseline through `7ba2aea` are confined to `quorum/`.
+
+Run from the repository root with Rust 1.100.1, Foundry, Solidity 0.8.30 and cached dependencies. If the compiler is outside Foundry's cache, set `FOUNDRY_SOLC` to its absolute path. The Rust test verifies the committed proof without regenerating it.
+
+```sh
+export CARGO_NET_OFFLINE=true FOUNDRY_OFFLINE=true
+cargo test --release --manifest-path quorum/Cargo.toml --test quorum_e2e verify_committed_controller_fixture
+```
+
+On a clean checkout, run the [generator](crates/quorum-prover/src/codegen.rs) to stage shared Solidity imports under `quorum/target/solidity-deps`. The first command writes generated files under `quorum/target/`. The second checks the committed evaluator sources, constants and runtime hashes.
+
+```sh
+cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- \
+  generate --out-dir quorum/target/generated
+cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- \
+  generate --out-dir quorum/contracts/src/generated --check
+```
+
+Build both profiles before running either suite. The [bytecode parity test](contracts/test/QuorumVerifierWire.t.sol) skips if either build is missing. The default profile targets Prague.
+
+```sh
+FOUNDRY_CONFIG=quorum/foundry.toml forge build --force --build-info --sizes
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge build --force --build-info --sizes
+```
+
+Run the Solidity suite on each fork. Append `-vv` to either command to print the gas and byte counts.
+
+```sh
+FOUNDRY_CONFIG=quorum/foundry.toml forge test
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge test
+```
+
+Recompute the soundness table and compare the two builds with the [runtime checker](scripts/check_runtime.py) using Python 3.10 or later.
+
+```sh
+cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- security --all-capacities
+python3 quorum/scripts/check_runtime.py --prague-out quorum/out \
+  --osaka-out quorum/out-osaka --contracts-dir quorum/contracts
+```
