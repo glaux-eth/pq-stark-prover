@@ -38,6 +38,10 @@ DISPATCH_CALLS = (
 )
 CTRL_STATIC = "staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)"
 CTRL_CALL = "call(requestedGas, target, value, add(data, 32), mload(data), 0, 0)"
+ADAPTER = "ZeroDkgQuorumVerifierAdapter"
+SIGNER = "SafeQuorumErc1271Signer"
+SAFE_TX = "ZeroDkgSafeTxSigner"
+EXAMPLE_STATIC = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
 INTERFACES = "\n".join(f"interface {prefix.split('(')[0]} {{}}" for prefix in DISPATCH)
 STATUS_LOCK = """
     uint256 private constant _NOT_ENTERED = 1;
@@ -133,17 +137,17 @@ class RuntimeChecks(unittest.TestCase):
             entries.append(entry)
         return ";".join(entries)
 
-    def artifact_path(self, name: str, fork: str) -> Path:
+    def artifact_path(self, name: str, fork: str, source: str | None = None) -> Path:
         """Return the Foundry artifact path for a fixture."""
         out = self.out if fork == "prague" else self.osaka
-        return out / f"{name}.sol" / f"{name}.json"
+        return out / f"{source or name}.sol" / f"{name}.json"
 
     def write_artifact(
-        self, name: str, runtime: bytes, source_map: str, fork: str | None = None,
+        self, name: str, runtime: bytes, source_map: str, fork: str | None = None, *, source: str | None = None,
     ) -> None:
         """Write a runtime in both outputs unless a fork is specified."""
         for target in (fork,) if fork else ("prague", "osaka"):
-            self.write_json(self.artifact_path(name, target), {
+            self.write_json(self.artifact_path(name, target, source), {
                 "deployedBytecode": {"object": "0x" + runtime.hex(), "sourceMap": source_map},
             })
 
@@ -1003,6 +1007,120 @@ class RuntimeChecks(unittest.TestCase):
             cwd=self.root, capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def examples(self) -> str:
+        """Model the shared source files and the inlined VerifierCall.check call site."""
+        self.source("IQuorumVerifier", "interface IERC165 {} interface IQuorumVerifier is IERC165 {}", "../examples")
+        self.source(ADAPTER, f"""
+            library VerifierCall {{
+                function check(address target, bytes32 codeHash, bytes memory input) internal view returns (bool) {{
+                    if (target.codehash != codeHash) return false;
+                    assembly {{ let success := {EXAMPLE_STATIC} }}
+                }}
+            }}
+            contract {ADAPTER} {{}}
+        """, "../examples")
+        self.source(SIGNER, f"interface IERC1271 {{}} contract {SIGNER} {{}} contract {SAFE_TX} is {SIGNER} {{}}",
+                    "../examples")
+        for name in ("IQuorumVerifier", ADAPTER, SIGNER):
+            self.sources[str(self.ids[name])] = f"quorum/examples/{name}.sol"
+        for fork in ("prague", "osaka"):
+            self.write_build(fork)
+        self.write_artifact("IQuorumVerifier", b"", "")
+        self.write_artifact("IERC165", b"", "", source="IQuorumVerifier")
+        self.write_artifact("IERC1271", b"", "", source=SIGNER)
+        stub = bytes.fromhex("73" + "00" * 20 + "301460806040525f5ffd")
+        self.write_artifact("VerifierCall", stub, "0:1:0:-:0" + ";" * 8, source=ADAPTER)
+        location = self.locations(ADAPTER, (EXAMPLE_STATIC,))
+        for name, source in ((ADAPTER, ADAPTER), (SIGNER, SIGNER), (SAFE_TX, SIGNER)):
+            self.write_artifact(name, bytes.fromhex("60205f835160208501875afa"), location + ";" * 9, source=source)
+        return location
+
+    def test_example_artifacts(self) -> None:
+        self.examples()
+        self.assert_accepted()
+
+    def test_unknown_example_even_with_empty_runtime(self) -> None:
+        self.examples()
+        for runtime in (b"", b"\x00"):
+            with self.subTest(runtime=runtime):
+                self.write_artifact("Unexpected", runtime, "0:1:0:-:0", source=ADAPTER)
+                self.assert_rejected("unknown example")
+
+    def test_example_requires_exact_source(self) -> None:
+        location = self.examples()
+        self.write_artifact(SAFE_TX, b"\xfa", location, source=ADAPTER)
+        self.assert_rejected("unknown example")
+
+    def test_example_rejects_symlink_to_foreign_source(self) -> None:
+        self.examples()
+        source = self.root / "quorum" / "examples" / f"{SIGNER}.sol"
+        foreign = self.root / source.name
+        source.rename(foreign)
+        source.symlink_to(foreign)
+        self.assert_rejected("unexpected example path")
+
+    def test_example_interface_and_library_runtimes(self) -> None:
+        location = self.examples()
+        self.write_artifact("IQuorumVerifier", b"\x00", location)
+        self.assert_rejected("empty runtime")
+        self.write_artifact("IQuorumVerifier", b"", "")
+        self.write_artifact("VerifierCall", b"\xfa", location, source=ADAPTER)
+        self.assert_rejected("library stub")
+
+    def test_example_parity_and_size(self) -> None:
+        location = self.examples()
+        self.write_artifact(SIGNER, b"\x00", location, "osaka")
+        self.assert_rejected("Prague and Osaka runtimes differ")
+        self.write_artifact(SIGNER, b"\x00" * 24577, location + ";" * 24576)
+        self.assert_rejected("24577 bytes exceeds EIP-170 limit")
+
+    def test_example_disallowed_opcodes(self) -> None:
+        location = self.examples()
+        for op in (0xF1, 0xF2, 0xF4, 0x55, 0x54, 0x5C, 0x5D, 0x1E, 0xF0, 0xF5, 0xFF):
+            with self.subTest(op=op):
+                self.write_artifact(SAFE_TX, bytes([op]), location, source=SIGNER)
+                self.assert_rejected(f"{SAFE_TX}: forbidden opcode 0x{op:02x}")
+
+    def test_example_requires_one_verifier_staticcall_on_each_fork(self) -> None:
+        location = self.examples()
+        for runtime, mapping in ((b"", ""), (b"\x00", location), (b"\xfa\xfa", location + ";")):
+            with self.subTest(runtime=runtime):
+                self.write_artifact(ADAPTER, runtime, mapping)
+                self.assert_rejected("expected one STATICCALL")
+        modexp = EXAMPLE_STATIC.replace("target", "5")
+        self.source(ADAPTER, self.solidity[ADAPTER].decode() + f"\n// {modexp}", "../examples")
+        runtime = bytes.fromhex("875afa")
+        self.write_artifact(ADAPTER, runtime, location + ";;")
+        self.write_artifact(ADAPTER, runtime, self.locations(ADAPTER, (modexp,)) + ";;", "osaka")
+        self.assert_rejected("VerifierCall.check")
+
+    def test_example_rejects_literal_modexp_even_with_verifier_source_map(self) -> None:
+        location = self.examples()
+        for runtime, mapping in (("60055afa", ";;"), ("61875afa", ";")):
+            with self.subTest(runtime=runtime):
+                self.write_artifact(SIGNER, bytes.fromhex(runtime), location + mapping)
+                self.assert_rejected("expected DUP8 GAS")
+
+    def test_example_rejects_unmapped_tail(self) -> None:
+        location = self.examples()
+        self.write_artifact(ADAPTER, bytes.fromhex("875afafe55"), location + ";;")
+        self.assert_rejected("source map does not cover runtime")
+
+    def test_safe_harness_staticcalls_are_scoped(self) -> None:
+        source = "SafeQuorumErc1271Signer.t"
+        calls = ("signer.isValidSignature(digest, proof)", "adapter.supportsInterface(id)", "broken.verifyQuorum(args)")
+        self.source(source, "; ".join(calls), "test")
+        for fork in ("prague", "osaka"):
+            self.write_build(fork)
+        name = "SafeQuorumErc1271SignerTest"
+        self.write_artifact(name, b"\xfa" * len(calls), self.locations(source, calls), source=source)
+        self.assert_accepted()
+        self.write_artifact(name, b"\xf1", self.locations(source, calls[:1]), source=source)
+        self.assert_rejected("disallowed harness call")
+        self.write_artifact(name, b"\xfa", self.locations(source, calls[:1]), source=source)
+        self.write_artifact("QuorumHarness", b"\xfa", self.locations(source, calls[:1]))
+        self.assert_rejected("disallowed harness call")
 
     def remapped_library(
         self, name: str = "GoldilocksExt2", directory: str = "lib", *,
