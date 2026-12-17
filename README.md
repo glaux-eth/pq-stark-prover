@@ -2,7 +2,9 @@
 
 Zero-dependency Rust transparent post-quantum STARK prover (`no_std` + `alloc`, optional `std` parallelism) and pure-Solidity batch verifiers (`via_ir = false`, `0 CLZ`, `0 MODEXP`) for NIST FIPS 205 `SLH-DSA-SHA2-128s` and experimental `P2SPX-C-GL8-128s`.
 
-> **Mainnet demo & limits:** On 2026-12-16, the 4-layer recursive STARK verified **128 `SLH-DSA-SHA2-128s` signatures** on Ethereum Mainnet (`4,899,342` `submitBatch` gas / **`38,277` gas/sig** rounded up, `3,097,972` `verifyProof` gas, ~`101.42`-bit classical Johnson bound). Contracts are **unaudited**, proofs carry **no zero-knowledge masking**, and distinct `SLH-DSA` proving is CPU-heavy off-chain (see [local prover benchmarks](#local-gas-and-prover-benchmarks) and [Verify Mainnet in 10 seconds](#verify-mainnet-in-10-seconds)).
+> **Mainnet demo & limits:** On 2026-12-16, the 4-layer recursive STARK verified **128 `SLH-DSA-SHA2-128s` signatures** on Ethereum Mainnet (`4,899,342` `submitBatch` gas / **`38,277` gas/sig** rounded up, `3,097,972` `verifyProof` gas, ~`101.42`-bit classical Johnson bound). Contracts are **unaudited**, proofs carry **no zero-knowledge masking**, and distinct `SLH-DSA` proving is CPU-heavy off-chain.
+>
+> [Verify Mainnet in 10 seconds](#verify-mainnet-in-10-seconds) · [Off-chain prover performance & reproducibility](#off-chain-prover-performance--reproducibility)
 
 ## Status
 
@@ -52,51 +54,64 @@ target/release/pqsp verify-slh-recursive --proof batch-slh.proof --public-inputs
 
 ### Verify Mainnet in 10 seconds
 
-The unaudited, verification-only demo verified 128 signatures on Ethereum Mainnet. Run these commands with Foundry's `cast` to check the transaction. Any public archive RPC can replace `RPC_URL`. [Mainnet transaction](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32)
+The [verification-only demo](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32) used 128 distinct operation hashes under one key. Use Foundry's `cast` to check the deployment, receipt and [batch record](contracts/test/StarkBatchAggregatorSlh.sol).
 
 ```sh
 RPC_URL=https://ethereum-rpc.publicnode.com
+VERIFIER=0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9
+AGGREGATOR=0xDecCafba613998cD227E9B9b01bad181ad19a7D5
 TX=0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32
+HEADER_HASH=0xf4633b385a8a6049d872c48e8b7df9220dd7653c789532d199964a052cfff0a7
+
+cast codesize "$VERIFIER" --rpc-url "$RPC_URL"
+cast codesize "$AGGREGATOR" --rpc-url "$RPC_URL"
+cast receipt "$TX" status --rpc-url "$RPC_URL"
 cast receipt "$TX" blockNumber --rpc-url "$RPC_URL"
 cast receipt "$TX" gasUsed --rpc-url "$RPC_URL"
-cast tx "$TX" --raw --rpc-url "$RPC_URL" | awk '{print (length($0)-2)/2}'
-cast call 0xDecCafba613998cD227E9B9b01bad181ad19a7D5 \
-  "batches(bytes32)(bytes32,uint32,uint48)" \
-  0xf4633b385a8a6049d872c48e8b7df9220dd7653c789532d199964a052cfff0a7 \
-  --rpc-url "$RPC_URL"
-cast to-ascii "0x$(cast tx "$TX" input --rpc-url "$RPC_URL" | cut -c 651-714)"
+cast call "$AGGREGATOR" 'batches(bytes32)(bytes32,uint32,uint48)' \
+  "$HEADER_HASH" --rpc-url "$RPC_URL"
+cast parse-bytes32-string "0x$(cast tx "$TX" input --rpc-url "$RPC_URL" | cut -c 651-714)"
 ```
 
-The commands returned these values on 2026-12-17.
+- `SlhRecursiveBatchVerifier` has **24,153 bytes** of runtime code and `StarkBatchAggregatorSlh` has **8,721 bytes**.
+- The receipt shows `status = 1`, `blockNumber = 26640928` and `gasUsed = 4899342`.
+- `batches(headerHash)` returns `merkleBatchRoot = 0xcc8ce829d4f517e4a382b5eee1d5b0350a023ecb874917c0c3c21c1711661470`, `opCount = 128` and `validUntil = 1797917929`.
+- Calldata word 11 after the `submitBatch` selector is `daCommitment`. It decodes to `The owl flies at dusk of ECDSA`.
 
-- `blockNumber` = `26640928`
-- `gasUsed` = `4899342` (`38,277` gas per signature rounded up)
-- Signed Type 2 RLP size = `105842` bytes
-- `batches(headerHash)` returned `merkleBatchRoot = 0xcc8ce829d4f517e4a382b5eee1d5b0350a023ecb874917c0c3c21c1711661470`, `opCount = 128`, and `validUntil = 1797917929`.
-- `daCommitment` ASCII tag = `The owl flies at dusk of ECDSA`
+See [deployment records and replay commands](docs/evidence-v3.md#ethereum-mainnet-demonstration) for the signed transaction size and `verifyProof` trace.
 
-`cast run "$TX" --rpc-url "$RPC_URL"` replays the full `verifyProof` staticcall, which used `3,097,972` gas. All four contracts are verified on Etherscan and match on Sourcify (partial match because metadata hashing is disabled). [Verifier on Etherscan](https://etherscan.io/address/0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9#code)
+### Off-chain prover performance & reproducibility
 
-### Local gas and prover benchmarks
+The `--repeat` benchmark pads **one signature** to each capacity. It reuses one `L0` proof and one `L1a` proof, then proves and verifies `L1b` and `L2` at full capacity. The repository reports no end-to-end proving times for batches of distinct SLH-DSA signatures.
 
-The gas and RLP sizes below come from the local Prague and Osaka fixtures. Gas per signature divides effective submission gas by `N`, the number of real signatures, and rounds up. Timing and memory come from the `--repeat` run for each padded capacity on an 8-core Apple M1 Pro on 2026-12-17. [Release measurements](docs/evidence-v3.md)
+Wall time includes setup and native verification on an 8-core Apple M1 Pro (16 GiB RAM, macOS arm64, Rust 1.100.1).
 
-| `N` | Fixture | Padded slots (`M`) | Distinct `L0` / `L1a` proofs | `verifyProof` gas | Effective submission gas | Gas/sig | Type 2 RLP bytes | `--repeat` time | Max RSS / peak footprint (GiB) |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | `entrypoint.bin` | 16 (4) | 1 / 1 | 2,807,692 | 4,480,292 | 4,480,292 | 98,104 | 5m 45s | 2.21 / 3.74 |
-| 1 | `n16.bin` | 16 (4) | 1 / 1 | 2,795,196 | 4,486,872 | 4,486,872 | 99,288 | 5m 45s | 2.21 / 3.74 |
-| 5 | `n5.bin` | 16 (4) | 5 / 2 | 2,807,979 | 4,500,149 | 900,030 | 99,320 | 5m 45s | 2.21 / 3.74 |
-| 16 | `n16-distinct.bin` | 16 (4) | 16 / 4 | 2,822,155 | 4,537,513 | 283,595 | 100,696 | 5m 45s | 2.21 / 3.74 |
-| 64 | `n64.bin` | 64 (16) | 64 / 16 | 2,953,875 | 4,684,555 | 73,197 | 101,592 | 6m 33s | 2.03 / 3.74 |
-| 128 | `n128.bin` | 128 (32) | 128 / 32 | 3,110,856 | 4,940,029 | 38,594 | 107,544 | 8m 18s | 4.09 / 5.74 |
+| Padded slots (`--n`) | Wall time | Max RSS | Peak footprint |
+| ---: | ---: | ---: | ---: |
+| 16 | 345.38 s | 2.21 GiB | 3.74 GiB |
+| 64 | 393.50 s | 2.03 GiB | 3.74 GiB |
+| 128 | 498.32 s | 4.09 GiB | 5.74 GiB |
 
-`--repeat` proves one `L0` and one `L1a` and reuses them across slots, then proves `L1b` and `L2` at full capacity. Its wall time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`) when enough workers run the independent proofs concurrently within each layer. It excludes worker IPC and network transfers of the 502 KiB `L0` and 296 KiB `L1a` proofs. The memory figures describe the local benchmark process.
+Run from the workspace root with `--n 16`, `--n 64` or `--n 128`. See [per-layer timings](docs/evidence-v3.md#off-chain-prover-timing-and-memory) and [macOS memory reporting](docs/evidence-v3.md#reproduction).
 
-On one 8-core laptop proving distinct signatures serially, the work scales as `N * L0 + min(M, ceil((N + 3) / 4)) * L1a + L1b + L2` (repeat-last padding adds one all-padding `L1a` group whenever `ceil(N / 4) < M` and `N % 4 != 1`). Use `xtask slh-recursive-vectors --cache-dir ...` to cache and resume distinct fixture generation. [SLH recursion specification](docs/slh-recursion.md)
+```sh
+cargo run --release --offline -p xtask -- bench-slh-recursion --n 128 --repeat
+```
 
-Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound at 128 slots is 101.424695 bits.
+### Local gas benchmarks
 
-Independently verify the Mainnet result with `cast` above and reproduce the local Rust and Foundry measurements with the [reproduction commands](docs/evidence-v3.md#reproduction) and [SLH recursion specification](docs/slh-recursion.md).
+For the [Prague and Osaka fixtures](docs/evidence-v3.md#isolated-gas), gas per signature is the effective submission gas divided by the number of real signatures (`N`), rounded up.
+
+| `N` | Fixture | Padded slots (`M`) | Distinct `L0` / `L1a` proofs | `verifyProof` gas | Effective submission gas | Gas/sig | Type 2 RLP bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `entrypoint.bin` | 16 (4) | 1 / 1 | 2,807,692 | 4,480,292 | 4,480,292 | 98,104 |
+| 1 | `n16.bin` | 16 (4) | 1 / 1 | 2,795,196 | 4,486,872 | 4,486,872 | 99,288 |
+| 5 | `n5.bin` | 16 (4) | 5 / 2 | 2,807,979 | 4,500,149 | 900,030 | 99,320 |
+| 16 | `n16-distinct.bin` | 16 (4) | 16 / 4 | 2,822,155 | 4,537,513 | 283,595 | 100,696 |
+| 64 | `n64.bin` | 64 (16) | 64 / 16 | 2,953,875 | 4,684,555 | 73,197 | 101,592 |
+| 128 | `n128.bin` | 128 (32) | 128 / 32 | 3,110,856 | 4,940,029 | 38,594 | 107,544 |
+
+Both Prague and Osaka passed all four release limits. The verifier runtime leaves 423 bytes under EIP-170. The [SLH recursion specification](docs/slh-recursion.md#proof-geometry) gives the classical Johnson bounds for each capacity.
 
 ### Header negative corpus
 
@@ -193,9 +208,3 @@ Deploy `P2SpxAirEval` first. The verifier constructor checks its runtime hash an
 The [bridge](crates/bridge/src/erc4337_glaux_v1) reproduces the aggregator's scheme 1 commitment vectors. Packed statement records use scheme 3 and carry one or two 33-byte P2SPX public keys per operation. Reconstruction checks the header commitment, program ID, key ordering and batch root, then returns ordered public key and digest pairs for signature verification.
 
 [MIT license](LICENSE) · [Security reports](SECURITY.md)
-
----
-
-Author: Samuele Martinalli ([@bernalli](https://github.com/bernalli))
-
-AI tools assisted with implementation and review.
