@@ -70,7 +70,7 @@ The commands returned these values on 2026-12-17.
 - `blockNumber` = `26640928`
 - `gasUsed` = `4899342` (`38,277` gas per signature rounded up)
 - Signed Type 2 RLP size = `105842` bytes
-- `batches(headerHash)` returned `batchRoot = 0xcc8ce829d4f517e4a382b5eee1d5b0350a023ecb874917c0c3c21c1711661470`, `opCount = 128`, and `validUntil = 1797917929`.
+- `batches(headerHash)` returned `merkleBatchRoot = 0xcc8ce829d4f517e4a382b5eee1d5b0350a023ecb874917c0c3c21c1711661470`, `opCount = 128`, and `validUntil = 1797917929`.
 - `daCommitment` ASCII tag = `The owl flies at dusk of ECDSA`
 
 `cast run "$TX" --rpc-url "$RPC_URL"` replays the full `verifyProof` staticcall, which used `3,097,972` gas. All four contracts are verified on Etherscan and match on Sourcify (partial match because metadata hashing is disabled). [Verifier on Etherscan](https://etherscan.io/address/0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9#code)
@@ -86,11 +86,11 @@ The gas and RLP sizes below come from the local Prague and Osaka fixtures. Gas p
 | 5 | `n5.bin` | 16 (4) | 5 / 2 | 2,807,979 | 4,500,149 | 900,030 | 99,320 | 5m 45s | 2.21 / 3.74 |
 | 16 | `n16-distinct.bin` | 16 (4) | 16 / 4 | 2,822,155 | 4,537,513 | 283,595 | 100,696 | 5m 45s | 2.21 / 3.74 |
 | 64 | `n64.bin` | 64 (16) | 64 / 16 | 2,953,875 | 4,684,555 | 73,197 | 101,592 | 6m 33s | 2.03 / 3.74 |
-| 128 | `n128.bin` | 128 (32) | 128 / 32 | 3,110,856 | 4,940,029 | 38,594 | 107,544 | 8m 18s | 4.09 / 5.73 |
+| 128 | `n128.bin` | 128 (32) | 128 / 32 | 3,110,856 | 4,940,029 | 38,594 | 107,544 | 8m 18s | 4.09 / 5.74 |
 
-`--repeat` proves one `L0` and one `L1a` and reuses them across slots, then proves `L1b` and `L2` at full capacity. Its wall time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`) when enough workers run the independent proofs concurrently within each layer. It excludes worker IPC and network transfers of the 514 KB `L0` and 303 KB `L1a` proofs. The memory figures describe the local benchmark process.
+`--repeat` proves one `L0` and one `L1a` and reuses them across slots, then proves `L1b` and `L2` at full capacity. Its wall time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`) when enough workers run the independent proofs concurrently within each layer. It excludes worker IPC and network transfers of the 502 KiB `L0` and 296 KiB `L1a` proofs. The memory figures describe the local benchmark process.
 
-On one 8-core laptop proving distinct signatures serially, the work scales as `N * L0 + ceil(N / 4) * L1a + L1b + L2`. Use `xtask slh-recursive-vectors --cache-dir ...` to cache and resume distinct fixture generation. [SLH recursion specification](docs/slh-recursion.md)
+On one 8-core laptop proving distinct signatures serially, the work scales as `N * L0 + min(M, ceil((N + 3) / 4)) * L1a + L1b + L2` (repeat-last padding adds one all-padding `L1a` group whenever `N < 4 * M` and `N % 4 != 1`). Use `xtask slh-recursive-vectors --cache-dir ...` to cache and resume distinct fixture generation. [SLH recursion specification](docs/slh-recursion.md)
 
 Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound at 128 slots is 101.424695 bits.
 
