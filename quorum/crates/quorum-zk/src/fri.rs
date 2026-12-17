@@ -1,6 +1,6 @@
 use crate::{
     CHUNKS, ChunkValues, Degree, Error, Layer, LeafDomain, LeafHasher, LeafKey, MaskedQuotient,
-    ProofRng, Salt, Tree,
+    ProofRng, Tree, LeafBlinding,
 };
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{GenericMerkleProof, GenericMerkleTree, Transcript};
@@ -103,7 +103,7 @@ impl<H: LeafHasher> QuotientCommitment<H> {
         let index = projected(polys.degree, polys.layer, draw)?;
         let x = W * root(domain_size(polys.degree, polys.layer)?).pow(draw as u64);
         Ok(QuotientOpening {
-            salt: self.leaves.salt(index),
+            blinding: self.leaves.blinding(index),
             chunks: polys.values(Fp3::from_base(x)),
             mask: polys.mask_at(x),
             path: self.tree.open(index as usize).ok_or(Error::Shape)?,
@@ -131,7 +131,7 @@ impl<H: LeafHasher> QuotientCommitment<H> {
 }
 
 pub struct QuotientOpening<H: LeafHasher> {
-    pub salt: Salt,
+    pub blinding: LeafBlinding,
     pub chunks: ChunkValues,
     pub mask: Fp3,
     pub path: GenericMerkleProof<H>,
@@ -154,7 +154,7 @@ impl<H: LeafHasher> QuotientOpening<H> {
             root,
             domain_size(d, layer)?,
             index,
-            self.salt,
+            self.blinding,
             &payload(self.chunks, self.mask),
             &self.path,
         )?;

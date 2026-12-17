@@ -27,9 +27,9 @@ impl Tree {
     }
 }
 
-/// Only the salt and payload travel on the wire. The verifier derives the
+/// Only the leaf blinding bytes and payload travel on the wire. The verifier derives the
 /// domain, projected position and width from the layer and tree.
-pub type Salt = [u8; 32];
+pub type LeafBlinding = [u8; 32];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LeafDomain {
@@ -70,13 +70,13 @@ impl LeafDomain {
     pub fn hash<H: LeafHasher>(
         self,
         index: u32,
-        salt: Salt,
+        blinding: LeafBlinding,
         payload: &[Fp],
     ) -> Result<H::Digest, Error> {
         if payload.len() != self.width || !H::supports(self.layer) {
             return Err(Error::Shape);
         }
-        H::salted(self.tag(), index, salt, payload)
+        H::blinded_leaf(self.tag(), index, blinding, payload)
     }
 
     pub fn verify<H: LeafHasher>(
@@ -84,7 +84,7 @@ impl LeafDomain {
         root: H::Digest,
         size: usize,
         index: u32,
-        salt: Salt,
+        blinding: LeafBlinding,
         payload: &[Fp],
         proof: &GenericMerkleProof<H>,
     ) -> Result<(), Error> {
@@ -94,7 +94,7 @@ impl LeafDomain {
         {
             return Err(Error::Shape);
         }
-        let mut digest = self.hash::<H>(index, salt, payload)?;
+        let mut digest = self.hash::<H>(index, blinding, payload)?;
         let mut i = index;
         for &sibling in &proof.siblings {
             digest = if i & 1 == 0 {
@@ -133,7 +133,7 @@ impl LeafKey {
         self.domain
     }
 
-    pub fn salt(&self, index: u32) -> Salt {
+    pub fn blinding(&self, index: u32) -> LeafBlinding {
         let mut rng = self.key.stream(index);
         if self.domain.layer == Layer::L2 {
             return rng.block();
@@ -147,7 +147,7 @@ impl LeafKey {
     }
 
     pub fn hash<H: LeafHasher>(&self, index: u32, payload: &[Fp]) -> Result<H::Digest, Error> {
-        self.domain.hash::<H>(index, self.salt(index), payload)
+        self.domain.hash::<H>(index, self.blinding(index), payload)
     }
 
     /// Encode opened rows in increasing projected-index order. A draw can
@@ -161,7 +161,7 @@ impl LeafKey {
             if row.len() != self.domain.width || group.iter().any(|&(_, other)| other != row) {
                 return Err(Error::Shape);
             }
-            out.extend(self.salt(index));
+            out.extend(self.blinding(index));
             out.extend(row.iter().flat_map(|x| x.to_be_bytes()));
         }
         Ok(out)
@@ -171,7 +171,12 @@ impl LeafKey {
 /// Commitment backends retain their original internal node compression.
 pub trait LeafHasher: StarkHasher {
     fn supports(layer: Layer) -> bool;
-    fn salted(tag: u32, index: u32, salt: Salt, payload: &[Fp]) -> Result<Self::Digest, Error>;
+    fn blinded_leaf(
+        tag: u32,
+        index: u32,
+        blinding: LeafBlinding,
+        payload: &[Fp],
+    ) -> Result<Self::Digest, Error>;
 }
 
 impl LeafHasher for Poseidon2W12 {
@@ -179,11 +184,16 @@ impl LeafHasher for Poseidon2W12 {
         matches!(layer, Layer::L0 | Layer::L1a)
     }
 
-    fn salted(tag: u32, index: u32, salt: Salt, payload: &[Fp]) -> Result<Self::Digest, Error> {
+    fn blinded_leaf(
+        tag: u32,
+        index: u32,
+        blinding: LeafBlinding,
+        payload: &[Fp],
+    ) -> Result<Self::Digest, Error> {
         let mut prefix = [Fp::ZERO; 6];
         prefix[0] = Fp::from(index);
         prefix[1] = Fp::from(payload.len() as u32);
-        for (word, &bytes) in prefix[2..].iter_mut().zip(salt.as_chunks::<8>().0) {
+        for (word, &bytes) in prefix[2..].iter_mut().zip(blinding.as_chunks::<8>().0) {
             *word = Fp::from_be_bytes_checked(bytes).ok_or(Error::Salt)?;
         }
         let mut sponge = Poseidon2W12Sponge::new(tag);
@@ -197,8 +207,13 @@ impl LeafHasher for Poseidon2K384 {
     fn supports(layer: Layer) -> bool {
         matches!(layer, Layer::L1b(_))
     }
-    fn salted(tag: u32, index: u32, salt: Salt, payload: &[Fp]) -> Result<Self::Digest, Error> {
-        Poseidon2W12::salted(tag, index, salt, payload)
+    fn blinded_leaf(
+        tag: u32,
+        index: u32,
+        blinding: LeafBlinding,
+        payload: &[Fp],
+    ) -> Result<Self::Digest, Error> {
+        Poseidon2W12::blinded_leaf(tag, index, blinding, payload)
     }
 }
 
@@ -206,13 +221,18 @@ impl LeafHasher for K384 {
     fn supports(layer: Layer) -> bool {
         layer == Layer::L2
     }
-    fn salted(tag: u32, index: u32, salt: Salt, payload: &[Fp]) -> Result<Self::Digest, Error> {
-        // Typed index (domain:u32 || position:u32), width:u64, raw salt.
+    fn blinded_leaf(
+        tag: u32,
+        index: u32,
+        blinding: LeafBlinding,
+        payload: &[Fp],
+    ) -> Result<Self::Digest, Error> {
+        // Typed index (domain:u32 || position:u32), width:u64, raw blinding bytes.
         let mut bytes = Vec::with_capacity(48 + 8 * payload.len());
         bytes.extend(tag.to_be_bytes());
         bytes.extend(index.to_be_bytes());
         bytes.extend((payload.len() as u64).to_be_bytes());
-        bytes.extend(salt);
+        bytes.extend(blinding);
         bytes.extend(payload.iter().flat_map(|x| x.to_be_bytes()));
         Ok(K384::hash(K384Tag::Leaf, &bytes))
     }
