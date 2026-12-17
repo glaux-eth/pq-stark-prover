@@ -4,7 +4,7 @@ use crate::{
     fold::{FoldError, GroupSummary, Slot, Statement, summarize},
     roster::{Member, Roster},
 };
-use pq_hash::{GenericMerkleProof, StarkHasher};
+use pq_hash::{GenericMerkleProof, StarkHasher, Transcript};
 use stark_core::{Key, Opening, Proof, Query, ood_len};
 
 #[path = "../../tests/support/mod.rs"]
@@ -82,17 +82,41 @@ pub(super) fn uniform_opening(len: usize, depth: usize) -> (Digest, Opening<Pose
     )
 }
 
-fn constant_proof(pair: &([u8; 32], [u8; 32]), nonce: u64) -> SlhProof {
+fn constant_proof(pair: &([u8; 32], [u8; 32])) -> SlhProof {
     let [main, fixed, aux, quotient, f0, f1, f2, f3] =
         slh_air::OPENINGS_SLH_L0.map(|(len, depth)| uniform_opening(len, depth));
     let fri = [f0, f1, f2, f3];
+    let key = ConstantChild::key();
+    let words = slh_air::slh_public_words(&pair.0, &pair.1);
+    let ood = vec![Fp3::ZERO; ood_len::<ConstantAir>()];
+    let final_poly = vec![Fp3::ZERO; ConstantChild::PARAMS.final_len];
+    let mut t = key.prefix::<ConstantAir>().unwrap();
+    t.absorb_fp_slice(&words);
+    t.absorb_digest(main.0);
+    let _ = (t.squeeze_fp3(), t.squeeze_fp3());
+    t.absorb_digest(aux.0);
+    let _ = t.squeeze_fp3();
+    t.absorb_digest(quotient.0);
+    loop {
+        if t.squeeze_fp3().0[2] != Fp::ZERO {
+            break;
+        }
+    }
+    t.absorb_fp3_slice(&ood);
+    let _ = (t.squeeze_fp3(), t.squeeze_fp3());
+    for f in &fri {
+        t.absorb_digest(f.0);
+        let _ = t.squeeze_fp3();
+    }
+    t.absorb_fp3_slice(&final_poly);
+    let nonce = t.grind(ConstantChild::PARAMS.grinding);
     let proof = Proof {
         main: main.0,
         aux: Some(aux.0),
         quotient: quotient.0,
-        ood: vec![Fp3::ZERO; ood_len::<ConstantAir>()],
+        ood,
         fri: fri.each_ref().map(|f| f.0).to_vec(),
-        final_poly: vec![Fp3::ZERO; ConstantChild::PARAMS.final_len],
+        final_poly,
         nonce,
         queries: vec![
             Query {
@@ -105,8 +129,6 @@ fn constant_proof(pair: &([u8; 32], [u8; 32]), nonce: u64) -> SlhProof {
             ConstantChild::PARAMS.queries
         ],
     };
-    let key = ConstantChild::key();
-    let words = slh_air::slh_public_words(&pair.0, &pair.1);
     stark_core::verify(&ConstantAir, &key, &words, &proof).unwrap();
     proof
 }
@@ -140,8 +162,7 @@ fn signed_four_slot_group_and_semantic_mutations() {
     assert_eq!(summary.count, 4);
     assert_eq!(summary.weight, 4 * u64::from(u32::MAX));
     let public = summary.public_words(&statement).unwrap();
-    let nonces = [640_621, 63_729, 474_728, 958_488];
-    let proofs = core::array::from_fn(|i| constant_proof(&pairs[i], nonces[i]));
+    let proofs = core::array::from_fn(|i| constant_proof(&pairs[i]));
     let air = Engine::<ConstantChild>::new().unwrap();
     let fixed = air.fixed_columns();
     let main = air

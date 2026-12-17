@@ -800,7 +800,7 @@ fn runtime(sources: &Sources) -> io::Result<String> {
         }
         let bytecode = String::from_utf8_lossy(&result.stdout);
         let bytecode = bytecode.trim().strip_prefix("0x").unwrap_or("");
-        if bytecode.is_empty() || bytecode.len() % 2 != 0 || bytecode.len() / 2 > 24_576 {
+        if bytecode.is_empty() || !bytecode.len().is_multiple_of(2) || bytecode.len() / 2 > 24_576 {
             return Err(io::Error::other(format!(
                 "{name}: invalid runtime size ({} bytes)",
                 bytecode.len() / 2

@@ -1,11 +1,12 @@
 use super::*;
 use pq_field::P;
-use pq_hash::GenericMerkleProof;
-use quorum_air::encoding::Mode;
+use pq_hash::{GenericMerkleProof, Transcript};
+use quorum_air::{
+    QuorumL1bAir,
+    encoding::Mode,
+    l1b::{L1_PARAMS, l1b_key},
+};
 use stark_core::{Opening, Query, ood_len};
-
-// Valid 24-bit nonce for the synthetic context in inner_context.
-const INNER_TEST_NONCE: u64 = 3_032_438;
 
 fn action(tag: u8, root: Word, policy: Word) -> ActionPreimage {
     let mut execute = [[0; 32]; EXECUTE_WORDS];
@@ -293,10 +294,37 @@ fn inner_context() -> ([Fp; CONTEXT], ParentStatement) {
     (context, statement)
 }
 
+fn grind_inner_context(context: &[Fp; CONTEXT], statement: &ParentStatement) -> u64 {
+    let key = l1b_key::<4>().unwrap();
+    let mut t = key.prefix::<QuorumL1bAir<4>>().unwrap();
+    let digest = |i: usize| context[i..i + 6].try_into().unwrap();
+    let cubic = |s: &[Fp]| -> Vec<Fp3> { s.as_chunks::<3>().0.iter().copied().map(Fp3).collect() };
+    t.absorb_fp_slice(&statement.words());
+    t.absorb_digest(digest(0));
+    let _ = (t.squeeze_fp3(), t.squeeze_fp3());
+    t.absorb_digest(digest(6));
+    let _ = t.squeeze_fp3();
+    t.absorb_digest(digest(12));
+    loop {
+        if t.squeeze_fp3().0[2] != Fp::ZERO {
+            break;
+        }
+    }
+    t.absorb_fp3_slice(&cubic(&context[42..918]));
+    let _ = (t.squeeze_fp3(), t.squeeze_fp3());
+    for j in 0..3 {
+        t.absorb_digest(digest(18 + 6 * j));
+        let _ = t.squeeze_fp3();
+    }
+    t.absorb_fp3_slice(&cubic(&context[918..]));
+    t.grind(L1_PARAMS.grinding)
+}
+
 #[test]
 fn transcript_multiproof_and_ood_errors() {
     let (context, statement) = inner_context();
-    let inner = L1Transcript::<4>::replay(&context, INNER_TEST_NONCE, &statement).unwrap();
+    let witness = grind_inner_context(&context, &statement);
+    let inner = L1Transcript::<4>::replay(&context, witness, &statement).unwrap();
     assert_eq!(check_l1b_identity(&inner), Err(WireError::OodL1b));
     let air = inner.outer_air([0; 32]).unwrap();
     let mut key = l2_key();

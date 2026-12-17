@@ -142,7 +142,12 @@ fn sorted_depth_seven_roster_and_membership_paths() {
             .collect();
         level.resize(ROSTER_SIZE, empty_leaf());
         for _ in 0..TREE_DEPTH {
-            level = level.chunks_exact(2).map(|p| node(p[0], p[1])).collect();
+            level = level
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| node(p[0], p[1]))
+                .collect();
         }
         assert_eq!(level, [roster.root()]);
 

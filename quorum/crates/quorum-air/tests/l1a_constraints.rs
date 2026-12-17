@@ -69,7 +69,7 @@ fn geometry_and_symbolic_degree() {
     );
     let g = air.geometry();
     assert_eq!(g.verifier_end, 11_316);
-    assert!(g.verifier_end <= QUORUM_START && g.quorum_end <= PERIOD - 1);
+    assert!(g.verifier_end <= QUORUM_START && g.quorum_end < PERIOD);
     assert!(g.alu_lanes.into_iter().all(|len| len < PERIOD));
     let fixed = air.fixed_columns();
     for r in 0..PERIOD {

@@ -145,7 +145,8 @@ fn dummy() {
 
 /// Each defective request is refused before any recursive proof is built.
 fn reject_requests(capacity: Capacity, caches: &Caches) {
-    let cases: [(&str, fn(&mut ProveRequest), ProveError); 9] = [
+    type MutationCase = (&'static str, fn(&mut ProveRequest), ProveError);
+    let cases: [MutationCase; 9] = [
         (
             "no approvals",
             |r| r.approvals.clear(),
@@ -292,7 +293,6 @@ fn execute_preimage(root: [u8; 32], policy: [u8; 32]) -> ActionPreimage {
 }
 
 const CONTROLLER_CALLDATA: &[u8] = b"quorum";
-const CONTROLLER_L2_NONCE: u64 = 553_970_737;
 const CONTROLLER_WIRE_BYTES: usize = 100_177;
 
 fn controller_fixture_dir() -> std::path::PathBuf {
@@ -382,12 +382,9 @@ fn verify_committed_controller_fixture() {
     assert_eq!(keccak256(action.as_bytes()), action_digest);
     assert_eq!(&wire[97..97 + 416], action.as_bytes());
 
-    // The final eight bytes of the L2 header pin the exporter's grinding nonce.
+    // The final eight bytes of the L2 header carry the grinding witness, pinned by wire_sha256.
     let outer = 97 + 416 + quorum_air::wrap::CONTEXT_BYTES;
-    assert_eq!(
-        &wire[outer + 4656..outer + 4664],
-        &CONTROLLER_L2_NONCE.to_be_bytes()
-    );
+    assert_ne!(&wire[outer + 4656..outer + 4664], &[0u8; 8]);
 
     let hash = statement_hash(statement);
     verify_quorum_proof(hash, policy_word, &wire).unwrap();
@@ -419,13 +416,19 @@ fn export_controller_fixture() {
     let certificate = prove(&request, &Caches::new(capacity).unwrap()).unwrap();
     eprintln!("Proved the L1a and L1b folds");
     let hash = statement_hash(&certificate.statement);
-    let wrapped = quorum_air::wrap::prove_wrap_with_nonce::<4>(
-        &request.stmt,
-        hash,
-        &certificate.l1b,
-        CONTROLLER_L2_NONCE,
-    )
-    .unwrap();
+    let wrapped = match std::env::var("QUORUM_L2_GRIND_WITNESS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        Some(witness) => quorum_air::wrap::prove_wrap_with_nonce::<4>(
+            &request.stmt,
+            hash,
+            &certificate.l1b,
+            witness,
+        )
+        .unwrap(),
+        None => quorum_air::wrap::prove_wrap::<4>(&request.stmt, hash, &certificate.l1b).unwrap(),
+    };
     let action = controller_preimage(request.stmt.roster_root, request.stmt.policy_word);
     let wire = encode_quorum_proof(&certificate.statement, &action, &wrapped);
     assert_eq!(wire.len(), CONTROLLER_WIRE_BYTES);
