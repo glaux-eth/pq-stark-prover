@@ -35,6 +35,7 @@ fn separate_l1a_domains() {
 fn batch_rejects_mismatched_keys_before_proof_shape() {
     // A matching key pair reaches check_shape. A substituted key must
     // fail earlier, even when every dimension of the key is correct.
+    let synthetic_pow = u64::from(std::process::id());
     let proof = Proof {
         main: [Fp::ZERO; 6],
         aux: None,
@@ -42,7 +43,7 @@ fn batch_rejects_mismatched_keys_before_proof_shape() {
         ood: vec![],
         fri: vec![],
         final_poly: vec![],
-        nonce: 0,
+        nonce: synthetic_pow,
         queries: vec![],
     };
     use DomainPad::{Keccak256, Shake256};
