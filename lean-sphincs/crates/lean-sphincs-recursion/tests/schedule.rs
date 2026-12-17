@@ -2,7 +2,7 @@ use air::Field;
 use lean_sphincs_recursion::*;
 use pq_field::{Fp, Fp3};
 use pq_hash::{GenericMerkleProof, Poseidon2W12};
-use stark_core::{Air, Error, Frame, Key, Opening, Proof, Query, ood_len};
+use stark_core::{Air, Error, Frame, Opening, Proof, Query, ood_len};
 
 // Upper bound in units of one trace column. Fixed columns and x count
 // as variables, while challenges and public inputs are constants.
@@ -51,13 +51,8 @@ fn check_degree<A: Air>(air: &A) {
 
 fn fixture_air() -> L1b<4> {
     // Only the shape and the fixed program are exercised by this fixture.
-    let key = Key {
-        n: L1A_ROWS,
-        period: L1A_PERIOD,
-        params: L1A_PARAMS,
-        root: Some([Fp::ZERO; 6]),
-    };
-    L1b::<4>::new(DomainPad::Keccak256, &key).unwrap()
+    let pad = DomainPad::Keccak256;
+    L1b::<4>::new(pad, &L1a::key(pad)).unwrap()
 }
 
 #[test]

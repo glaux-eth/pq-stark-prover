@@ -126,7 +126,7 @@ impl Program {
             v
         };
         let split = t.ood.len() - S::Child::NEXT_COLS.len();
-        let width = split - 7;
+        let width = split - (S::Child::MAX_DEGREE - 1);
         let mut residuals = Vec::new();
         {
             let cell = RefCell::new(&mut *self);
@@ -212,7 +212,7 @@ impl Program {
         let fixed_start = S::Child::MAIN_COLS;
         let aux_start = fixed_start + S::Child::PREP_COLS;
         let width = aux_start + S::Child::AUX_COLS;
-        let split = width + 7;
+        let split = width + (S::Child::MAX_DEGREE - 1);
         let mut powers = vec![p.literal(Fp::ONE)];
         for i in 1..=split {
             powers.push(p.binary(Mul, powers[i - 1], r));

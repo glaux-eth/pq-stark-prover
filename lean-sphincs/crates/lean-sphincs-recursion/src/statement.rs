@@ -67,6 +67,110 @@ impl Profile {
     }
 }
 
+// Fixed-column commitments from preprocess(). The L1a fan-in is always
+// four. L1b's evaluation coset depends on the number of child slots.
+impl L1a {
+    pub fn key(pad: DomainPad) -> Key<Poseidon2W12> {
+        let root = match pad {
+            DomainPad::Keccak256 => [
+                13518640234720753232,
+                6988615362445855511,
+                1565551143734522245,
+                10495855543879815489,
+                7705646619058249085,
+                12307807742764859980,
+            ],
+            DomainPad::Shake256 => [
+                10188752450405085284,
+                12666703736480002495,
+                8043362848815691340,
+                12759499921492070385,
+                11716754706051514433,
+                5380591785708424151,
+            ],
+        };
+        Key {
+            n: Self::ROWS,
+            period: Self::PERIOD,
+            params: L1A_PARAMS,
+            root: Some(root.map(fp)),
+        }
+    }
+}
+
+impl<const M: usize> L1b<M> {
+    pub fn key(pad: DomainPad) -> Result<Key<Poseidon2K384>> {
+        let root = match (pad, M) {
+            (DomainPad::Keccak256, 4) => [
+                7611609630443951191,
+                172248480863309775,
+                12462296052533672473,
+                17294338157948232470,
+                11796219085796132213,
+                13959516994141518265,
+            ],
+            (DomainPad::Shake256, 4) => [
+                1036651801678081077,
+                456690102212942662,
+                2943478932756989255,
+                2111779841375943334,
+                13135422034763412160,
+                7685022601516727054,
+            ],
+            (DomainPad::Keccak256, 16) => [
+                17612207837772474532,
+                8910397448616010305,
+                13354970651427131493,
+                17272969164013605322,
+                3577956562393490447,
+                16088588830740172050,
+            ],
+            (DomainPad::Shake256, 16) => [
+                1310625553943669806,
+                8682680519755932658,
+                16683309725089699349,
+                4798045671477861079,
+                2773502916158895250,
+                8905215702355985212,
+            ],
+            (DomainPad::Keccak256, 32) => [
+                10901086310770589462,
+                2995378919254100565,
+                10731791240438655083,
+                18251743995502227292,
+                16662885377624744281,
+                8502778767432960468,
+            ],
+            (DomainPad::Shake256, 32) => [
+                8327745700948102376,
+                1959735032887853132,
+                1390708399920160175,
+                15466927643594901420,
+                14812375269851643032,
+                16116271750866836206,
+            ],
+            _ => return Err(Error::Parameters),
+        };
+        Ok(Key {
+            n: Self::ROWS,
+            period: Self::PERIOD,
+            params: L1B_PARAMS,
+            root: Some(root.map(fp)),
+        })
+    }
+}
+
+pub(crate) fn check_key<H: pq_hash::StarkHasher>(key: &Key<H>, expected: Key<H>) -> Result<()> {
+    if key.n != expected.n
+        || key.period != expected.period
+        || key.params != expected.params
+        || key.root != expected.root
+    {
+        return Err(Error::Parameters);
+    }
+    Ok(())
+}
+
 impl L0Statement {
     pub fn public_words(&self) -> [Fp; PUBLIC_INPUTS_LEN] {
         public_words(&self.pk, &self.msg)

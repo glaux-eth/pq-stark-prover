@@ -36,7 +36,7 @@ pub struct L2Statement {
 }
 
 impl L2Statement {
-    /// Both keys must be trusted preprocessing outputs for this pad and fan-in.
+    /// Validate both pinned preprocessing keys before reading the proof.
     pub fn replay<const M: usize>(
         batch: &BatchStatement<'_>,
         l1a_key: &Key<Poseidon2W12>,
@@ -44,20 +44,14 @@ impl L2Statement {
         proof: &stark_core::Proof<Poseidon2K384>,
     ) -> Result<Self> {
         let public = batch.padded_words::<M>()?;
-        if key.n != L1b::<M>::ROWS
-            || key.period != L1B_PERIOD
-            || key.params != L1B_PARAMS
-            || key.root.is_none()
-        {
-            return Err(Error::Parameters);
-        }
+        check_key(key, L1b::<M>::key(batch.pad)?)?;
+        let air = L1b::<M>::new(batch.pad, l1a_key)?;
         check_shape(
             proof,
             key.params,
             stark_core::ood_len::<L1b<M>>(),
             &l2_layout::<M>()?,
         )?;
-        let air = L1b::<M>::new(batch.pad, l1a_key)?;
         stark_core::verify(&air, key, &public, proof)?;
         let mut t = key.prefix::<L1b<M>>()?;
         t.absorb_fp_slice(&public);

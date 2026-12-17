@@ -266,7 +266,8 @@ pub fn schedule<S: Spec>(layout: &[(usize, usize)]) -> Result<(Vec<Step>, Inputs
                     s[r].set(match len % 6 {
                         0 => PAD0,
                         2 => PAD2,
-                        _ => PAD3,
+                        3 => PAD3,
+                        rem => unreachable!("unsupported leaf width mod 6: {rem}"),
                     });
                 }
                 r += 1;

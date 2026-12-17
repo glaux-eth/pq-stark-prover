@@ -62,7 +62,8 @@ Poseidon2 chip and LogUp bus are adapted from the parent workspace's
 
 * `LeanSphincsL0Transcript::replay` verifies an initial 72-query proof against
   the key selected by the statement's trusted pad. `InitialL1a` compiles this
-  test profile. Its four-layer Johnson estimate falls below 101 bits.
+  test profile under a separate transcript domain. Its four-layer Johnson
+  estimate falls below 101 bits.
 * For recursion use `L0Statement::prove_recursive` and
   `LeanSphincsL0Transcript::replay_profile(Profile::Recursive, ...)`. This
   profile increases L0 to 84 independent queries with zero grinding. The
@@ -72,8 +73,11 @@ Poseidon2 chip and LogUp bus are adapted from the parent workspace's
   enter Horner before the sponge adds padding at offset two. The 25-bit
   L1a query domain uses five folds of arities 8, 8, 8, 8 and 2.
 * `BatchStatement` commits to the actual ordered pairs and reconstructs the
-  repeat-last padded public words. `L2Statement::replay` requires trusted
-  L1a and L1b preprocessing keys for the selected profile and fan-in. It
+  repeat-last padded public words. The fixed schedule commits to the pad
+  in its first row. `L1a::key(pad)` pins the recursive four-child commitment
+  and `L1b::<M>::key(pad)` pins each supported fan-in. Regenerate any cached
+  preprocessing from before this change. `L1b::new` checks the L1a key.
+  `L2Statement::replay` checks both keys against the batch pad and fan-in,
   verifies L1b and derives the header hash and twelve post-nonce limbs for
   the outer verifier. The outer AIR and bridge codec remain separate work.
 
@@ -85,9 +89,22 @@ Poseidon2 chip and LogUp bus are adapted from the parent workspace's
 
 These estimates use `stark_core::security::SoundnessReport` with the recursive
 profile, the parent wrapper's parameters and scheme-specific lookup bounds.
-They exclude hash attacks and reduction losses. The release tests generate
-real L0 proofs for both pads, check the L1a witness row by row and compile
-L1b. They do not generate full recursive proofs.
+They exclude hash attacks and reduction losses. The replay test generates
+real L0 proofs for both pads and checks the L1a witness. The full run proves
+and verifies one L1a proof over four copies of the recursive SHAKE256 input,
+then repeats that proof across the four slots of an L1b witness. It checks
+all 247 constraints on every row of both witnesses, both LogUp sums and
+targeted single-cell mutations. It stops before proving L1b.
+
+Run these slower checks separately from the repository root. The second
+command rebuilds the pinned roots for both pads and all supported fan-ins.
+
+```sh
+LEAN_SPHINCS_FULL_REPLAY=1 cargo test --release --manifest-path lean-sphincs/Cargo.toml \
+  -p lean-sphincs-recursion --test replay -- --nocapture
+cargo test --release --manifest-path lean-sphincs/Cargo.toml \
+  -p lean-sphincs-recursion --test pins recompute_recursive_keys -- --ignored
+```
 
 ## Standalone Keccak proof
 

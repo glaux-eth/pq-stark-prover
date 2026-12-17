@@ -19,7 +19,11 @@ pub struct VerifyL0<const INITIAL: bool>;
 impl<const INITIAL: bool> Spec for VerifyL0<INITIAL> {
     type Child = LeanSphincsAir;
     type Hasher = Poseidon2W12;
-    const DOMAIN: &'static [u8] = b"glaux.lean_sphincs.scheme2.l1a.v1";
+    const DOMAIN: &'static [u8] = if INITIAL {
+        b"glaux.lean_sphincs.scheme2.initial_l1a.v1"
+    } else {
+        b"glaux.lean_sphincs.scheme2.l1a.v1"
+    };
     const PERIOD: usize = L1A_PERIOD;
     const PARAMS: Params = if INITIAL {
         lean_sphincs_air::PARAMS
@@ -77,11 +81,9 @@ impl<const INITIAL: bool> Engine<4, 56, VerifyL0<INITIAL>> {
 }
 
 impl<const M: usize> L1b<M> {
-    /// The caller supplies the trusted fixed commitment for this pad.
+    /// Check the child commitment against the recursive key for this pad.
     pub fn new(pad: DomainPad, key: &Key<Poseidon2W12>) -> Result<Self> {
-        if key.n != L1A_ROWS || key.period != L1A_PERIOD || key.params != L1A_PARAMS {
-            return Err(Error::Parameters);
-        }
+        check_key(key, L1a::key(pad))?;
         Self::compile(
             pad,
             key.root.ok_or(Error::Parameters)?,
@@ -147,7 +149,11 @@ impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
                 for bit in 0..fp3_alu::BITS {
                     p[OPCODE + j * fp3_alu::BITS + bit] = fp((inst.op as u64 >> bit) & 1);
                 }
-                p[RESULT_COUNT + j] = fp(counts[2 * r + 1 + j]);
+                let readers = counts[2 * r + 1 + j];
+                if inst.op == fp3_alu::Op::Equal {
+                    assert_eq!(readers, 0, "equality checks have no result wire");
+                }
+                p[RESULT_COUNT + j] = fp(readers);
                 let link = step.links[j];
                 let addr = port(S::PERIOD, r, j);
                 p[LINK_ADDR + j] = fp(if link == 0 {
@@ -186,7 +192,10 @@ impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
             return Err(Error::Parameters);
         }
         let openings = S::layout()?;
-        let (steps, input, active) = schedule::<S>(&openings)?;
+        let (mut steps, input, active) = schedule::<S>(&openings)?;
+        // START uses neither a sponge tag nor a path multiplier. Commit the
+        // pad here even when the child program is identical for both pads.
+        steps[0].constant = Fp::from(pad as u32);
         let program = Program::compile::<S>(&input, pad)?;
         let budget = Budget {
             lane_rows: program.lanes.each_ref().map(Vec::len),
