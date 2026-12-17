@@ -90,7 +90,7 @@ The gas and RLP sizes below come from the local Prague and Osaka fixtures. Gas p
 
 `--repeat` proves one `L0` and one `L1a` and reuses them across slots, then proves `L1b` and `L2` at full capacity. Its wall time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`) when enough workers run the independent proofs concurrently within each layer. It excludes worker IPC and network transfers of the 502 KiB `L0` and 296 KiB `L1a` proofs. The memory figures describe the local benchmark process.
 
-On one 8-core laptop proving distinct signatures serially, the work scales as `N * L0 + min(M, ceil((N + 3) / 4)) * L1a + L1b + L2` (repeat-last padding adds one all-padding `L1a` group whenever `N < 4 * M` and `N % 4 != 1`). Use `xtask slh-recursive-vectors --cache-dir ...` to cache and resume distinct fixture generation. [SLH recursion specification](docs/slh-recursion.md)
+On one 8-core laptop proving distinct signatures serially, the work scales as `N * L0 + min(M, ceil((N + 3) / 4)) * L1a + L1b + L2` (repeat-last padding adds one all-padding `L1a` group whenever `ceil(N / 4) < M` and `N % 4 != 1`). Use `xtask slh-recursive-vectors --cache-dir ...` to cache and resume distinct fixture generation. [SLH recursion specification](docs/slh-recursion.md)
 
 Both Prague and Osaka passed all four release limits. The verifier runtime measures 24,153 bytes, leaving 423 bytes under EIP-170. The classical Johnson-regime union bound at 128 slots is 101.424695 bits.
 

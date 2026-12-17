@@ -80,7 +80,7 @@ The bridge tests recompute the Merkle root and header hash for equal keys, decre
 
 ## Off-chain prover timing and memory
 
-The `--repeat` benchmark ran on 2026-12-17 on one Apple M1 Pro with 8 CPU cores and 16 GB RAM, running macOS arm64 and Rust 1.100.1. The Rust prover ran on the CPU with `std` scoped threads, without GPU acceleration or SIMD assembly. Each run proved and verified one `L0` and one `L1a`, then reused them across slots. It performed full `L1b` and `L2` proving and native verification. Times vary with machine load and the grinding nonce.
+The `--repeat` benchmark ran on 2026-12-17 on one Apple M1 Pro with 8 CPU cores and 16 GiB RAM, running macOS arm64 and Rust 1.100.1. The Rust prover ran on the CPU with `std` scoped threads, without GPU acceleration or SIMD assembly. Each run proved and verified one `L0` and one `L1a`, then reused them across slots. It performed full `L1b` and `L2` proving and native verification. Times vary with machine load and the grinding nonce.
 
 | Measurement | 16 slots (`M = 4`) | 64 slots (`M = 16`) | 128 slots (`M = 32`) |
 | --- | ---: | ---: | ---: |
@@ -96,9 +96,9 @@ The `--repeat` benchmark ran on 2026-12-17 on one Apple M1 Pro with 8 CPU cores 
 | Max RSS | 2.21 GiB (2,368,225,280 B) | 2.03 GiB (2,176,237,568 B) | 4.09 GiB (4,388,732,928 B) |
 | Peak memory footprint | 3.74 GiB (4,011,364,576 B) | 3.74 GiB (4,020,195,480 B) | 5.74 GiB (6,157,981,024 B) |
 
-The benchmark reports total wall time including setup. `/usr/bin/time -l` reports memory for the local run. The `--repeat` time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`). For a full batch of `N` distinct signatures, a worker pool must run `N` independent `L0` proofs and `N / 4` independent `L1a` proofs concurrently within their respective layers. The benchmark excludes worker IPC and network transfers of the 502 KiB `L0` and 296 KiB `L1a` proofs.
+The benchmark reports total wall time including setup. `/usr/bin/time -l` reports memory for the local run (the first `n = 16` invocation compiled `xtask` in 12.25 s; `n = 64` and `n = 128` ran on the built binary). The `--repeat` time is a proxy for the parallel critical path (`1 * L0 + 1 * L1a + L1b + L2`). For a full batch of `N = 4 * M` distinct signatures, a worker pool runs `N` independent `L0` proofs and `M` independent `L1a` proofs concurrently within their respective layers. The benchmark excludes worker IPC and network transfers of the 502 KiB `L0` and 296 KiB `L1a` proofs.
 
-With `N` distinct signatures proved serially on one 8-core laptop, total work scales as `N * L0 + min(M, ceil((N + 3) / 4)) * L1a + L1b + L2` (repeat-last padding adds one all-padding `L1a` group whenever `N < 4 * M` and `N % 4 != 1`). To cache and resume distinct fixture generation, use `xtask slh-recursive-vectors --cache-dir ...`. [Fixture generation commands](slh-recursion.md#solidity-and-test-vectors)
+With `N` distinct signatures proved serially on one 8-core laptop, total work scales as `N * L0 + min(M, ceil((N + 3) / 4)) * L1a + L1b + L2` (repeat-last padding adds one all-padding `L1a` group whenever `ceil(N / 4) < M` and `N % 4 != 1`). To cache and resume distinct fixture generation, use `xtask slh-recursive-vectors --cache-dir ...`. [Fixture generation commands](slh-recursion.md#solidity-and-test-vectors)
 
 ## Deployed bytecode
 
