@@ -6,11 +6,15 @@ use lean_sphincs_air::{
     *,
 };
 use lean_sphincs_core::{
+    N, V, W,
     keccak::{self, ROUNDS},
     verify_with_trace_and_pad,
 };
 use pq_field::{Fp, Fp3};
 use stark_core::{Air, Columns, Frame};
+
+// Eight grouped fractions, the accumulator anchor and the cyclic recurrence.
+const LOGUP_START: usize = LeanSphincsAir::NUM_CONSTRAINTS - 10;
 
 fn challenges() -> [Fp3; 2] {
     [[31, 2, 7], [73, 59, 61]].map(|a| Fp3(a.map(Fp::from)))
@@ -25,9 +29,12 @@ struct Trace {
 impl Trace {
     fn new(record: &Record, pad: DomainPad) -> Self {
         let (pk, msg, sig) = split(record);
+        let main = build_trace(pk, msg, sig, pad).unwrap();
+        Self::from_main(main, public_words(pk, msg), pad)
+    }
+
+    fn from_main(mut base: Columns<Fp>, public: [Fp; PUBLIC_INPUTS_LEN], pad: DomainPad) -> Self {
         let air = LeanSphincsAir(pad);
-        let mut base = build_trace(pk, msg, sig, pad).unwrap();
-        let public = public_words(pk, msg);
         let aux = air.auxiliary(&base, &public, challenges()).unwrap();
         base.extend(fixed_columns(pad));
         Self {
@@ -175,11 +182,29 @@ fn invalid_upstream_records() {
     assert_eq!(count, 27);
 }
 
-fn reject(trace: &Trace, i: usize, label: &str, change: impl FnOnce(&mut Row)) {
+fn mutation_failure(trace: &Trace, i: usize, label: &str, change: impl FnOnce(&mut Row)) -> usize {
     let mut row = trace.row(i);
     assert_eq!(row.failure(), None, "baseline for {label}");
     change(&mut row);
-    assert!(row.failure().is_some(), "accepted {label} on row {i}");
+    row.failure()
+        .unwrap_or_else(|| panic!("accepted {label} on row {i}"))
+}
+
+fn reject(trace: &Trace, i: usize, label: &str, change: impl FnOnce(&mut Row)) {
+    // The first failure must precede any failure caused by stale fractions.
+    let index = mutation_failure(trace, i, label, change);
+    assert!(
+        index < LOGUP_START,
+        "{label} on row {i} only failed LogUp (index {index})"
+    );
+}
+
+fn reject_logup(trace: &Trace, i: usize, label: &str, change: impl FnOnce(&mut Row)) {
+    let index = mutation_failure(trace, i, label, change);
+    assert!(
+        (LOGUP_START..LeanSphincsAir::NUM_CONSTRAINTS).contains(&index),
+        "{label} on row {i} failed before LogUp (index {index})"
+    );
 }
 
 #[test]
@@ -214,18 +239,21 @@ fn semantic_mutations() {
     for (label, i, col) in [
         ("cursor", enc, CURSOR),
         ("chain start", enc + 1, X),
-        ("missing tip", enc + 16, X),
         ("FORS compression", enc - 1, NODES),
         ("WOTS compression", enc + 641, NODES + 799),
         ("layer link", LAYER_ROWS[1], X),
         ("key copy", END - 2, KEY + 20),
-        ("LogUp fraction", 0, AUX),
-        ("LogUp accumulator", h, ACC),
-        ("round block", 0, IO),
         ("call end digest", 23, IO),
     ] {
         reject(&trace, i, label, |r| r.current[col] += Fp3::ONE);
     }
+    // The preceding row checks the incoming tip and round-zero block.
+    reject(&trace, enc + W - 1, "missing tip", |r| {
+        r.next[X] += Fp3::ONE
+    });
+    reject(&trace, ROUNDS - 1, "round block", |r| {
+        r.next[NEXT_IO] += Fp3::ONE
+    });
     reject(&trace, enc, "private bit range", |r| {
         r.current[PRIVATE + 100] = Fp3::ONE + Fp3::ONE;
     });
@@ -244,7 +272,11 @@ fn semantic_mutations() {
     reject(&trace, h, "SHAKE suffix", |r| {
         r.current[MAIN_COLS + SUFFIX] = Fp3::from_base(Fp::from(DomainPad::Shake256 as u32));
     });
-    reject(&trace, h, "shifted accumulator", |r| {
+    reject_logup(&trace, 0, "LogUp fraction", |r| r.current[AUX] += Fp3::ONE);
+    reject_logup(&trace, h, "LogUp accumulator", |r| {
+        r.current[ACC] += Fp3::ONE
+    });
+    reject_logup(&trace, h, "shifted accumulator", |r| {
         r.current[ACC] += Fp3::ONE;
         r.next[NEXT_ACC] += Fp3::ONE;
     });
@@ -258,20 +290,59 @@ fn semantic_mutations() {
     // Rebuild every fraction after changing a supplied tip. The stale
     // compression input leaves an unmatched tuple at the cyclic boundary.
     trace.base.truncate(MAIN_COLS);
-    trace.base[X][enc + 16] += Fp::ONE;
-    trace.aux = trace
-        .air
-        .auxiliary(&trace.base, &trace.public, challenges())
-        .unwrap();
+    trace.base[X][enc + W] += Fp::ONE;
     assert!(matches!(
         trace
             .air
             .auxiliary(&trace.base, &trace.public, [Fp3::ZERO; 2]),
         Err(stark_core::Error::Witness)
     ));
-    trace.base.extend(fixed_columns(trace.air.0));
+    let trace = Trace::from_main(trace.base, trace.public, trace.air.0);
     assert_eq!(
         trace.row(h - 1).failure(),
         Some(LeanSphincsAir::NUM_CONSTRAINTS - 1)
     );
+}
+
+#[test]
+fn early_chain_dispatch_rejected_by_prover() {
+    let (pk, msg, sig) = split(VALID[0]);
+    let pad = DomainPad::Keccak256;
+    let mut main = build_trace(pk, msg, sig, pad).unwrap();
+    let start = LAYER_ROWS[0] + 1;
+    let early = (start..start + V * W)
+        .find(|&i| main[Q][i] == Fp::ONE && main[FIRE][i + 1] == Fp::ONE)
+        .unwrap();
+    let skip = early + 1;
+
+    // Exchange the last skip and first dispatch, moving the entire lookup
+    // with it. Both paths rejoin at skip + 1 with the same cursor, q and X.
+    main[FIRE].swap(early, skip);
+    for col in &mut main[BLOCKS..BLOCKS + RATE_WORDS] {
+        col.swap(early, skip);
+    }
+    for col in &mut main[DIGEST..PRIVATE] {
+        col.swap(early, skip);
+    }
+    main[Q][skip] = main[Q][early];
+    main[CURSOR][skip] = main[CURSOR][skip + 1];
+    for col in &mut main[X..X + N] {
+        col[skip] = col[skip + 1];
+    }
+
+    let mut trace = Trace::from_main(main, public_words(pk, msg), pad);
+    assert_eq!(
+        trace.row(SEMANTIC - 1).failure(),
+        None,
+        "LogUp must balance"
+    );
+    assert_eq!(trace.row(skip).failure(), None);
+    assert!(trace.row(early).failure().is_some_and(|i| i < LOGUP_START));
+
+    trace.base.truncate(MAIN_COLS);
+    let cache = preprocess_lean_sphincs_l0(pad).unwrap();
+    assert!(matches!(
+        stark_core::prove(&trace.air, &cache, &trace.public, trace.base),
+        Err(stark_core::Error::Constraint)
+    ));
 }

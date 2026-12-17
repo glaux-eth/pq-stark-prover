@@ -29,6 +29,16 @@ pub type LeanSphincsProof = stark_core::Proof<Poseidon2W12>;
 pub type LeanSphincsCache = stark_core::PreprocessedCommit<Poseidon2W12>;
 pub type LeanSphincsKey = stark_core::Key<Poseidon2W12>;
 
+/// AIR for a single leanSPHINCS verification.
+///
+/// The preprocessed fixed-column commitment in [`lean_sphincs_l0_key(pad)`](lean_sphincs_l0_key)
+/// cryptographically binds the [`DomainPad`] through the suffix column. Constraint
+/// evaluation reads that column, so the AIR instance alone cannot select the
+/// verifier's profile.
+///
+/// Callers **must** use [`verify_lean_sphincs_l0`] with the trusted `pad`.
+/// Never pair `LeanSphincsAir(pad_a)` with `lean_sphincs_l0_key(pad_b)` for
+/// different pads.
 #[derive(Clone, Copy, Default)]
 pub struct LeanSphincsAir(pub DomainPad);
 

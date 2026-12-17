@@ -41,7 +41,13 @@ plus eight rows. The 10,688 rows after round processing have two uses.
 | 22269..22916 | Layer 0 semantic checks |
 | 22916..23563 | Layer 1 semantic checks |
 | 23563..24225 | Layer 2 semantic checks |
-| 24225..32768 | 8,543 padding rows with zero main witness and no bus traffic |
+| 24225..32768 | 8,543 padding rows with no bus traffic |
+
+The prover zero-fills the padding rows' main witness cells. The AIR leaves
+these cells unconstrained. All lookup multiplicities and semantic selectors
+are zero, `active = 0` disables local round checks, and `carry = 0` discards
+the padding state even on the cyclic edge to row zero. The LogUp accumulator
+recurrence still applies throughout padding.
 
 Each layer uses `1 + 40·(15 + 1) + 1 + h` semantic rows for encoding, candidate
 steps and tips, compression and parents. Skips and tips consume no slots.
