@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod bench;
+
 use quorum_air::security::budget;
 use quorum_prover::{Capacity, by_capacity, codegen};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
@@ -34,6 +36,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         }
+        [command, flags @ ..] if command == "bench" => bench::run(flags),
         [command, flags @ ..] if command == "generate" => generate(flags),
         [command, flag] if command == "fixtures" && flag == "--check" => {
             eprintln!("Unimplemented");
@@ -42,6 +45,7 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("Usage: quorum-prover security --all-capacities");
             eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");
+            eprintln!("       {}", bench::USAGE);
             ExitCode::from(2)
         }
     }

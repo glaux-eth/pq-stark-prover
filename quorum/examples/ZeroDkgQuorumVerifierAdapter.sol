@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import {IERC165, IQuorumVerifier} from "./IQuorumVerifier.sol";
+import {IQuorumProofVerifier} from "../contracts/src/ZeroDkgQuorumController.sol";
+import {QuorumRuntime as Runtime} from "../contracts/src/generated/QuorumRuntime.sol";
+
+/// @dev Both the signer and the adapter pin their immediate dependency.
+library VerifierCall {
+    error InvalidVerifier();
+
+    function pin(address target) internal view returns (bytes32) {
+        uint256 size = target.code.length;
+        // Reject empty accounts and EIP-7702 delegation indicators, as the controller does.
+        if (size == 0 || (size == 23 && bytes3(target.code) == hex"ef0100")) revert InvalidVerifier();
+        return target.codehash;
+    }
+
+    function check(address target, bytes32 codeHash, bytes memory input) internal view returns (bool valid) {
+        if (target.codehash != codeHash) return false;
+        // Copy at most one word and accept only a successful, canonical ABI true.
+        assembly ("memory-safe") {
+            let success := staticcall(gas(), target, add(input, 32), mload(input), 0, 32)
+            valid := and(and(success, eq(returndatasize(), 32)), eq(mload(0), 1))
+        }
+    }
+}
+
+contract ZeroDkgQuorumVerifierAdapter is IQuorumVerifier {
+    IQuorumProofVerifier public immutable verifier;
+    bytes32 public immutable verifierCodeHash;
+
+    constructor(IQuorumProofVerifier verifier_) {
+        verifierCodeHash = VerifierCall.pin(address(verifier_));
+        verifier = verifier_;
+    }
+
+    function supportsInterface(bytes4 interfaceId) external pure override returns (bool) {
+        return interfaceId == type(IERC165).interfaceId || interfaceId == type(IQuorumVerifier).interfaceId;
+    }
+
+    function verifyQuorum(bytes32 rosterRoot, bytes32 actionDigest, uint256 policy, bytes calldata proof)
+        external
+        view
+        override
+        returns (bool)
+    {
+        // Match ZeroDkgQuorumController._authorize and QuorumWire.parse.
+        bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRoot, actionDigest, policy));
+        bytes memory input = abi.encodeCall(IQuorumProofVerifier.verifyQuorumProof, (statementHash, policy, proof));
+        return VerifierCall.check(address(verifier), verifierCodeHash, input);
+    }
+}

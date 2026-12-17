@@ -1,0 +1,18 @@
+[package]
+name = "lean-sphincs-air"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+keccak-air = { path = "../keccak-air" }
+lean-sphincs-core = { path = "../lean-sphincs-core" }
+pq-field = { path = "../../../crates/pq-field" }
+pq-hash = { path = "../../../crates/pq-hash" }
+air = { path = "../../../crates/air" }
+stark-core = { path = "../../../crates/stark-core" }
+
+[dev-dependencies]
+stark-core = { path = "../../../crates/stark-core", features = ["std"] }

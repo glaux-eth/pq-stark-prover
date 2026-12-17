@@ -1,0 +1,59 @@
+# Quorum contract signatures
+
+**Unaudited research example. Do not use it to authorize real funds or upgrades.**
+
+Deploy the [six-contract verifier](../README.md#six-contract-star-verifier-and-controller),
+then deploy `ZeroDkgQuorumVerifierAdapter` with the hub address. Check the deployed
+code before configuring the signer. The adapter advertises `IQuorumVerifier`
+(`0xcf61b5e4`) through [ERC-165](https://eips.ethereum.org/EIPS/eip-165).
+Each wrapper pins its dependency's runtime
+code hash at deployment. A proxy can change implementation without changing that hash.
+
+Both signers take `(adapter, rosterRoot, policy)` as immutable configuration.
+Use the full [policy word](../PROFILE.md#statement-and-policy), including the epoch. Rotate by
+replacing the signer in the consuming account. The [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271)
+signature is the raw wire proof. A successful check returns `0x1626ba7e`.
+Invalid proofs and failed verifier calls return `0xffffffff`.
+
+## Safe transactions
+
+Use **`ZeroDkgSafeTxSigner`** as one contract owner on a Safe that calls
+`isValidSignature(bytes32,bytes)`, such as [Safe 1.5.0](https://github.com/safe-global/safe-smart-account/blob/v1.5.0/contracts/Safe.sol#L244-L253).
+[Safe 1.4.1](https://github.com/safe-global/safe-smart-account/blob/v1.4.1/contracts/Safe.sol#L298)
+uses the legacy bytes overload and needs a separate bridge.
+
+1. Get the Safe transaction hash `h` for the intended chain, Safe and nonce.
+2. Have members sign `owner.actionDigest(h)`. Generate a fresh quorum proof
+   with wire discriminant `0` and the following execute preimage. Its Keccak-256
+   hash is the digest. The signer address fills both address fields.
+
+   ```solidity
+   abi.encode(
+       Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, rosterRoot, policy,
+       uint64(0), address(owner), uint256(0), uint64(0), h, uint64(0), uint64(0)
+   )
+   ```
+
+3. Check `owner.isValidSignature(h, proof)`. For a single contract signature,
+   pack the Safe signatures field as
+   `abi.encodePacked(bytes32(uint256(uint160(address(owner)))), uint256(65), uint8(0), uint256(proof.length), proof)`.
+   With multiple owners, sort the static entries by owner address and adjust
+   the offset to the proof length word from the start of the signatures data.
+
+## Zodiac and L2 security councils
+
+Use **`SafeQuorumErc1271Signer`** when a module or council already computes
+the canonical action digest. Pass it directly as `hash`. The adapter verifies
+`keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRoot, hash, policy))`.
+[QuorumWire](../contracts/src/QuorumWire.sol) requires the matching execute
+or cancel preimage. For a native transaction hash use the Safe binding above.
+
+Derive the expected digest independently of the proof. Bind the chain, account,
+action and nonce, enforce validity windows and consume the nonce in the executor.
+Signature validation alone neither executes an action nor prevents replay.
+Check the module's signature API, calldata limits and verification gas budget.
+
+The [end-to-end test](../contracts/test/SafeQuorumErc1271Signer.t.sol) uses the
+100,177-byte [controller proof](../vectors/quorum/controller-execute.bin) for
+direct digest verification. A separate test checks a synthetic Safe preimage
+with `QuorumWire.parse` and skips the STARK verification step.
