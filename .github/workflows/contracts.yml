@@ -39,6 +39,8 @@ jobs:
                   assert len(code) <= 24576, name
           PY
       - run: python3 check_runtime.py
+      - name: Regenerate the header negative corpus and cross-check its hashes on two paths
+        run: python3 ../vectors/slh/header-negatives/cross_check.py
       - run: forge test --offline -vv
       - run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --offline --out out-osaka --cache-path cache/osaka -vv
       - run: python3 check_recursive_gas.py
