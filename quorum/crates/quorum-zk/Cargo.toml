@@ -1,0 +1,11 @@
+[package]
+name = "quorum-zk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT"
+
+[dependencies]
+pq-field = { path = "../../../crates/pq-field" }
+pq-hash = { path = "../../../crates/pq-hash" }
+stark-core = { path = "../../../crates/stark-core" }

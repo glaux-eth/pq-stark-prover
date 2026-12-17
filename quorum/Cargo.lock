@@ -67,6 +67,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quorum-zk"
+version = "0.1.0"
+dependencies = [
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
 name = "recursion"
 version = "0.1.0"
 dependencies = [

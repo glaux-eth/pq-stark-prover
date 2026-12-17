@@ -1,0 +1,119 @@
+use crate::{Layer, Tree};
+use pq_field::{Fp, Fp3};
+use pq_hash::keccak256;
+use std::io::{self, Read};
+
+/// Private to one proof attempt, including dummy slots. Never persist or clone.
+pub struct ProofRng {
+    pub(crate) layer: Layer,
+    key: [u8; 32],
+    sequence: u64,
+}
+
+#[repr(u8)]
+pub(crate) enum Purpose {
+    Trace = 1,
+    Chunk,
+    FriMask,
+    Salt,
+}
+
+impl ProofRng {
+    /// Start every attempt with new OS entropy. Propagate open and short-read errors.
+    pub fn fresh(layer: Layer, slot: u32) -> io::Result<Self> {
+        Self::from_entropy(layer, slot, std::fs::File::open("/dev/urandom")?)
+    }
+
+    /// The caller must provide a private cryptographic source.
+    pub fn from_entropy(layer: Layer, slot: u32, mut source: impl Read) -> io::Result<Self> {
+        let mut seed = [0; 32];
+        source.read_exact(&mut seed)?;
+        Ok(Self::from_seed(layer, slot, seed))
+    }
+
+    /// Reproducible for fixtures. Real seeds must be fresh, uniform and secret.
+    pub fn from_seed(layer: Layer, slot: u32, seed: [u8; 32]) -> Self {
+        let key = keccak256(
+            &[
+                b"quorum-zk/Q5/v1".as_slice(),
+                &seed,
+                &[layer.tag()],
+                &slot.to_be_bytes(),
+            ]
+            .concat(),
+        );
+        Self {
+            layer,
+            key,
+            sequence: 0,
+        }
+    }
+
+    pub(crate) fn derive(&mut self, tree: Tree, purpose: Purpose, column: u32) -> Key {
+        let seq = self.sequence;
+        self.sequence = seq.checked_add(1).expect("exhausted Q5 streams");
+        Key(keccak256(
+            &[
+                self.key.as_slice(),
+                &tree.tag(),
+                &[purpose as u8],
+                &column.to_be_bytes(),
+                &seq.to_be_bytes(),
+            ]
+            .concat(),
+        ))
+    }
+}
+
+pub(crate) struct Key([u8; 32]);
+
+impl Key {
+    pub fn stream(&self, index: u32) -> Stream {
+        let mut input = [0; 44];
+        input[..32].copy_from_slice(&self.0);
+        input[32..36].copy_from_slice(&index.to_be_bytes());
+        Stream {
+            input,
+            counter: 0,
+            block: [0; 32],
+            pos: 32,
+        }
+    }
+}
+
+/// Fixed-width keyed Keccak-256 counter blocks. Each projected index has its
+/// own counter so rejection sampling never changes another opening's salt.
+pub(crate) struct Stream {
+    input: [u8; 44],
+    counter: u64,
+    block: [u8; 32],
+    pos: usize,
+}
+
+impl Stream {
+    pub fn block(&mut self) -> [u8; 32] {
+        self.input[36..].copy_from_slice(&self.counter.to_be_bytes());
+        self.counter = self.counter.checked_add(1).expect("exhausted Q5 counter");
+        keccak256(&self.input)
+    }
+
+    pub fn fp(&mut self) -> Fp {
+        loop {
+            if self.pos == 32 {
+                self.block = self.block();
+                self.pos = 0;
+            }
+            let start = self.pos;
+            self.pos += 8;
+            if let Some(word) =
+                Fp::from_be_bytes_checked(self.block[start..self.pos].try_into().unwrap())
+            {
+                return word;
+            }
+        }
+    }
+
+    pub fn fp3(&mut self) -> Fp3 {
+        Fp3(std::array::from_fn(|_| self.fp()))
+    }
+}
