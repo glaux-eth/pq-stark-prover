@@ -1,8 +1,8 @@
-# lean-sphincs-air · C2-PR2 engineering specification
+# lean-sphincs-air engineering specification
 
 Prove one successful `lean-sphincs-core` verification for `SCHEME_ID = 2`.
 The reference is [ethereum/lean-sphincs at d06a1ad1](https://github.com/ethereum/lean-sphincs/tree/d06a1ad1)
-as implemented in [core](../crates/lean-sphincs-core/src/lib.rs) at `ea283cc`.
+as implemented in [core](../crates/lean-sphincs-core/src/lib.rs).
 The experimental profile fixes `N = 20`. The 40-byte key and 40-byte message
 are public. The 6,772-byte signature is a witness without a zero-knowledge guarantee.
 
@@ -209,8 +209,7 @@ Keep the tag outside the limbs. Pin the fixed root and key prefix per profile.
 * L1a verifies four L0 children (56 words). L1b verifies M L1a children
   (56M words) in order. Specialize symbolic evaluation, replay both lookup
   challenges and route shifted fixed columns through `q.fixed` in `horner_next`.
-  Adapt the 22-bit query schedule to 18 bits for L0 and handle zero grinding.
-  Size periods from compiled lanes and schedules. Regenerate all keys.
+  Handle zero grinding when verifying L0.
 * Both 14 and 56 leave two words after full six-word blocks. Extend the public
   links and Horner check by exactly two words, then pad the transcript block at
   offset two. L2 replays L1b on the reconstructed pairs, binding the header
@@ -219,6 +218,55 @@ Keep the tag outside the limbs. Pin the fixed root and key prefix per profile.
 * Expect **8× fewer rows** than `slh-air` (262,144 to 32,768) for row-linear
   work. Main width rises from 216 to 3,618. Measure time, peak memory and
   recursion separately to establish any wall-clock speedup.
+
+### L1a and L1b sizing
+
+With `MAIN_COLS = 3618`, `NEXT_COLS.len() = 1638` and `ood_len = 5362`, the
+[query loop](../../crates/recursion/src/program.rs#L281-L323) costs about
+1,947 ALU operations per L0 query. Across 72 queries that is about 140,000
+operations, averaging 70,000 per lane. The query loop alone exceeds
+`2^16 = 65,536` per lane before accounting for `at_z`, `at_h` and over 4,000
+constraints. The next power of two gives `L1a::PERIOD >= 131,072 = 2^17`.
+Four children require `L1a::ROWS = 4 * L1a::PERIOD >= 524,288 = 2^19`.
+
+Both L1a and L1b **must** derive `b = (S::ROWS * S::PARAMS.blowup).ilog2()`
+from the child parameters and use `b` to set the `DRAW` limb widths.
+L1a queries L0 over `2^15 · 8 = 2^18` points. L1b queries L1a over at least
+`2^19 · 64 = 2^25` points with the [recursive parameters](../../crates/recursion/src/lib.rs#L44-L51).
+Replace the [engine's 22-bit assertion](../../crates/recursion/src/engine.rs#L43)
+and use `b` for the [schedule](../../crates/recursion/src/schedule.rs) bit
+array, domain generator, transcript draw and index reconstruction. Match the
+[witness](../../crates/recursion/src/witness.rs) draw width, masks and shifts.
+
+The [LogUp range checks](../../crates/recursion/src/logup.rs#L26-L29) split
+the low 32 bits into `13 + 9 + 10`. The first two limbs encode the index and
+the third holds the remaining bits. At L1a, `b = 18` leaves 14 bits for
+`c[172]`, which admits only 10. At L1b, `b >= 25` requires at least 12 bits
+in `c[171]`, which admits only nine. Enforce exactly `b` index bits and
+`32 − b` remainder bits, splitting any limb wider than the 13-bit range table.
+
+At `2^19` L1a rows, arity 8 and `L1_PARAMS.final_len = 64` give
+`2^19 / 64 = 2^13`, requiring **five FRI rounds** with arities `8, 8, 8, 8, 2`.
+The [schedule](../../crates/recursion/src/schedule.rs#L193) and both
+[witness shape checks](../../crates/recursion/src/witness.rs#L17-L24) assume
+four. Choose one of two changes for L1b verification.
+
+1. Keep 64 coefficients and derive the round count from the child's
+   [FRI folds](../../crates/stark-core/src/fri.rs#L10-L25) throughout recursion.
+   Schedule the fifth root, challenge and opening. Validate the derived count
+   for the proof and each query.
+2. Raise `final_len` only for L1a to `2^19 / 8^4 = 128`. Keep four radix-eight
+   rounds and absorb and evaluate the longer final polynomial in L1b.
+
+Both options fit `L1b::PERIOD = 8,192` at this size. With
+[30 L1a queries](../../crates/recursion/src/slh/mod.rs#L8-L11), opening checks
+use 250 or 236 rows per query respectively, leaving 692 or 1,112 rows for
+the transcript and other steps. L1b keeps its own proof parameters, so the
+[L2 layout](../../crates/wrap/src/schedule.rs#L24-L34) still fits the budget
+of 256 slots per query, peaking at [234 for `M = 32`](../../crates/wrap/src/slh.rs#L134-L136).
+Check both compiled lanes and the full schedule at each level. If L1a grows,
+recompute the bit widths, folds and budgets. Regenerate all keys once the
+parameters are fixed.
 
 ## Upstream change checklist
 
