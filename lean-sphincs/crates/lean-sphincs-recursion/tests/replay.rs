@@ -8,6 +8,20 @@ use stark_core::{Air, Columns, Error, Frame, root};
 mod common;
 
 #[test]
+fn l1b_draw_range_bounds() {
+    // Exercise the real DRAW and SHORT selectors without proving L1a.
+    // Only the range table and this bridge need a consistent witness.
+    let pad = DomainPad::Shake256;
+    let air = L1b::<4>::new(pad, &L1a::key(pad)).unwrap();
+    let public = [Fp::ZERO; L1b::<4>::PUBLIC_INPUTS_LEN];
+    let mut main = vec![vec![Fp::ZERO; L1b::<4>::ROWS]; L1b::<4>::MAIN_COLS];
+    for zero_count in main[169].iter_mut().step_by(L1B_PERIOD) {
+        *zero_count = Fp::from(3 * L1B_PERIOD as u32);
+    }
+    Trace::from_main(&air, main, &public).check_draw_bounds();
+}
+
+#[test]
 fn real_proofs_and_mutations() {
     // Keep the large witness allocations sequential.
     for (profile, pad, record) in [
@@ -94,16 +108,11 @@ fn check_schedule(air: &L1a, proof: &lean_sphincs_air::LeanSphincsProof, stateme
     // The second bridge port reads a range-checked copy of the six-bit
     // high limb, scaled to 13 bits. Follow its address back to INDEX.
     let index = trace.row(INDEX);
-    let port = 2 * L1A_PERIOD + 2 + 2 * index;
-    let short = air
-        .fixed_rows()
-        .iter()
-        .position(|f| f[CONTROL + SHORT] == Fp::ONE && f[3].as_u64() == port as u64)
-        .unwrap();
+    let short = trace.short_row(index);
     let scaled = trace.main[172][short];
     assert_eq!(scaled, Fp::from(128) * trace.main[172][index]);
     assert!(scaled.as_u64() < 8192);
-    trace.mutate(short, 172, Fp::from(8192), &[244, 246]);
+    trace.check_short_bound(short);
 
     // Solve for the low limb alone so top is exactly 0xffffffff. Check
     // the inverse residual independently of the range and index checks.
@@ -135,8 +144,8 @@ fn check_schedule(air: &L1a, proof: &lean_sphincs_air::LeanSphincsProof, stateme
         trace.check();
         trace.check_public();
 
-        // The first Horner instruction in the L1a identity folds the
-        // second public word into the first. Corrupt its result limb.
+        // Corrupt the low result limb of the first Horner (acc * a + b)
+        // found in schedule order across the two ALU lanes.
         let (r, lane) = parent
             .fixed_rows()
             .iter()
@@ -149,9 +158,7 @@ fn check_schedule(air: &L1a, proof: &lean_sphincs_air::LeanSphincsProof, stateme
             .unwrap();
         let col = 145 + 12 * lane + 6;
         trace.mutate(r, col, trace.main[col][r] + Fp::ONE, &[229 + 6 * lane]);
-        let draw = trace.row(DRAW);
-        trace.mutate(draw, 171, Fp::from(1 << 12), &[225, 244]);
-        trace.mutate(draw, 172, Fp::from(1 << 7), &[226, 244]);
+        trace.check_draw_bounds();
         eprintln!(
             "L1b single-cell checks passed, full recursive stage took {:?}",
             start.elapsed()
@@ -186,6 +193,10 @@ impl<'a, const D: usize, S: Spec> Trace<'a, D, S> {
         public: &'a [Fp],
     ) -> Self {
         let main = air.witness_words(children, public).unwrap();
+        Self::from_main(air, main, public)
+    }
+
+    fn from_main(air: &'a Engine<4, D, S>, main: Columns<Fp>, public: &'a [Fp]) -> Self {
         let challenges = [[31, 2, 7], [73, 59, 61]].map(|a| Fp3(a.map(Fp::from)));
         let aux = air.auxiliary(&main, public, challenges).unwrap();
         let public_eval = air.public_eval(public, challenges);
@@ -204,6 +215,15 @@ impl<'a, const D: usize, S: Spec> Trace<'a, D, S> {
             .fixed_rows()
             .iter()
             .position(|f| f[CONTROL + selector] == Fp::ONE)
+            .unwrap()
+    }
+
+    fn short_row(&self, source: usize) -> usize {
+        let port = 2 * S::PERIOD + 2 + 2 * source;
+        self.air
+            .fixed_rows()
+            .iter()
+            .position(|f| f[CONTROL + SHORT] == Fp::ONE && f[3].as_u64() == port as u64)
             .unwrap()
     }
 
@@ -264,17 +284,90 @@ impl<'a, const D: usize, S: Spec> Trace<'a, D, S> {
             x *= g;
         }
         assert_eq!(memory, Fp3::ZERO, "memory LogUp sum");
+        self.check_range_sum(&self.aux, false);
+        eprintln!("{rows} rows x 247 residuals and both LogUp sums zero");
+    }
+
+    fn check_range_sum(&self, aux: &Columns<Fp3>, overflow: bool) {
         // Close the range accumulator explicitly with the last row's
         // multiplicity and three reads. Both tables end at 8191.
         let [gamma, beta] = self.challenges;
         let lookup = |v| (gamma + beta.mul_base(Fp::from(2) + v)).inv().unwrap();
-        let last = rows - 1;
-        let mut range = self.aux[5][last] + lookup(Fp::from(8191)).mul_base(self.main[169][last]);
+        let last = 4 * S::PERIOD - 1;
+        let mut range = aux[5][last] + lookup(Fp::from(8191)).mul_base(self.main[169][last]);
         for col in &self.main[170..173] {
             range -= lookup(col[last]);
         }
-        assert_eq!(range, Fp3::ZERO, "range LogUp sum");
-        eprintln!("{rows} rows x 247 residuals and both LogUp sums zero");
+        // Each overflow case leaves exactly one unmatched read of 8192.
+        let expected = if overflow {
+            -lookup(Fp::from(8192))
+        } else {
+            Fp3::ZERO
+        };
+        assert_eq!(range, expected, "range LogUp sum");
+    }
+
+    fn rebuild_aux(&self) -> Columns<Fp3> {
+        self.air
+            .auxiliary(&self.main, self.public, self.challenges)
+            .unwrap()
+    }
+
+    // Keep the first slot's table multiplicities in sync with its reads.
+    // A read outside the table has no matching entry in column 169.
+    fn replace_read(&mut self, r: usize, col: usize, value: Fp) -> Fp {
+        let old = core::mem::replace(&mut self.main[col][r], value);
+        for (v, delta) in [(old, -Fp::ONE), (value, Fp::ONE)] {
+            if v.as_u64() < 8192 {
+                self.main[169][v.as_u64() as usize] += delta;
+            }
+        }
+        old
+    }
+
+    fn check_short_bound(&mut self, short: usize) {
+        for value in [8191, 8192] {
+            let old = self.replace_read(short, 172, Fp::from(value));
+            let mut aux = self.rebuild_aux();
+            self.check_range_sum(&aux, value == 8192);
+
+            // Use the rebuilt range accumulator but retain the original
+            // bridge witness so only the broken INDEX copy fails locally.
+            core::mem::swap(&mut self.aux[5], &mut aux[5]);
+            let residuals = self.residuals(short, root(4 * S::PERIOD).pow(short as u64));
+            for (i, v) in residuals.into_iter().enumerate() {
+                assert_eq!(v != Fp3::ZERO, i == 244, "SHORT {value}, residual {i}");
+            }
+            core::mem::swap(&mut self.aux[5], &mut aux[5]);
+            self.replace_read(short, 172, old);
+        }
+    }
+
+    fn check_draw_bounds(&mut self) {
+        let draw = self.row(DRAW);
+        let short = self.short_row(draw);
+        for (col, copy, width, residual) in [(171, 170, 12, 225), (172, 171, 7, 226)] {
+            let limit = 1 << width;
+            self.mutate(draw, col, Fp::from(limit), &[residual, 244]);
+
+            // Change both ends of the bridge. The raw read fits in 13 bits
+            // in both cases, so only the scaled SHORT copy can overflow.
+            for value in [limit - 1, limit] {
+                let old = self.replace_read(draw, col, Fp::from(value));
+                let scaled = Fp::from(value << (13 - width));
+                let old_copy = self.replace_read(short, copy, scaled);
+                let aux = self.rebuild_aux();
+                // The producer and reader must cancel at the same bridge address.
+                assert_eq!(
+                    aux[4][draw] + aux[4][short],
+                    Fp3::ZERO,
+                    "DRAW {width}-bit bridge"
+                );
+                self.check_range_sum(&aux, value == limit);
+                self.replace_read(short, copy, old_copy);
+                self.replace_read(draw, col, old);
+            }
+        }
     }
 
     fn check_public(&mut self) {
