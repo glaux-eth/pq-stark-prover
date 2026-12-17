@@ -1,0 +1,196 @@
+"""Offline regression tests for the council policies, cost model and generated files."""
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import gen_council_fixtures as gen
+
+
+class PolicyTests(unittest.TestCase):
+    def test_profile_words_match_big_endian_bit_positions(self):
+        rows = gen.build_report()["profiles"]
+        expected = [
+            ("Arbitrum Security Council", 9, 12, 16),
+            ("Optimism Superchain Security Council", 10, 13, 16),
+            ("Base Security Council", 8, 11, 16),
+            ("Safe / Zodiac Large Council", 16, 21, 64),
+            ("Large Committee Stress", 20, 32, 64),
+            ("Large Committee Stress", 100, 100, 128),
+        ]
+        for row, (name, t, n, capacity) in zip(rows, expected, strict=True):
+            with self.subTest(name=name, t=t):
+                self.assertEqual((row["name"], row["t"], row["n"]), (name, t, n))
+                self.assertEqual(
+                    row["policy"],
+                    {"mode": 0, "capacity": capacity, "threshold": t, "epoch": 1},
+                )
+                # PROFILE.md bytes 0, 2, 3, 8..11 and 12..19. All other bits are zero.
+                bits = (
+                    (1 << 248) | (7 << 232) | (capacity << 224) | (t << 160) | (1 << 96)
+                )
+                self.assertEqual(row["policy_word"], f"0x{bits:064x}")
+
+    def test_weighted_policy_full_width_fields_and_reserved_bytes(self):
+        self.assertEqual(
+            gen.policy_word(1, 64, 0x12345678, 0x0123456789ABCDEF),
+            "0x0101074000000000123456780123456789abcdef000000000000000000000000",
+        )
+        fixture = (
+            gen.SCRIPT.parents[1] / "vectors" / "quorum" / "controller-execute.json"
+        )
+        self.assertEqual(
+            gen.policy_word(1, 16, 2**32 - 1, 1),
+            json.loads(fixture.read_bytes())["policyWord"],
+        )
+
+    def test_count_capacity_is_independent_of_roster_size(self):
+        for capacity in (16, 64, 128):
+            with self.subTest(capacity=capacity):
+                gen.profile("test", capacity, 128, capacity)
+                gen.policy_word(0, capacity, 1, 2**64 - 1)
+                with self.assertRaises(ValueError):
+                    gen.policy_word(0, capacity, capacity + 1, 1)
+        for t, n in [(0, 16), (9, 8), (1, 129), (1, True), (2, 2.0), (17, 21)]:
+            with self.subTest(t=t, n=n), self.assertRaises(ValueError):
+                gen.profile("test", t, n, 16)
+
+    def test_bad_mode_capacity_threshold_epoch_and_types(self):
+        for index, invalid in enumerate(
+            (
+                (-1, 2, False, 0.0),
+                (0, 15, 17, 32, 63, 65, 127, 129, 16.0),
+                (-1, 0, 2**32, True, 1.0),
+                (-1, 0, 2**64, True, "1"),
+            )
+        ):
+            for value in invalid:
+                args = [1, 16, 1, 1]
+                args[index] = value
+                with self.subTest(args=args), self.assertRaises(ValueError):
+                    gen.policy_word(*args)
+
+
+class ModelTests(unittest.TestCase):
+    def test_controller_uses_full_execute_calldata_at_every_capacity(self):
+        report = gen.build_report()
+        self.assertIn(
+            "measured C=16 fixture with two active approvals",
+            report["assumptions"]["model"],
+        )
+        fixture = (
+            gen.SCRIPT.parents[1] / "vectors" / "quorum" / "controller-execute.bin"
+        )
+        # Selector, nine head words, two lengths, one target word and padded proof.
+        calldata = 4 + 12 * 32 + ((fixture.stat().st_size + 31) // 32) * 32
+        self.assertEqual(calldata, 100_580)
+        for row in report["profiles"]:
+            tx = row["modeled_transactions"]["quorum_execute"]
+            self.assertEqual(tx["calldata_bytes"], calldata)
+            self.assertEqual(tx["rlp_tx_bytes"], 100_696)
+            self.assertEqual(tx["execution_gas"], 3_095_101)
+            self.assertEqual(tx["eip7623_floor_gas"], 4_044_200)
+            self.assertEqual(tx["total_gas"], 4_725_381)
+            self.assertIs(tx["fits_128kib"], True)
+            self.assertIs(tx["fits_eip7825"], True)
+
+    def test_raw_costs_and_limits_for_all_profiles(self):
+        units = {
+            "slh": (7856, 856_821),
+            "lean1": (6772, 91_330),
+            "eip8562": (29_792, 215_700),
+        }
+        for row in gen.build_report()["profiles"]:
+            t = row["t"]
+            for key, (size, gas) in units.items():
+                with self.subTest(t=t, scheme=key):
+                    tx = row["modeled_transactions"][key]
+                    data = t * size
+                    # Both RLP lengths use two or three bytes for these six profiles.
+                    signed = data + (114 if data < 65_426 else 116)
+                    floor = 21_000 + 40 * data
+                    total = max(floor, 21_000 + 16 * data + t * gas)
+                    self.assertEqual(tx["calldata_bytes"], data)
+                    self.assertEqual(tx["rlp_tx_bytes"], signed)
+                    self.assertEqual(tx["execution_gas"], t * gas)
+                    self.assertEqual(tx["standard_calldata_gas"], 16 * data)
+                    self.assertEqual(tx["eip7623_floor_gas"], floor)
+                    self.assertEqual(tx["total_gas"], total)
+                    self.assertIs(tx["fits_128kib"], signed <= 131_072)
+                    self.assertIs(tx["fits_eip7825"], total <= 16_777_216)
+
+    def test_gossip_and_gas_fail_independently(self):
+        # First signer count exceeding each limit, including floor-bound schemes.
+        for key, size_fail, gas_fail in (
+            ("slh", 17, 18),
+            ("lean1", 20, 62),
+            ("eip8562", 5, 15),
+        ):
+            for t in (size_fail - 1, size_fail, gas_fail - 1, gas_fail):
+                with self.subTest(key=key, t=t):
+                    tx = gen.profile("test", t, 64, 64)["modeled_transactions"][key]
+                    self.assertIs(tx["fits_128kib"], t < size_fail)
+                    self.assertIs(tx["fits_eip7825"], t < gas_fail)
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.md = Path(directory.name) / "profiles.md"
+        self.json = self.md.with_suffix(".json")
+
+    def test_committed_document_and_stdout(self):
+        self.assertEqual(gen.main(["--check"]), 0)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(gen.main([]), 0)
+        self.assertEqual(gen.DOCUMENT.read_bytes(), out.getvalue().encode("utf-8"))
+        self.assertIn("Unaudited", out.getvalue())
+        self.assertIn("modeled from the measured C=16", out.getvalue())
+
+    def test_check_rejects_stale_bytes_without_rewriting(self):
+        original = gen.DOCUMENT.read_bytes()
+        with patch.object(gen, "DOCUMENT", self.md):
+            for stale in (
+                original[:-1],
+                original.replace(b"\n", b"\r\n"),
+                original + b"\xff",
+            ):
+                self.md.write_bytes(stale)
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    self.assertEqual(gen.main(["--check"]), 1)
+                self.assertIn("differs", err.getvalue())
+                self.assertEqual(self.md.read_bytes(), stale)
+
+    def test_repeated_outputs_and_json_round_trip(self):
+        args = ["--output-md", str(self.md), "--output-json", str(self.json)]
+        self.assertEqual(gen.main(args), 0)
+        first = self.md.read_bytes(), self.json.read_bytes()
+        self.assertEqual(first[0], gen.DOCUMENT.read_bytes())
+        report = json.loads(first[1])
+        self.assertEqual(report, gen.build_report())
+        self.assertEqual(gen.markdown(report).encode("utf-8"), first[0])
+        self.assertEqual(gen.main(args), 0)
+        self.assertEqual(first, (self.md.read_bytes(), self.json.read_bytes()))
+        self.assertEqual(gen.main(["--check", *args]), 0)
+        self.json.write_bytes(b"{}")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(gen.main(["--check", *args]), 1)
+        self.assertEqual(self.json.read_bytes(), b"{}")
+
+    def test_output_collision_preserves_existing_file(self):
+        self.md.write_bytes(b"original")
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            gen.main(["--output-json", str(self.md), "--output-md", str(self.md)])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(self.md.read_bytes(), b"original")
+
+
+if __name__ == "__main__":
+    unittest.main()
