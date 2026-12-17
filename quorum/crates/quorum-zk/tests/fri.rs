@@ -16,7 +16,7 @@ fn commitment_and_post_ood_challenges_bind_the_first_fri_word() {
     let m0 = masked.mask_at(W);
     let joint = masked.commit::<Poseidon2W12>(&mut rng).unwrap();
     assert_eq!(joint.open(0).unwrap().mask, m0);
-    let mut t = Poseidon2W12Transcript::init(b"Q5-test");
+    let mut t = Poseidon2W12Transcript::init(b"zk-blinding-test");
     let mut replay = t.clone();
     replay.absorb_digest(joint.root());
     let ood = Ood::draw(&mut t, layer, joint.root()).unwrap();
@@ -77,7 +77,7 @@ fn hybrid_and_outer_transcripts_have_no_mask_claim() {
     where
         T::Digest: Copy,
     {
-        let mut t = T::init(b"Q5");
+        let mut t = T::init(b"zk-blinding");
         let u = [Fp3::ONE; 8];
         let mut other = t.clone();
         let mut invalid = t.clone();

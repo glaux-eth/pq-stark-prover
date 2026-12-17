@@ -1,4 +1,4 @@
-//! Q5 blinding primitives. These do not change the transparent proof format
+//! Zero-knowledge trace and Merkle blinding primitives. These do not change the transparent proof format
 //! or establish anonymity for a recursive proof.
 #![forbid(unsafe_code)]
 

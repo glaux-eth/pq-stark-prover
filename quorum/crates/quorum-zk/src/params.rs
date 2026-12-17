@@ -61,7 +61,7 @@ impl Layer {
         };
         let product = self.folds().iter().product();
         let r = (2 * q + 22usize).next_multiple_of(product);
-        Degree::new(n, q, r).expect("valid pinned Q5 layer")
+        Degree::new(n, q, r).expect("valid pinned blinding layer")
     }
 }
 
@@ -89,7 +89,7 @@ impl Degree {
             .checked_mul(2)
             .and_then(|v| v.checked_add(22))
             .ok_or(Error::Degree)?;
-        if r < min || r > n / 8 || 7 * n + 8 * r >= 8 * n {
+        if r < min || r >= n / 8 || 7 * n + 8 * r >= 8 * n {
             return Err(Error::Degree);
         }
         Ok(Self { n, q, r })

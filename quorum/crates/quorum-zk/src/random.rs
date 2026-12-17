@@ -20,22 +20,32 @@ pub(crate) enum Purpose {
 
 impl ProofRng {
     /// Start every attempt with new OS entropy. Propagate open and short-read errors.
-    pub fn fresh(layer: Layer, slot: u32) -> io::Result<Self> {
-        Self::from_entropy(layer, slot, std::fs::File::open("/dev/urandom")?)
+    pub fn new(layer: Layer, slot: u32) -> io::Result<Self> {
+        Self::read_entropy(layer, slot, std::fs::File::open("/dev/urandom")?)
     }
 
-    /// The caller must provide a private cryptographic source.
-    pub fn from_entropy(layer: Layer, slot: u32, mut source: impl Read) -> io::Result<Self> {
+    /// Inject an entropy source for fixtures and short-read tests.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn from_entropy(layer: Layer, slot: u32, source: impl Read) -> io::Result<Self> {
+        Self::read_entropy(layer, slot, source)
+    }
+
+    /// Reproduce a deterministic fixture.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn from_seed(layer: Layer, slot: u32, seed: [u8; 32]) -> Self {
+        Self::seeded(layer, slot, seed)
+    }
+
+    fn read_entropy(layer: Layer, slot: u32, mut source: impl Read) -> io::Result<Self> {
         let mut seed = [0; 32];
         source.read_exact(&mut seed)?;
-        Ok(Self::from_seed(layer, slot, seed))
+        Ok(Self::seeded(layer, slot, seed))
     }
 
-    /// Reproducible for fixtures. Real seeds must be fresh, uniform and secret.
-    pub fn from_seed(layer: Layer, slot: u32, seed: [u8; 32]) -> Self {
+    fn seeded(layer: Layer, slot: u32, seed: [u8; 32]) -> Self {
         let key = keccak256(
             &[
-                b"quorum-zk/Q5/v1".as_slice(),
+                b"quorum-zk/blinding/v1".as_slice(),
                 &seed,
                 &[layer.tag()],
                 &slot.to_be_bytes(),
@@ -51,7 +61,7 @@ impl ProofRng {
 
     pub(crate) fn derive(&mut self, tree: Tree, purpose: Purpose, column: u32) -> Key {
         let seq = self.sequence;
-        self.sequence = seq.checked_add(1).expect("exhausted Q5 streams");
+        self.sequence = seq.checked_add(1).expect("exhausted blinding streams");
         Key(keccak256(
             &[
                 self.key.as_slice(),
@@ -93,7 +103,7 @@ pub(crate) struct Stream {
 impl Stream {
     pub fn block(&mut self) -> [u8; 32] {
         self.input[36..].copy_from_slice(&self.counter.to_be_bytes());
-        self.counter = self.counter.checked_add(1).expect("exhausted Q5 counter");
+        self.counter = self.counter.checked_add(1).expect("exhausted blinding counter");
         keccak256(&self.input)
     }
 

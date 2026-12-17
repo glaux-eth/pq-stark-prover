@@ -61,7 +61,7 @@ impl LeafDomain {
         self.width
     }
 
-    /// Q5 version 1, layer (including capacity), oracle and zero-based round.
+    /// Blinding format version 1, layer (including capacity), oracle and zero-based round.
     pub fn tag(self) -> u32 {
         let [tree, round] = self.tree.tag();
         u32::from_be_bytes([0x51, self.layer.tag(), tree, round])

@@ -124,7 +124,7 @@ fn openings_serialize_a_single_salt_before_each_unique_payload() {
 fn entropy_failure_is_fatal_and_salts_are_independent() {
     assert!(ProofRng::from_entropy(Layer::L0, 2, &[1; 31][..]).is_err());
     let fresh = || {
-        ProofRng::fresh(Layer::L0, 2)
+        ProofRng::new(Layer::L0, 2)
             .unwrap()
             .leaves(Tree::Main)
             .unwrap()

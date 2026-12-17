@@ -72,6 +72,7 @@ version = "0.1.0"
 dependencies = [
  "pq-field",
  "pq-hash",
+ "quorum-zk",
  "stark-core",
 ]
 

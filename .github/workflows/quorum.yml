@@ -47,6 +47,7 @@ jobs:
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
       - run: cargo clippy --manifest-path quorum/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-air
+      - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-zk
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-prover --lib --bins
       - run: cargo test --release --manifest-path quorum/Cargo.toml --test quorum_e2e verify_committed_controller_fixture
 
