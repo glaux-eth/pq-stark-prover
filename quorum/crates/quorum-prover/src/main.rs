@@ -1,0 +1,83 @@
+#![forbid(unsafe_code)]
+
+use quorum_air::security::budget;
+use quorum_prover::{Capacity, by_capacity, codegen};
+use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+
+fn print_budget<const M: usize>() -> bool {
+    let budget = budget::<M>();
+    let [l0, l1a, l1b, l2] = budget
+        .layers
+        .each_ref()
+        .map(|layer| layer.proven_johnson_bits);
+    println!(
+        "{:>3}  {l0:>10.6}  {l1a:>10.6}  {l1b:>10.6}  {l2:>10.6}  {:>10.6}",
+        4 * M,
+        budget.union_bits
+    );
+    budget.meets_minimum()
+}
+
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [command, flag] if command == "security" && flag == "--all-capacities" => {
+            println!("Finite classical Johnson soundness (bits)");
+            println!("  C          L0         L1a         L1b          L2       Union");
+            let mut passes = true;
+            for capacity in Capacity::ALL {
+                passes &= by_capacity!(capacity, print_budget());
+            }
+            if passes {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        [command, flags @ ..] if command == "generate" => generate(flags),
+        [command, flag] if command == "fixtures" && flag == "--check" => {
+            eprintln!("Unimplemented");
+            ExitCode::FAILURE
+        }
+        _ => {
+            eprintln!("Usage: quorum-prover security --all-capacities");
+            eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn generate(mut args: &[OsString]) -> ExitCode {
+    let mut out_dir = None;
+    let mut check = false;
+    loop {
+        match args {
+            [flag, dir, rest @ ..]
+                if flag == "--out-dir"
+                    && out_dir.is_none()
+                    && !dir.as_encoded_bytes().starts_with(b"--") =>
+            {
+                out_dir = Some(PathBuf::from(dir));
+                args = rest;
+            }
+            [flag, rest @ ..] if flag == "--check" && !check => {
+                check = true;
+                args = rest;
+            }
+            [] => break,
+            _ => {
+                eprintln!("Usage: quorum-prover generate [--out-dir DIR] [--check]");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
+    let dir = out_dir.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("solidity"));
+    match codegen::generate(&dir, check) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}

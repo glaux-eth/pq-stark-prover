@@ -1,0 +1,18 @@
+[package]
+name = "quorum-prover"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT"
+
+[dependencies]
+air = { path = "../../../crates/air" }
+pq-field = { path = "../../../crates/pq-field" }
+pq-hash = { path = "../../../crates/pq-hash" }
+stark-core = { path = "../../../crates/stark-core", features = ["std"] }
+slh-air = { path = "../../../crates/slh-air" }
+quorum-air = { path = "../quorum-air" }
+
+[dev-dependencies]
+quorum-air = { path = "../quorum-air", features = ["fixture-proving"] }
+slh-dsa = { path = "../../../crates/slh-dsa" }

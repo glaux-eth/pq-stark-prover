@@ -1,0 +1,80 @@
+name: Quorum
+
+on:
+  pull_request:
+    paths:
+      - 'quorum/**'
+      - '.github/workflows/quorum.yml'
+  push:
+    paths:
+      - 'quorum/**'
+      - '.github/workflows/quorum.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frozen-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare the core with the PR base or the frozen release
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || '7131cb242f7c976f8c6d2f9af23cd79f44ab17f9' }}
+        run: git diff --exit-code "$BASE" HEAD -- Cargo.toml Cargo.lock crates/ contracts/
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s quorum/scripts -p 'test_*.py' -v
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - run: cargo clippy --manifest-path quorum/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-air
+      - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-prover --lib --bins
+      - run: cargo test --release --manifest-path quorum/Cargo.toml --test quorum_e2e verify_committed_controller_fixture
+
+  solidity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - uses: foundry-rs/foundry-toolchain@b00af27efadbc7b4ca8b82abbd903b17cc874d2a # v1.9.0
+        with:
+          version: "1.7.1"
+      - name: Cache the quorum compiler before the generator runs Forge offline
+        run: |
+          mkdir -p "$RUNNER_TEMP/compiler/src"
+          cp quorum/contracts/src/generated/QuorumRuntime.sol "$RUNNER_TEMP/compiler/src/"
+          forge build --use 0.8.30 --root "$RUNNER_TEMP/compiler"
+      - name: Stage shared imports and check both committed Solidity trees
+        run: |
+          cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- generate --out-dir quorum/target/generated
+          cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- generate --check
+          diff -ru quorum/target/generated quorum/contracts/src/generated
+      - name: Build both forks before running the bytecode parity test
+        run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml forge build --offline --force --build-info --ast
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge build --offline --force --build-info --ast
+      - run: FOUNDRY_CONFIG=quorum/foundry.toml forge test --offline --build-info --ast -vv
+      - run: FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge test --offline --build-info --ast -vv
+      - run: python3 quorum/scripts/check_runtime.py

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import {K384} from "stark-lib/K384.sol";
+import {K384Multiproof as Merkle} from "stark-lib/K384Multiproof.sol";
+import {OuterFri as Fri} from "stark-lib/OuterFri.sol";
+import {Cubic as U} from "stark-lib/Cubic.sol";
+import {GoldilocksExt3 as F} from "stark-lib/GoldilocksExt3.sol";
+import {IQuorumTranscriptAndFri, L1Derived, QuorumTranscript} from "./IQuorumEvaluator.sol";
+import {QuorumWire as Wire} from "./QuorumWire.sol";
+import {QuorumPrecomputed as C} from "./generated/QuorumPrecomputed.sol";
+
+contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
+    uint256 private constant L1_NONCE = Wire.CONTEXT * 8;
+    uint256 private constant L2_FINAL = 3120;
+    uint256 private constant L2_NONCE = 4656;
+
+    function run(bytes32 sh, bytes calldata stmt96, uint256 m, bytes calldata ctx8888, bytes calldata l2)
+        external
+        pure
+        returns (QuorumTranscript memory)
+    {
+        // Reserve the fixed polynomial and DEEP scratch before allocating the result.
+        assembly ("memory-safe") {
+            mstore(0x40, 13600)
+        }
+        return _run(sh, stmt96, m, ctx8888, l2);
+    }
+
+    function _run(bytes32 sh, bytes calldata statement, uint256 m, bytes calldata ctx, bytes calldata l2)
+        private
+        pure
+        returns (QuorumTranscript memory result)
+    {
+        if (
+            statement.length != Wire.STATEMENT_BYTES || ctx.length != Wire.CONTEXT_BYTES
+                || l2.length < Wire.L2_HEADER_BYTES || (m != 4 && m != 16 && m != 32)
+        ) return result;
+        if (
+            !Merkle.canonical(ctx[:L1_NONCE]) || !Merkle.canonical(l2[Wire.L2_OOD_START:Wire.L2_OOD_END])
+                || !Merkle.canonical(l2[L2_FINAL:L2_NONCE])
+        ) return result;
+        if (m == 4 && (bytes32(ctx[288:320]) != 0 || bytes16(ctx[320:336]) != 0)) return result;
+
+        K384.State memory state = K384.prefix(
+            m == 4 ? C.QUORUM_L1B_VK_DIGEST_4 : m == 16 ? C.QUORUM_L1B_VK_DIGEST_16 : C.QUORUM_L1B_VK_DIGEST_32
+        );
+        bytes memory words = _statementWords(statement);
+        if (!_l1Transcript(ctx, m, words, state, result)) return result;
+        Fri.Challenges memory outer;
+        if (!_l2Transcript(l2, sh, state, outer) || !Fri.verify(l2, outer)) return result;
+        result.publicEval = _publicEval(words, result.beta);
+        result.z2 = outer.z;
+        result.alpha2 = outer.alpha;
+        result.ok = true;
+    }
+
+    /// Encode five 48-bit limbs and one 16-bit limb per statement word as field elements.
+    function _statementWords(bytes calldata statement) private pure returns (bytes memory words) {
+        words = new bytes(144);
+        assembly ("memory-safe") {
+            let dst := add(words, 32)
+            for { let i := 0 } lt(i, 96) { i := add(i, 32) } {
+                let src := calldataload(add(statement.offset, i))
+                for { let j := 0 } lt(j, 5) { j := add(j, 1) } {
+                    mstore(dst, shl(192, shr(208, src)))
+                    src := shl(48, src)
+                    dst := add(dst, 8)
+                }
+                // Fill the low eight bytes of the word ending at the final limb.
+                let last := sub(dst, 24)
+                mstore(last, or(mload(last), shr(240, src)))
+                dst := add(dst, 8)
+            }
+        }
+    }
+
+    function _publicEval(bytes memory words, uint256 beta) private pure returns (uint256 value) {
+        for (uint256 i; i < words.length; i += 8) {
+            uint256 limb;
+            assembly ("memory-safe") {
+                limb := shr(192, mload(add(add(words, 32), i)))
+            }
+            value = U.add(F.mul(value, beta), limb << 128);
+        }
+    }
+
+    function _l1Transcript(
+        bytes calldata ctx,
+        uint256 m,
+        bytes memory words,
+        K384.State memory state,
+        QuorumTranscript memory result
+    ) private pure returns (bool) {
+        K384.absorbFpSlice(state, words);
+        K384.absorbCalldata(state, K384.ABSORB, ctx[:48]);
+        result.gamma = K384.squeezeFp3(state);
+        result.beta = K384.squeezeFp3(state);
+        K384.absorbCalldata(state, K384.ABSORB, ctx[48:96]);
+        result.alpha = K384.squeezeFp3(state);
+        K384.absorbCalldata(state, K384.ABSORB, ctx[96:144]);
+        L1Derived memory d = result.derived;
+        do {
+            d.z = K384.squeezeFp3(state);
+        } while (uint64(d.z) == 0);
+        K384.absorbCalldata(state, K384.ABSORB_FP3_SLICE, ctx[Wire.L1_OOD_START:Wire.L1_FINAL_START]);
+        d.rho = K384.squeezeFp3(state);
+        d.linear = K384.squeezeFp3(state);
+        uint256 rounds = m == 4 ? 3 : 4;
+        for (uint256 i; i < rounds; ++i) {
+            K384.absorbCalldata(state, K384.ABSORB, ctx[144 + 48 * i:192 + 48 * i]);
+            d.beta[i] = K384.squeezeFp3(state);
+        }
+        K384.absorbCalldata(state, K384.ABSORB_FP3_SLICE, ctx[Wire.L1_FINAL_START:L1_NONCE]);
+        if (!K384.validNonce(state, uint64(bytes8(ctx[L1_NONCE:])), 24)) return false;
+        K384.absorbCalldata(state, K384.ABSORB, ctx[L1_NONCE:]);
+        K384.queries(state, m == 4 ? 21 : m == 16 ? 23 : 24, d.draws);
+        return true;
+    }
+
+    function _l2Transcript(bytes calldata p, bytes32 sh, K384.State memory l1, Fri.Challenges memory c)
+        private
+        pure
+        returns (bool)
+    {
+        K384.State memory state = K384.prefix(C.L2_PREFIX);
+        K384.absorb(state, abi.encodePacked(sh));
+        K384.absorbFpSlice(state, K384.stateToFp12(l1));
+        K384.absorbCalldata(state, K384.ABSORB, p[:48]);
+        c.alpha = K384.squeezeFp3(state);
+        K384.absorbCalldata(state, K384.ABSORB, p[48:96]);
+        do {
+            c.z = K384.squeezeFp3(state);
+        } while (uint64(c.z) == 0);
+        K384.absorbCalldata(state, K384.ABSORB_FP3_SLICE, p[Wire.L2_OOD_START:Wire.L2_OOD_END]);
+        c.rho = K384.squeezeFp3(state);
+        c.linear = K384.squeezeFp3(state);
+        for (uint256 i; i < 3; ++i) {
+            K384.absorbCalldata(state, K384.ABSORB, p[Wire.L2_OOD_END + 48 * i:Wire.L2_OOD_END + 48 * (i + 1)]);
+            c.beta[i] = K384.squeezeFp3(state);
+        }
+        K384.absorbCalldata(state, K384.ABSORB_FP3_SLICE, p[L2_FINAL:L2_NONCE]);
+        if (!K384.validNonce(state, uint64(bytes8(p[L2_NONCE:Wire.L2_HEADER_BYTES])), 29)) return false;
+        K384.absorbCalldata(state, K384.ABSORB, p[L2_NONCE:Wire.L2_HEADER_BYTES]);
+        c.draws = _draw(state);
+        return true;
+    }
+
+    function _draw(K384.State memory state) private pure returns (uint256[] memory ids) {
+        ids = new uint256[](17);
+        for (uint256 i; i < ids.length;) {
+            uint256 id = K384.query(state, 24);
+            uint256 j;
+            while (j < i && ids[j] != id) ++j;
+            if (j == i) ids[i++] = id;
+        }
+    }
+}
