@@ -36,8 +36,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --manifest-path lean-sphincs/Cargo.toml --all -- --check
       - run: cargo clippy --manifest-path lean-sphincs/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-core
       - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p keccak-air --tests
       - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-air --test profile
       - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-air --test constraints -- --skip all_rows_both_profiles
+      - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-recursion --lib --test batch --test domain --test geometry --test pins --test schedule
