@@ -96,6 +96,29 @@ Both Prague and Osaka passed all four release limits. The verifier runtime measu
 
 Independently verify the Mainnet result with `cast` above and reproduce the local Rust and Foundry measurements with the [reproduction commands](docs/evidence-v3.md#reproduction) and [SLH recursion specification](docs/slh-recursion.md).
 
+### Header negative corpus
+
+[`vectors/slh/header-negatives/cases.json`](vectors/slh/header-negatives/cases.json) holds 104 cases: 26 per pinned fixture (`n5`, `n16`, `n64`, `n128`). Each case XORs one mask into one ABI word of the 352-byte `BatchHeader` prefix. [`SlhRecursiveVerifierHeaderNegatives`](contracts/test/SlhRecursiveVerifierHeaderNegatives.t.sol) replays every case on both entry points:
+
+- `verifyProof(keccak256(mutated[0..352]), mutated)` must return `false`, and so must the stale pinned hash with the mutated proof.
+- `submitBatch` receives the same 352 bytes as raw calldata, so dirty words reach the ABI decoder. The revert data must match the recorded bytes exactly.
+
+| Cases per fixture | Mutation | Expected `submitBatch` revert |
+| --- | --- | --- |
+| `control` | none | none, the batch registers and `verifyProof` returns `true` |
+| `<field>-flip` for all 11 words | XOR `0x02` into the low byte | `InvalidHeader(1)` version, `(2)` chainId, `(3)` entryPoint, `(4)` aggregator, `(5)` programId, `(8)` opCount above 128 (`n128` only), otherwise `InvalidBatchProof()` |
+| `<field>-dirty-low` for `version`, `chainId`, `entryPoint`, `aggregator`, `batchSeq`, `opCount`, `validUntil` | set the lowest bit above the type width (bit 32, 64, 160 or 48) | empty revert data from the calldata ABI validator |
+| `<field>-dirty-top` for the same seven slots | set bit 255 | empty revert data from the calldata ABI validator |
+
+`submitBatch` runs against an aggregator at the pinned `aggregator` address, with the pinned chain ID and entry point, one day before the pinned `validUntil`. The generator models `_checkHeader` in that context and also records the mutated `publicInputsHash` from a pure Python Keccak-256. The test recomputes the hash in Solidity and requires both values to match. Regenerate or check the corpus without third-party packages:
+
+```sh
+python3 vectors/slh/header-negatives/gen_header_negatives.py
+python3 vectors/slh/header-negatives/gen_header_negatives.py --check
+```
+
+CI also runs [`cross_check.py`](vectors/slh/header-negatives/cross_check.py). It requires the regenerated file to be byte-identical and hashes every mutated header on two independent paths, the pure Python Keccak-256 and `cast keccak`, against the recorded values.
+
 ## Recursive P2SPX batches
 
 The [v2 verifier](contracts/src/P2SpxRecursiveBatchVerifier.sol) accepts [recursive proofs](docs/recursion.md) with 16, 64 or 128 signature slots. Supply a [v2 bridge](docs/wire-format-v2.md) and one raw signature per key in record order. The CLI pads the batch internally. The outer K384 transcript binds `publicInputsHash = keccak256(proof[0..352])` before the L1 state. The CLI computes this hash and checks it against `--public-inputs-hash` when supplied. Use an independently obtained value to verify a specific header.
