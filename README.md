@@ -6,6 +6,25 @@ Zero-dependency Rust transparent post-quantum STARK prover (`no_std` + `alloc`, 
 >
 > [Verify Mainnet in 10 seconds](#verify-mainnet-in-10-seconds) · [Off-chain prover performance & reproducibility](#off-chain-prover-performance--reproducibility)
 
+## Zero-DKG STARK Quorum (`quorum/`)
+
+[Zero-DKG STARK Quorum](quorum/README.md) verifies **`t-of-N` post-quantum multisig approvals** on today's EVM without distributed key generation (DKG) or a trusted setup. Members sign independently, and a coordinator combines their approvals into one STARK proof. Potential uses include Safe/Zodiac integrations and L2 Security Councils.
+
+**Prague and Osaka gave identical results** for the test with two active approvals at capacity 16.
+
+| Operation | Gas | Basis |
+| --- | ---: | --- |
+| `verifyQuorumProof` | 2,966,675 | Measured execution |
+| `ZeroDkgQuorumController.execute` | 3,095,101 | Measured execution including verification and the target call |
+| Total transaction | 4,692,557 | Calculated from the actual calldata byte mix after refund |
+| Worst-case transaction | 4,725,381 | All-nonzero calldata, no refund (`28.2%` of the EIP-7825 gas cap) |
+
+The wire proof is **100,177 B**. The signed Type 2 transaction is **100,696 B** including the RLP envelope, below Geth's **128 KiB** transaction pool limit.
+
+**Total gas break-even is `t* = 5` signers** against raw `SLH-DSA-SHA2-128s` verification. Using the capacity-16 fixture's worst-case total as a fixed reference (larger capacities are unmeasured on EVM), the [comparison model](quorum/scripts/bench_quorum_comparison.py) puts raw transaction gas at **1.88x** the quorum cost for `9-of-12` and **20.8x** for `100-of-100`.
+
+**Unaudited research prototype.** Do not use it to authorize real funds. In the [transparent profile](quorum/PROFILE.md), the coordinator sees who signed. There is no zero-knowledge blinding or guarantee of public signer anonymity. Off-chain quorum proving time and peak RAM remain unbenchmarked.
+
 ## Status
 
 The [Solidity verifier](contracts/src/P2SpxBatchVerifier.sol) accepts [v1 proofs](docs/wire-format.md) of one to four P2SPX-C-GL8-128s signatures, including two-signer operations. The [batch AIR](docs/air.md) binds keys and messages to the scheme 3 ERC-4337 statement. A fixed-column Merkle commitment lets both verifiers check the program without rebuilding its 65,536 rows.

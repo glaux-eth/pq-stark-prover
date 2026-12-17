@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/quorum-air", "crates/quorum-prover"]
+members = ["crates/quorum-air", "crates/quorum-prover", "crates/quorum-zk"]
 resolver = "3"
 
 [profile.test]

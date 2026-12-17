@@ -1,0 +1,174 @@
+use crate::Error;
+use pq_field::{Fp, W};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Capacity {
+    C16,
+    C64,
+    C128,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Layer {
+    L0,
+    L1a,
+    L1b(Capacity),
+    L2,
+}
+
+impl Layer {
+    pub(crate) fn tag(self) -> u8 {
+        match self {
+            Self::L0 => 1,
+            Self::L1a => 2,
+            Self::L1b(Capacity::C16) => 3,
+            Self::L1b(Capacity::C64) => 4,
+            Self::L1b(Capacity::C128) => 5,
+            Self::L2 => 6,
+        }
+    }
+
+    pub fn folds(self) -> &'static [usize] {
+        match self {
+            Self::L0 | Self::L1b(Capacity::C64) => &[8, 8, 8, 4],
+            Self::L1a => &[8, 8, 8, 2],
+            Self::L1b(Capacity::C16) | Self::L2 => &[8, 8, 8],
+            Self::L1b(Capacity::C128) => &[8, 8, 8, 8],
+        }
+    }
+
+    pub fn blowup(self) -> usize {
+        match self {
+            Self::L0 => 16,
+            Self::L1a | Self::L1b(_) => 64,
+            Self::L2 => 512,
+        }
+    }
+
+    pub fn degree(self) -> Degree {
+        let (n, q) = match self {
+            Self::L0 => (262144, 48),
+            Self::L1a => (65536, 30),
+            Self::L1b(cap) => (
+                match cap {
+                    Capacity::C16 => 32768,
+                    Capacity::C64 => 131072,
+                    Capacity::C128 => 262144,
+                },
+                28,
+            ),
+            Self::L2 => (32768, 17),
+        };
+        let product = self.folds().iter().product();
+        let r = (2 * q + 22usize).next_multiple_of(product);
+        Degree::new(n, q, r).expect("valid pinned blinding layer")
+    }
+}
+
+/// Exclusive degree bounds. The quotient FFT always uses 16n points.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Degree {
+    pub(crate) n: usize,
+    q: usize,
+    pub(crate) r: usize,
+}
+
+impl Degree {
+    pub fn new(n: usize, q: usize, r: usize) -> Result<Self, Error> {
+        // The shared FFT normalizes via a u32 length. H is contained in the
+        // 16n subgroup, so W^(16n) != 1 proves disjointness for the whole coset.
+        let size = n.checked_mul(16).ok_or(Error::Parameters)?;
+        if !n.is_power_of_two()
+            || size > u32::MAX as usize
+            || q == 0
+            || W.pow(size as u64) == Fp::ONE
+        {
+            return Err(Error::Parameters);
+        }
+        let min = q
+            .checked_mul(2)
+            .and_then(|v| v.checked_add(22))
+            .ok_or(Error::Degree)?;
+        if r < min || r >= n / 8 || 7 * n + 8 * r >= 8 * n {
+            return Err(Error::Degree);
+        }
+        Ok(Self { n, q, r })
+    }
+    pub fn n(self) -> usize {
+        self.n
+    }
+    pub fn queries(self) -> usize {
+        self.q
+    }
+    pub fn r(self) -> usize {
+        self.r
+    }
+    pub fn k(self) -> usize {
+        self.n + self.r
+    }
+    pub fn quotient_bound(self) -> usize {
+        7 * self.n + 8 * self.r
+    }
+
+    pub fn final_len(self, folds: &[usize]) -> Result<usize, Error> {
+        folds.iter().try_fold(self.k(), |k, &a| {
+            if !matches!(a, 2 | 4 | 8) || !k.is_multiple_of(a) {
+                return Err(Error::Degree);
+            }
+            Ok(k / a)
+        })
+    }
+
+    /// Loss of the finite query term alone, in bits.
+    pub fn query_loss_bits(self) -> f64 {
+        self.q as f64 * (self.k() as f64 / self.n as f64).log2() / 2.0
+    }
+}
+
+/// L1 units are rows per child. L2 units are permutation slots per draw.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Budget {
+    pub free_before: usize,
+    pub prefixes: usize,
+    pub wider_quotient: usize,
+}
+
+impl Budget {
+    pub fn l1a() -> Self {
+        Self::child(12288 - 11316, Layer::L0)
+    }
+    pub fn l1b() -> Self {
+        Self::child(7168 - 6755, Layer::L1a)
+    }
+
+    fn child(free_before: usize, layer: Layer) -> Self {
+        let draws = layer.degree().queries();
+        Self {
+            free_before,
+            prefixes: draws * (3 + layer.folds().len()),
+            wider_quotient: draws,
+        }
+    }
+
+    pub fn l2(capacity: Capacity) -> Self {
+        let used = match capacity {
+            Capacity::C16 => 199,
+            Capacity::C64 => 227,
+            Capacity::C128 => 235,
+        };
+        Self {
+            free_before: 256 - used,
+            prefixes: 3 + Layer::L1b(capacity).folds().len(),
+            wider_quotient: 1,
+        }
+    }
+
+    /// Also charge the caller's measured arithmetic and routing cost.
+    pub fn remaining(self, extra: usize) -> Result<usize, Error> {
+        self.free_before
+            .checked_sub(self.prefixes)
+            .and_then(|v| v.checked_sub(self.wider_quotient))
+            .and_then(|v| v.checked_sub(extra))
+            .ok_or(Error::Budget)
+    }
+}
