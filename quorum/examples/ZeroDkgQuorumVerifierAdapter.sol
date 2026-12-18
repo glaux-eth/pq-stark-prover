@@ -39,6 +39,8 @@ contract ZeroDkgQuorumVerifierAdapter is IQuorumVerifier {
         return interfaceId == type(IERC165).interfaceId || interfaceId == type(IQuorumVerifier).interfaceId;
     }
 
+    /// @dev The consumer must independently hash the intended ACTION_TAG or CANCEL_TAG preimage.
+    /// The digest is opaque here. QuorumWire checks the proof's discriminant, typed preimage and digest.
     function verifyQuorum(bytes32 rosterRoot, bytes32 actionDigest, uint256 policy, bytes calldata proof)
         external
         view

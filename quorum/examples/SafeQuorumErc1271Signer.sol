@@ -12,7 +12,7 @@ interface IERC1271 {
 }
 
 /// @notice The consumer supplies a domain-separated digest and enforces replay protection.
-/// @dev For a native Safe transaction hash with the Zero-DKG wire format, use ZeroDkgSafeTxSigner below.
+/// @dev Use ZeroDkgSafeTxSigner for Safe transactions or ZeroDkgErc1271DigestSigner for application hashes.
 contract SafeQuorumErc1271Signer is IERC1271 {
     IQuorumVerifier public immutable verifier;
     bytes32 public immutable verifierCodeHash;
@@ -44,11 +44,26 @@ contract ZeroDkgSafeTxSigner is SafeQuorumErc1271Signer {
         SafeQuorumErc1271Signer(verifier_, rosterRoot_, policy_)
     {}
 
-    function actionDigest(bytes32 hash) public view override returns (bytes32) {
+    function actionDigest(bytes32 hash) public view virtual override returns (bytes32) {
         // The signer occupies both address fields. Safe's transaction hash already commits to its nonce.
         Controller.Action memory action = Controller.Action(0, address(this), 0, 0, hash, 0, 0);
         return keccak256(
             abi.encode(Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, rosterRoot, policy, action)
         );
+    }
+}
+
+/// @notice Binds an application hash to this ERC-1271 signer and chain in a standard execute preimage.
+/// @dev The application must bind its own account, purpose and nonce in hash and enforce replay protection.
+contract ZeroDkgErc1271DigestSigner is ZeroDkgSafeTxSigner {
+    bytes32 public constant ERC1271_DIGEST_TAG = keccak256("glaux.quorum.erc1271.digest.v1");
+
+    constructor(IQuorumVerifier verifier_, bytes32 rosterRoot_, uint256 policy_)
+        ZeroDkgSafeTxSigner(verifier_, rosterRoot_, policy_)
+    {}
+
+    function actionDigest(bytes32 hash) public view override returns (bytes32) {
+        // Domain-separate the calldataHash slot while preserving the wire's outer ACTION_TAG.
+        return super.actionDigest(keccak256(abi.encode(ERC1271_DIGEST_TAG, hash)));
     }
 }

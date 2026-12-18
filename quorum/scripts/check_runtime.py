@@ -40,6 +40,11 @@ EXAMPLE_CONTRACTS = {
     "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
     "SafeQuorumErc1271Signer": SIGNER_SOURCE,
     "ZeroDkgSafeTxSigner": SIGNER_SOURCE,
+    "ZeroDkgErc1271DigestSigner": SIGNER_SOURCE,
+}
+SIGNER_PARENTS = {
+    b"ZeroDkgErc1271DigestSigner": b"ZeroDkgSafeTxSigner",
+    b"ZeroDkgSafeTxSigner": b"SafeQuorumErc1271Signer",
 }
 EXAMPLE_INTERFACES = {
     "IQuorumVerifier": "IQuorumVerifier.sol", "IERC165": "IQuorumVerifier.sol", "IERC1271": SIGNER_SOURCE,
@@ -285,7 +290,7 @@ def check_example(
     if EXAMPLE_CONTRACTS.get(name) != source.name:
         raise ValueError(f"{name}: unknown example contract in {source}")
 
-    # All three wrappers inline the same codehash-checked call from the adapter file.
+    # All wrappers inline the same codehash-checked call from the adapter file.
     calls = []
     previous = ()
     if runtime:
@@ -341,12 +346,18 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "RecAirEval(REC).evaluate(", "WrapBindingAndAir(WRAP).evaluate(",
             "staticcall(gas(), verifier,", "verifier.verifyQuorumProof(",
         ))
-    if (name == "SafeQuorumErc1271SignerTest" and site.path.name == "SafeQuorumErc1271Signer.t.sol"
-            and op == 0xFA and expression.startswith((
-                "signer.isValidSignature(", "other.isValidSignature(", "owner.isValidSignature(",
-                "adapter.supportsInterface(", "adapter.verifyQuorum(", "broken.verifyQuorum(",
-            ))):
-        return
+    if site.path.name == "SafeQuorumErc1271Signer.t.sol" and op == 0xFA:
+        if name == "SafeQuorumErc1271SignerTest" and expression.startswith((
+            "signer.isValidSignature(", "other.isValidSignature(", "owner.isValidSignature(",
+            "adapter.supportsInterface(", "adapter.verifyQuorum(", "broken.verifyQuorum(",
+            "wireOnly.verifyQuorum(",
+        )):
+            return
+        if name == "ZeroDkgErc1271DigestSignerTest" and expression.startswith((
+            "owner.isValidSignature(", "other.isValidSignature(", "owner.actionDigest(",
+            "wireOnly.verifyQuorum(",
+        )):
+            return
     if not allowed:
         raise ValueError(f"{name}: disallowed harness call 0x{op:02x} at {pc}: {expression}")
 
@@ -1046,17 +1057,18 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
     """Require the wrapper's verification method to pass its own immutable fields."""
     data = project.data[source]
     owner = name.encode()
-    if name == "ZeroDkgSafeTxSigner":
-        # Both the method and its fields are inherited from the ERC-1271 signer.
+    # Follow the exact inheritance chain to the shared ERC-1271 method and immutable fields.
+    while owner in SIGNER_PARENTS:
+        parent = SIGNER_PARENTS[owner]
         derived = project.definition(source, owner)
-        if derived["kind"] != b"contract" or derived["header"].split() != [b"is", b"SafeQuorumErc1271Signer"]:
-            raise ValueError(f"{name}: expected to inherit SafeQuorumErc1271Signer")
-        owner = b"SafeQuorumErc1271Signer"
+        if derived["kind"] != b"contract" or derived["header"].split() != [b"is", parent]:
+            raise ValueError(f"{owner.decode()}: expected to inherit {parent.decode()}")
+        owner = parent
     body = contract_bodies(data)[owner]
     adapter = source.name == ADAPTER_SOURCE
     method = b"verifyQuorum" if adapter else b"isValidSignature"
     header, start, end = example_function(data, body, method)
-    # Each file has just one call, even when two artifacts share the signer method.
+    # Each file has just one call, even when multiple artifacts share the signer method.
     uses = list(re.finditer(rb"(?<![\w$])VerifierCall\s*\.\s*check(?![\w$])", data))
     call = EXAMPLE_CHECK.match(data, uses[0].start(), end) if len(uses) == 1 else None
     if not call or call.start() <= start:

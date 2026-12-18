@@ -9,7 +9,7 @@ code before configuring the signer. The adapter advertises `IQuorumVerifier`
 Each wrapper pins its dependency's runtime
 code hash at deployment. A proxy can change implementation without changing that hash.
 
-Both signers take `(adapter, rosterRoot, policy)` as immutable configuration.
+All three signers take `(adapter, rosterRoot, policy)` as immutable configuration.
 Use the full [policy word](../PROFILE.md#statement-and-policy), including the epoch. Rotate by
 replacing the signer in the consuming account. The [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271)
 signature is the raw wire proof. A successful check returns `0x1626ba7e`.
@@ -40,6 +40,17 @@ uses the legacy bytes overload and needs a separate bridge.
    With multiple owners, sort the static entries by owner address and adjust
    the offset to the proof length word from the start of the signatures data.
 
+## Application digests
+
+Use **`ZeroDkgErc1271DigestSigner`** for an application hash `h` that binds the
+account, operation and nonce. Have members sign `owner.actionDigest(h)` and
+call `owner.isValidSignature(h, proof)`. Use the Safe execute encoding above
+with the application signer in both address fields and replace the `calldataHash`
+slot with `keccak256(abi.encode(ERC1271_DIGEST_TAG, h))`, where
+`ERC1271_DIGEST_TAG = keccak256("glaux.quorum.erc1271.digest.v1")`.
+The outer tag remains `Wire.ACTION_TAG` and the discriminant remains `0`.
+The application enforces replay protection.
+
 ## Zodiac and L2 security councils
 
 Use **`SafeQuorumErc1271Signer`** when a module or council already computes
@@ -48,12 +59,29 @@ the canonical action digest. Pass it directly as `hash`. The adapter verifies
 [QuorumWire](../contracts/src/QuorumWire.sol) requires the matching execute
 or cancel preimage. For a native transaction hash use the Safe binding above.
 
-Derive the expected digest independently of the proof. Bind the chain, account,
-action and nonce, enforce validity windows and consume the nonce in the executor.
+The adapter receives an opaque digest. The consumer must select the operation
+and compute the expected digest independently of the proof, as the
+[controller](../contracts/src/ZeroDkgQuorumController.sol) does. For the same
+chain, controller, roster, policy and nonce, use these distinct encodings.
+
+```solidity
+// Execute (wire discriminant 0). action is the full Controller.Action struct.
+bytes32 executeDigest = keccak256(abi.encode(
+    Wire.ACTION_TAG, block.chainid, controller, Runtime.PROGRAM_ID, rosterRoot, policy, action
+));
+// Cancel (wire discriminant 1).
+bytes32 cancelDigest = keccak256(abi.encode(
+    Wire.CANCEL_TAG, block.chainid, controller, Runtime.PROGRAM_ID, rosterRoot, policy,
+    action.nonce, action.validUntil
+));
+```
+
+Enforce validity windows and consume the nonce in the executor.
 Signature validation alone neither executes an action nor prevents replay.
 Check the module's signature API, calldata limits and verification gas budget.
 
 The [end-to-end test](../contracts/test/SafeQuorumErc1271Signer.t.sol) uses the
 100,177-byte [controller proof](../vectors/quorum/controller-execute.bin) for
-direct digest verification. A separate test checks a synthetic Safe preimage
-with `QuorumWire.parse` and skips the STARK verification step.
+direct digest verification and rejects that proof for cancellation. Tests of
+synthetic cancellation, Safe and application preimages use
+`QuorumWire.parse` and skip the STARK verification step.
