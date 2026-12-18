@@ -104,7 +104,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         require((expected >> 160) & type(uint32).max == 9, "threshold");
         require(council.THRESHOLD() == 9 && council.CAPACITY() == 16 && council.COUNCIL_SIZE() == 12, "constants");
         require(council.ROSTER_ROOT() == root, "roster");
-        require(council.VERIFIER() == hub && council.VERIFIER_CODE_HASH() == hub.codehash, "verifier pin");
+        require(council.QUORUM_VERIFIER() == hub && council.QUORUM_VERIFIER_CODE_HASH() == hub.codehash, "verifier pin");
     }
 
     function testSelectorsMatchCodebaseAndErc1271() public view {

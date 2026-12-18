@@ -30,8 +30,8 @@ abstract contract QuorumErc1271Core is IERC1271 {
     bytes4 internal constant MAGIC_VALUE = 0x1626ba7e;
     bytes4 internal constant INVALID_SIGNATURE = 0xffffffff;
 
-    address public immutable VERIFIER;
-    bytes32 public immutable VERIFIER_CODE_HASH;
+    address public immutable QUORUM_VERIFIER;
+    bytes32 public immutable QUORUM_VERIFIER_CODE_HASH;
     bytes32 public immutable ROSTER_ROOT;
     uint256 public immutable POLICY_WORD;
 
@@ -41,8 +41,8 @@ abstract contract QuorumErc1271Core is IERC1271 {
         if (size == 0 || (size == 23 && bytes3(verifier.code) == hex"ef0100")) revert InvalidVerifier();
         if (rosterRoot == bytes32(0)) revert InvalidRoster();
         if (Wire.capacity(policyWord) == 0) revert InvalidPolicy();
-        VERIFIER = verifier;
-        VERIFIER_CODE_HASH = verifier.codehash;
+        QUORUM_VERIFIER = verifier;
+        QUORUM_VERIFIER_CODE_HASH = verifier.codehash;
         ROSTER_ROOT = rosterRoot;
         POLICY_WORD = policyWord;
     }
@@ -57,8 +57,8 @@ abstract contract QuorumErc1271Core is IERC1271 {
     }
 
     function _verify(bytes32 digest, bytes calldata proof) internal view returns (bool valid) {
-        address verifier = VERIFIER;
-        if (verifier.codehash != VERIFIER_CODE_HASH) return false;
+        address verifier = QUORUM_VERIFIER;
+        if (verifier.codehash != QUORUM_VERIFIER_CODE_HASH) return false;
         uint256 policy = POLICY_WORD;
         // Same statement hash as ZeroDkgQuorumController._authorize and QuorumWire.parse.
         bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, ROSTER_ROOT, digest, policy));
