@@ -3,6 +3,26 @@ use crate::{Fp, Fp4};
 
 pub type Digest384 = [u8; 48];
 
+/// K384 domain separators. The first twelve retain their existing wire values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum K384Tag {
+    Leaf = 0x01,
+    Inner = 0x02,
+    TranscriptInit = 0x03,
+    TranscriptAbsorb = 0x04,
+    TranscriptSqueeze = 0x05,
+    TranscriptQuery = 0x06,
+    TranscriptPow = 0x07,
+    PublicInputs = 0x08,
+    AbsorbFp = 0x09,
+    AbsorbFp3 = 0x0a,
+    AbsorbFpSlice = 0x0b,
+    AbsorbFp3Slice = 0x0c,
+    AbsorbFp4 = 0x0d,
+    AbsorbFp4Slice = 0x0e,
+}
+
 const ROUND_CONSTANTS: [u64; 24] = [
     0x0000000000000001,
     0x0000000000008082,
@@ -48,26 +68,24 @@ fn keccak_f1600(state: &mut [u64; 25]) {
             }
         }
         for (row, neighbors) in state.chunks_exact_mut(5).zip(permuted.chunks_exact(5)) {
-            for x in 0..5 {
-                row[x] = neighbors[x] ^ (!neighbors[(x + 1) % 5] & neighbors[(x + 2) % 5]);
+            for (x, lane) in row.iter_mut().enumerate() {
+                *lane = neighbors[x] ^ (!neighbors[(x + 1) % 5] & neighbors[(x + 2) % 5]);
             }
         }
         state[0] ^= round;
     }
 }
 
-fn keccak256(parts: &[&[u8]]) -> [u8; 32] {
+fn keccak256(branch: u8, tag: K384Tag, message: impl Iterator<Item = u8>) -> [u8; 32] {
     const RATE: usize = 136;
     let mut state = [0u64; 25];
     let mut offset = 0;
-    for part in parts {
-        for &byte in *part {
-            state[offset / 8] ^= u64::from(byte) << (8 * (offset % 8));
-            offset += 1;
-            if offset == RATE {
-                keccak_f1600(&mut state);
-                offset = 0;
-            }
+    for byte in [branch, tag as u8].into_iter().chain(message) {
+        state[offset / 8] ^= u64::from(byte) << (8 * (offset % 8));
+        offset += 1;
+        if offset == RATE {
+            keccak_f1600(&mut state);
+            offset = 0;
         }
     }
 
@@ -87,21 +105,15 @@ fn keccak256(parts: &[&[u8]]) -> [u8; 32] {
 pub struct K384;
 
 impl K384 {
-    pub const LEAF: u8 = 1;
-    pub const INNER: u8 = 2;
-    const INIT: u8 = 3;
-    const ABSORB: u8 = 4;
-    const SQUEEZE: u8 = 5;
-
     /// Concatenates Keccak(0x80 || tag || message) and the first 16 bytes
     /// of Keccak(0x81 || tag || message).
-    pub fn hash(tag: u8, message: &[u8]) -> Digest384 {
-        Self::hash_parts(tag, &[], message)
+    pub fn hash(tag: K384Tag, message: &[u8]) -> Digest384 {
+        Self::hash_iter(tag, message.iter().copied())
     }
 
-    fn hash_parts(tag: u8, prefix: &[u8], message: &[u8]) -> Digest384 {
-        let high = keccak256(&[&[0x80, tag], prefix, message]);
-        let low = keccak256(&[&[0x81, tag], prefix, message]);
+    fn hash_iter(tag: K384Tag, message: impl Iterator<Item = u8> + Clone) -> Digest384 {
+        let high = keccak256(0x80, tag, message.clone());
+        let low = keccak256(0x81, tag, message);
         let mut digest = [0; 48];
         digest[..32].copy_from_slice(&high);
         digest[32..].copy_from_slice(&low[..16]);
@@ -109,13 +121,13 @@ impl K384 {
     }
 }
 
-/// A stateful K384 challenge sampler using the v0.3.1 transcript transitions.
+/// A stateful K384 challenge sampler with typed quartic absorption.
 #[derive(Clone, Debug)]
 pub struct K384Transcript(Digest384);
 
 impl K384Transcript {
     pub fn init(domain: &[u8]) -> Self {
-        Self(K384::hash(K384::INIT, domain))
+        Self(K384::hash(K384Tag::TranscriptInit, domain))
     }
 
     pub const fn from_state(state: Digest384) -> Self {
@@ -126,19 +138,37 @@ impl K384Transcript {
         self.0
     }
 
+    fn step(&mut self, tag: K384Tag, data: impl Iterator<Item = u8> + Clone) {
+        self.0 = K384::hash_iter(tag, self.0.into_iter().chain(data));
+    }
+
     pub fn absorb_bytes(&mut self, data: &[u8]) {
-        self.0 = K384::hash_parts(K384::ABSORB, &self.0, data);
+        self.step(K384Tag::TranscriptAbsorb, data.iter().copied());
+    }
+
+    pub fn absorb_fp4(&mut self, value: Fp4) {
+        self.step(K384Tag::AbsorbFp4, value.to_be_bytes().into_iter());
+    }
+
+    /// Absorbs the concatenated wire words in one transition, even for an empty slice.
+    pub fn absorb_fp4_slice(&mut self, values: &[Fp4]) {
+        self.step(
+            K384Tag::AbsorbFp4Slice,
+            values.iter().copied().flat_map(Fp4::to_be_bytes),
+        );
+    }
+
+    fn squeeze_fp_once(&mut self) -> Option<Fp> {
+        self.0 = K384::hash(K384Tag::TranscriptSqueeze, &self.0);
+        let mut word = [0; 8];
+        word.copy_from_slice(&self.0[..8]);
+        Fp::from_be_bytes_checked(word)
     }
 
     /// Advances the digest on every attempt and accepts its first big-endian
     /// word if that word is canonical.
     pub fn squeeze_fp(&mut self) -> Fp {
-        reject_until_some(|| {
-            self.0 = K384::hash(K384::SQUEEZE, &self.0);
-            let mut word = [0; 8];
-            word.copy_from_slice(&self.0[..8]);
-            Fp::from_canonical_checked(u64::from_be_bytes(word))
-        })
+        reject_until_some(|| self.squeeze_fp_once())
     }
 
     /// Draws four independent canonical coefficients under the ideal hash model.
@@ -149,11 +179,73 @@ impl K384Transcript {
     /// Draws an out-of-domain challenge by retrying the whole value when
     /// the fourth coefficient is zero.
     pub fn squeeze_ood(&mut self) -> Fp4 {
-        reject_until_some(|| {
-            let value = self.squeeze_fp4();
-            (value.0[3] != Fp::ZERO).then_some(value)
-        })
+        reject_until_some(|| ood_candidate(|| Some(self.squeeze_fp())))
     }
+
+    /// Static child circuits allow no retries. A noncanonical word or zero
+    /// fourth coefficient rejects the draw without changing the transcript.
+    pub fn squeeze_ood_first_try(&mut self) -> Option<Fp4> {
+        let mut trial = self.clone();
+        let value = ood_candidate(|| trial.squeeze_fp_once())?;
+        *self = trial;
+        Some(value)
+    }
+
+    /// Checks the leading zero bits of the first Keccak branch without advancing.
+    /// Difficulties above the protocol limit of 32 always fail.
+    pub fn valid_nonce(&self, nonce: u64, bits: u8) -> bool {
+        if bits > 32 {
+            return false;
+        }
+        let input = self.0.into_iter().chain(nonce.to_be_bytes());
+        let hash = keccak256(0x80, K384Tag::TranscriptPow, input);
+        let mut prefix = [0; 4];
+        prefix.copy_from_slice(&hash[..4]);
+        u32::from_be_bytes(prefix).leading_zeros() >= u32::from(bits)
+    }
+
+    /// After absorbing the final coefficients, find the least valid nonce.
+    /// Returns None for an unsupported difficulty or an exhausted nonce space.
+    pub fn grind(&self, bits: u8) -> Option<u64> {
+        if bits > 32 {
+            return None;
+        }
+        (0..=u64::MAX).find(|&nonce| self.valid_nonce(nonce, bits))
+    }
+
+    /// Checks the proof of work and binds the eight-byte nonce before query draws.
+    /// On failure the transcript is unchanged.
+    pub fn absorb_nonce(&mut self, nonce: u64, bits: u8) -> Option<()> {
+        if !self.valid_nonce(nonce, bits) {
+            return None;
+        }
+        self.absorb_bytes(&nonce.to_be_bytes());
+        Some(())
+    }
+
+    /// Draws the low bits of the first big-endian word after binding the width.
+    pub fn squeeze_bits(&mut self, bits: u8) -> Option<u32> {
+        if bits > 32 {
+            return None;
+        }
+        self.step(K384Tag::TranscriptQuery, core::iter::once(bits));
+        let mut word = [0; 8];
+        word.copy_from_slice(&self.0[..8]);
+        Some((u64::from_be_bytes(word) & ((1u64 << bits) - 1)) as u32)
+    }
+
+    /// Draws once, with replacement, from a power-of-two domain of at most 2^32.
+    pub fn draw_query_index(&mut self, domain_size: u64) -> Option<u32> {
+        if !domain_size.is_power_of_two() {
+            return None;
+        }
+        self.squeeze_bits(domain_size.trailing_zeros() as u8)
+    }
+}
+
+fn ood_candidate(mut draw: impl FnMut() -> Option<Fp>) -> Option<Fp4> {
+    let value = Fp4([draw()?, draw()?, draw()?, draw()?]);
+    (value.0[3] != Fp::ZERO).then_some(value)
 }
 
 fn reject_until_some<T>(mut draw: impl FnMut() -> Option<T>) -> T {
@@ -162,6 +254,21 @@ fn reject_until_some<T>(mut draw: impl FnMut() -> Option<T>) -> T {
             return candidate;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ood_rejection_discards_the_whole_draw() {
+    let mut words = [1, 2, 3, 0, 4, 5, 6, 7].into_iter();
+    let accepted = reject_until_some(|| ood_candidate(|| words.next().map(Fp::new)));
+    assert_eq!(accepted, Fp4([4, 5, 6, 7].map(Fp::new)));
+
+    let mut words = [1, crate::P, 3, 4, 5].into_iter();
+    assert_eq!(
+        ood_candidate(|| Fp::from_canonical_checked(words.next()?)),
+        None
+    );
+    assert_eq!(words.next(), Some(3));
 }
 
 #[cfg(test)]

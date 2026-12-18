@@ -80,17 +80,16 @@ pub const V040_LAYERS: [(JohnsonLayer, u64); 4] = [
 pub const V040_LOOKUP_NUMERATOR: u128 =
     128 * 276 * 262_144 + 128 * (48 * 16_384 + 48) + 32 * (48 * 8_192 + 48);
 
-/// Lower bound in bits for the classical finite Johnson IOP budget at list
+/// Lower bound in bits for the grinding-adjusted classical Johnson budget at list
 /// parameter four, including the sum of weighted layer errors and the lookup
 /// error `lookup_numerator / P^4`. OOD draws exclude a zero fourth coefficient.
-/// The returned number is clamped at zero for total error at least one.
-///
-/// # Panics
+/// Returns zero for an empty budget, any invalid layer, or total error at least one.
+/// A nonzero lookup numerator alone gives a lookup-only estimate.
 ///
 /// Rows, blowup, FRI arity, and final length must be powers of two.
 /// Rows must exceed eight, blowup must exceed one, FRI arity must be at least
-/// four, and final length must be below the row count. Every layer with
-/// positive multiplicity must have at least one constraint.
+/// four, and final length must be below the row count. Every layer must have
+/// positive multiplicity and at least one constraint.
 pub fn soundness_bits_johnson(layers: &[(JohnsonLayer, u64)], lookup_numerator: u128) -> f64 {
     // P rounds to P - 1 in binary64, so it is already a lower bound.
     let base = P as f64;
@@ -103,20 +102,30 @@ pub fn soundness_bits_johnson(layers: &[(JohnsonLayer, u64)], lookup_numerator: 
         total = up(up(lookup_numerator as f64) / field_size);
     }
     for &(layer, multiplicity) in layers {
-        if multiplicity != 0 {
-            let error = layer_error(layer, field_size, ood_size);
-            total = up(total + up(up(multiplicity as f64) * error));
+        if multiplicity == 0 {
+            return 0.0;
         }
+        let Some(error) = layer_error(layer, field_size, ood_size) else {
+            return 0.0;
+        };
+        total = up(total + up(up(multiplicity as f64) * error));
     }
     lower_bound_bits(total)
 }
 
-fn layer_error(layer: JohnsonLayer, size: f64, ood_size: f64) -> f64 {
-    assert!(layer.rows.is_power_of_two() && layer.rows > 8);
-    assert!(layer.blowup.is_power_of_two() && layer.blowup > 1);
-    assert!(layer.fri_arity.is_power_of_two() && layer.fri_arity >= 4);
-    assert!(layer.final_len.is_power_of_two() && layer.final_len < layer.rows);
-    assert!(layer.constraints > 0);
+fn layer_error(layer: JohnsonLayer, size: f64, ood_size: f64) -> Option<f64> {
+    if !layer.rows.is_power_of_two()
+        || layer.rows <= 8
+        || !layer.blowup.is_power_of_two()
+        || layer.blowup <= 1
+        || !layer.fri_arity.is_power_of_two()
+        || layer.fri_arity < 4
+        || !layer.final_len.is_power_of_two()
+        || layer.final_len >= layer.rows
+        || layer.constraints == 0
+    {
+        return None;
+    }
 
     let rows = layer.rows as f64;
     let blowup = layer.blowup as f64;
@@ -159,7 +168,7 @@ fn layer_error(layer: JohnsonLayer, size: f64, ood_size: f64) -> f64 {
     let query_rate = up((9.0 / 8.0) * sqrt_rate);
     let query = up(power_up(query_rate, layer.queries) * power_up(0.5, layer.grinding));
     let before_queries = up(up(composition + proximity) + up(up(deep_batch + deep_link) + fri));
-    up(before_queries + query)
+    Some(up(before_queries + query))
 }
 
 // Adjacent binary64 values bound the rounding error of positive operations.
@@ -184,10 +193,7 @@ fn power_up(mut base: f64, mut exponent: u32) -> f64 {
 }
 
 fn lower_bound_bits(mut error: f64) -> f64 {
-    if error == 0.0 {
-        return f64::INFINITY;
-    }
-    if error >= 1.0 {
+    if !(error > 0.0 && error < 1.0) {
         return 0.0;
     }
 
