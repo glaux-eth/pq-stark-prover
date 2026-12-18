@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.30;
+
+import {QuorumRecursiveVerifier} from "../../contracts/src/QuorumRecursiveVerifier.sol";
+import {QuorumWire as Wire} from "../../contracts/src/QuorumWire.sol";
+import {QuorumRuntime as Runtime} from "../../contracts/src/generated/QuorumRuntime.sol";
+
+/// @dev Safe 1.5.0 calls this overload for contract owners (signature type v = 0).
+interface IERC1271 {
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
+}
+
+/// @notice Version 1 count-mode policy word for a 9-of-12 council at capacity 16.
+/// @dev Layout follows PROFILE.md "Statement and policy": version 1, mode 0 (count), depth 7,
+///      capacity 16, four zero bytes, uint32 threshold 9, uint64 epoch, twelve zero bytes.
+///      Epoch 0 yields a word that QuorumWire.capacity rejects.
+function safe9of12Policy(uint64 epoch) pure returns (uint256) {
+    return (uint256(0x01000710) << 224) | (uint256(9) << 160) | (uint256(epoch) << 96);
+}
+
+/// @notice Shared ERC-1271 path. Pins one QuorumRecursiveVerifier and calls
+///         verifyQuorumProof(bytes32 statementHash, uint256 policyWord, bytes calldata proof).
+/// @dev Unaudited research example. Mirrors ZeroDkgQuorumController's verifier pinning and its
+///      statement hash. Any verifier failure, malformed proof or code-hash drift yields 0xffffffff.
+abstract contract QuorumErc1271Core is IERC1271 {
+    error InvalidVerifier();
+    error InvalidRoster();
+    error InvalidPolicy();
+
+    bytes4 internal constant MAGIC_VALUE = 0x1626ba7e;
+    bytes4 internal constant INVALID_SIGNATURE = 0xffffffff;
+
+    address public immutable VERIFIER;
+    bytes32 public immutable VERIFIER_CODE_HASH;
+    bytes32 public immutable ROSTER_ROOT;
+    uint256 public immutable POLICY_WORD;
+
+    constructor(address verifier, bytes32 rosterRoot, uint256 policyWord) {
+        uint256 size = verifier.code.length;
+        // Reject EOAs and EIP-7702 delegation indicators, as ZeroDkgQuorumController does.
+        if (size == 0 || (size == 23 && bytes3(verifier.code) == hex"ef0100")) revert InvalidVerifier();
+        if (rosterRoot == bytes32(0)) revert InvalidRoster();
+        if (Wire.capacity(policyWord) == 0) revert InvalidPolicy();
+        VERIFIER = verifier;
+        VERIFIER_CODE_HASH = verifier.codehash;
+        ROSTER_ROOT = rosterRoot;
+        POLICY_WORD = policyWord;
+    }
+
+    /// @notice Maps the consumer's hash to the action digest the quorum signed.
+    function actionDigest(bytes32 hash) public view virtual returns (bytes32);
+
+    /// @notice Returns 0x1626ba7e for a valid quorum proof and 0xffffffff otherwise.
+    /// @dev `signature` is the raw QuorumWire proof. Invalid proof bytes never revert.
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
+        return _verify(actionDigest(hash), signature) ? MAGIC_VALUE : INVALID_SIGNATURE;
+    }
+
+    function _verify(bytes32 digest, bytes calldata proof) internal view returns (bool valid) {
+        address verifier = VERIFIER;
+        if (verifier.codehash != VERIFIER_CODE_HASH) return false;
+        uint256 policy = POLICY_WORD;
+        // Same statement hash as ZeroDkgQuorumController._authorize and QuorumWire.parse.
+        bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, ROSTER_ROOT, digest, policy));
+        bytes memory input = abi.encodeCall(QuorumRecursiveVerifier.verifyQuorumProof, (statementHash, policy, proof));
+        // Copy at most one word and accept only a successful, canonical ABI true.
+        assembly ("memory-safe") {
+            let success := staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)
+            valid := and(and(success, eq(returndatasize(), 32)), eq(mload(0), 1))
+        }
+    }
+}
+
+/// @notice One Safe contract owner that accepts a 9-of-12 post-quantum SLH-DSA quorum proof.
+/// @dev Use as the sole owner of a threshold-1 Safe 1.5.0, which calls isValidSignature(bytes32,bytes).
+///      Safe 1.4.1 calls the legacy isValidSignature(bytes,bytes) overload, which this contract
+///      does not implement. Roster size 12 is committed in ROSTER_ROOT and not checked here.
+contract Safe9of12QuorumSigner is QuorumErc1271Core {
+    uint256 public constant THRESHOLD = 9;
+    uint256 public constant CAPACITY = 16;
+    uint256 public constant COUNCIL_SIZE = 12;
+
+    constructor(address verifier, bytes32 rosterRoot, uint64 epoch)
+        QuorumErc1271Core(verifier, rosterRoot, safe9of12Policy(epoch))
+    {}
+
+    /// @notice The 416-byte execute preimage (wire discriminant 0) for a Safe transaction hash.
+    /// @dev This signer fills both address fields. The Safe hash fills calldataHash and already
+    ///      commits to the chain, Safe address and Safe nonce. Every other action word is zero.
+    function actionPreimage(bytes32 safeTxHash) public view returns (bytes memory) {
+        bytes memory domain =
+            abi.encode(Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, ROSTER_ROOT, POLICY_WORD);
+        bytes memory action =
+            abi.encode(uint64(0), address(this), uint256(0), uint64(0), safeTxHash, uint64(0), uint64(0));
+        return bytes.concat(domain, action);
+    }
+
+    /// @notice The digest each council member signs with SLH-DSA-SHA2-128s.
+    function actionDigest(bytes32 safeTxHash) public view override returns (bytes32) {
+        return keccak256(actionPreimage(safeTxHash));
+    }
+}
