@@ -124,7 +124,7 @@ L2 uses the K384 transcript domain `glaux.quorum.wrap.l2.v1`. It absorbs the sta
 
 L2 uses blowup 512, 29 grinding bits and 17 distinct queries. Within each tree, the multiproof contains leaves at sorted unique projected indices, then the missing sibling digests in left-to-right order at each level. The verifier checks exact consumption, all FRI folds and both OOD identities.
 
-The capacity-16 execute fixture produces a 98,929-byte wire proof, including an 89,528-byte L2 proof.
+The capacity-16 execute fixture produces a 100,177-byte wire proof, including a 90,776-byte L2 proof.
 
 ## Solidity integration
 
@@ -136,15 +136,15 @@ cargo run --manifest-path quorum/Cargo.toml --offline -p quorum-prover -- \
 cargo run --manifest-path quorum/Cargo.toml --offline -p quorum-prover -- \
   generate --out-dir quorum/contracts/src/generated --check
 export FOUNDRY_CONFIG=quorum/foundry.toml
-FOUNDRY_PROFILE=default forge build --offline --force --build-info
-FOUNDRY_PROFILE=osaka forge build --offline --force --build-info
+FOUNDRY_PROFILE=default forge build --offline --force --build-info --ast
+FOUNDRY_PROFILE=osaka forge build --offline --force --build-info --ast
 python3 quorum/scripts/check_runtime.py --prague-out quorum/out \
   --osaka-out quorum/out-osaka --contracts-dir quorum/contracts
-FOUNDRY_PROFILE=default forge test --offline -vv
-FOUNDRY_PROFILE=osaka forge test --offline -vv
+FOUNDRY_PROFILE=default forge test --offline --build-info --ast -vv
+FOUNDRY_PROFILE=osaka forge test --offline --build-info --ast -vv
 ```
 
-The Solidity controller fixture signs an action that sends one wei and calls the test target with `quorum`. Its recorded outer grinding nonce fixes the wire length at 98,929 bytes. The ignored Rust fixture test regenerates both L0 approvals and all three recursive layers and verifies the result before exporting it.
+The Solidity controller fixture signs an action that sends one wei and calls the test target with `quorum`. Its recorded outer grinding nonce fixes the wire length at 100,177 bytes. The ignored Rust fixture test regenerates both L0 approvals and all three recursive layers and verifies the result before exporting it.
 
 ```sh
 cargo test --manifest-path quorum/Cargo.toml --offline -p quorum-prover \
