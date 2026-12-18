@@ -56,7 +56,7 @@ The signer fills both address fields, and `h` fills `calldataHash`. `h` already 
 
 1. **Deploy and check the verifier.** I deploy the [six-contract star verifier](../../README.md#six-contract-star-verifier-and-controller). The hub's constructor reverts unless all five helper code hashes match [`QuorumRuntime.sol`](../../contracts/src/generated/QuorumRuntime.sol). The hub embeds the helper addresses as immutables, so its own code hash is deployment-specific. I read `TRANSCRIPT()`, `WRAP_BINDING()`, `WRAP_AIR()`, `REC()` and `FOLD()` back and check each helper's code hash myself.
 2. **Deploy the signer.** I call `new Safe9of12QuorumSigner(hub, rosterRoot, epoch)` and check that `VERIFIER()`, `VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match my expected values.
-3. **Configure the Safe.** I use a Safe **1.5.0** with owners `[signer]`, threshold `1` and **no enabled modules**. Adding classical EOAs as extra owners would bring back the quantum-vulnerable keys this design removes. Council-only authorization through this sole ERC-1271 owner also requires that no module is enabled (`getModulesPaginated` returns an empty list). In Safe 1.5.0, `ModuleManager.execTransactionFromModule` lets any enabled module execute transactions without owner signatures, so it bypasses `checkSignatures` and this signer entirely. Enabling a module is itself a Safe transaction, so the council has to approve it, and I treat any such proposal as handing authority to that module.
+3. **Configure the Safe.** I use a Safe **1.5.0** with owners `[signer]`, threshold `1` and **no enabled modules**. Adding classical EOAs as extra owners would bring back the quantum-vulnerable keys this design removes. Council-only authorization through this sole ERC-1271 owner also requires that no module is enabled (`getModulesPaginated` returns an empty list). In Safe 1.5.0, `ModuleManager.execTransactionFromModule` lets any enabled module execute transactions without owner signatures, so it bypasses `checkSignatures` and this signer entirely. For an already-initialized Safe that has no modules, enabling one is itself a Safe transaction, so the council has to approve it, and I treat any such proposal as handing authority to that module. That scope matters: in Safe 1.5.0, `setupModules` can install modules during initialization, with no owner signature involved. So I check `getModulesPaginated` on the freshly deployed Safe before I trust it, and I do not assume that council approval gated the modules it already has.
 4. **Approve a transaction.**
    - The coordinator computes `h = safe.getTransactionHash(...)` and publishes `actionPreimage(h)`.
    - Each member recomputes `h` from the transaction fields and checks the preimage.
@@ -83,12 +83,12 @@ None of the numbers in this section comes from a 9-approval Safe transaction. I 
 | Wire proof | **100,177 B** |
 | `verifyQuorumProof` execution | 2,966,675 gas |
 | `ZeroDkgQuorumController.execute` execution | 3,095,101 gas |
-| Signed Type 2 `execute` transaction | 100,696 B |
 
-**Calculated** transaction totals are not measured transaction receipts. They add intrinsic gas to the measured `execute` execution of the same 2-approval weighted fixture, as the quorum README derives them.
+**Calculated** transaction totals and sizes are not measured transaction receipts. The gas totals add intrinsic gas to the measured `execute` execution of the same 2-approval weighted fixture, as the quorum README derives them. The signed transaction size adds a modeled RLP envelope to the measured calldata.
 
 | Calculated from the 2-approval weighted fixture (C = 16) | Value |
 | --- | ---: |
+| Signed Type 2 `execute` transaction size: 100,580 B calldata + modeled 116 B RLP envelope | `100,580 + 116` = **100,696 B** |
 | Full `execute` transaction: measured execution + intrinsic gas for the actual calldata byte mix (1,077 zero, 99,503 nonzero bytes) − refund | `3,095,101 + 1,617,356 − 19,900` = **4,692,557 gas** |
 | Full `execute` transaction, all calldata priced as nonzero, no refund | `3,095,101 + 21,000 + 16 × 100,580` = 4,725,381 gas |
 
