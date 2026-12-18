@@ -104,6 +104,50 @@ contract QuorumFullE2ETest is QuorumTestBase {
         emit log_named_uint("gas isolation probe", 0);
     }
 
+    function testControllerRejectsProofOnWrongChain() public {
+        bytes memory proof = vm.readFileBinary(FIXTURE);
+        Controller.Action memory action = _action();
+        vm.chainId(11155111);
+
+        vm.expectRevert(Controller.InvalidProof.selector);
+        controller.execute(action, "quorum", proof);
+        require(!_nonceUsed(controller, action.nonce), "wrong chain consumed nonce");
+        require(address(controller).balance == 1 && TARGET.balance == 0 && _calls() == 0, "wrong chain changed state");
+    }
+
+    function testControllerRejectsExecuteProofForCancellation() public {
+        bytes memory proof = vm.readFileBinary(FIXTURE);
+        Controller.Action memory action = _action();
+        vm.expectRevert(Controller.InvalidProof.selector);
+        controller.cancelNonce(action.nonce, action.validUntil, proof);
+
+        // Keep the proof layers and replace the envelope with the cancellation statement.
+        bytes32 root = abi.decode(proof, (bytes32));
+        bytes memory preimage = abi.encode(
+            Wire.CANCEL_TAG,
+            block.chainid,
+            address(controller),
+            Runtime.PROGRAM_ID,
+            root,
+            policy,
+            action.nonce,
+            action.validUntil
+        );
+        bytes memory cancelProof = bytes.concat(
+            abi.encode(root, keccak256(preimage), policy),
+            hex"01",
+            preimage,
+            _slice(proof, CONTEXT_START, proof.length - CONTEXT_START)
+        );
+        vm.expectRevert(Controller.InvalidProof.selector);
+        controller.cancelNonce(action.nonce, action.validUntil, cancelProof);
+        require(!_nonceUsed(controller, action.nonce), "invalid cancellation consumed nonce");
+
+        controller.execute(action, "quorum", proof);
+        vm.expectRevert(Controller.NonceUsed.selector);
+        controller.cancelNonce(action.nonce, action.validUntil, proof);
+    }
+
     function testTargetRevertRollsBackNonceAndValue() public {
         vm.etch(TARGET, hex"60006000fd");
         bytes memory proof = vm.readFileBinary(FIXTURE);

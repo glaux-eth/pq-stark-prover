@@ -150,15 +150,15 @@ cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- \
 Build both profiles before running either suite. The [bytecode parity test](contracts/test/QuorumVerifierWire.t.sol) skips if either build is missing. The default profile targets Prague.
 
 ```sh
-FOUNDRY_CONFIG=quorum/foundry.toml forge build --force --build-info --sizes
-FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge build --force --build-info --sizes
+FOUNDRY_CONFIG=quorum/foundry.toml forge build --force --build-info --ast --sizes
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge build --force --build-info --ast --sizes
 ```
 
 Run the Solidity suite on each fork. Append `-vv` to either command to print the gas and byte counts.
 
 ```sh
-FOUNDRY_CONFIG=quorum/foundry.toml forge test
-FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge test
+FOUNDRY_CONFIG=quorum/foundry.toml forge test --build-info --ast
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge test --build-info --ast
 ```
 
 Recompute the soundness table and compare the two builds with the [runtime checker](scripts/check_runtime.py) using Python 3.10 or later.
