@@ -533,12 +533,13 @@ mod tests {
             digest("bd21540c8ac980ace247049b7ca4cb0d7c781332be4ac60d0f8c0d73d0b2439aed427401d006e932b763d7c83b250f98")
         );
         assert_eq!(t.grind(0), Some(0));
-        assert_eq!(t.grind(8), Some(45));
-        assert!(t.valid_nonce(45, 9));
-        assert!(!t.valid_nonce(45, 10));
-        assert_eq!(t.absorb_nonce(44, 8), None);
+        let witness = t.grind(8).expect("8-bit PoW");
+        assert_eq!(witness, 45);
+        assert!(t.valid_nonce(witness, 9));
+        assert!(!t.valid_nonce(witness, 10));
+        assert_eq!(t.absorb_nonce(witness - 1, 8), None);
         assert_eq!(t.state(), before);
-        assert_eq!(t.absorb_nonce(45, 8), Some(()));
+        assert_eq!(t.absorb_nonce(witness, 8), Some(()));
         assert_eq!(
             t.state(),
             digest("a541172a26d53ba187a64638027970dfef7119a55a8187121532efaa0161971ec0d03ee0dc3639669a575f722544cd76")
@@ -558,8 +559,9 @@ mod tests {
         let mut t = K384Transcript::init(b"bounds");
         let before = t.state();
         assert_eq!(t.grind(33), None);
-        assert!(!t.valid_nonce(0, 33));
-        assert_eq!(t.absorb_nonce(0, 33), None);
+        let zero = core::hint::black_box(0);
+        assert!(!t.valid_nonce(zero, 33));
+        assert_eq!(t.absorb_nonce(zero, 33), None);
         assert_eq!(t.squeeze_bits(33), None);
         for size in [0, 3, 1 << 33] {
             assert_eq!(t.draw_query_index(size), None);

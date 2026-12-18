@@ -193,33 +193,33 @@ impl K384Transcript {
 
     /// Checks the leading zero bits of the first Keccak branch without advancing.
     /// Difficulties above the protocol limit of 32 always fail.
-    pub fn valid_nonce(&self, nonce: u64, bits: u8) -> bool {
+    pub fn valid_nonce(&self, n: u64, bits: u8) -> bool {
         if bits > 32 {
             return false;
         }
-        let input = self.0.into_iter().chain(nonce.to_be_bytes());
+        let input = self.0.into_iter().chain(n.to_be_bytes());
         let hash = keccak256(0x80, K384Tag::TranscriptPow, input);
         let mut prefix = [0; 4];
         prefix.copy_from_slice(&hash[..4]);
         u32::from_be_bytes(prefix).leading_zeros() >= u32::from(bits)
     }
 
-    /// After absorbing the final coefficients, find the least valid nonce.
-    /// Returns None for an unsupported difficulty or an exhausted nonce space.
+    /// After absorbing the final coefficients, find the least valid witness.
+    /// Returns None for an unsupported difficulty or an exhausted search space.
     pub fn grind(&self, bits: u8) -> Option<u64> {
         if bits > 32 {
             return None;
         }
-        (0..=u64::MAX).find(|&nonce| self.valid_nonce(nonce, bits))
+        (0..=u64::MAX).find(|&n| self.valid_nonce(n, bits))
     }
 
-    /// Checks the proof of work and binds the eight-byte nonce before query draws.
+    /// Checks the proof of work and binds the eight-byte witness before query draws.
     /// On failure the transcript is unchanged.
-    pub fn absorb_nonce(&mut self, nonce: u64, bits: u8) -> Option<()> {
-        if !self.valid_nonce(nonce, bits) {
+    pub fn absorb_nonce(&mut self, n: u64, bits: u8) -> Option<()> {
+        if !self.valid_nonce(n, bits) {
             return None;
         }
-        self.absorb_bytes(&nonce.to_be_bytes());
+        self.absorb_bytes(&n.to_be_bytes());
         Some(())
     }
 
