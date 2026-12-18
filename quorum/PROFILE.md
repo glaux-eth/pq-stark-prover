@@ -140,8 +140,8 @@ FOUNDRY_PROFILE=default forge build --offline --force --build-info --ast
 FOUNDRY_PROFILE=osaka forge build --offline --force --build-info --ast
 python3 quorum/scripts/check_runtime.py --prague-out quorum/out \
   --osaka-out quorum/out-osaka --contracts-dir quorum/contracts
-FOUNDRY_PROFILE=default forge test --offline -vv
-FOUNDRY_PROFILE=osaka forge test --offline -vv
+FOUNDRY_PROFILE=default forge test --offline --build-info --ast -vv
+FOUNDRY_PROFILE=osaka forge test --offline --build-info --ast -vv
 ```
 
 The Solidity controller fixture signs an action that sends one wei and calls the test target with `quorum`. Its recorded outer grinding nonce fixes the wire length at 100,177 bytes. The ignored Rust fixture test regenerates both L0 approvals and all three recursive layers and verifies the result before exporting it.
