@@ -17,7 +17,9 @@ I wrote this example for L2 Security Council teams (Arbitrum-, Optimism- and Saf
 2. It rechecks that `VERIFIER.codehash == VERIFIER_CODE_HASH`. A mismatch returns `0xffffffff`.
 3. It computes `statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, ROSTER_ROOT, d, POLICY_WORD))`, the same hash as `ZeroDkgQuorumController._authorize`.
 4. It `STATICCALL`s [`QuorumRecursiveVerifier.verifyQuorumProof(bytes32 statementHash, uint256 policyWord, bytes calldata proof)`](../../contracts/src/QuorumRecursiveVerifier.sol) with the raw wire proof as `proof`.
-5. It returns `0x1626ba7e` only for a successful call that returns exactly 32 bytes equal to ABI `true`. Every other outcome returns `0xffffffff`, never a revert: a revert, empty or noncanonical return data, out-of-gas in the verifier, or a malformed, truncated, padded or corrupted proof.
+5. It returns `0x1626ba7e` only for a successful call that returns exactly 32 bytes equal to ABI `true`. Every other completed validation returns `0xffffffff` instead of reverting: a revert, empty or noncanonical return data, out-of-gas in the verifier, or a malformed, truncated, padded or corrupted proof.
+
+This return guarantee assumes the caller supplies enough gas for the signer to ABI-encode the proof and execute the `STATICCALL`. If gas runs out inside the signer before the `STATICCALL` (for example, while copying the ~100 KB proof into memory), the call reverts with out-of-gas as usual and returns nothing. Only out-of-gas *inside the verifier* becomes `0xffffffff`: the `STATICCALL` forwards `gas()`, [EIP-150](https://eips.ethereum.org/EIPS/eip-150) keeps 1/64 of it in the signer, and that remainder has to cover the few return-data checks and the return itself.
 
 The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRoot, uint64 epoch)` follows `ZeroDkgQuorumController`. It reverts with `InvalidVerifier()` for an account without code or a 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) delegation indicator (`0xef0100 || address`). It reverts with `InvalidRoster()` for a zero root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable. To rotate the roster, I deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
 
@@ -54,7 +56,7 @@ The signer fills both address fields, and `h` fills `calldataHash`. `h` already 
 
 1. **Deploy and check the verifier.** I deploy the [six-contract star verifier](../../README.md#six-contract-star-verifier-and-controller). The hub's constructor reverts unless all five helper code hashes match [`QuorumRuntime.sol`](../../contracts/src/generated/QuorumRuntime.sol). The hub embeds the helper addresses as immutables, so its own code hash is deployment-specific. I read `TRANSCRIPT()`, `WRAP_BINDING()`, `WRAP_AIR()`, `REC()` and `FOLD()` back and check each helper's code hash myself.
 2. **Deploy the signer.** I call `new Safe9of12QuorumSigner(hub, rosterRoot, epoch)` and check that `VERIFIER()`, `VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match my expected values.
-3. **Configure the Safe.** I use a Safe **1.5.0** with owners `[signer]` and threshold `1`. Adding classical EOAs as extra owners would bring back the quantum-vulnerable keys this design removes.
+3. **Configure the Safe.** I use a Safe **1.5.0** with owners `[signer]`, threshold `1` and **no enabled modules**. Adding classical EOAs as extra owners would bring back the quantum-vulnerable keys this design removes. Council-only authorization through this sole ERC-1271 owner also requires that no module is enabled (`getModulesPaginated` returns an empty list). In Safe 1.5.0, `ModuleManager.execTransactionFromModule` lets any enabled module execute transactions without owner signatures, so it bypasses `checkSignatures` and this signer entirely. Enabling a module is itself a Safe transaction, so the council has to approve it, and I treat any such proposal as handing authority to that module.
 4. **Approve a transaction.**
    - The coordinator computes `h = safe.getTransactionHash(...)` and publishes `actionPreimage(h)`.
    - Each member recomputes `h` from the transaction fields and checks the preimage.
@@ -70,33 +72,40 @@ The signer fills both address fields, and `h` fills `calldataHash`. `h` already 
 
 Signature validation does not execute anything. Safe does the execution and nonce handling. Arbitrum- and Optimism-style councils that go through a timelock or an upgrade executor keep those delays. This signer only replaces the classical owner signatures in front of them.
 
-## Measured vs computed
+## Measured, calculated and projected
+
+None of the numbers in this section comes from a 9-approval Safe transaction. I have not executed one.
 
 **Measured** numbers come from the committed [controller fixture](../../vectors/quorum/controller-execute.bin), using [`QuorumFullE2E.t.sol`](../../contracts/test/QuorumFullE2E.t.sol) as reported in the [quorum README](../../README.md#measured-evm-gas-and-transaction-size). That fixture has **2 approvals at `C = 16` under a weighted policy** (`0x0101071000000000ffffffff0000000000000001…`). It is not a 9-of-12 proof, and it does not go through Safe.
 
-| Measured on Prague and Osaka (C = 16, 2 approvals) | Value |
+| Measured on Prague and Osaka (2-approval weighted fixture, C = 16) | Value |
 | --- | ---: |
 | Wire proof | **100,177 B** |
 | `verifyQuorumProof` execution | 2,966,675 gas |
 | `ZeroDkgQuorumController.execute` execution | 3,095,101 gas |
-| Full `execute` transaction, actual byte mix after refund | **4,692,557 gas** |
-| Full `execute` transaction, all-nonzero calldata, no refund | 4,725,381 gas |
 | Signed Type 2 `execute` transaction | 100,696 B |
 
-**Computed** numbers are arithmetic, not executions. Each raw signature costs 856,821 gas (from the quorum README's break-even model) plus 7,856 B of calldata priced as nonzero, so `t` signatures cost `21,000 + 982,517 × t` gas.
+**Calculated** transaction totals are not measured transaction receipts. They add intrinsic gas to the measured `execute` execution of the same 2-approval weighted fixture, as the quorum README derives them.
 
-| Computed for 9-of-12 | Value |
+| Calculated from the 2-approval weighted fixture (C = 16) | Value |
 | --- | ---: |
-| Raw SLH-DSA, 9 signatures | `21,000 + 982,517 × 9` = 8,863,653 ≈ **8.86M gas** |
-| Quorum reference (all-nonzero upper bound above) | 4,725,381 ≈ **4.73M gas** |
-| Gas ratio | 8,863,653 / 4,725,381 = **1.88x** (1.89x against 4,692,557) |
+| Full `execute` transaction: measured execution + intrinsic gas for the actual calldata byte mix (1,077 zero, 99,503 nonzero bytes) − refund | `3,095,101 + 1,617,356 − 19,900` = **4,692,557 gas** |
+| Full `execute` transaction, all calldata priced as nonzero, no refund | `3,095,101 + 21,000 + 16 × 100,580` = 4,725,381 gas |
+
+**Projected** numbers are fixture-based arithmetic, not executions. They compare the calculated 2-approval controller totals above against a raw-signature cost model and estimate Safe encoding sizes. They assume that a 9-approval proof costs and weighs the same as the 2-approval fixture, and they ignore Safe overhead. Each raw signature costs 856,821 gas (from the quorum README's break-even model) plus 7,856 B of calldata priced as nonzero, so `t` signatures cost `21,000 + 982,517 × t` gas.
+
+| Fixture-based projection for 9-of-12 (not a measured 9-approval Safe transaction) | Value |
+| --- | ---: |
+| Raw SLH-DSA, 9 signatures (cost model) | `21,000 + 982,517 × 9` = 8,863,653 ≈ **8.86M gas** |
+| Quorum reference (calculated all-nonzero 2-approval total above) | 4,725,381 ≈ **4.73M gas** |
+| Projected gas ratio | 8,863,653 / 4,725,381 = **1.88x** (1.89x against the calculated 4,692,557) |
 | Raw signature bytes | 9 × 7,856 = 70,704 B (70,820 B signed transaction) |
-| Safe `signatures` field | 65 + 32 + 100,177 = 100,274 B |
-| `execTransaction` calldata, empty `data` | 4 + 10 × 32 + 32 + 32 + 100,288 = 100,676 B |
+| Estimated Safe `signatures` field, assuming the 100,177 B fixture proof | 65 + 32 + 100,177 = 100,274 B |
+| Estimated `execTransaction` calldata, empty `data`, same assumption | 4 + 10 × 32 + 32 + 32 + 100,288 = 100,676 B |
 
 How I read these numbers:
 
-- **Gas wins, calldata does not.** At 9 signers the proof saves about 47% of gas against raw SLH-DSA. Its 100,177 B are still larger than nine raw signatures (70,704 B). Calldata breaks even at 13 signers.
+- **Gas wins in projection, calldata does not.** By this fixture-based projection, the proof would save about 47% of gas against raw SLH-DSA at 9 signers. That figure is not measured on a 9-approval Safe transaction. The 100,177 B fixture proof is still larger than nine raw signatures (70,704 B). Calldata breaks even at 13 signers.
 - **The Safe path is unmeasured.** Safe and this signer each copy the ~100 KB proof into memory. That adds memory-expansion and dispatch gas on top of the measured 2,966,675 gas verifier cost. `testRealStarkProofAcceptedThroughCore` prints the signer's own `isValidSignature` gas with `-vv`. I have not recorded that number here.
 - **The 9-approval wire length is unmeasured on-chain.** The statement, preimage and context sizes are fixed. The final proof length can still change with the proof contents, and I have not committed a 9-approval fixture. `bench` reports `wire_bytes` for a Rust-verified 9-of-12 proof (see [Reproduce](#reproduce)).
 
@@ -109,7 +118,7 @@ How I read these numbers:
 - **The hash pin is trust on first use.** `VERIFIER_CODE_HASH` records whatever code sits at `verifier` during construction, as the controller does. A proxy verifier could change implementation without changing that hash, so I point the signer at the hub directly.
 - **Any hash is signable.** `isValidSignature` also answers Safe message hashes (for example, through the compatibility fallback handler). Members must check the preimage of `h` before signing, exactly as with classical owners.
 - **Outer ABI malformation reverts.** Bad *proof bytes* return `0xffffffff`. A call whose outer ABI encoding is malformed (bad offset or length for `signature`) reverts in Solidity's calldata decoder before my code runs. Safe always encodes this call correctly.
-- **Gas and size headroom.** At the measured 4.73M reference, the transaction uses about 28.2% of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825). The computed 100,676 B `execTransaction` calldata stays under the 128 KiB propagation limit. Safe overhead and the 9-approval proof length still need measurement.
+- **Gas and size headroom.** At the calculated 4.73M reference from the 2-approval fixture, the transaction would use about 28.2% of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825). The computed 100,676 B `execTransaction` calldata stays under the 128 KiB propagation limit. Safe overhead and the 9-approval proof length still need measurement.
 
 ## Reproduce
 
