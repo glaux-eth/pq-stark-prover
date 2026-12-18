@@ -3,10 +3,18 @@ name: Quorum
 on:
   pull_request:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'contracts/**'
       - 'quorum/**'
       - '.github/workflows/quorum.yml'
   push:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'contracts/**'
       - 'quorum/**'
       - '.github/workflows/quorum.yml'
   workflow_dispatch:
@@ -23,10 +31,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Compare the core with the PR base or the frozen release
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || '7131cb242f7c976f8c6d2f9af23cd79f44ab17f9' }}
-        run: git diff --exit-code "$BASE" HEAD -- Cargo.toml Cargo.lock crates/ contracts/
+      - name: Compare the core with frozen v0.3.1
+        run: git diff --exit-code 7131cb242f7c976f8c6d2f9af23cd79f44ab17f9 HEAD -- Cargo.toml Cargo.lock crates/ contracts/
 
   python:
     runs-on: ubuntu-latest

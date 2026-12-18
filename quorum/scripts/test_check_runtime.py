@@ -41,6 +41,7 @@ CTRL_CALL = "call(requestedGas, target, value, add(data, 32), mload(data), 0, 0)
 ADAPTER = "ZeroDkgQuorumVerifierAdapter"
 SIGNER = "SafeQuorumErc1271Signer"
 SAFE_TX = "ZeroDkgSafeTxSigner"
+DIGEST_SIGNER = "ZeroDkgErc1271DigestSigner"
 EXAMPLE_STATIC = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
 OTHER_STATIC = (
     "function other(address target, bytes memory input) view returns (bool ok) "
@@ -1031,7 +1032,7 @@ class RuntimeChecks(unittest.TestCase):
         stub = bytes.fromhex("73" + "00" * 20 + "301460806040525f5ffd")
         self.write_artifact("VerifierCall", stub, "0:1:0:-:0" + ";" * 8, source=ADAPTER)
         location = self.locations(ADAPTER, (EXAMPLE_STATIC,))
-        for name, source in ((ADAPTER, ADAPTER), (SIGNER, SIGNER), (SAFE_TX, SIGNER)):
+        for name, source in ((ADAPTER, ADAPTER), (SIGNER, SIGNER), (SAFE_TX, SIGNER), (DIGEST_SIGNER, SIGNER)):
             self.write_artifact(name, bytes.fromhex("60205f835160208501875afa"), location + ";" * 9, source=source)
         return location
 
@@ -1140,6 +1141,10 @@ class RuntimeChecks(unittest.TestCase):
         self.examples(edit=(SIGNER, f"is {SIGNER}", ""))
         self.assert_rejected(SAFE_TX)
 
+    def test_example_requires_digest_signer_to_inherit_safe_tx(self) -> None:
+        self.examples(edit=(SIGNER, f"is {SAFE_TX}", f"is {SIGNER}"))
+        self.assert_rejected(f"{DIGEST_SIGNER}: expected to inherit {SAFE_TX}")
+
     def test_example_requires_signer_to_import_pinned_library(self) -> None:
         self.examples(edit=(SIGNER, f"./{ADAPTER}.sol", "./Other.sol"))
         self.assert_rejected("VerifierCall.check")
@@ -1209,12 +1214,21 @@ class RuntimeChecks(unittest.TestCase):
         self.assert_rejected("source map does not cover runtime")
 
     def test_safe_harness_staticcalls_are_scoped(self) -> None:
-        source = "SafeQuorumErc1271Signer.t"
-        calls = ("signer.isValidSignature(digest, proof)", "adapter.supportsInterface(id)", "broken.verifyQuorum(args)")
+        self.check_signer_calls(f"{SIGNER}Test", (
+            "signer.isValidSignature(digest, proof)", "adapter.supportsInterface(id)", "broken.verifyQuorum(args)",
+            "wireOnly.verifyQuorum(args)",
+        ))
+
+    def test_digest_harness_staticcalls_are_scoped(self) -> None:
+        self.check_signer_calls(f"{DIGEST_SIGNER}Test", (
+            "owner.actionDigest(hash)", "owner.isValidSignature(hash, wire)", "other.isValidSignature(hash, wire)",
+        ))
+
+    def check_signer_calls(self, name: str, calls: tuple[str, ...]) -> None:
+        source = f"{SIGNER}.t"
         self.source(source, "; ".join(calls), "test")
         for fork in ("prague", "osaka"):
             self.write_build(fork)
-        name = "SafeQuorumErc1271SignerTest"
         self.write_artifact(name, b"\xfa" * len(calls), self.locations(source, calls), source=source)
         self.assert_accepted()
         self.write_artifact(name, b"\xf1", self.locations(source, calls[:1]), source=source)

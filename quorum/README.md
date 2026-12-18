@@ -10,9 +10,9 @@ At commit `7ba2aea`, Zero-DKG STARK Quorum supports approval capacities `C = 16 
 
 All six Solidity verifier contracts and `ZeroDkgQuorumController` are wired together. [QuorumRuntime.sol](contracts/src/generated/QuorumRuntime.sol) pins the compiled runtime code hashes of the five helpers. The controller pins the verifier's runtime code hash at deployment.
 
-Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. The Foundry suite has **34 tests per fork** (Prague and Osaka), with 17 in `QuorumVerifierWire`, 8 in `SafeQuorumErc1271Signer` and 9 in `QuorumFullE2E`. Gas measurements were identical across both forks.
+Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. The Foundry suite has **36 tests per fork** (Prague and Osaka), with 17 in `QuorumVerifierWire.t.sol`, 10 in `SafeQuorumErc1271Signer.t.sol` and 9 in `QuorumFullE2E.t.sol`. Gas measurements were identical across both forks.
 
-The [quorum GitHub Actions workflow](../.github/workflows/quorum.yml) checks the isolated [Rust workspace](Cargo.toml), Python scripts and Solidity builds for Prague and Osaka. Off-chain quorum proving time and peak RAM remain unbenchmarked.
+The [quorum GitHub Actions workflow](../.github/workflows/quorum.yml) checks the isolated [Rust workspace](Cargo.toml), Python scripts and Solidity builds for Prague and Osaka. CI verifies the committed proof. The [off-chain proving benchmark](#off-chain-proving-benchmark) generates a fresh proof separately.
 
 ## Why aggregate signatures?
 
@@ -70,6 +70,48 @@ The size columns give signed Type 2 transaction bytes for raw signatures, includ
 | 100-of-100 | 98.27M | **20.8x** | 785,716 | 564,716 | 677,316 |
 
 At **20-of-32**, raw SLH-DSA exceeds both the size and gas limits. The draft 160-bit leanSPHINCS transaction also exceeds 128 KiB at just over 135.5 KB. At **100-of-100**, all three raw schemes exceed both limits. Even the smallest raw payload incurs an EIP-7623 floor of `21,000 + 40 × 564,600 = 22,605,000` gas under the all-nonzero assumption.
+
+## Off-chain proving benchmark
+
+[`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) reads the weighted controller fixture, verifies it, rejects tampered inputs and compares metadata. It never generates a proof.
+
+The following [`quorum-prover bench`](crates/quorum-prover/src/bench.rs) command signs a synthetic execute action with two distinct deterministic test keys, proves a **2-of-2 unweighted** quorum at capacity 16 and verifies the fresh wire proof in Rust. Run from the repository root with Rust 1.100.1.
+
+```sh
+cargo run --release --offline --locked --manifest-path quorum/Cargo.toml -p quorum-prover -- \
+  bench --capacity 16 --approvals 2 --roster-size 2 --json
+```
+
+The stage timers exclude key generation, roster setup and wire encoding. L0 includes sequential signing and proving. L1 includes approval checks and the L1a and L1b proofs. `verify_ms` covers the final wire verification. Adding `--skip-l2` stops after L1b and verifies that certificate instead, with `null` for L2 time and wire size.
+
+`peak_rss_kib` covers the prover process, including setup. Linux reads `VmHWM`. macOS samples `ps` every 250 ms and can miss brief peaks. A `null` value means the measurement was unavailable.
+
+### One measured run
+
+On an 8-core Apple M1 Pro with 16 GB RAM (macOS 27.2.1 arm64, Rust 1.100.1, release build at `4965498`), the fresh **99,601 B** proof verified. The roster and policy differ from the committed **100,177 B** weighted controller proof. Other tests ran concurrently during part of this single run.
+
+| Stage | Elapsed (ms) |
+| --- | ---: |
+| L0 preprocessing | 18,522.175 |
+| L0 signing and proving, two approvals | 253,326.709 |
+| L1 cache construction | 6,755.972 |
+| L1a + L1b fold | 166,875.303 |
+| L2 wrap | 39,678.223 |
+| Wire verification | 8.380 |
+
+The timed stages sum to **485.167 s**. Peak RSS was **2,541,649,920 B (2.37 GiB)**. The sandbox blocked `ps`, so the CLI returned `peak_rss_kib: null`. The commands below built the release binary with the fixture test and measured the prover as Python's only child. On macOS, `ru_maxrss` is in bytes. Compilation and fixture verification ran outside the measurement.
+
+```sh
+export CARGO_NET_OFFLINE=true
+cargo test --release --locked --manifest-path quorum/Cargo.toml --test quorum_e2e verify_committed_controller_fixture
+python3 -B -c '
+import resource, subprocess
+subprocess.run(["quorum/target/release/quorum-prover", "bench", "--capacity", "16", "--approvals", "2", "--roster-size", "2", "--json"], check=True)
+print("ru_maxrss_bytes", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+'
+```
+
+Timing and peak RSS for generating the weighted fixture, larger rosters and full-capacity quorums remain open.
 
 ## Architecture
 
