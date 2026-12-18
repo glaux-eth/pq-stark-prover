@@ -2,9 +2,11 @@
 
 ## Claim boundary
 
-**Research proposal against `7ba2aea`. The transparent profile provides no signer anonymity guarantee.**
-The Rust blinding layer changes the prover and recursive verification relation; the Solidity verifier update enforces that relation on chain.
-The release target is **public signer-subset anonymity** for an honest prover with fresh private randomness.
+**Research proposal. The transparent profile in v0.4.0 provides no signer anonymity guarantee.**
+The experimental [Rust primitives](../crates/quorum-zk/) leave the proof format unchanged.
+A future release will need to integrate blinding into the prover and recursive checks.
+On-chain enforcement in Solidity is planned. The v0.4.0 verifier checks only transparent proofs.
+The goal is **public signer-subset anonymity** for an honest prover with fresh private randomness.
 
 Fix the same 128-leaf roster, public policy, action or cancellation, controller state and submission conditions.
 Let an efficient classical observer choose two valid sets of approvals from different subsets of `t`

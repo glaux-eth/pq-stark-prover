@@ -37,8 +37,8 @@ impl Fp {
         Self::add_words(value, 0)
     }
 
-    // The second word is below P, so one subtraction suffices even if
-    // the first word is noncanonical. Adding EPSILON wraps by -P.
+    // Callers pass two canonical words or b <= EPSILON^2 with any u64 a.
+    // Either way a + b <= 2P - 2, so one subtraction of P suffices.
     const fn add_words(a: u64, b: u64) -> Self {
         let (sum, carry) = a.overflowing_add(b);
         Self(sum.wrapping_add(correction(carry | (sum >= P))))
