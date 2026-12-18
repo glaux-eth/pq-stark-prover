@@ -382,7 +382,7 @@ fn verify_committed_controller_fixture() {
     assert_eq!(keccak256(action.as_bytes()), action_digest);
     assert_eq!(&wire[97..97 + 416], action.as_bytes());
 
-    // The final eight bytes of the L2 header carry the grinding witness, pinned by wire_sha256.
+    // The final eight bytes of the L2 header carry the grinding witness, pinned by wireKeccak256.
     let outer = 97 + 416 + quorum_air::wrap::CONTEXT_BYTES;
     assert_ne!(&wire[outer + 4656..outer + 4664], &[0u8; 8]);
 

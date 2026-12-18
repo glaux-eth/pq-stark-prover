@@ -10,7 +10,7 @@ At commit `7ba2aea`, Zero-DKG STARK Quorum supports approval capacities `C = 16 
 
 All six Solidity verifier contracts and `ZeroDkgQuorumController` are wired together. [QuorumRuntime.sol](contracts/src/generated/QuorumRuntime.sol) pins the compiled runtime code hashes of the five helpers. The controller pins the verifier's runtime code hash at deployment.
 
-Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. **24/24 tests passed on Prague and 24/24 on Osaka**, with identical gas measurements.
+Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. The Foundry suite has **34 tests per fork** (Prague and Osaka), with 17 in `QuorumVerifierWire`, 8 in `SafeQuorumErc1271Signer` and 9 in `QuorumFullE2E`. Gas measurements were identical across both forks.
 
 The [quorum GitHub Actions workflow](../.github/workflows/quorum.yml) checks the isolated [Rust workspace](Cargo.toml), Python scripts and Solidity builds for Prague and Osaka. Off-chain quorum proving time and peak RAM remain unbenchmarked.
 
@@ -150,15 +150,15 @@ cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- \
 Build both profiles before running either suite. The [bytecode parity test](contracts/test/QuorumVerifierWire.t.sol) skips if either build is missing. The default profile targets Prague.
 
 ```sh
-FOUNDRY_CONFIG=quorum/foundry.toml forge build --force --build-info --sizes
-FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge build --force --build-info --sizes
+FOUNDRY_CONFIG=quorum/foundry.toml forge build --force --build-info --ast --sizes
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge build --force --build-info --ast --sizes
 ```
 
 Run the Solidity suite on each fork. Append `-vv` to either command to print the gas and byte counts.
 
 ```sh
-FOUNDRY_CONFIG=quorum/foundry.toml forge test
-FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge test
+FOUNDRY_CONFIG=quorum/foundry.toml forge test --build-info --ast
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge test --build-info --ast
 ```
 
 Recompute the soundness table and compare the two builds with the [runtime checker](scripts/check_runtime.py) using Python 3.10 or later.
