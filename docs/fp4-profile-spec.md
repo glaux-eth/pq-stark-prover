@@ -257,9 +257,10 @@ A new transcript can change path sharing.
 | Fp4 | 24 | 1,811 | 141,344 | 150,552 | −19,480 |
 | Fp4 | 31 | 2,266 | 173,992 | 183,224 | −52,152 |
 
-**Zero-DKG STARK Quorum.** Actual headroom requires a quorum encoder and
-fixture, both absent here. With this envelope and proof geometry the public
-data budget `130528 - wire4` is 23,800 B at 17 draws and −10,816 B at 24.
+**Zero-DKG STARK Quorum.** The committed [quorum encoder and fixture](../quorum/README.md#offline-reproduction)
+use `Fp3`. Measuring headroom for a quartic quorum requires an `Fp4` encoder
+and fixture. With this envelope and proof geometry the public data budget
+`130528 - wire4` is 23,800 B at 17 draws and −10,816 B at 24.
 As a proxy, a two-key SLH record plus header costs `352 + 33 + 64 = 449 B`.
 After padding, transaction headroom is 23,336 B and −11,288 B respectively.
 
