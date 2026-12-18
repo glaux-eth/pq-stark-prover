@@ -1,30 +1,27 @@
 # pq-stark-prover
 
-`pq-stark-prover` verifies hash-based post-quantum signatures in batches and threshold quorums on today’s Ethereum EVM (NIST [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) `SLH-DSA-SHA2-128s`), with experimental `leanSPHINCS` verification in Rust.
-Its zero-dependency `no_std` Rust STARK prover and storage-free, pure-Solidity verifiers need no hard fork, custom precompiles, elliptic curves, pairings or trusted setup.
+Direct EVM verification of raw [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) `SLH-DSA-SHA2-128s` signatures takes **7,856 B and about 982,000 gas per signature** in the raw cost model, including calldata. At **17 signers**, the signed transaction exceeds Geth's **128 KiB RLP** transaction pool limit. At **18 signers**, the modeled cost exceeds Ethereum's **16.78M gas** cap per transaction. [Raw cost model and limits](quorum/README.md#break-even-against-raw-signatures)
 
-## What Works Today (`v0.4.0`)
+`pq-stark-prover` verified **128 signatures in one Ethereum Mainnet transaction at 38,277 gas/signature**, about **25× lower gas per signature** than the modeled raw cost. The signed transaction was **105,842 B** and the proof profile has **101.42 bits of proven classical Johnson soundness**. Verification uses a hash-only STARK in Solidity with no pairings, Groth16 or trusted setup. The core `no_std` Rust prover has zero crates.io dependencies. [Mainnet transaction](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32) · [Measurements and soundness](docs/evidence-v3.md)
 
-| Capability | Result | Evidence and scope |
-| --- | --- | --- |
-| [Ethereum Mainnet · FIPS 205](docs/evidence-v3.md#ethereum-mainnet-demonstration) | **128 signatures in one STARK proof at 38,277 gas/sig** in [block 26640928](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32). | 4,899,342 tx gas, 3,097,972 `verifyProof` gas, 105,842 B signed RLP. [101.42-bit classical Johnson bound](docs/slh-recursion.md#proof-geometry). Frozen `v0.3.1` [prover](crates/) and [verifier](contracts/src/SlhRecursiveBatchVerifier.sol). |
-| [Zero-DKG quorums](quorum/README.md) · `t-of-N` by count or weight | **4,692,557 tx gas** calculated for two approvals at capacity 16. **Gas break-even at `t* = 5` signers** vs raw SLH-DSA. | 2,966,675 verification gas, 100,177 B proof. [Modeled raw gas](quorum/README.md#council-and-committee-examples) is **1.88×** the quorum cost at `9-of-12` and **20.8×** at `100-of-100`. [ethresear.ch #26464](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464) |
-| [`IQuorumVerifier`](quorum/examples/IQuorumVerifier.sol) · [Safe 1.5.0](quorum/examples/safe-9of12/) | **9-of-12 Security Council owner**, ERC-165 ID `0xcf61b5e4` and [Safe/Zodiac ERC-1271 signers](quorum/examples/). | **3,008,678 execution gas** on Prague and Osaka for the two-approval direct-digest test. [Experimental `quorum-zk` primitives](quorum/crates/quorum-zk/) and [blinding proposal](quorum/docs/zk-blinding-spec.md). |
-| [leanSPHINCS recursion](lean-sphincs/README.md) | **6,772 B per signature, 920 Keccak permutations**. Rust `no_std` verifier, 24-round `Keccak-f[1600]` AIR and L0 signature AIR. | [L1a proof and L1b witness](lean-sphincs/README.md#recursive-verification). Four-layer estimates span **101.37–101.81 Johnson bits**. Tracks [ethereum/lean-sphincs](https://github.com/ethereum/lean-sphincs/tree/d06a1ad1). |
-| [Goldilocks⁴ (`Fp4`) and K384](fp4/README.md) | **One element per 256-bit EVM word** in `Fp[X]/(X^4 - 7)`. Standalone `no_std` crate. **1,127 gas/mul** on Prague and Osaka in a separate Solidity benchmark. | [L2 non-query ceiling](docs/fp4-profile-spec.md#why-the-challenge-field-must-grow) rises from 109.97 bits (`Fp3`) to **173.97 bits**. [Projected batches](docs/fp4-profile-spec.md#four-layer-slh-budget) reach **130.423 bits** with 38 L1b queries and 161.131 bits on an exploratory schedule. |
+- **Zero-DKG STARK Quorum** combines independent approvals by count or weight. The model breaks even against raw SLH-DSA at **`t* = 5`**. For a `9-of-12` council, raw verification is projected to cost **1.88× as much gas** (8.86M versus 4.73M), using a two-approval controller fixture as the reference. The integration uses `IQuorumVerifier` (ERC-165 ID `0xcf61b5e4`). [Quorum implementation](quorum/README.md) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
+- **`Fp4` (`Goldilocks^4`)** fits one field element into a 256-bit EVM word. The standalone Rust crate ships in `v0.4.0`. [Quartic Goldilocks crate](fp4/README.md)
 
-> **Engineering Properties & Honest Boundaries**
->
-> - Prague and Osaka produce byte-identical, storage-free verifier runtimes with **0 CLZ** and **0 MODEXP**. See the [batch](contracts/check_runtime.py) and [quorum](quorum/scripts/check_runtime.py) checks.
-> - **Unaudited research prototypes.** Do not use them to authorize funds or upgrades. Proofs are transparent. The quorum coordinator sees who signed.
-> - Johnson bounds cover classical proof soundness. They exclude hash attacks and reduction losses and give no end-to-end quantum guarantee.
-> - The live prover uses `Fp3`. Integrating `Fp4` for a 128-bit classical target is planned for **v0.5.0**. The proposed schedules exceed current limits.
+**`v0.4.0` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
 
-[Verify Mainnet](#verify-mainnet-in-10-seconds) · [Repository map](#repository-map) · [Try the CLI](#try-it) · [Prover benchmarks](#off-chain-prover-performance--reproducibility) · [Changelog](CHANGELOG.md)
+[Verify Mainnet](#verify-mainnet) · [Verify committed SLH-DSA proofs offline](#recursive-slh-dsa-batches) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
 
-## Verify Mainnet in 10 Seconds
+## Live on Ethereum Mainnet
 
-The [verification-only demo](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32) used 128 distinct synthetic operation hashes under one key. Dividing the full transaction cost, including calldata, by 128 gives 38,277 gas per signature rounded up. Use Foundry's `cast` to check the deployment, receipt and [batch record](contracts/test/StarkBatchAggregatorSlh.sol).
+The frozen `v0.3.1` recursive SLH-DSA batch verifier checked 128 signatures over distinct synthetic operation hashes under one key in block `26640928`. Verification used **3,097,972 gas**. The full transaction used **4,899,342 gas**, or **38,277 gas per signature** including calldata, rounded up. [Verification-only demo](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32)
+
+`SlhRecursiveBatchVerifier` uses two storage slots for the `WRAP` and `REC` evaluator addresses set at construction. Verification is stateless after deployment, with zero mutable user or batch state and no replay storage in the verifier. The demo aggregator records batches separately. [Verifier source](contracts/src/SlhRecursiveBatchVerifier.sol) · [Batch record](contracts/test/StarkBatchAggregatorSlh.sol)
+
+<a id="verify-mainnet-in-10-seconds"></a>
+
+### Verify Mainnet
+
+Use Foundry's `cast` to check the deployment, receipt and batch record.
 
 ```sh
 RPC_URL=https://ethereum-rpc.publicnode.com
@@ -48,13 +45,15 @@ cast parse-bytes32-string "0x$(cast tx "$TX" input --rpc-url "$RPC_URL" | cut -c
 - `batches(headerHash)` returns `merkleBatchRoot = 0xcc8ce829d4f517e4a382b5eee1d5b0350a023ecb874917c0c3c21c1711661470`, `opCount = 128` and `validUntil = 1797917929`.
 - Calldata word 11 after the `submitBatch` selector is `daCommitment`. It decodes to `The owl flies at dusk of ECDSA`.
 
-See [deployment records and replay commands](docs/evidence-v3.md#ethereum-mainnet-demonstration) for the signed transaction size and `verifyProof` trace.
+See the deployment records and replay commands for the signed transaction size and `verifyProof` trace. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration) · [Verifier on Etherscan](https://etherscan.io/address/0xF54f7a39d4851849eb87039f0E59B0539dC6C7b9#code) · [Demo aggregator on Etherscan](https://etherscan.io/address/0xDecCafba613998cD227E9B9b01bad181ad19a7D5#code)
 
-## Zero-DKG STARK Quorum
+## Local E2E Verified (Rust + Foundry Prague/Osaka)
+
+### Zero-DKG STARK Quorum
 
 Each member generates an independent key and signs the same action digest. A coordinator combines the approvals into one proof. The [four-layer STARK](quorum/README.md#four-layer-recursive-stark) checks each signature, verifies roster membership and counts each signer once. A `t-of-N` policy counts signers or sums their weights. No distributed key generation (DKG) is required.
 
-**Prague and Osaka gave identical results** for the test with two active approvals at capacity 16.
+Rust and Foundry verified the same two-approval proof at capacity 16. The Foundry controller test executed the action, rejected replay and checked rollback on target failure. Gas matched on Prague and Osaka. [Quorum tests and reproduction](quorum/README.md#offline-reproduction)
 
 | Operation | Gas | Basis |
 | --- | ---: | --- |
@@ -65,31 +64,43 @@ Each member generates an independent key and signs the same action digest. A coo
 
 The [wire proof](quorum/vectors/quorum/controller-execute.bin) is **100,177 B**. The [estimated signed Type 2 transaction](quorum/README.md#measured-evm-gas-and-transaction-size) is **100,696 B** including the RLP envelope, below Geth's **128 KiB** transaction pool limit.
 
-The [comparison model](quorum/scripts/bench_quorum_comparison.py) holds quorum gas at the capacity-16 worst case of 4,725,381. Raw `SLH-DSA-SHA2-128s` verification costs 3,951,068 gas for four signers and 4,933,585 for five. **Gas breaks even at five signers** and calldata at 13. Larger capacities remain unmeasured on the EVM.
+The comparison uses the capacity-16 worst case of 4,725,381 gas. Modeled raw verification costs 3,951,068 gas for four signers and 4,933,585 for five. The proof saves gas from five approvals and calldata from 13. The model uses the same reference for higher thresholds, whose gas remains unmeasured. To reproduce the comparison, pass the fixture measurements explicitly. [Council cost model](quorum/README.md#council-and-committee-examples) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
+
+```sh
+python3 -B quorum/scripts/bench_quorum_comparison.py \
+  --quorum-proof-bytes 100177 --quorum-calldata-bytes 100580 \
+  --quorum-verify-gas 2966675 --quorum-execute-gas 3095101
+```
+
+Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py)
 
 The [controller](quorum/contracts/src/ZeroDkgQuorumController.sol) prevents replay. Its `ROSTER_ADMIN` can replace the roster and threshold without a quorum proof. The [transparent profile](quorum/PROFILE.md) gives no signer anonymity guarantee. Off-chain quorum proving time and peak RAM remain unbenchmarked.
 
-## Safe 1.5.0 `9-of-12` and `IQuorumVerifier` (`0xcf61b5e4`)
+### Safe 1.5.0 `9-of-12` and `IQuorumVerifier` (`0xcf61b5e4`)
 
 The [adapter](quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) advertises a single-method interface through ERC-165. `verifyQuorum(bytes32,bytes32,uint256,bytes)` takes a roster root, action digest, policy and proof. The [ERC-1271 signers](quorum/examples/README.md) accept a Safe transaction hash or a canonical action digest from a Zodiac module.
 
 The [worked council example](quorum/examples/safe-9of12/README.md) uses one contract owner. The roster commits to 12 members. The proof policy requires nine distinct approvals at capacity 16. Safe handles execution and the nonce.
 
-The [direct-digest test](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) measured 3,008,678 gas for `isValidSignature` with the two-approval weighted proof. A separate test checks the Safe hash binding. A full nine-approval Safe transaction remains unmeasured. [Reproduce both tests](quorum/examples/safe-9of12/README.md#reproduce).
+The local tests exercise the real two-approval weighted proof through the direct-digest signer and check Safe hash binding in a separate test. A full nine-approval Safe transaction remains unmeasured. [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
 
-[`quorum-zk`](quorum/crates/quorum-zk/src/lib.rs) supplies experimental trace masks, salted Merkle leaves and FRI blinding. The [proposal](quorum/docs/zk-blinding-spec.md) describes future on-chain checks. The current proof format remains transparent.
+## Research / Spec-stage
 
-## Goldilocks⁴ (`Fp4`) and `K384`
+### Goldilocks⁴ (`Fp4`) and `K384`
 
-The [quartic field](fp4/README.md#field-and-wire-format) packs four canonical 64-bit coefficients into one big-endian word. [K384](fp4/src/k384.rs) keeps 48-byte commitments. The separate Solidity multiplication benchmark measured a median of 1,127 gas per external call, including ABI dispatch and canonical checks, on both forks.
+The standalone `no_std` crate packs four canonical 64-bit coefficients into one big-endian word. K384 keeps 48-byte commitments. The live prover uses `Fp3`. The `Fp4` Solidity verifier and multiplication benchmark are planned for future work and are absent from `v0.4.0`. [Field encoding](fp4/README.md#field-and-wire-format) · [K384 implementation](fp4/src/k384.rs)
 
 Changing the field alone projects **101.430 bits** for 128 signatures. The [130.423-bit schedule](docs/fp4-profile-spec.md#four-layer-slh-budget) also changes the query counts and blowups. It needs 9,728 L2 slots where 8,192 fit. At 24 L2 queries the [projected transaction](docs/fp4-profile-spec.md#proof-size-and-transaction-limits) reaches 150,552 B, above the 128 KiB pool limit.
 
-## `leanSPHINCS` Recursion
+### `leanSPHINCS` Recursion
 
 The [Rust verifier](lean-sphincs/README.md#verification-and-trace) supports Keccak-256 and SHAKE256 padding. The [L0 AIR](lean-sphincs/docs/lean-sphincs-air-spec.md) proves one signature verification. L1a aggregates four L0 proofs, and L1b groups 4, 16 or 32 L1a proofs for batches of 16, 64 or 128 signatures.
 
 The [full replay test](lean-sphincs/README.md#recursive-verification) proves and verifies L1a, then checks the L1b witness. It stops before proving L1b. The outer AIR and bridge codec remain open, so this stack has no EVM batch verifier yet.
+
+### `quorum-zk` Blinding
+
+The experimental Rust primitives implement trace masks, salted Merkle leaves and FRI blinding. On-chain checks are at the spec stage. The current quorum proof format is transparent, and the coordinator sees who signed. [Rust primitives](quorum/crates/quorum-zk/src/lib.rs) · [Blinding specification](quorum/docs/zk-blinding-spec.md)
 
 ## Repository Map
 
@@ -137,7 +148,11 @@ A valid signature produces `{"valid":true,"perm_count":2042}` and exit status ze
 
 ## Recursive SLH-DSA batches
 
-The `v0.3.0` verifier checks four-layer (`L0 -> L1a -> L1b -> L2`) recursive proofs of NIST FIPS 205 `SLH-DSA-SHA2-128s` signatures with `16`, `64`, or `128` signature slots. See the [Solidity verifier](contracts/src/SlhRecursiveBatchVerifier.sol).
+The frozen `v0.3.1` verifier checks four-layer (`L0 -> L1a -> L1b -> L2`) recursive proofs of NIST FIPS 205 `SLH-DSA-SHA2-128s` signatures with `16`, `64`, or `128` signature slots. With Rust 1.100.1, verify the committed proof bundles and their decoded records offline from the repository root. [Solidity verifier](contracts/src/SlhRecursiveBatchVerifier.sol) · [Reproduction details](docs/evidence-v3.md#reproduction)
+
+```sh
+cargo run --release --offline -p xtask -- slh-recursive-vectors --check
+```
 
 Supply one raw Pure signature per key in SLH bridge record order. The CLI pads the batch and binds `publicInputsHash = keccak256(proof[0..352])` in the outer K384 transcript.
 
@@ -272,6 +287,13 @@ Deploy `P2SpxAirEval` first. The verifier constructor checks its runtime hash an
 ## Statement bridge
 
 The [bridge](crates/bridge/src/erc4337_glaux_v1) reproduces the aggregator's scheme 1 commitment vectors. Packed statement records use scheme 3 and carry one or two 33-byte P2SPX public keys per operation. Reconstruction checks the header commitment, program ID, key ordering and batch root, then returns ordered public key and digest pairs for signature verification.
+
+## Related projects
+
+- [glaux](https://github.com/glaux-eth/glaux) for Ethereum smart accounts and post-quantum authorization.
+- [slh-dsa-verifier](https://github.com/glaux-eth/slh-dsa-verifier) for direct Solidity verification of SLH-DSA.
+- [fips205-evm-bench](https://github.com/glaux-eth/fips205-evm-bench) for direct-verification gas benchmarks.
+- [glaux-eth/.github](https://github.com/glaux-eth/.github) for the organization profile.
 
 [MIT license](LICENSE) · [Security reports](SECURITY.md)
 
