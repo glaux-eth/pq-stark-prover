@@ -1222,6 +1222,7 @@ class RuntimeChecks(unittest.TestCase):
     def test_digest_harness_staticcalls_are_scoped(self) -> None:
         self.check_signer_calls(f"{DIGEST_SIGNER}Test", (
             "owner.actionDigest(hash)", "owner.isValidSignature(hash, wire)", "other.isValidSignature(hash, wire)",
+            "wireOnly.verifyQuorum(args)",
         ))
 
     def check_signer_calls(self, name: str, calls: tuple[str, ...]) -> None:

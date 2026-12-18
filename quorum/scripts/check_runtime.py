@@ -355,6 +355,7 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             return
         if name == "ZeroDkgErc1271DigestSignerTest" and expression.startswith((
             "owner.isValidSignature(", "other.isValidSignature(", "owner.actionDigest(",
+            "wireOnly.verifyQuorum(",
         )):
             return
     if not allowed:

@@ -189,13 +189,53 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         bytes memory wire = abi.encodePacked(
             ROOT, expected, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
+        require(owner.actionDigest(hash) == expected, "action digest");
         require(owner.isValidSignature(hash, wire) == IERC1271.isValidSignature.selector, "tagged digest");
         require(owner.isValidSignature(expected, wire) == INVALID, "direct digest fallback");
-        bytes memory untagged = abi.encode(uint64(0), address(owner), 0, uint64(0), hash, uint64(0), uint64(0));
-        require(owner.actionDigest(hash) != keccak256(bytes.concat(domain, untagged)), "Safe domain");
+        // The same ACTION_TAG preimage under the cancel discriminant must fail the wire's type check.
+        wire[Wire.STATEMENT_BYTES] = 0x01;
+        require(owner.isValidSignature(hash, wire) == INVALID, "execute preimage as cancel");
+        wire[Wire.STATEMENT_BYTES] = 0x00;
+        _checkSafeDomainRejected(wireOnly, owner, hash, domain);
+        _checkCancelTagRejected(wireOnly, owner, hash);
         ZeroDkgErc1271DigestSigner other = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
         require(other.isValidSignature(hash, wire) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
         require(owner.isValidSignature(hash, wire) == INVALID, "chain binding");
+    }
+
+    /// @dev A well-formed ZeroDkgSafeTxSigner-style preimage for the raw hash lacks ERC1271_DIGEST_TAG.
+    function _checkSafeDomainRejected(
+        ZeroDkgQuorumVerifierAdapter wireOnly,
+        ZeroDkgErc1271DigestSigner owner,
+        bytes32 hash,
+        bytes memory domain
+    ) private view {
+        bytes32 tag = keccak256("glaux.quorum.erc1271.digest.v1");
+        require(tag != Wire.ACTION_TAG && tag != Wire.CANCEL_TAG && tag != Wire.ROTATE_TAG, "tag collision");
+        bytes memory untagged = abi.encode(uint64(0), address(owner), 0, uint64(0), hash, uint64(0), uint64(0));
+        bytes32 safeDigest = keccak256(bytes.concat(domain, untagged));
+        bytes memory safeWire = abi.encodePacked(
+            ROOT, safeDigest, POLICY, uint8(0), domain, untagged, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+        );
+        require(wireOnly.verifyQuorum(ROOT, safeDigest, POLICY, safeWire), "Safe preimage");
+        require(owner.isValidSignature(hash, safeWire) == INVALID, "Safe domain accepted");
+    }
+
+    /// @dev A well-formed CANCEL_TAG preimage bound to the same chain, signer, roster and policy.
+    function _checkCancelTagRejected(
+        ZeroDkgQuorumVerifierAdapter wireOnly,
+        ZeroDkgErc1271DigestSigner owner,
+        bytes32 hash
+    ) private view {
+        bytes memory preimage = abi.encode(
+            Wire.CANCEL_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, ROOT, POLICY, uint64(0), uint64(0)
+        );
+        bytes32 cancel = keccak256(preimage);
+        bytes memory cancelWire = abi.encodePacked(
+            ROOT, cancel, POLICY, uint8(1), preimage, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+        );
+        require(wireOnly.verifyQuorum(ROOT, cancel, POLICY, cancelWire), "cancel preimage");
+        require(owner.isValidSignature(hash, cancelWire) == INVALID, "cancel accepted");
     }
 }
