@@ -83,8 +83,9 @@ Frobenius follows from `u^p = i u`. Four applications give the identity.
 big-endian 64-bit limbs in order, with no gaps. In pure Solidity the packed
 `uint256` is `(a << 192) | (b << 128) | (c << 64) | d` after widening.
 A single calldata load reads an element and the next starts 32 bytes later.
-Check length and reject limbs ≥ `p`. Unpack, reduce per limb and repack
-to prevent whole-word carries from changing adjacent coefficients.
+When decoding, check the length and reject any limb ≥ `p` without reducing it.
+For arithmetic, unpack the limbs, reduce each result modulo `p` and repack
+to prevent carries from changing adjacent coefficients.
 
 ## Commitments and transcript
 
@@ -108,9 +109,10 @@ For out-of-domain (OOD) points require `d != 0`. This excludes the entire
 three-dimensional hyperplane `{d = 0}`, which contains the quadratic subfield
 `Fp2 = {b = d = 0}`. The [estimator](../crates/stark-core/src/security.rs#L154)
 therefore counts `p^4 - p^3` choices. Replay the entire draw on rejection.
-Static child circuits accept first-try OOD and query draws only. Preserve
-that restriction or constrain every retry. Absorb final coefficients before
-grinding and the eight-byte nonce before drawing queries.
+Static child circuits require the OOD point to pass on the first try unless
+they constrain every retry. For valid inputs, K384's `squeeze_bits` and
+`draw_query_index` draw once without rejection. Absorb final coefficients
+before grinding and the eight-byte nonce before drawing queries.
 
 ## Four-layer SLH budget
 
