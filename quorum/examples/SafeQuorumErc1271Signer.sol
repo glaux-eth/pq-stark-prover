@@ -32,31 +32,66 @@ contract SafeQuorumErc1271Signer is IERC1271 {
         return hash;
     }
 
+    function _prepare(bytes32 hash, bytes calldata signature)
+        internal
+        view
+        virtual
+        returns (bool ok, bytes32 digest, bytes calldata proof)
+    {
+        return (true, actionDigest(hash), signature);
+    }
+
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
         if (address(this) != SELF) return 0xffffffff;
-        bytes memory input =
-            abi.encodeCall(IQuorumVerifier.verifyQuorum, (rosterRoot, actionDigest(hash), policy, signature));
+        (bool ok, bytes32 digest, bytes calldata proof) = _prepare(hash, signature);
+        if (!ok) return 0xffffffff;
+        bytes memory input = abi.encodeCall(IQuorumVerifier.verifyQuorum, (rosterRoot, digest, policy, proof));
         if (!VerifierCall.check(address(verifier), verifierCodeHash, input)) return 0xffffffff;
         return IERC1271.isValidSignature.selector;
     }
 }
 
-/// @notice Encodes a Safe transaction hash in the execute preimage required by QuorumWire.
+/// @notice Encodes a Safe transaction hash and validity window in the execute preimage required by QuorumWire.
+/// @dev Signatures carry a 16-byte big-endian `(validAfter, validUntil)` prefix before the raw wire proof.
+///      Set `validUntil = type(uint64).max` for explicit non-expiring approvals; `validUntil == 0` is rejected.
 contract ZeroDkgSafeTxSigner is SafeQuorumErc1271Signer {
+    error WindowRequired();
+    error InvalidWindow();
+
     constructor(IQuorumVerifier verifier_, bytes32 rosterRoot_, uint256 policy_)
         SafeQuorumErc1271Signer(verifier_, rosterRoot_, policy_)
     {}
 
-    function actionDigest(bytes32 hash) public view virtual override returns (bytes32) {
+    function actionDigest(bytes32) public pure virtual override returns (bytes32) {
+        revert WindowRequired();
+    }
+
+    function actionDigest(bytes32 hash, uint64 validAfter, uint64 validUntil) public view virtual returns (bytes32) {
+        if (validUntil == 0 || validAfter > validUntil) revert InvalidWindow();
         // The signer occupies both address fields. Safe's transaction hash already commits to its nonce.
-        Controller.Action memory action = Controller.Action(0, address(this), 0, 0, hash, 0, 0);
+        Controller.Action memory action = Controller.Action(0, address(this), 0, 0, hash, validAfter, validUntil);
         return keccak256(
             abi.encode(Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, rosterRoot, policy, action)
         );
     }
+
+    function _prepare(bytes32 hash, bytes calldata signature)
+        internal
+        view
+        override
+        returns (bool ok, bytes32 digest, bytes calldata proof)
+    {
+        if (signature.length < 16) return (false, bytes32(0), signature);
+        uint64 validAfter = uint64(bytes8(signature[0:8]));
+        uint64 validUntil = uint64(bytes8(signature[8:16]));
+        if (validUntil == 0 || block.timestamp < validAfter || block.timestamp > validUntil) {
+            return (false, bytes32(0), signature);
+        }
+        return (true, actionDigest(hash, validAfter, validUntil), signature[16:]);
+    }
 }
 
-/// @notice Binds an application hash to this ERC-1271 signer and chain in a standard execute preimage.
+/// @notice Binds an application hash and validity window to this ERC-1271 signer and chain in a standard execute preimage.
 /// @dev The application must bind its own account, purpose and nonce in hash and enforce replay protection.
 contract ZeroDkgErc1271DigestSigner is ZeroDkgSafeTxSigner {
     bytes32 public constant ERC1271_DIGEST_TAG = keccak256("glaux.quorum.erc1271.digest.v1");
@@ -65,8 +100,8 @@ contract ZeroDkgErc1271DigestSigner is ZeroDkgSafeTxSigner {
         ZeroDkgSafeTxSigner(verifier_, rosterRoot_, policy_)
     {}
 
-    function actionDigest(bytes32 hash) public view override returns (bytes32) {
+    function actionDigest(bytes32 hash, uint64 validAfter, uint64 validUntil) public view override returns (bytes32) {
         // Domain-separate the calldataHash slot while preserving the wire's outer ACTION_TAG.
-        return super.actionDigest(keccak256(abi.encode(ERC1271_DIGEST_TAG, hash)));
+        return super.actionDigest(keccak256(abi.encode(ERC1271_DIGEST_TAG, hash)), validAfter, validUntil);
     }
 }

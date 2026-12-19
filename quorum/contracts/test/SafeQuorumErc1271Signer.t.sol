@@ -161,20 +161,29 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
         ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(wireOnly, root, policy);
         bytes32 txHash = keccak256("example Safe transaction");
+        uint64 validAfter = 100;
+        uint64 validUntil = 200;
+        vm.warp(150);
         bytes memory domain =
             abi.encode(Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, policy);
-        bytes memory action = abi.encode(uint64(0), address(owner), 0, uint64(0), txHash, uint64(0), uint64(0));
+        bytes memory action = abi.encode(uint64(0), address(owner), 0, uint64(0), txHash, validAfter, validUntil);
         bytes32 expected = keccak256(bytes.concat(domain, action));
         bytes memory wire = abi.encodePacked(
             root, expected, policy, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
-        require(owner.isValidSignature(txHash, wire) == 0x1626ba7e, "execute preimage");
-        require(owner.isValidSignature(bytes32(0), wire) == INVALID, "hash binding");
-        require(owner.isValidSignature(digest, vm.readFileBinary(FIXTURE)) == INVALID, "direct digest fallback");
+        bytes memory envelope = abi.encodePacked(validAfter, validUntil, wire);
+        require(owner.isValidSignature(txHash, envelope) == 0x1626ba7e, "execute preimage");
+        require(owner.isValidSignature(bytes32(0), envelope) == INVALID, "hash binding");
+        require(owner.isValidSignature(txHash, wire) == INVALID, "unprefixed raw wire");
+        require(
+            owner.isValidSignature(digest, abi.encodePacked(uint64(0), type(uint64).max, vm.readFileBinary(FIXTURE)))
+                == INVALID,
+            "direct digest fallback"
+        );
         ZeroDkgSafeTxSigner other = new ZeroDkgSafeTxSigner(wireOnly, root, policy);
-        require(other.isValidSignature(txHash, wire) == INVALID, "signer binding");
+        require(other.isValidSignature(txHash, envelope) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
-        require(owner.isValidSignature(txHash, wire) == INVALID, "chain binding");
+        require(owner.isValidSignature(txHash, envelope) == INVALID, "chain binding");
     }
 
     function testRejectDelegatedExecutionViaEip7702() public {
@@ -196,76 +205,169 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
 contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
     bytes4 private constant INVALID = 0xffffffff;
 
+    function _probeAdapter() private returns (ZeroDkgQuorumVerifierAdapter) {
+        return new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+    }
+
+    function _wireProof(address signerAddr, bytes32 innerHash, uint64 validAfter, uint64 validUntil)
+        private
+        view
+        returns (bytes32 expected, bytes memory wire)
+    {
+        bytes memory domain = abi.encode(Wire.ACTION_TAG, block.chainid, signerAddr, Runtime.PROGRAM_ID, ROOT, POLICY);
+        bytes memory action = abi.encode(uint64(0), signerAddr, 0, uint64(0), innerHash, validAfter, validUntil);
+        expected = keccak256(bytes.concat(domain, action));
+        wire = abi.encodePacked(
+            ROOT, expected, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+        );
+    }
+
+    function _signedEnvelope(address signerAddr, bytes32 innerHash, uint64 validAfter, uint64 validUntil)
+        private
+        view
+        returns (bytes32 expected, bytes memory envelope)
+    {
+        bytes memory wire;
+        (expected, wire) = _wireProof(signerAddr, innerHash, validAfter, validUntil);
+        envelope = abi.encodePacked(validAfter, validUntil, wire);
+    }
+
+    function _assertWindowBounds(
+        SafeQuorumErc1271Signer owner,
+        bytes32 hash,
+        bytes32 innerHash,
+        uint64 validAfter,
+        uint64 validUntil
+    ) private {
+        (, bytes memory envelope) = _signedEnvelope(address(owner), innerHash, validAfter, validUntil);
+        vm.warp(validAfter);
+        require(owner.isValidSignature(hash, envelope) == IERC1271.isValidSignature.selector, "inclusive start");
+        vm.warp(validUntil);
+        require(owner.isValidSignature(hash, envelope) == IERC1271.isValidSignature.selector, "inclusive end");
+        vm.warp(validAfter - 1);
+        require(owner.isValidSignature(hash, envelope) == INVALID, "before validAfter");
+        vm.warp(validUntil + 1);
+        require(owner.isValidSignature(hash, envelope) == INVALID, "after validUntil");
+
+        (, bytes memory zeroExpiry) = _signedEnvelope(address(owner), innerHash, 0, 0);
+        vm.warp(0);
+        require(owner.isValidSignature(hash, zeroExpiry) == INVALID, "zero validUntil");
+    }
+
     function testErc1271DigestDomain() public {
-        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
         ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
         bytes32 hash = keccak256("example application message");
         bytes32 tagged = keccak256(abi.encode(keccak256("glaux.quorum.erc1271.digest.v1"), hash));
-        bytes memory domain =
-            abi.encode(Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, ROOT, POLICY);
-        bytes memory action = abi.encode(uint64(0), address(owner), 0, uint64(0), tagged, uint64(0), uint64(0));
-        bytes32 expected = keccak256(bytes.concat(domain, action));
-        bytes memory wire = abi.encodePacked(
-            ROOT, expected, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
-        );
-        require(owner.actionDigest(hash) == expected, "action digest");
-        require(owner.isValidSignature(hash, wire) == IERC1271.isValidSignature.selector, "tagged digest");
-        require(owner.isValidSignature(expected, wire) == INVALID, "direct digest fallback");
+        uint64 validAfter = 100;
+        uint64 validUntil = 200;
+        vm.warp(150);
+        (bytes32 expected, bytes memory wire) = _wireProof(address(owner), tagged, validAfter, validUntil);
+        bytes memory envelope = abi.encodePacked(validAfter, validUntil, wire);
+        require(owner.actionDigest(hash, validAfter, validUntil) == expected, "action digest");
+        require(owner.isValidSignature(hash, envelope) == IERC1271.isValidSignature.selector, "tagged digest");
+        require(owner.isValidSignature(expected, envelope) == INVALID, "direct digest fallback");
         // The same ACTION_TAG preimage under the cancel discriminant must fail the wire's type check.
         wire[Wire.STATEMENT_BYTES] = 0x01;
-        require(owner.isValidSignature(hash, wire) == INVALID, "execute preimage as cancel");
-        wire[Wire.STATEMENT_BYTES] = 0x00;
-        _checkSafeDomainRejected(wireOnly, owner, hash, domain);
-        _checkCancelTagRejected(wireOnly, owner, hash);
+        require(
+            owner.isValidSignature(hash, abi.encodePacked(validAfter, validUntil, wire)) == INVALID,
+            "execute preimage as cancel"
+        );
+        _checkSafeDomainRejected(wireOnly, owner, hash, validAfter, validUntil);
+        _checkCancelTagRejected(wireOnly, owner, hash, validAfter, validUntil);
         ZeroDkgErc1271DigestSigner other = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
-        require(other.isValidSignature(hash, wire) == INVALID, "signer binding");
+        require(other.isValidSignature(hash, envelope) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
-        require(owner.isValidSignature(hash, wire) == INVALID, "chain binding");
+        require(owner.isValidSignature(hash, envelope) == INVALID, "chain binding");
+    }
+
+    function testSafeTxValidityWindows() public {
+        ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(_probeAdapter(), ROOT, POLICY);
+        bytes32 txHash = keccak256("windowed Safe transaction");
+        vm.expectRevert(ZeroDkgSafeTxSigner.WindowRequired.selector);
+        owner.actionDigest(txHash);
+        vm.expectRevert(ZeroDkgSafeTxSigner.InvalidWindow.selector);
+        owner.actionDigest(txHash, 0, 0);
+        vm.expectRevert(ZeroDkgSafeTxSigner.InvalidWindow.selector);
+        owner.actionDigest(txHash, 200, 100);
+
+        _assertWindowBounds(owner, txHash, txHash, 100, 200);
+
+        (, bytes memory envelope) = _signedEnvelope(address(owner), txHash, 100, 200);
+        // Header tampering without re-signing fails even inside the altered timestamp range.
+        vm.warp(150);
+        bytes memory tamperedAfter = bytes.concat(envelope);
+        tamperedAfter[7] = 0x63; // 99
+        require(owner.isValidSignature(txHash, tamperedAfter) == INVALID, "tampered validAfter");
+        bytes memory tamperedUntil = bytes.concat(envelope);
+        tamperedUntil[15] = 0xc9; // 201
+        require(owner.isValidSignature(txHash, tamperedUntil) == INVALID, "tampered validUntil");
+
+        // Short/malformed envelopes return INVALID instead of reverting.
+        require(owner.isValidSignature(txHash, "") == INVALID, "empty");
+        require(owner.isValidSignature(txHash, new bytes(15)) == INVALID, "short header");
+        require(owner.isValidSignature(txHash, abi.encodePacked(uint64(100), uint64(200))) == INVALID, "header only");
+
+        // Inverted window fails closed even with a matching wire proof.
+        (, bytes memory inverted) = _signedEnvelope(address(owner), txHash, 200, 100);
+        vm.warp(150);
+        require(owner.isValidSignature(txHash, inverted) == INVALID, "inverted window");
+
+        // Explicit non-expiring sentinel works for pre-signed emergency actions.
+        (, bytes memory permanent) = _signedEnvelope(address(owner), txHash, 0, type(uint64).max);
+        vm.warp(1_000_000_000_000);
+        require(owner.isValidSignature(txHash, permanent) == IERC1271.isValidSignature.selector, "explicit no-expiry");
+    }
+
+    function testDigestSignerValidityWindows() public {
+        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(_probeAdapter(), ROOT, POLICY);
+        bytes32 hash = keccak256("windowed application message");
+        bytes32 tagged = keccak256(abi.encode(keccak256("glaux.quorum.erc1271.digest.v1"), hash));
+        vm.expectRevert(ZeroDkgSafeTxSigner.WindowRequired.selector);
+        owner.actionDigest(hash);
+        vm.expectRevert(ZeroDkgSafeTxSigner.InvalidWindow.selector);
+        owner.actionDigest(hash, 0, 0);
+        vm.expectRevert(ZeroDkgSafeTxSigner.InvalidWindow.selector);
+        owner.actionDigest(hash, 200, 100);
+
+        _assertWindowBounds(owner, hash, tagged, 500, 600);
     }
 
     function testSafeTxSignerRejectsDelegatedExecution() public {
-        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
         ZeroDkgSafeTxSigner safeOwner = new ZeroDkgSafeTxSigner(wireOnly, ROOT, POLICY);
         address safeEoa = address(0x4003);
         vm.etch(safeEoa, abi.encodePacked(hex"ef0100", address(safeOwner)));
         bytes32 txHash = keccak256("example Safe transaction");
-        bytes memory safeDomain = abi.encode(Wire.ACTION_TAG, block.chainid, safeEoa, Runtime.PROGRAM_ID, ROOT, POLICY);
-        bytes memory safeAction = abi.encode(uint64(0), safeEoa, 0, uint64(0), txHash, uint64(0), uint64(0));
-        bytes32 safeDigest = keccak256(bytes.concat(safeDomain, safeAction));
-        bytes memory safeWire = abi.encodePacked(
-            ROOT,
-            safeDigest,
-            POLICY,
-            uint8(0),
-            safeDomain,
-            safeAction,
-            new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
-        );
+        uint64 validAfter = 100;
+        uint64 validUntil = 200;
+        vm.warp(150);
+        (bytes32 safeDigest, bytes memory safeWire) = _wireProof(safeEoa, txHash, validAfter, validUntil);
+        bytes memory safeEnvelope = abi.encodePacked(validAfter, validUntil, safeWire);
         ZeroDkgSafeTxSigner owner = ZeroDkgSafeTxSigner(safeEoa);
-        require(owner.actionDigest(txHash) == safeDigest, "delegated safe digest");
+        require(owner.actionDigest(txHash, validAfter, validUntil) == safeDigest, "delegated safe digest");
         require(wireOnly.verifyQuorum(ROOT, safeDigest, POLICY, safeWire), "valid safe eoa wire");
         SafeQuorumErc1271Signer other = SafeQuorumErc1271Signer(safeEoa);
-        require(other.isValidSignature(txHash, safeWire) == INVALID, "delegated safe signer");
+        require(other.isValidSignature(txHash, safeEnvelope) == INVALID, "delegated safe signer");
     }
 
     function testDigestSignerRejectsDelegatedExecution() public {
-        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
         ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
         address eoa = address(0x4004);
         vm.etch(eoa, abi.encodePacked(hex"ef0100", address(owner)));
         bytes32 hash = keccak256("example application message");
         bytes32 tagged = keccak256(abi.encode(keccak256("glaux.quorum.erc1271.digest.v1"), hash));
-        bytes memory domain = abi.encode(Wire.ACTION_TAG, block.chainid, eoa, Runtime.PROGRAM_ID, ROOT, POLICY);
-        bytes memory action = abi.encode(uint64(0), eoa, 0, uint64(0), tagged, uint64(0), uint64(0));
-        bytes32 eoaDigest = keccak256(bytes.concat(domain, action));
-        bytes memory wireForEoa = abi.encodePacked(
-            ROOT, eoaDigest, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
-        );
+        uint64 validAfter = 100;
+        uint64 validUntil = 200;
+        vm.warp(150);
+        (bytes32 eoaDigest, bytes memory wireForEoa) = _wireProof(eoa, tagged, validAfter, validUntil);
+        bytes memory envelopeForEoa = abi.encodePacked(validAfter, validUntil, wireForEoa);
         owner = ZeroDkgErc1271DigestSigner(eoa);
-        require(owner.actionDigest(hash) == eoaDigest, "delegated digest");
+        require(owner.actionDigest(hash, validAfter, validUntil) == eoaDigest, "delegated digest");
         require(wireOnly.verifyQuorum(ROOT, eoaDigest, POLICY, wireForEoa), "valid eoa-bound wire");
         SafeQuorumErc1271Signer other = SafeQuorumErc1271Signer(eoa);
-        require(other.isValidSignature(hash, wireForEoa) == INVALID, "delegated digest signer");
+        require(other.isValidSignature(hash, envelopeForEoa) == INVALID, "delegated digest signer");
     }
 
     /// @dev A well-formed ZeroDkgSafeTxSigner-style preimage for the raw hash lacks ERC1271_DIGEST_TAG.
@@ -273,33 +375,38 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         ZeroDkgQuorumVerifierAdapter wireOnly,
         ZeroDkgErc1271DigestSigner owner,
         bytes32 hash,
-        bytes memory domain
+        uint64 validAfter,
+        uint64 validUntil
     ) private view {
         bytes32 tag = keccak256("glaux.quorum.erc1271.digest.v1");
         require(tag != Wire.ACTION_TAG && tag != Wire.CANCEL_TAG && tag != Wire.ROTATE_TAG, "tag collision");
-        bytes memory untagged = abi.encode(uint64(0), address(owner), 0, uint64(0), hash, uint64(0), uint64(0));
-        bytes32 safeDigest = keccak256(bytes.concat(domain, untagged));
-        bytes memory safeWire = abi.encodePacked(
-            ROOT, safeDigest, POLICY, uint8(0), domain, untagged, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
-        );
+        (bytes32 safeDigest, bytes memory safeWire) = _wireProof(address(owner), hash, validAfter, validUntil);
         require(wireOnly.verifyQuorum(ROOT, safeDigest, POLICY, safeWire), "Safe preimage");
-        require(owner.isValidSignature(hash, safeWire) == INVALID, "Safe domain accepted");
+        require(
+            owner.isValidSignature(hash, abi.encodePacked(validAfter, validUntil, safeWire)) == INVALID,
+            "Safe domain accepted"
+        );
     }
 
     /// @dev A well-formed CANCEL_TAG preimage bound to the same chain, signer, roster and policy.
     function _checkCancelTagRejected(
         ZeroDkgQuorumVerifierAdapter wireOnly,
         ZeroDkgErc1271DigestSigner owner,
-        bytes32 hash
+        bytes32 hash,
+        uint64 validAfter,
+        uint64 validUntil
     ) private view {
         bytes memory preimage = abi.encode(
-            Wire.CANCEL_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, ROOT, POLICY, uint64(0), uint64(0)
+            Wire.CANCEL_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, ROOT, POLICY, uint64(0), validUntil
         );
         bytes32 cancel = keccak256(preimage);
         bytes memory cancelWire = abi.encodePacked(
             ROOT, cancel, POLICY, uint8(1), preimage, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
         require(wireOnly.verifyQuorum(ROOT, cancel, POLICY, cancelWire), "cancel preimage");
-        require(owner.isValidSignature(hash, cancelWire) == INVALID, "cancel accepted");
+        require(
+            owner.isValidSignature(hash, abi.encodePacked(validAfter, validUntil, cancelWire)) == INVALID,
+            "cancel accepted"
+        );
     }
 }
