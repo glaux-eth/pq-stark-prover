@@ -14,12 +14,14 @@ interface IERC1271 {
 /// @notice The consumer supplies a domain-separated digest and enforces replay protection.
 /// @dev Use ZeroDkgSafeTxSigner for Safe transactions or ZeroDkgErc1271DigestSigner for application hashes.
 contract SafeQuorumErc1271Signer is IERC1271 {
+    address public immutable SELF;
     IQuorumVerifier public immutable verifier;
     bytes32 public immutable verifierCodeHash;
     bytes32 public immutable rosterRoot;
     uint256 public immutable policy;
 
     constructor(IQuorumVerifier verifier_, bytes32 rosterRoot_, uint256 policy_) {
+        SELF = address(this);
         verifierCodeHash = VerifierCall.pin(address(verifier_));
         verifier = verifier_;
         rosterRoot = rosterRoot_;
@@ -31,6 +33,7 @@ contract SafeQuorumErc1271Signer is IERC1271 {
     }
 
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
+        if (address(this) != SELF) return 0xffffffff;
         bytes memory input =
             abi.encodeCall(IQuorumVerifier.verifyQuorum, (rosterRoot, actionDigest(hash), policy, signature));
         if (!VerifierCall.check(address(verifier), verifierCodeHash, input)) return 0xffffffff;

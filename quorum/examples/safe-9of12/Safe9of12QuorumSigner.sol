@@ -30,6 +30,7 @@ abstract contract QuorumErc1271Core is IERC1271 {
     bytes4 internal constant MAGIC_VALUE = 0x1626ba7e;
     bytes4 internal constant INVALID_SIGNATURE = 0xffffffff;
 
+    address public immutable SELF;
     address public immutable QUORUM_VERIFIER;
     bytes32 public immutable QUORUM_VERIFIER_CODE_HASH;
     bytes32 public immutable ROSTER_ROOT;
@@ -37,10 +38,11 @@ abstract contract QuorumErc1271Core is IERC1271 {
 
     constructor(address verifier, bytes32 rosterRoot, uint256 policyWord) {
         uint256 size = verifier.code.length;
-        // Reject EOAs and EIP-7702 delegation indicators, as ZeroDkgQuorumController does.
-        if (size == 0 || (size == 23 && bytes3(verifier.code) == hex"ef0100")) revert InvalidVerifier();
+        // Reject EOAs and 0xef01-prefixed delegation indicators (including EIP-7702 0xef0100).
+        if (size == 0 || (size >= 2 && bytes2(verifier.code) == hex"ef01")) revert InvalidVerifier();
         if (rosterRoot == bytes32(0)) revert InvalidRoster();
         if (Wire.capacity(policyWord) == 0) revert InvalidPolicy();
+        SELF = address(this);
         QUORUM_VERIFIER = verifier;
         QUORUM_VERIFIER_CODE_HASH = verifier.codehash;
         ROSTER_ROOT = rosterRoot;
@@ -53,6 +55,7 @@ abstract contract QuorumErc1271Core is IERC1271 {
     /// @notice Returns 0x1626ba7e for a valid quorum proof and 0xffffffff otherwise.
     /// @dev `signature` is the raw QuorumWire proof. Invalid proof bytes never revert.
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
+        if (address(this) != SELF) return INVALID_SIGNATURE;
         return _verify(actionDigest(hash), signature) ? MAGIC_VALUE : INVALID_SIGNATURE;
     }
 
