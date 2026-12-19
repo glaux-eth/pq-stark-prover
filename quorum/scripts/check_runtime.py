@@ -56,7 +56,7 @@ VERIFIER_CALL = b" ".join(b"""
         error InvalidVerifier();
         function pin(address target) internal view returns (bytes32) {
             uint256 size = target.code.length;
-            if (size == 0 || (size == 23 && bytes3(target.code) == hex"ef0100")) revert InvalidVerifier();
+            if (size == 0 || (size >= 2 && bytes2(target.code) == hex"ef01")) revert InvalidVerifier();
             return target.codehash;
         }
         function check(address target, bytes32 codeHash, bytes memory input) internal view returns (bool valid) {

@@ -7,7 +7,19 @@ then deploy `ZeroDkgQuorumVerifierAdapter` with the hub address. Check the deplo
 code before configuring the signer. The adapter advertises `IQuorumVerifier`
 (`0xcf61b5e4`) through [ERC-165](https://eips.ethereum.org/EIPS/eip-165).
 Each wrapper pins its dependency's runtime
-code hash at deployment. A proxy can change implementation without changing that hash.
+code hash at deployment and rejects empty code or `0xef01`-prefixed delegation
+indicators (including EIP-7702 `0xef0100`). A proxy can change implementation
+without changing that hash. Each adapter and signer also records
+`SELF = address(this)` and refuses delegated execution (`address(this) != SELF`)
+as defense in depth, which disallows EIP-1167 minimal clones.
+
+Before configuring any signer as a Safe owner, verify that the address has
+non-empty code, does not start with `0xef01`, and matches the expected immutable
+runtime bytecode for that deployment address and constructor arguments
+(immutables, including `SELF`, are embedded in the bytecode). An EOA delegated
+via EIP-7702 retains ECDSA and sender authority on Safe (`v = 27/28`, `v > 30`,
+`v = 1`) and can re-delegate to custom code, so `SELF` on the canonical signer
+alone does not secure an unverified owner address.
 
 All three signers take `(adapter, rosterRoot, policy)` as immutable configuration.
 Use the full [policy word](../PROFILE.md#statement-and-policy), including the epoch. Rotate by

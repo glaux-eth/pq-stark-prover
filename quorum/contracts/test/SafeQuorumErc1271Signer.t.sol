@@ -135,6 +135,10 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
         vm.expectRevert(VerifierCall.InvalidVerifier.selector);
         new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, policy);
+        // Non-delegation 23-byte code is accepted on Prague and Osaka (revm rejects non-0x00 0xef01 versions).
+        vm.etch(target, abi.encodePacked(hex"00ef01", hub));
+        new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
+        new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, policy);
     }
 
     function testVerifierFailureReturnsInvalid() public {
@@ -172,6 +176,21 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         vm.chainId(block.chainid + 1);
         require(owner.isValidSignature(txHash, wire) == INVALID, "chain binding");
     }
+
+    function testRejectDelegatedExecutionViaEip7702() public {
+        bytes memory proof = vm.readFileBinary(FIXTURE);
+        address eoa = address(0x4001);
+        vm.etch(eoa, abi.encodePacked(hex"ef0100", address(adapter)));
+        ZeroDkgQuorumVerifierAdapter broken = ZeroDkgQuorumVerifierAdapter(eoa);
+        require(adapter.verifyQuorum(root, digest, policy, proof), "canonical adapter");
+        require(!broken.verifyQuorum(root, digest, policy, proof), "delegated adapter");
+
+        address eoa2 = address(0x4002);
+        vm.etch(eoa2, abi.encodePacked(hex"ef0100", address(signer)));
+        SafeQuorumErc1271Signer other = SafeQuorumErc1271Signer(eoa2);
+        require(signer.isValidSignature(digest, proof) == 0x1626ba7e, "canonical signer");
+        require(other.isValidSignature(digest, proof) == INVALID, "delegated base signer");
+    }
 }
 
 contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
@@ -202,6 +221,51 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         require(other.isValidSignature(hash, wire) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
         require(owner.isValidSignature(hash, wire) == INVALID, "chain binding");
+    }
+
+    function testSafeTxSignerRejectsDelegatedExecution() public {
+        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        ZeroDkgSafeTxSigner safeOwner = new ZeroDkgSafeTxSigner(wireOnly, ROOT, POLICY);
+        address safeEoa = address(0x4003);
+        vm.etch(safeEoa, abi.encodePacked(hex"ef0100", address(safeOwner)));
+        bytes32 txHash = keccak256("example Safe transaction");
+        bytes memory safeDomain = abi.encode(Wire.ACTION_TAG, block.chainid, safeEoa, Runtime.PROGRAM_ID, ROOT, POLICY);
+        bytes memory safeAction = abi.encode(uint64(0), safeEoa, 0, uint64(0), txHash, uint64(0), uint64(0));
+        bytes32 safeDigest = keccak256(bytes.concat(safeDomain, safeAction));
+        bytes memory safeWire = abi.encodePacked(
+            ROOT,
+            safeDigest,
+            POLICY,
+            uint8(0),
+            safeDomain,
+            safeAction,
+            new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+        );
+        ZeroDkgSafeTxSigner owner = ZeroDkgSafeTxSigner(safeEoa);
+        require(owner.actionDigest(txHash) == safeDigest, "delegated safe digest");
+        require(wireOnly.verifyQuorum(ROOT, safeDigest, POLICY, safeWire), "valid safe eoa wire");
+        SafeQuorumErc1271Signer other = SafeQuorumErc1271Signer(safeEoa);
+        require(other.isValidSignature(txHash, safeWire) == INVALID, "delegated safe signer");
+    }
+
+    function testDigestSignerRejectsDelegatedExecution() public {
+        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
+        address eoa = address(0x4004);
+        vm.etch(eoa, abi.encodePacked(hex"ef0100", address(owner)));
+        bytes32 hash = keccak256("example application message");
+        bytes32 tagged = keccak256(abi.encode(keccak256("glaux.quorum.erc1271.digest.v1"), hash));
+        bytes memory domain = abi.encode(Wire.ACTION_TAG, block.chainid, eoa, Runtime.PROGRAM_ID, ROOT, POLICY);
+        bytes memory action = abi.encode(uint64(0), eoa, 0, uint64(0), tagged, uint64(0), uint64(0));
+        bytes32 eoaDigest = keccak256(bytes.concat(domain, action));
+        bytes memory wireForEoa = abi.encodePacked(
+            ROOT, eoaDigest, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+        );
+        owner = ZeroDkgErc1271DigestSigner(eoa);
+        require(owner.actionDigest(hash) == eoaDigest, "delegated digest");
+        require(wireOnly.verifyQuorum(ROOT, eoaDigest, POLICY, wireForEoa), "valid eoa-bound wire");
+        SafeQuorumErc1271Signer other = SafeQuorumErc1271Signer(eoa);
+        require(other.isValidSignature(hash, wireForEoa) == INVALID, "delegated digest signer");
     }
 
     /// @dev A well-formed ZeroDkgSafeTxSigner-style preimage for the raw hash lacks ERC1271_DIGEST_TAG.

@@ -11,8 +11,8 @@ library VerifierCall {
 
     function pin(address target) internal view returns (bytes32) {
         uint256 size = target.code.length;
-        // Reject empty accounts and EIP-7702 delegation indicators, as the controller does.
-        if (size == 0 || (size == 23 && bytes3(target.code) == hex"ef0100")) revert InvalidVerifier();
+        // Reject empty accounts and 0xef01-prefixed delegation indicators (including EIP-7702 0xef0100).
+        if (size == 0 || (size >= 2 && bytes2(target.code) == hex"ef01")) revert InvalidVerifier();
         return target.codehash;
     }
 
@@ -27,10 +27,12 @@ library VerifierCall {
 }
 
 contract ZeroDkgQuorumVerifierAdapter is IQuorumVerifier {
+    address public immutable SELF;
     IQuorumProofVerifier public immutable verifier;
     bytes32 public immutable verifierCodeHash;
 
     constructor(IQuorumProofVerifier verifier_) {
+        SELF = address(this);
         verifierCodeHash = VerifierCall.pin(address(verifier_));
         verifier = verifier_;
     }
@@ -47,6 +49,7 @@ contract ZeroDkgQuorumVerifierAdapter is IQuorumVerifier {
         override
         returns (bool)
     {
+        if (address(this) != SELF) return false;
         // Match ZeroDkgQuorumController._authorize and QuorumWire.parse.
         bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRoot, actionDigest, policy));
         bytes memory input = abi.encodeCall(IQuorumProofVerifier.verifyQuorumProof, (statementHash, policy, proof));

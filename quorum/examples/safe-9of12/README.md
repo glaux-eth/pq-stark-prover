@@ -21,7 +21,7 @@ I wrote this example for L2 Security Council teams (Arbitrum-, Optimism- and Saf
 
 This return guarantee assumes the caller supplies enough gas for the signer to ABI-encode the proof and execute the `STATICCALL`. If gas runs out inside the signer before the `STATICCALL` (for example, while copying the ~100 KB proof into memory), the call reverts with out-of-gas as usual and returns nothing. Only out-of-gas *inside the verifier* becomes `0xffffffff`: the `STATICCALL` forwards `gas()`, [EIP-150](https://eips.ethereum.org/EIPS/eip-150) keeps 1/64 of it in the signer, and that remainder has to cover the few return-data checks and the return itself.
 
-The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRoot, uint64 epoch)` follows `ZeroDkgQuorumController`. It reverts with `InvalidVerifier()` for an account without code or a 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) delegation indicator (`0xef0100 || address`). It reverts with `InvalidRoster()` for a zero root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable. To rotate the roster, I deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
+The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRoot, uint64 epoch)` follows `ZeroDkgQuorumController` on root and policy validation and widens the verifier delegation check to any delegation indicator beginning with `0xef01` (including 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) `0xef0100 || address` indicators). It reverts with `InvalidVerifier()` for an account without code or a `0xef01`-prefixed indicator. It reverts with `InvalidRoster()` for a zero root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable, and `isValidSignature` refuses delegated execution (`address(this) != SELF`) as defense in depth (which disallows EIP-1167 clones). To rotate the roster, I deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
 
 ### Policy word
 
@@ -55,7 +55,7 @@ The signer fills both address fields, and `h` fills `calldataHash`. `h` already 
 ## Integration steps
 
 1. **Deploy and check the verifier.** I deploy the [six-contract star verifier](../../README.md#six-contract-star-verifier-and-controller). The hub's constructor reverts unless all five helper code hashes match [`QuorumRuntime.sol`](../../contracts/src/generated/QuorumRuntime.sol). The hub embeds the helper addresses as immutables, so its own code hash is deployment-specific. I read `TRANSCRIPT()`, `WRAP_BINDING()`, `WRAP_AIR()`, `REC()` and `FOLD()` back and check each helper's code hash myself.
-2. **Deploy the signer.** I call `new Safe9of12QuorumSigner(hub, rosterRoot, epoch)` and check that `QUORUM_VERIFIER()`, `QUORUM_VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match my expected values.
+2. **Deploy and verify the signer.** I call `new Safe9of12QuorumSigner(hub, rosterRoot, epoch)` and check that `SELF() == address(signer)`, `signer.code` is non-empty and does not start with `0xef01`, `signer.code` matches the expected immutable runtime bytecode for that deployment address and constructor arguments (immutables, including `SELF`, are embedded in the bytecode, excluding upgradeable proxies and EIP-7702 delegated EOAs), and `QUORUM_VERIFIER()`, `QUORUM_VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match my expected values. `address(this) == SELF` blocks accidental delegation to a canonical signer, but cannot stop an EOA delegated to custom code or signing ECDSA/`v = 1` directly if added as an owner without checking its bytecode.
 3. **Configure the Safe.** I use a Safe **1.5.0** with owners `[signer]`, threshold `1` and **no enabled modules**. Adding classical EOAs as extra owners would bring back the quantum-vulnerable keys this design removes. Council-only authorization through this sole ERC-1271 owner also requires that no module is enabled (`getModulesPaginated` returns an empty list). In Safe 1.5.0, `ModuleManager.execTransactionFromModule` lets any enabled module execute transactions without owner signatures, so it bypasses `checkSignatures` and this signer entirely. For an already-initialized Safe that has no modules, enabling one is itself a Safe transaction, so the council has to approve it, and I treat any such proposal as handing authority to that module. That scope matters: in Safe 1.5.0, `setupModules` can install modules during initialization, with no owner signature involved. So I check `getModulesPaginated` on the freshly deployed Safe before I trust it, and I do not assume that council approval gated the modules it already has.
 4. **Approve a transaction.**
    - The coordinator computes `h = safe.getTransactionHash(...)` and publishes `actionPreimage(h)`.
@@ -156,6 +156,7 @@ Tests live in `Safe9of12QuorumSigner.t.sol`. "STARK" means the real six-contract
 | `testSafeActionPreimageMatchesIndependentEncoding` | Wire | 416 B preimage and digest match an independent encoding |
 | `testSafeIsValidSignatureAcceptsBoundWire` | Wire | Safe hash accepted. README packing passes a mimic of the Safe 1.5.0 `v = 0` branch (not Safe code) |
 | `testSafeBindingRejectsOtherHashSignerAndChain` | Wire | Other hash, other signer instance and other chain ID return `0xffffffff` |
+| `testDelegatedExecutionReturnsInvalid` | STARK + Wire | EIP-7702 delegated execution returns `0xffffffff` on both real STARK and Safe-bound wire proofs |
 
 I mapped each mutation below to its killing test by hand. I have not run a mutation tool on this example.
 
@@ -165,7 +166,9 @@ I mapped each mutation below to its killing test by hand. I have not run a mutat
 | Ignore `staticcall` success | `testVerifierFailureModesReturnInvalid` (revert carrying `true`) |
 | Drop the `returndatasize() == 32` or `== 1` checks | `testVerifierFailureModesReturnInvalid` (extra word, noncanonical bool) |
 | Revert instead of returning `0xffffffff` | `testMalformedAndEmptyProofsReturnInvalid`, `testVerifierFailureModesReturnInvalid` |
-| Drop the EOA or `0xef0100` constructor check | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
+| Drop the EOA or `0xef01` constructor check (exercised via `0xef0100` under revm) | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
+| Narrow `0xef01` to `size == 23 && 0xef0100` | Known surviving mutant in revm (`vm.etch` rejects non-`0x00` `0xef01` versions) |
+| Drop the `address(this) == SELF` delegation guard | `testDelegatedExecutionReturnsInvalid` |
 | Reject every 23-byte runtime | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
 | Drop the zero-root or policy validation | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
 | Change threshold, capacity, mode or epoch bits in `safe9of12Policy` | `testCouncilPolicyWordIsNineOfSixteenCountMode` |

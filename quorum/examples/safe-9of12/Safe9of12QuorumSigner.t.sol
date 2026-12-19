@@ -287,4 +287,37 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         vm.chainId(block.chainid + 1);
         require(owner.isValidSignature(h, wire) == INVALID, "chain binding");
     }
+
+    function testDelegatedExecutionReturnsInvalid() public {
+        bytes memory proof = vm.readFileBinary(FIXTURE);
+        address eoa = address(0x4001);
+        vm.etch(eoa, abi.encodePacked(hex"ef0100", address(fixtureSigner)));
+        FixtureDigestSigner delegatedFixture = FixtureDigestSigner(eoa);
+        require(delegatedFixture.SELF() == address(fixtureSigner), "fixture self immutable");
+        require(fixtureSigner.isValidSignature(digest, proof) == MAGIC, "canonical fixture signer");
+        require(delegatedFixture.isValidSignature(digest, proof) == INVALID, "delegated fixture signer");
+
+        SafeWireProbe probe = new SafeWireProbe();
+        Safe9of12QuorumSigner owner = new Safe9of12QuorumSigner(address(probe), root, EPOCH);
+        address eoa2 = address(0x4002);
+        vm.etch(eoa2, abi.encodePacked(hex"ef0100", address(owner)));
+        Safe9of12QuorumSigner delegated = Safe9of12QuorumSigner(eoa2);
+        bytes32 h = keccak256("example Safe transaction");
+        bytes memory wireForOwner = _wire(owner, h);
+        bytes memory wireForEoa = _wire(delegated, h);
+        require(owner.isValidSignature(h, wireForOwner) == MAGIC, "canonical safe signer");
+        require(
+            probe.verifyQuorumProof(
+                keccak256(
+                    abi.encodePacked(
+                        Runtime.PROGRAM_ID, root, keccak256(delegated.actionPreimage(h)), owner.POLICY_WORD()
+                    )
+                ),
+                owner.POLICY_WORD(),
+                wireForEoa
+            ),
+            "valid eoa-bound wire"
+        );
+        require(delegated.isValidSignature(h, wireForEoa) == INVALID, "delegated safe signer");
+    }
 }
