@@ -20,12 +20,14 @@ for one owner. It is not Safe code.
 
 ## Reproduce
 
-After the [offline reproduction steps](../../README.md#offline-reproduction):
+After the [offline reproduction steps](../../README.md#offline-reproduction), run the tests with a separate `--out` directory (keeping `quorum/out` and `quorum/out-osaka` clean for `check_runtime.py`) and `--match-path` (excluding the base suite pulled in through `QuorumVerifierWire.t.sol`):
 
 ```sh
 export CARGO_NET_OFFLINE=true FOUNDRY_OFFLINE=true
 FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/delegated-owner \
-  forge test --match-path 'quorum/examples/delegated-owner/*.t.sol' -vv
+  forge test --out quorum/target/delegated-owner-out --cache-path quorum/target/delegated-owner-cache \
+  --match-path 'quorum/examples/delegated-owner/*.t.sol' -vv
 FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/delegated-owner \
-  forge test --match-path 'quorum/examples/delegated-owner/*.t.sol' -vv
+  forge test --out quorum/target/delegated-owner-out-osaka --cache-path quorum/target/delegated-owner-cache-osaka \
+  --match-path 'quorum/examples/delegated-owner/*.t.sol' -vv
 ```

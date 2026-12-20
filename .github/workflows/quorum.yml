@@ -85,3 +85,20 @@ jobs:
       - run: FOUNDRY_CONFIG=quorum/foundry.toml forge test --offline --build-info --ast -vv
       - run: FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka forge test --offline --build-info --ast -vv
       - run: python3 quorum/scripts/check_runtime.py
+      - run: FOUNDRY_CONFIG=quorum/foundry.toml forge fmt --check quorum/examples/
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/delegated-owner \
+            forge test --offline --out quorum/target/delegated-owner-out --cache-path quorum/target/delegated-owner-cache \
+            --match-path 'quorum/examples/delegated-owner/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/delegated-owner \
+            forge test --offline --out quorum/target/delegated-owner-out-osaka --cache-path quorum/target/delegated-owner-cache-osaka \
+            --match-path 'quorum/examples/delegated-owner/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/safe-9of12 \
+            forge test --offline --out quorum/target/safe-9of12-out --cache-path quorum/target/safe-9of12-cache \
+            --match-path 'quorum/examples/safe-9of12/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/safe-9of12 \
+            forge test --offline --out quorum/target/safe-9of12-out-osaka --cache-path quorum/target/safe-9of12-cache-osaka \
+            --match-path 'quorum/examples/safe-9of12/*.t.sol' -vv
