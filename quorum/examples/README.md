@@ -19,7 +19,8 @@ runtime bytecode for that deployment address and constructor arguments
 (immutables, including `SELF`, are embedded in the bytecode). An EOA delegated
 via EIP-7702 retains ECDSA and sender authority on Safe (`v = 27/28`, `v > 30`,
 `v = 1`) and can re-delegate to custom code, so `SELF` on the canonical signer
-alone does not secure an unverified owner address.
+alone does not secure an unverified owner address. [`delegated-owner/`](delegated-owner/README.md)
+tests each of these paths and the configuration check.
 
 All three signers take `(adapter, rosterRoot, policy)` as immutable configuration.
 Use the full [policy word](../PROFILE.md#statement-and-policy), including the epoch. Rotate by
