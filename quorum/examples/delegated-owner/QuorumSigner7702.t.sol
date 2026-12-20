@@ -10,6 +10,7 @@ import {SafeTxWireProbe} from "../../contracts/test/SafeQuorumErc1271Signer.t.so
 
 interface DelegatedOwnerVm {
     function addr(uint256 privateKey) external pure returns (address);
+    function deal(address to, uint256 newBalance) external;
     function sign(uint256 privateKey, bytes32 digest) external pure returns (uint8 v, bytes32 r, bytes32 s);
     function etch(address target, bytes calldata code) external;
     function prank(address sender) external;
@@ -63,42 +64,53 @@ library OwnerConfigCheck {
 /// reports the council's roster and policy, its key still signs on every non-contract Safe branch, and it can
 /// re-delegate to code without SELF. Only checking the owner's code when configuring the account rejects it.
 contract QuorumSigner7702Test is QuorumTestBase {
-    DelegatedOwnerVm private constant cheats = DelegatedOwnerVm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    DelegatedOwnerVm private constant cheats =
+        DelegatedOwnerVm(address(uint160(uint256(keccak256("hevm cheat code")))));
     uint256 private constant EOA_KEY = 0xA11CE;
     bytes4 private constant MAGIC = 0x1626ba7e;
     bytes4 private constant INVALID = 0xffffffff;
     uint64 private constant VALID_AFTER = 100;
     uint64 private constant VALID_UNTIL = 200;
 
+    ZeroDkgQuorumVerifierAdapter private wireOnly;
     ZeroDkgSafeTxSigner private implementation;
     address private eoa;
     bytes32 private txHash = keccak256("example Safe transaction");
 
     function setUp() public {
-        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
         implementation = new ZeroDkgSafeTxSigner(wireOnly, ROOT, POLICY);
         eoa = cheats.addr(EOA_KEY);
         cheats.etch(eoa, abi.encodePacked(hex"ef0100", address(implementation)));
         cheats.warp(150);
     }
 
-    function _envelopeFor(address owner) private view returns (bytes memory) {
+    function _wireFor(address owner) private view returns (bytes memory) {
         bytes memory domain = abi.encode(Wire.ACTION_TAG, block.chainid, owner, Runtime.PROGRAM_ID, ROOT, POLICY);
         bytes memory action = abi.encode(uint64(0), owner, 0, uint64(0), txHash, VALID_AFTER, VALID_UNTIL);
         bytes32 digest = keccak256(bytes.concat(domain, action));
-        bytes memory wire = abi.encodePacked(
+        return abi.encodePacked(
             ROOT, digest, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
-        return abi.encodePacked(VALID_AFTER, VALID_UNTIL, wire);
+    }
+
+    function _envelopeFor(address owner) private view returns (bytes memory) {
+        return abi.encodePacked(VALID_AFTER, VALID_UNTIL, _wireFor(owner));
     }
 
     function testSelfStopsTheDelegatedEoaAnsweringButNotItsConfiguration() public view {
         require(implementation.isValidSignature(txHash, _envelopeFor(address(implementation))) == MAGIC, "canonical");
         ZeroDkgSafeTxSigner delegated = ZeroDkgSafeTxSigner(eoa);
+        require(
+            wireOnly.verifyQuorum(
+                ROOT, delegated.actionDigest(txHash, VALID_AFTER, VALID_UNTIL), POLICY, _wireFor(eoa)
+            ),
+            "wire valid for delegated digest"
+        );
         require(delegated.isValidSignature(txHash, _envelopeFor(eoa)) == INVALID, "SELF refuses delegated execution");
-        // A setup check that reads the configuration is still fooled.
+        // A setup check reading rosterRoot()/policy() is still fooled unless it checks SELF() == owner (and custom code can spoof SELF()).
         require(delegated.rosterRoot() == ROOT && delegated.policy() == POLICY, "council configuration");
-        require(delegated.SELF() == address(implementation), "SELF is readable but not checked by the caller");
+        require(delegated.SELF() == address(implementation), "SELF reveals canonical implementation address");
     }
 
     function testEoaKeyPassesSafeEcdsaBranch() public {
@@ -130,10 +142,33 @@ contract QuorumSigner7702Test is QuorumTestBase {
         require(IERC1271(eoa).isValidSignature(txHash, "") == MAGIC, "any signature after re-delegation");
     }
 
-    function testConfigurationCheckRejectsTheDelegatedEoa() public view {
+    function testConfigurationCheckRejectsTheDelegatedEoa() public {
         bytes32 expected = address(implementation).codehash;
         require(OwnerConfigCheck.accepts(address(implementation), expected), "canonical signer accepted");
         require(!OwnerConfigCheck.accepts(eoa, expected), "delegated EOA rejected");
+        require(!OwnerConfigCheck.accepts(eoa, eoa.codehash), "delegated EOA rejected even for its own codehash");
         require(!OwnerConfigCheck.accepts(address(0xBEEF), expected), "empty account rejected");
+        require(
+            !OwnerConfigCheck.accepts(address(0xBEEF), address(0xBEEF).codehash),
+            "nonexistent account rejected even for zero codehash"
+        );
+
+        address emptyFunded = address(0xCAFE);
+        cheats.deal(emptyFunded, 1);
+        require(emptyFunded.codehash == keccak256(""), "funded EOA has empty codehash");
+        require(
+            !OwnerConfigCheck.accepts(emptyFunded, keccak256("")),
+            "funded empty account rejected even for empty codehash"
+        );
+
+        ZeroDkgSafeTxSigner otherCanonical = new ZeroDkgSafeTxSigner(wireOnly, ROOT, POLICY);
+        require(
+            !OwnerConfigCheck.accepts(address(otherCanonical), expected),
+            "different canonical deployment rejected for wrong hash"
+        );
+        require(
+            OwnerConfigCheck.accepts(address(otherCanonical), address(otherCanonical).codehash),
+            "other canonical deployment accepted for its own hash"
+        );
     }
 }

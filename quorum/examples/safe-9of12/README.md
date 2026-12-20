@@ -123,14 +123,16 @@ How I read these numbers:
 
 ## Reproduce
 
-I first follow the [offline reproduction steps](../../README.md#offline-reproduction) to generate `quorum/target/solidity-deps` and build both profiles. The tests sit outside the configured test directory, so I point `FOUNDRY_TEST` at this folder. `--match-path` excludes the base suite pulled in through `QuorumVerifierWire.t.sol`.
+I first follow the [offline reproduction steps](../../README.md#offline-reproduction) to generate `quorum/target/solidity-deps` and build both profiles. The tests sit outside the configured test directory, so I point `FOUNDRY_TEST` at this folder. `--out` keeps `quorum/out` and `quorum/out-osaka` clean for `check_runtime.py`, and `--match-path` excludes the base suite pulled in through `QuorumVerifierWire.t.sol`.
 
 ```sh
 export CARGO_NET_OFFLINE=true FOUNDRY_OFFLINE=true
 FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/safe-9of12 \
-  forge test --match-path 'quorum/examples/safe-9of12/*.t.sol' -vv
+  forge test --out quorum/target/safe-9of12-out --cache-path quorum/target/safe-9of12-cache \
+  --match-path 'quorum/examples/safe-9of12/*.t.sol' -vv
 FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/safe-9of12 \
-  forge test --match-path 'quorum/examples/safe-9of12/*.t.sol' -vv
+  forge test --out quorum/target/safe-9of12-out-osaka --cache-path quorum/target/safe-9of12-cache-osaka \
+  --match-path 'quorum/examples/safe-9of12/*.t.sol' -vv
 ```
 
 The bench below proves and verifies a 9-of-12 count-mode proof (capacity 16, threshold 9, epoch 1) in Rust only. It uses deterministic public test keys and a synthetic execute preimage (chain 1, controller `0x11`), so its proof cannot feed this signer. I have not recorded its timings or RAM here.
