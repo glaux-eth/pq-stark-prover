@@ -30,6 +30,7 @@ abstract contract QuorumErc1271Core is IERC1271 {
     bytes4 internal constant MAGIC_VALUE = 0x1626ba7e;
     bytes4 internal constant INVALID_SIGNATURE = 0xffffffff;
 
+    address public immutable SELF;
     address public immutable QUORUM_VERIFIER;
     bytes32 public immutable QUORUM_VERIFIER_CODE_HASH;
     bytes32 public immutable ROSTER_ROOT;
@@ -37,23 +38,31 @@ abstract contract QuorumErc1271Core is IERC1271 {
 
     constructor(address verifier, bytes32 rosterRoot, uint256 policyWord) {
         uint256 size = verifier.code.length;
-        // Reject EOAs and EIP-7702 delegation indicators, as ZeroDkgQuorumController does.
-        if (size == 0 || (size == 23 && bytes3(verifier.code) == hex"ef0100")) revert InvalidVerifier();
+        // Reject EOAs and 0xef01-prefixed delegation indicators (including EIP-7702 0xef0100).
+        if (size == 0 || (size >= 2 && bytes2(verifier.code) == hex"ef01")) revert InvalidVerifier();
         if (rosterRoot == bytes32(0)) revert InvalidRoster();
         if (Wire.capacity(policyWord) == 0) revert InvalidPolicy();
+        SELF = address(this);
         QUORUM_VERIFIER = verifier;
         QUORUM_VERIFIER_CODE_HASH = verifier.codehash;
         ROSTER_ROOT = rosterRoot;
         POLICY_WORD = policyWord;
     }
 
-    /// @notice Maps the consumer's hash to the action digest the quorum signed.
-    function actionDigest(bytes32 hash) public view virtual returns (bytes32);
+    /// @notice Extracts and validates the signed action digest and wire proof from `(hash, signature)`.
+    function _prepare(bytes32 hash, bytes calldata signature)
+        internal
+        view
+        virtual
+        returns (bool ok, bytes32 digest, bytes calldata proof);
 
-    /// @notice Returns 0x1626ba7e for a valid quorum proof and 0xffffffff otherwise.
-    /// @dev `signature` is the raw QuorumWire proof. Invalid proof bytes never revert.
+    /// @notice Returns 0x1626ba7e for a valid quorum proof within any enforced constraints and 0xffffffff otherwise.
+    /// @dev Invalid proof bytes or failed constraint checks return 0xffffffff instead of reverting.
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
-        return _verify(actionDigest(hash), signature) ? MAGIC_VALUE : INVALID_SIGNATURE;
+        if (address(this) != SELF) return INVALID_SIGNATURE;
+        (bool ok, bytes32 digest, bytes calldata proof) = _prepare(hash, signature);
+        if (!ok) return INVALID_SIGNATURE;
+        return _verify(digest, proof) ? MAGIC_VALUE : INVALID_SIGNATURE;
     }
 
     function _verify(bytes32 digest, bytes calldata proof) internal view returns (bool valid) {
@@ -76,6 +85,8 @@ abstract contract QuorumErc1271Core is IERC1271 {
 ///      Safe 1.4.1 calls the legacy isValidSignature(bytes,bytes) overload, which this contract
 ///      does not implement. Roster size 12 is committed in ROSTER_ROOT and not checked here.
 contract Safe9of12QuorumSigner is QuorumErc1271Core {
+    error InvalidWindow();
+
     uint256 public constant THRESHOLD = 9;
     uint256 public constant CAPACITY = 16;
     uint256 public constant COUNCIL_SIZE = 12;
@@ -84,19 +95,41 @@ contract Safe9of12QuorumSigner is QuorumErc1271Core {
         QuorumErc1271Core(verifier, rosterRoot, safe9of12Policy(epoch))
     {}
 
-    /// @notice The 416-byte execute preimage (wire discriminant 0) for a Safe transaction hash.
+    /// @notice The 416-byte execute preimage (wire discriminant 0) for a Safe transaction hash and validity window.
     /// @dev This signer fills both address fields. The Safe hash fills calldataHash and already
-    ///      commits to the chain, Safe address and Safe nonce. Every other action word is zero.
-    function actionPreimage(bytes32 safeTxHash) public view returns (bytes memory) {
+    ///      commits to the chain, Safe address and Safe nonce.
+    function actionPreimage(bytes32 safeTxHash, uint64 validAfter, uint64 validUntil)
+        public
+        view
+        returns (bytes memory)
+    {
+        if (validUntil == 0 || validAfter > validUntil) revert InvalidWindow();
         bytes memory domain =
             abi.encode(Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, ROSTER_ROOT, POLICY_WORD);
         bytes memory action =
-            abi.encode(uint64(0), address(this), uint256(0), uint64(0), safeTxHash, uint64(0), uint64(0));
+            abi.encode(uint64(0), address(this), uint256(0), uint64(0), safeTxHash, validAfter, validUntil);
         return bytes.concat(domain, action);
     }
 
-    /// @notice The digest each council member signs with SLH-DSA-SHA2-128s.
-    function actionDigest(bytes32 safeTxHash) public view override returns (bytes32) {
-        return keccak256(actionPreimage(safeTxHash));
+    /// @notice The digest each council member signs with SLH-DSA-SHA2-128s for `(safeTxHash, validAfter, validUntil)`.
+    function actionDigest(bytes32 safeTxHash, uint64 validAfter, uint64 validUntil) public view returns (bytes32) {
+        return keccak256(actionPreimage(safeTxHash, validAfter, validUntil));
+    }
+
+    /// @dev Signatures carry a 16-byte big-endian `(validAfter, validUntil)` prefix before the raw wire proof.
+    ///      `validUntil == 0` is rejected; set `validUntil = type(uint64).max` for explicit no-expiry approvals.
+    function _prepare(bytes32 safeTxHash, bytes calldata signature)
+        internal
+        view
+        override
+        returns (bool ok, bytes32 digest, bytes calldata proof)
+    {
+        if (signature.length < 16) return (false, bytes32(0), signature);
+        uint64 validAfter = uint64(bytes8(signature[0:8]));
+        uint64 validUntil = uint64(bytes8(signature[8:16]));
+        if (validUntil == 0 || block.timestamp < validAfter || block.timestamp > validUntil) {
+            return (false, bytes32(0), signature);
+        }
+        return (true, actionDigest(safeTxHash, validAfter, validUntil), signature[16:]);
     }
 }

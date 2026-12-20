@@ -14,8 +14,13 @@ contract FixtureDigestSigner is QuorumErc1271Core {
         QuorumErc1271Core(verifier, rosterRoot, policyWord)
     {}
 
-    function actionDigest(bytes32 hash) public pure override returns (bytes32) {
-        return hash;
+    function _prepare(bytes32 hash, bytes calldata signature)
+        internal
+        pure
+        override
+        returns (bool ok, bytes32 digest, bytes calldata proof)
+    {
+        return (true, hash, signature);
     }
 }
 
@@ -172,7 +177,11 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         junk[4] = new bytes(proof.length); // full length, zero statement
         for (uint256 i; i < junk.length; ++i) {
             require(fixtureSigner.isValidSignature(digest, junk[i]) == INVALID, "malformed (harness)");
-            require(council.isValidSignature(digest, junk[i]) == INVALID, "malformed (council)");
+            require(council.isValidSignature(digest, junk[i]) == INVALID, "malformed (council raw)");
+            require(
+                council.isValidSignature(digest, abi.encodePacked(uint64(0), type(uint64).max, junk[i])) == INVALID,
+                "malformed (council windowed)"
+            );
         }
     }
 
@@ -192,7 +201,10 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         other = new FixtureDigestSigner(hub, root, safe9of12Policy(EPOCH));
         require(other.isValidSignature(digest, proof) == INVALID, "policy mode");
         // Through the Safe binding, the fixture digest is never the signed action digest.
-        require(council.isValidSignature(digest, proof) == INVALID, "Safe binding fallback");
+        require(
+            council.isValidSignature(digest, abi.encodePacked(uint64(0), type(uint64).max, proof)) == INVALID,
+            "Safe binding fallback"
+        );
     }
 
     // ---------------------------------------------------------------- verifier pinning
@@ -206,7 +218,10 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         (bool ok, bytes memory ret) = hub.staticcall(anyCall);
         require(ok && abi.decode(ret, (bool)), "etched verifier accepts everything");
         require(fixtureSigner.isValidSignature(digest, proof) == INVALID, "drift (harness)");
-        require(council.isValidSignature(bytes32(0), "") == INVALID, "drift (council)");
+        require(
+            council.isValidSignature(bytes32(0), abi.encodePacked(uint64(0), type(uint64).max)) == INVALID,
+            "drift (council)"
+        );
 
         vm.etch(hub, hex"");
         require(fixtureSigner.isValidSignature(digest, proof) == INVALID, "erased code");
@@ -217,6 +232,14 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
     }
 
     function testVerifierFailureModesReturnInvalid() public {
+        address okTarget = address(0x3001);
+        vm.etch(okTarget, ALWAYS_TRUE);
+        Safe9of12QuorumSigner alwaysTrue = new Safe9of12QuorumSigner(okTarget, root, EPOCH);
+        require(
+            alwaysTrue.isValidSignature{gas: 5_000_000}(bytes32(0), abi.encodePacked(uint64(0), type(uint64).max))
+                == MAGIC,
+            "positive control reaches verifier"
+        );
         _checkFailure(hex"60006000fd"); // revert
         _checkFailure(hex"600160005260206000fd"); // revert carrying a canonical true word
         _checkFailure(hex"00"); // stop, empty return data
@@ -229,7 +252,11 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         address target = address(0x3000);
         vm.etch(target, code);
         Safe9of12QuorumSigner broken = new Safe9of12QuorumSigner(target, root, EPOCH);
-        require(broken.isValidSignature{gas: 5_000_000}(bytes32(0), "") == INVALID, "verifier failure");
+        require(
+            broken.isValidSignature{gas: 5_000_000}(bytes32(0), abi.encodePacked(uint64(0), type(uint64).max))
+                == INVALID,
+            "verifier failure"
+        );
     }
 
     // ---------------------------------------------------------------- Safe binding (STARK skipped)
@@ -238,8 +265,12 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         return new Safe9of12QuorumSigner(address(new SafeWireProbe()), root, EPOCH);
     }
 
-    function _wire(Safe9of12QuorumSigner owner, bytes32 safeTxHash) private view returns (bytes memory) {
-        bytes memory preimage = owner.actionPreimage(safeTxHash);
+    function _wireProof(Safe9of12QuorumSigner owner, bytes32 safeTxHash, uint64 validAfter, uint64 validUntil)
+        private
+        view
+        returns (bytes memory)
+    {
+        bytes memory preimage = owner.actionPreimage(safeTxHash, validAfter, validUntil);
         return abi.encodePacked(
             root,
             keccak256(preimage),
@@ -250,28 +281,39 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         );
     }
 
+    function _wire(Safe9of12QuorumSigner owner, bytes32 safeTxHash, uint64 validAfter, uint64 validUntil)
+        private
+        view
+        returns (bytes memory)
+    {
+        return abi.encodePacked(validAfter, validUntil, _wireProof(owner, safeTxHash, validAfter, validUntil));
+    }
+
     function testSafeActionPreimageMatchesIndependentEncoding() public {
         Safe9of12QuorumSigner owner = _probeCouncil();
         bytes32 h = keccak256("example Safe transaction");
+        uint64 validAfter = 100;
+        uint64 validUntil = 200;
         uint256 policy = safe9of12Policy(EPOCH);
         bytes memory expected = bytes.concat(
             abi.encode(Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, policy),
-            abi.encode(uint64(0), address(owner), uint256(0), uint64(0), h, uint64(0), uint64(0))
+            abi.encode(uint64(0), address(owner), uint256(0), uint64(0), h, validAfter, validUntil)
         );
-        bytes memory preimage = owner.actionPreimage(h);
+        bytes memory preimage = owner.actionPreimage(h, validAfter, validUntil);
         require(preimage.length == Wire.EXECUTE_BYTES, "416-byte execute preimage");
         require(keccak256(preimage) == keccak256(expected), "preimage");
-        require(owner.actionDigest(h) == keccak256(expected), "digest");
+        require(owner.actionDigest(h, validAfter, validUntil) == keccak256(expected), "digest");
     }
 
     function testSafeIsValidSignatureAcceptsBoundWire() public {
         Safe9of12QuorumSigner owner = _probeCouncil();
         bytes32 h = keccak256("example Safe transaction");
-        bytes memory wire = _wire(owner, h);
-        require(owner.isValidSignature(h, wire) == MAGIC, "Safe hash rejected");
+        vm.warp(150);
+        bytes memory envelope = _wire(owner, h, 100, 200);
+        require(owner.isValidSignature(h, envelope) == MAGIC, "Safe hash rejected");
 
         bytes memory signatures = abi.encodePacked(
-            bytes32(uint256(uint160(address(owner)))), uint256(65), uint8(0), uint256(wire.length), wire
+            bytes32(uint256(uint160(address(owner)))), uint256(65), uint8(0), uint256(envelope.length), envelope
         );
         SafeContractSignatureProbe safe = new SafeContractSignatureProbe();
         require(safe.check(h, signatures), "Safe 1.5.0 v = 0 packing");
@@ -281,10 +323,112 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
     function testSafeBindingRejectsOtherHashSignerAndChain() public {
         Safe9of12QuorumSigner owner = _probeCouncil();
         bytes32 h = keccak256("example Safe transaction");
-        bytes memory wire = _wire(owner, h);
-        require(owner.isValidSignature(bytes32(0), wire) == INVALID, "hash binding");
-        require(_probeCouncil().isValidSignature(h, wire) == INVALID, "signer binding");
+        vm.warp(150);
+        bytes memory envelope = _wire(owner, h, 100, 200);
+        require(owner.isValidSignature(bytes32(0), envelope) == INVALID, "hash binding");
+        require(_probeCouncil().isValidSignature(h, envelope) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
-        require(owner.isValidSignature(h, wire) == INVALID, "chain binding");
+        require(owner.isValidSignature(h, envelope) == INVALID, "chain binding");
+    }
+
+    function _rawWire(Safe9of12QuorumSigner owner, bytes32 safeTxHash, uint64 validAfter, uint64 validUntil)
+        private
+        view
+        returns (bytes memory)
+    {
+        bytes memory domain = abi.encode(
+            Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, owner.POLICY_WORD()
+        );
+        bytes memory action =
+            abi.encode(uint64(0), address(owner), uint256(0), uint64(0), safeTxHash, validAfter, validUntil);
+        bytes memory preimage = bytes.concat(domain, action);
+        bytes memory wireProof = abi.encodePacked(
+            root,
+            keccak256(preimage),
+            owner.POLICY_WORD(),
+            uint8(0),
+            preimage,
+            new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+        );
+        return abi.encodePacked(validAfter, validUntil, wireProof);
+    }
+
+    function testSafeValidityWindowEnforcement() public {
+        Safe9of12QuorumSigner owner = _probeCouncil();
+        bytes32 h = keccak256("windowed Safe transaction");
+        vm.expectRevert(Safe9of12QuorumSigner.InvalidWindow.selector);
+        owner.actionPreimage(h, 0, 0);
+        vm.expectRevert(Safe9of12QuorumSigner.InvalidWindow.selector);
+        owner.actionDigest(h, 200, 100);
+
+        bytes memory wireProof = _wireProof(owner, h, 100, 200);
+        bytes memory envelope = abi.encodePacked(uint64(100), uint64(200), wireProof);
+
+        vm.warp(100);
+        require(owner.isValidSignature(h, envelope) == MAGIC, "inclusive validAfter");
+        vm.warp(200);
+        require(owner.isValidSignature(h, envelope) == MAGIC, "inclusive validUntil");
+        vm.warp(99);
+        require(owner.isValidSignature(h, envelope) == INVALID, "before validAfter");
+        vm.warp(201);
+        require(owner.isValidSignature(h, envelope) == INVALID, "after validUntil");
+
+        vm.warp(150);
+        bytes memory tamperedAfter = abi.encodePacked(uint64(99), uint64(200), wireProof);
+        require(owner.isValidSignature(h, tamperedAfter) == INVALID, "tampered validAfter");
+        bytes memory tamperedUntil = abi.encodePacked(uint64(100), uint64(201), wireProof);
+        require(owner.isValidSignature(h, tamperedUntil) == INVALID, "tampered validUntil");
+
+        require(owner.isValidSignature(h, wireProof) == INVALID, "unprefixed raw wire");
+        require(owner.isValidSignature(h, new bytes(15)) == INVALID, "short header");
+        require(owner.isValidSignature(h, abi.encodePacked(uint64(100), uint64(200))) == INVALID, "header only");
+
+        vm.warp(0);
+        require(owner.isValidSignature(h, _rawWire(owner, h, 0, 0)) == INVALID, "zero validUntil");
+        vm.warp(150);
+        require(owner.isValidSignature(h, _rawWire(owner, h, 200, 100)) == INVALID, "inverted window");
+
+        vm.warp(1_000_000_000_000);
+        require(owner.isValidSignature(h, _wire(owner, h, 0, type(uint64).max)) == MAGIC, "explicit no-expiry");
+    }
+
+    function testDelegatedExecutionReturnsInvalid() public {
+        bytes memory proof = vm.readFileBinary(FIXTURE);
+        address eoa = address(0x4001);
+        vm.etch(eoa, abi.encodePacked(hex"ef0100", address(fixtureSigner)));
+        FixtureDigestSigner delegatedFixture = FixtureDigestSigner(eoa);
+        require(delegatedFixture.SELF() == address(fixtureSigner), "fixture self immutable");
+        require(fixtureSigner.isValidSignature(digest, proof) == MAGIC, "canonical fixture signer");
+        require(delegatedFixture.isValidSignature(digest, proof) == INVALID, "delegated fixture signer");
+
+        SafeWireProbe probe = new SafeWireProbe();
+        Safe9of12QuorumSigner owner = new Safe9of12QuorumSigner(address(probe), root, EPOCH);
+        address eoa2 = address(0x4002);
+        vm.etch(eoa2, abi.encodePacked(hex"ef0100", address(owner)));
+        Safe9of12QuorumSigner delegated = Safe9of12QuorumSigner(eoa2);
+        bytes32 h = keccak256("example Safe transaction");
+        uint64 validAfter = 100;
+        uint64 validUntil = 200;
+        vm.warp(150);
+        bytes memory envelopeForOwner = _wire(owner, h, validAfter, validUntil);
+        bytes memory wireForEoa = _wireProof(delegated, h, validAfter, validUntil);
+        bytes memory envelopeForEoa = abi.encodePacked(validAfter, validUntil, wireForEoa);
+        require(owner.isValidSignature(h, envelopeForOwner) == MAGIC, "canonical safe signer");
+        require(
+            probe.verifyQuorumProof(
+                keccak256(
+                    abi.encodePacked(
+                        Runtime.PROGRAM_ID,
+                        root,
+                        keccak256(delegated.actionPreimage(h, validAfter, validUntil)),
+                        owner.POLICY_WORD()
+                    )
+                ),
+                owner.POLICY_WORD(),
+                wireForEoa
+            ),
+            "valid eoa-bound wire"
+        );
+        require(delegated.isValidSignature(h, envelopeForEoa) == INVALID, "delegated safe signer");
     }
 }
