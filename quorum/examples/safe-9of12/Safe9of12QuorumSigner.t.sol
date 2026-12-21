@@ -2,16 +2,18 @@
 pragma solidity 0.8.30;
 
 import {IERC1271, QuorumErc1271Core, Safe9of12QuorumSigner, safe9of12Policy} from "./Safe9of12QuorumSigner.sol";
+import {ZeroDkgQuorumVerifierAdapter} from "../ZeroDkgQuorumVerifierAdapter.sol";
+import {IQuorumProofVerifier} from "../../contracts/src/ZeroDkgQuorumController.sol";
 import {QuorumRecursiveVerifier} from "../../contracts/src/QuorumRecursiveVerifier.sol";
 import {QuorumWire as Wire} from "../../contracts/src/QuorumWire.sol";
 import {QuorumRuntime as Runtime} from "../../contracts/src/generated/QuorumRuntime.sol";
 import {QuorumTestBase} from "../../contracts/test/QuorumVerifierWire.t.sol";
 
 /// @dev Same verification path as Safe9of12QuorumSigner, but the hash is the action digest. This lets the
-///      committed 100,177 B controller proof (weighted policy, C = 16) exercise the real STARK verifier.
+///      committed 99,217 B controller proof (weighted policy, C = 16) exercise the real STARK verifier.
 contract FixtureDigestSigner is QuorumErc1271Core {
-    constructor(address verifier, bytes32 rosterRoot, uint256 policyWord)
-        QuorumErc1271Core(verifier, rosterRoot, policyWord)
+    constructor(address verifier, bytes32 rosterRoot, bytes16 low, uint256 policyWord)
+        QuorumErc1271Core(verifier, rosterRoot, low, policyWord)
     {}
 
     function _prepare(bytes32 hash, bytes calldata signature)
@@ -76,6 +78,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
     event log_named_uint(string key, uint256 value);
 
     bytes32 private root;
+    bytes16 private lo;
     bytes32 private digest;
     uint256 private fixturePolicy;
     address private hub;
@@ -84,8 +87,8 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
 
     function setUp() public {
         bytes memory proof = vm.readFileBinary(FIXTURE);
-        require(proof.length == 100_177, "fixture length");
-        (root, digest, fixturePolicy) = abi.decode(proof, (bytes32, bytes32, uint256));
+        require(proof.length == 99_217, "fixture length");
+        (root, lo, digest, fixturePolicy) = _statement(proof);
         require(Wire.capacity(fixturePolicy) == 16, "fixture capacity");
 
         address transcript = _deploy("QuorumTranscriptAndFri");
@@ -94,8 +97,9 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         address rec = _deploy("QuorumRecAirEval");
         address fold = _deploy("QuorumFoldEval");
         hub = _deploy("QuorumRecursiveVerifier", abi.encode(transcript, binder, wrap, rec, fold));
-        fixtureSigner = new FixtureDigestSigner(hub, root, fixturePolicy);
-        council = new Safe9of12QuorumSigner(hub, root, EPOCH);
+        hub = _adapter(hub);
+        fixtureSigner = new FixtureDigestSigner(hub, root, lo, fixturePolicy);
+        council = new Safe9of12QuorumSigner(hub, root, lo, EPOCH);
     }
 
     // ---------------------------------------------------------------- configuration
@@ -108,7 +112,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         require((expected >> 240) & 0xff == 0, "count mode");
         require((expected >> 160) & type(uint32).max == 9, "threshold");
         require(council.THRESHOLD() == 9 && council.CAPACITY() == 16 && council.COUNCIL_SIZE() == 12, "constants");
-        require(council.ROSTER_ROOT() == root, "roster");
+        require(council.ROSTER_ROOT() == keccak256(abi.encodePacked(root, lo)), "roster");
         require(council.QUORUM_VERIFIER() == hub && council.QUORUM_VERIFIER_CODE_HASH() == hub.codehash, "verifier pin");
     }
 
@@ -130,19 +134,19 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
     function testConstructorRejectsEoaDelegatedVerifierRootAndEpoch() public {
         address target = address(0x2000);
         vm.expectRevert(QuorumErc1271Core.InvalidVerifier.selector);
-        new Safe9of12QuorumSigner(target, root, EPOCH);
+        new Safe9of12QuorumSigner(target, root, lo, EPOCH);
         vm.etch(target, abi.encodePacked(hex"ef0100", hub));
         require(target.code.length == 23, "delegation length");
         vm.expectRevert(QuorumErc1271Core.InvalidVerifier.selector);
-        new Safe9of12QuorumSigner(target, root, EPOCH);
+        new Safe9of12QuorumSigner(target, root, lo, EPOCH);
         // A 23-byte runtime without the delegation prefix is accepted, as in the controller.
         vm.etch(target, abi.encodePacked(hex"00ef01", hub));
-        new Safe9of12QuorumSigner(target, root, EPOCH);
+        new Safe9of12QuorumSigner(target, root, lo, EPOCH);
 
         vm.expectRevert(QuorumErc1271Core.InvalidRoster.selector);
-        new Safe9of12QuorumSigner(hub, bytes32(0), EPOCH);
+        new Safe9of12QuorumSigner(hub, bytes32(0), bytes16(0), EPOCH);
         vm.expectRevert(QuorumErc1271Core.InvalidPolicy.selector);
-        new Safe9of12QuorumSigner(hub, root, 0);
+        new Safe9of12QuorumSigner(hub, root, lo, 0);
     }
 
     // ---------------------------------------------------------------- real STARK path
@@ -189,16 +193,16 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         bytes memory proof = vm.readFileBinary(FIXTURE);
         require(fixtureSigner.isValidSignature(digest ^ bytes32(uint256(1)), proof) == INVALID, "digest");
 
-        FixtureDigestSigner other = new FixtureDigestSigner(hub, root ^ bytes32(uint256(1)), fixturePolicy);
+        FixtureDigestSigner other = new FixtureDigestSigner(hub, root ^ bytes32(uint256(1)), lo, fixturePolicy);
         require(other.isValidSignature(digest, proof) == INVALID, "roster");
 
         uint256 otherEpoch = fixturePolicy ^ (uint256(1) << 97);
         require(Wire.capacity(otherEpoch) != 0, "expected valid alternate epoch");
-        other = new FixtureDigestSigner(hub, root, otherEpoch);
+        other = new FixtureDigestSigner(hub, root, lo, otherEpoch);
         require(other.isValidSignature(digest, proof) == INVALID, "policy epoch");
 
         // The committed proof is weighted. The 9-of-12 count policy must refuse it.
-        other = new FixtureDigestSigner(hub, root, safe9of12Policy(EPOCH));
+        other = new FixtureDigestSigner(hub, root, lo, safe9of12Policy(EPOCH));
         require(other.isValidSignature(digest, proof) == INVALID, "policy mode");
         // Through the Safe binding, the fixture digest is never the signed action digest.
         require(
@@ -234,7 +238,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
     function testVerifierFailureModesReturnInvalid() public {
         address okTarget = address(0x3001);
         vm.etch(okTarget, ALWAYS_TRUE);
-        Safe9of12QuorumSigner alwaysTrue = new Safe9of12QuorumSigner(okTarget, root, EPOCH);
+        Safe9of12QuorumSigner alwaysTrue = new Safe9of12QuorumSigner(okTarget, root, lo, EPOCH);
         require(
             alwaysTrue.isValidSignature{gas: 5_000_000}(bytes32(0), abi.encodePacked(uint64(0), type(uint64).max))
                 == MAGIC,
@@ -251,7 +255,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
     function _checkFailure(bytes memory code) private {
         address target = address(0x3000);
         vm.etch(target, code);
-        Safe9of12QuorumSigner broken = new Safe9of12QuorumSigner(target, root, EPOCH);
+        Safe9of12QuorumSigner broken = new Safe9of12QuorumSigner(target, root, lo, EPOCH);
         require(
             broken.isValidSignature{gas: 5_000_000}(bytes32(0), abi.encodePacked(uint64(0), type(uint64).max))
                 == INVALID,
@@ -261,8 +265,12 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
 
     // ---------------------------------------------------------------- Safe binding (STARK skipped)
 
+    function _adapter(address verifier) private returns (address) {
+        return address(new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(verifier)));
+    }
+
     function _probeCouncil() private returns (Safe9of12QuorumSigner) {
-        return new Safe9of12QuorumSigner(address(new SafeWireProbe()), root, EPOCH);
+        return new Safe9of12QuorumSigner(_adapter(address(new SafeWireProbe())), root, lo, EPOCH);
     }
 
     function _wireProof(Safe9of12QuorumSigner owner, bytes32 safeTxHash, uint64 validAfter, uint64 validUntil)
@@ -273,6 +281,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         bytes memory preimage = owner.actionPreimage(safeTxHash, validAfter, validUntil);
         return abi.encodePacked(
             root,
+            lo,
             keccak256(preimage),
             owner.POLICY_WORD(),
             uint8(0),
@@ -296,11 +305,11 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         uint64 validUntil = 200;
         uint256 policy = safe9of12Policy(EPOCH);
         bytes memory expected = bytes.concat(
-            abi.encode(Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, policy),
+            abi.encode(Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, lo, policy),
             abi.encode(uint64(0), address(owner), uint256(0), uint64(0), h, validAfter, validUntil)
         );
         bytes memory preimage = owner.actionPreimage(h, validAfter, validUntil);
-        require(preimage.length == Wire.EXECUTE_BYTES, "416-byte execute preimage");
+        require(preimage.length == Wire.EXECUTE_BYTES, "448-byte execute preimage");
         require(keccak256(preimage) == keccak256(expected), "preimage");
         require(owner.actionDigest(h, validAfter, validUntil) == keccak256(expected), "digest");
     }
@@ -337,13 +346,14 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         returns (bytes memory)
     {
         bytes memory domain = abi.encode(
-            Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, owner.POLICY_WORD()
+            Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, lo, owner.POLICY_WORD()
         );
         bytes memory action =
             abi.encode(uint64(0), address(owner), uint256(0), uint64(0), safeTxHash, validAfter, validUntil);
         bytes memory preimage = bytes.concat(domain, action);
         bytes memory wireProof = abi.encodePacked(
             root,
+            lo,
             keccak256(preimage),
             owner.POLICY_WORD(),
             uint8(0),
@@ -402,7 +412,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         require(delegatedFixture.isValidSignature(digest, proof) == INVALID, "delegated fixture signer");
 
         SafeWireProbe probe = new SafeWireProbe();
-        Safe9of12QuorumSigner owner = new Safe9of12QuorumSigner(address(probe), root, EPOCH);
+        Safe9of12QuorumSigner owner = new Safe9of12QuorumSigner(_adapter(address(probe)), root, lo, EPOCH);
         address eoa2 = address(0x4002);
         vm.etch(eoa2, abi.encodePacked(hex"ef0100", address(owner)));
         Safe9of12QuorumSigner delegated = Safe9of12QuorumSigner(eoa2);
@@ -420,6 +430,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
                     abi.encodePacked(
                         Runtime.PROGRAM_ID,
                         root,
+                        lo,
                         keccak256(delegated.actionPreimage(h, validAfter, validUntil)),
                         owner.POLICY_WORD()
                     )

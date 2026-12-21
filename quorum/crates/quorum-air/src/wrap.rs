@@ -30,10 +30,10 @@ pub const L2_PARAMS: Params = Params {
     final_len: 64,
     dedup_queries: true,
 };
-pub const CONTEXT: usize = 1110;
-pub const CONTEXT_BYTES: usize = 8888;
+pub const CONTEXT: usize = FINAL_START + 3 * L1_PARAMS.final_len;
+pub const CONTEXT_BYTES: usize = 8 * (CONTEXT + 1);
 const OOD_START: usize = 42;
-const FINAL_START: usize = 918;
+const FINAL_START: usize = OOD_START + 3 * L1B_OOD;
 const CURRENT_OPENINGS: usize = L1B_MAIN + L1B_FIXED + L1B_AUX + 7;
 const WIDTH: usize = 69;
 const NEXT: &[usize] = &[
@@ -86,7 +86,7 @@ impl<'a, const M: usize> L1Transcript<'a, M> {
             return Err(Error::Shape);
         }
         let mut t = key.prefix::<QuorumL1bAir<M>>()?;
-        let statement = statement.words();
+        let statement = statement.checked_words()?;
         let digest = |i: usize| p[i..i + 6].try_into().unwrap();
         t.absorb_fp_slice(&statement);
         t.absorb_digest(digest(0));
@@ -168,7 +168,7 @@ pub struct QuorumWrapAir<const M: usize> {
 }
 
 impl<const M: usize> Air for QuorumWrapAir<M> {
-    const DOMAIN: &'static [u8] = b"glaux.quorum.wrap.l2.v1";
+    const DOMAIN: &'static [u8] = b"glaux.quorum.wrap.l2.v2";
     const MAIN_COLS: usize = WIDTH;
     const PREP_COLS: usize = 0;
     const AUX_COLS: usize = 0;
@@ -269,7 +269,7 @@ mod tests {
         let layout = schedule::layout::<M>();
         assert_eq!(
             layout[..4],
-            [(183, depth), (59, 19), (21, depth), (21, depth)]
+            [(185, depth), (59, 19), (21, depth), (21, depth)]
         );
         let table = Table::new::<M>(&[Fp::ZERO; CONTEXT], &L1Derived::default()).unwrap();
         assert_eq!(table.slots, slots);
@@ -289,7 +289,7 @@ mod tests {
     fn outer_geometry() {
         assert_eq!(L2_PARAMS, wrap::L2_PARAMS);
         assert_eq!(QuorumWrapAir::<4>::NUM_CONSTRAINTS, 114);
-        assert_eq!(CURRENT_OPENINGS, 256);
+        assert_eq!(CURRENT_OPENINGS, 258);
         assert_eq!(FINAL_START - OOD_START, L1B_OOD * 3);
         assert_eq!(CONTEXT - FINAL_START, L1_PARAMS.final_len * 3);
         assert_eq!(CONTEXT_BYTES, 8 * (CONTEXT + 1));

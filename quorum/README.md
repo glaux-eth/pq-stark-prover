@@ -6,11 +6,11 @@ Zero-DKG uses a four-layer STARK to prove that enough independent `SLH-DSA-SHA2-
 
 **Unaudited research prototype.** The transparent profile has **no zero-knowledge blinding**. The coordinator sees who signed. Public signer anonymity is future work. Do not use this prototype to authorize real funds.
 
-At commit `7ba2aea`, Zero-DKG STARK Quorum supports approval capacities `C = 16 / 64 / 128` with **101.82 / 101.64 / 101.42 bits** of proven classical Johnson soundness, respectively.
+The v2 profile supports approval capacities `C = 16 / 64 / 128` with **101.82 / 101.64 / 101.42 bits** of proven classical Johnson soundness, respectively.
 
 All six Solidity verifier contracts and `ZeroDkgQuorumController` are wired together. [QuorumRuntime.sol](contracts/src/generated/QuorumRuntime.sol) pins the compiled runtime code hashes of the five helpers. The controller pins the verifier's runtime code hash at deployment.
 
-Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. The [rotation suite](contracts/test/QuorumRotationE2E.t.sol) uses a wire-only verifier for successful transitions and the recursive verifier to check rejection of a repackaged execute proof. No rotation-specific STARK fixture has been generated yet.
+Rust and Foundry verified the same **99,217 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. The [rotation suite](contracts/test/QuorumRotationE2E.t.sol) uses a wire-only verifier for successful transitions and the recursive verifier to check rejection of a repackaged execute proof. No rotation-specific STARK fixture has been generated yet.
 
 The [quorum GitHub Actions workflow](../.github/workflows/quorum.yml) checks the isolated [Rust workspace](Cargo.toml), Python scripts and Solidity builds for Prague and Osaka. CI verifies the committed proof. The [off-chain proving benchmark](#off-chain-proving-benchmark) generates a fresh proof separately.
 
@@ -24,20 +24,20 @@ The [end-to-end test](contracts/test/QuorumFullE2E.t.sol) uses two active approv
 
 | Operation | Gas on Prague and Osaka |
 | --- | ---: |
-| `verifyQuorumProof` execution | 2,966,670 |
-| `ZeroDkgQuorumController.execute` execution, including verification and the target call | 3,095,137 |
-| `execute` transaction, actual byte mix after refund | **4,692,593** |
-| `execute` transaction, worst-case all-nonzero calldata with no refund | **4,725,417** |
+| `ZeroDkgQuorumController.execute` execution, including verification and the target call | 3,103,691 |
+| `execute` transaction, worst-case all-nonzero calldata with no refund | **4,718,611** |
 
-The 100,580 B of calldata contain 1,077 zero bytes and 99,503 nonzero bytes. Intrinsic gas is 1,617,356, so the total is `3,095,137 + 1,617,356 - 19,900 = 4,692,593` gas. This exceeds the calldata floor of 4,011,890 gas. The conservative estimate uses `3,095,137 + 21,000 + 16 × 100,580`. The two totals use **28.0%** and **28.2%**, respectively, of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825).
+The conservative estimate is `3,103,691 + 21,000 + 16 × 99,620 = 4,718,611` gas, **28.1%** of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825). It exceeds the all-nonzero calldata floor of `21,000 + 40 × 99,620 = 4,005,800` gas.
+
+Verification-only gas and transaction gas at the actual byte mix have not been re-measured for v2. With the earlier v1 fixture, a 100,177 B wire proof in 100,580 B of calldata with 1,077 zero bytes, `verifyQuorumProof` took 2,966,670 gas and `execute` took 3,095,137 gas, for a transaction total of `3,095,137 + 1,617,356 - 19,900 = 4,692,593` gas.
 
 | Encoding | Size | Contents |
 | --- | ---: | --- |
-| Wire proof | 100,177 B | 96 B statement, 1 B discriminant, 416 B action preimage, 8,888 B L1b context and 90,776 B L2 proof |
-| `execute` calldata | 100,580 B | 4 B selector, nine ABI head words, two length words, 32 B padded target data and 100,192 B padded proof |
-| Signed Type 2 transaction | **100,696 B** | Calldata plus 116 B for the [RLP envelope](../contracts/test/E2EAggregatorEntryPointV2.t.sol) |
+| Wire proof | 99,217 B | 112 B statement, 1 B discriminant, 448 B action preimage, 8,984 B L1b context and 89,672 B L2 proof |
+| `execute` calldata | 99,620 B | 4 B selector, nine ABI head words, two length words, 32 B padded target data and 99,232 B padded proof |
+| Signed Type 2 transaction | **99,736 B** | Calldata plus 116 B for the [RLP envelope](../contracts/test/E2EAggregatorEntryPointV2.t.sol) |
 
-The signed transaction fits under [Geth's 128 KiB transaction pool limit](https://github.com/ethereum/go-ethereum/blob/master/core/txpool/legacypool/legacypool.go) for devp2p propagation, with 30,376 B to spare.
+The signed transaction fits under [Geth's 128 KiB transaction pool limit](https://github.com/ethereum/go-ethereum/blob/master/core/txpool/legacypool/legacypool.go) for devp2p propagation, with 31,336 B to spare.
 
 ### Break-even against raw signatures
 
@@ -47,14 +47,14 @@ For `t` signers, the raw transaction carries only the signatures, with all bytes
 
 | Comparison | First signer count | Boundary |
 | --- | ---: | --- |
-| Total gas | **`t* = 5`** | Four signatures cost 3,951,068 gas. Five cost 4,933,585 gas versus 4,725,417 for the quorum. |
-| Calldata | **`t* = 13`** | 12 signatures take 94,272 B. 13 take 102,128 B versus 100,580 B for `execute`. |
+| Total gas | **`t* = 5`** | Four signatures cost 3,951,068 gas. Five cost 4,933,585 gas versus 4,718,611 for the quorum. |
+| Calldata | **`t* = 13`** | 12 signatures take 94,272 B. 13 take 102,128 B versus 99,620 B for `execute`. |
 | 128 KiB propagation limit | **17** | 16 signatures take 125,696 B. 17 take 133,552 B before the transaction envelope, exceeding 131,072 B. |
 | EIP-7825 gas cap | **18** | 17 signatures cost 16,723,789 gas. 18 cost 17,706,306 gas. |
 
 ### Council and committee examples
 
-Each row assumes exactly the required number of signers and uses **4.73M gas / 100.7 KB** as the quorum reference. Only the capacity-16 fixture was measured. Proof length, capacity and target execution can change the actual cost. The council names illustrate thresholds.
+Each row assumes exactly the required number of signers and uses **4.72M gas / 99.7 KB** as the quorum reference. Only the capacity-16 fixture was measured. Proof length, capacity and target execution can change the actual cost. The council names illustrate thresholds.
 
 The size columns give signed Type 2 transaction bytes for raw signatures, including the RLP envelope. The two draft [leanSPHINCS parameter sets](https://github.com/ethereum/lean-sphincs/pull/90) use 5,646 B per 144-bit signature and 6,772 B per 160-bit signature. The gas ratio divides raw SLH-DSA gas by the quorum estimate.
 
@@ -63,10 +63,10 @@ The size columns give signed Type 2 transaction bytes for raw signatures, includ
 | 3-of-5 | 2.97M | 0.63x | 23,682 | 17,052 | 20,430 |
 | 8-of-11 (Base-style) | 7.88M | 1.67x | 62,962 | 45,282 | 54,290 |
 | 9-of-12 (Arbitrum-style) | 8.86M | **1.88x** | 70,820 | 50,928 | 61,062 |
-| 10-of-13 (Optimism-style) | 9.85M | 2.08x | 78,676 | 56,574 | 67,836 |
-| 16-of-21 | 15.74M | 3.33x | 125,812 | 90,452 | 108,468 |
-| 20-of-32 | 19.67M | 4.16x | 157,236 | 113,036 | 135,556 |
-| 64-of-128 | 62.90M | 13.31x | 502,900 | 361,460 | 433,524 |
+| 10-of-13 (Optimism-style) | 9.85M | 2.09x | 78,676 | 56,574 | 67,836 |
+| 16-of-21 | 15.74M | 3.34x | 125,812 | 90,452 | 108,468 |
+| 20-of-32 | 19.67M | 4.17x | 157,236 | 113,036 | 135,556 |
+| 64-of-128 | 62.90M | 13.33x | 502,900 | 361,460 | 433,524 |
 | 100-of-100 | 98.27M | **20.8x** | 785,716 | 564,716 | 677,316 |
 
 At **20-of-32**, raw SLH-DSA exceeds both the size and gas limits. The draft 160-bit leanSPHINCS transaction also exceeds 128 KiB at just over 135.5 KB. At **100-of-100**, all three raw schemes exceed both limits. Even the smallest raw payload incurs an EIP-7623 floor of `21,000 + 40 × 564,600 = 22,605,000` gas under the all-nonzero assumption.
@@ -88,7 +88,7 @@ The stage timers exclude key generation, roster setup and wire encoding. L0 incl
 
 ### One measured run
 
-On an 8-core Apple M1 Pro with 16 GB RAM (macOS 27.2.1 arm64, Rust 1.100.1, release build at `4965498`), the fresh **99,601 B** proof verified. The roster and policy differ from the committed **100,177 B** weighted controller proof. Other tests ran concurrently during part of this single run.
+On an 8-core Apple M1 Pro with 16 GB RAM (macOS 27.2.1 arm64, Rust 1.100.1, release build at `4965498`), the fresh **99,601 B** proof verified. This historical v1 benchmark uses a different roster, policy and wire format from the v2 **99,217 B** weighted controller proof. Other tests ran concurrently during part of this single run.
 
 | Stage | Elapsed (ms) |
 | --- | ---: |
@@ -124,6 +124,8 @@ Timing and peak RSS for generating the weighted fixture, larger rosters and full
 | L1b · `QuorumL1bAir<M>` | The fold verifies the group proofs for a common statement and enforces the count or weight threshold. `M` is the group count and `C = 4M` is the approval capacity. |
 | L2 · `QuorumWrapAir` | The outer proof checks the L1b commitment openings, DEEP consistency and FRI folds for the EVM verifier. |
 
+The v2 statement packs a 48-byte root, a 32-byte action digest and the unchanged 32-byte policy into 112 bytes. The controller stores the full root as `bytes32 rosterRootHi` and `bytes16 rosterRootLo`. The [ERC-8569 adapter](examples/ZeroDkgQuorumVerifierAdapter.sol) preserves selector `0xcf61b5e4` by checking a 32-byte Keccak commitment to the first 48 proof bytes. Each signer includes both root parts in its typed preimage. Migrate by rebuilding the roster and paths, deploying the v2 verifier and obtaining fresh signatures.
+
 The [roster](PROFILE.md#roster) is a 128-leaf Poseidon2-W12 Merkle tree. Occupied leaves bind each signer's `keyId` to its weight, are sorted by `keyId`, and are followed by empty leaves. L1a requires strictly increasing IDs within a group. L1b requires each nonempty group's minimum ID to exceed the preceding maximum. Together those constraints prevent double-counting across the entire quorum. Dummy proofs fill unused slots and contribute zero approvals and zero weight.
 
 ### Six-contract star verifier and controller
@@ -134,14 +136,14 @@ Both [Solidity 0.8.30 build profiles](foundry.toml) produce the same runtime siz
 
 | Verifier contract | Runtime size | Role |
 | --- | ---: | --- |
-| `QuorumRecursiveVerifier` | 5,454 B | Wire validation and helper dispatch |
-| `QuorumTranscriptAndFri` | 19,907 B | Transcript replay and outer FRI checks |
-| `QuorumWrapBinding` | 12,997 B | Bind the statement and L1b context to the wrap AIR |
+| `QuorumRecursiveVerifier` | 5,813 B | Wire validation and helper dispatch |
+| `QuorumTranscriptAndFri` | 19,941 B | Transcript replay and outer FRI checks |
+| `QuorumWrapBinding` | 12,999 B | Bind the statement and L1b context to the wrap AIR |
 | `QuorumWrapAirEval` | 11,942 B | Check the L2 AIR identity |
-| `QuorumRecAirEval` | 21,522 B | Evaluate the recursive portion of the L1b AIR |
-| `QuorumFoldEval` | 4,148 B | Complete the L1b AIR identity with the quorum fold constraints |
+| `QuorumRecAirEval` | 21,577 B | Evaluate the recursive portion of the L1b AIR |
+| `QuorumFoldEval` | 4,588 B | Complete the L1b AIR identity with the quorum fold constraints |
 
-[`ZeroDkgQuorumController(verifier, initialRoot, initialPolicy)`](contracts/src/ZeroDkgQuorumController.sol) pins the verifier address and runtime code hash. It rejects empty or `0xef01`-prefixed code at construction and rechecks the code hash before authorization. Execution, cancellation and rotation bind the chain, controller, program, active roster and policy. Execution and cancellation share a nonce map that persists across rotations.
+[`ZeroDkgQuorumController(verifier, initialRootHi, initialRootLo, initialPolicy)`](contracts/src/ZeroDkgQuorumController.sol) pins the verifier address and runtime code hash. It rejects empty or `0xef01`-prefixed code at construction and rechecks the code hash before authorization. Execution, cancellation and rotation bind the chain, controller, program, active roster and policy. Execution and cancellation share a nonce map that persists across rotations.
 
 ## Classical soundness budget
 
@@ -149,17 +151,17 @@ Layer and union figures are proven finite classical Johnson soundness bounds in 
 
 | Capacity `C` | L0 | L1a | L1b | L2 | Union | Wrap slots per query |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 | 111.837583 | 108.897480 | 103.242077 | 102.602516 | 101.820608 | 199 |
-| 64 | 111.837583 | 108.897480 | 103.241737 | 102.602516 | 101.637535 | 227 |
-| 128 | 111.837583 | 108.897480 | 103.240648 | 102.602516 | 101.424597 | 235 |
+| 16 | 111.837583 | 108.897418 | 103.242077 | 102.602516 | 101.820606 | 199 |
+| 64 | 111.837583 | 108.897418 | 103.241732 | 102.602516 | 101.637526 | 227 |
+| 128 | 111.837583 | 108.897418 | 103.240629 | 102.602516 | 101.424580 | 235 |
 
 ## Scope and limitations
 
 ### Roster rotation
 
-**The current quorum authorizes its successor.** Anyone can submit `rotateRoster(rotation, proof)` with a STARK proof of the current quorum's approval of the [11-word rotation preimage](PROFILE.md#outer-proof-and-canonical-wire). Its wire discriminant is `2`. The controller requires a valid successor policy with a strictly greater epoch, checks the inclusive validity window and consumes a separate sequential `rotationNonce` starting at zero. Old approvals expire on rotation, even if a later rotation restores the original root.
+**The current quorum authorizes its successor.** Anyone can submit `rotateRoster(rotation, proof)` with a STARK proof of the current quorum's approval of the [13-word rotation preimage](PROFILE.md#outer-proof-and-canonical-wire). Its wire discriminant is `2`. The controller requires a valid successor policy with a strictly greater epoch, checks the inclusive validity window and consumes a separate sequential `rotationNonce` starting at zero. Old approvals expire on rotation, even if a later rotation restores the original root.
 
-Initial and successor roots must be nonzero and contain four canonical big-endian Goldilocks limbs. **A canonical root alone cannot establish that the successor can sign.** Before requesting signatures, the coordinator must confirm key availability and use [`build_rotate_preimage`](crates/quorum-prover/src/wire.rs) to derive the root from the successor roster. [`Roster::meets_policy`](crates/quorum-air/src/roster.rs) checks unit weights in unweighted mode and threshold reachability within the new approval capacity. Skipping these off-chain checks can permanently lock the controller.
+Initial and successor roots must be nonzero and contain six canonical big-endian Goldilocks limbs. **A canonical root alone cannot establish that the successor can sign.** Before requesting signatures, the coordinator must confirm key availability and use [`build_rotate_preimage`](crates/quorum-prover/src/wire.rs) to derive the root from the successor roster. [`Roster::meets_policy`](crates/quorum-air/src/roster.rs) checks unit weights in unweighted mode and threshold reachability within the new approval capacity. Skipping these off-chain checks can permanently lock the controller.
 
 ### Signer privacy
 
@@ -167,13 +169,13 @@ The controller receives the proof, the public statement (`rosterRoot`, `actionDi
 
 ### Cryptographic assumptions
 
-The proof and roster use Poseidon2-W12 over Goldilocks (`p = 2^64 - 2^32 + 1`). The truncated roster digest requires a separate collision-binding analysis. The proof system also uses [`K384`](../crates/pq-hash/src/k384.rs), a 384-bit hash formed from 32 bytes of one domain-separated Keccak-256 output and 16 bytes of another. Signatures use SHA-256 as instantiated in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
+The proof and roster use Poseidon2-W12 over Goldilocks (`p = 2^64 - 2^32 + 1`). The roster uses all six output words (48 bytes). For an ideal digest with $p^6$ outputs the classical birthday and quantum BHT collision estimates are $3\log_2 p \approx 192$ and $2\log_2 p \approx 128$ bits, respectively. These estimates apply only to the roster hash. The proof system also uses [`K384`](../crates/pq-hash/src/k384.rs), a 384-bit hash formed from 32 bytes of one domain-separated Keccak-256 output and 16 bytes of another. Signatures use SHA-256 as instantiated in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
 
 The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. A future quartic extension field (`Fp4`) profile targets **>= 128 bits** of proven classical Johnson soundness. The [extension-field analysis](../docs/security-reduction.md) gives 129.84 and 129.74 bits for two proposed three-layer core profiles. The four-layer quorum would need its own bound.
 
 ## Offline reproduction
 
-The quorum workspace uses the frozen `pq-stark-prover` core at commit `7131cb2`. All changes from that baseline through `7ba2aea` are confined to `quorum/`.
+The quorum workspace uses the frozen `pq-stark-prover` core at commit `7131cb2`. The v2 changes are confined to `quorum/`.
 
 Run from the repository root with Rust 1.100.1, Foundry, Solidity 0.8.30 and cached dependencies. If the compiler is outside Foundry's cache, set `FOUNDRY_SOLC` to its absolute path. The Rust test verifies the committed proof without regenerating it.
 

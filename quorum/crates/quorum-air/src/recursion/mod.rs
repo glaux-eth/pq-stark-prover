@@ -25,7 +25,7 @@ use crate::l1a::{PERIOD, SLOT_COUNT};
 use slh_air::{SlhAir, SlhProof};
 
 const BASE_MAIN: usize = 177;
-const MAIN_WIDTH: usize = BASE_MAIN + 6;
+const MAIN_WIDTH: usize = BASE_MAIN + 8;
 const RESULT_COUNT: usize = 0;
 const LINK_ADDR: usize = 2;
 const LINK_COUNT: usize = 4;
@@ -44,7 +44,7 @@ const HASH_INIT: usize = OUTER + 4;
 const HASH_OUT: usize = OUTER + 5;
 pub(crate) const FIXED_WIDTH: usize = HASH_OUT + 1;
 const AUX_START: usize = MAIN_WIDTH + FIXED_WIDTH;
-const NEXT_AUX: usize = 33;
+const NEXT_AUX: usize = 35;
 
 const fn outer(period: usize) -> usize {
     if period > 8192 { OUTER } else { RANGE13 }

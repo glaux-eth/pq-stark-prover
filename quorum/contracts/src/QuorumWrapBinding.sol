@@ -42,7 +42,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
             t.trees = new Tree[](t.m == 4 ? 7 : 8);
             uint256 pos = 1;
             for (uint256 i; i < t.trees.length; ++i) {
-                uint256 width = i == 0 ? 183 : i == 1 ? 59 : i < 4 ? 21 : i == 7 && t.m == 16 ? 12 : 24;
+                uint256 width = i == 0 ? 185 : i == 1 ? 59 : i < 4 ? 21 : i == 7 && t.m == 16 ? 12 : 24;
                 uint256 depth = i == 1 ? 19 : i < 4 ? d : i == 7 ? 12 : d - 3 * (i - 3);
                 uint256 end = pos + width / 6 + 1 + depth;
                 t.trees[i] = Tree(pos, end, width, depth);
@@ -198,7 +198,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
 
     function _constants(State memory t, bytes calldata p, L1Derived calldata d) private pure {
         unchecked {
-            t.w = new uint256[](292);
+            t.w = new uint256[](296);
 
             uint256 sumA;
             uint256 sumB;
@@ -259,14 +259,14 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                 mstore(dst, shl(128, 1))
                 powers(dst, 0, 192, 32, rho)
                 let step := mload(add(dst, 192))
-                // Main blocks start at 0, fixed blocks at 183. Store every
+                // Main blocks start at 0, fixed blocks at 185. Store every
                 // power from the fixed tail through the shifted openings.
                 powers(dst, 192, mul(180, 32), 192, step)
-                powers(dst, mul(180, 32), mul(183, 32), 32, rho)
-                powers(dst, mul(183, 32), mul(237, 32), 192, step)
-                powers(dst, mul(237, 32), mul(291, 32), 32, rho)
-                sumA := horner(add(p.offset, 336), 256, rho)
-                sumB := times(horner(add(p.offset, add(336, mul(256, 24))), 36, rho), mload(add(dst, mul(256, 32))))
+                powers(dst, mul(180, 32), mul(185, 32), 32, rho)
+                powers(dst, mul(185, 32), mul(239, 32), 192, step)
+                powers(dst, mul(239, 32), mul(295, 32), 32, rho)
+                sumA := horner(add(p.offset, 336), 258, rho)
+                sumB := times(horner(add(p.offset, add(336, mul(258, 24))), 38, rho), mload(add(dst, mul(258, 32))))
             }
             uint256 z = d.z;
             _constant(t.r, 89, z);
@@ -362,9 +362,9 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
             let weights := add(mload(add(t, 128)), 32)
             let col := 0
             switch i
-            case 1 { col := 183 }
-            case 2 { col := 242 }
-            case 3 { col := 249 }
+            case 1 { col := 185 }
+            case 2 { col := 244 }
+            case 3 { col := 251 }
             let j := 0
             if lt(i, 2) {
                 baseRows(r, weights, l, n, col)
@@ -477,12 +477,12 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
             let r := mload(add(t, 352))
             let q := add(mload(add(t, 32)), 32)
             let trees := mload(add(t, 192))
-            let weights := add(add(mload(add(t, 128)), 32), mul(256, 32))
+            let weights := add(add(mload(add(t, 128)), 32), mul(258, 32))
             for { let j := 0 } lt(j, mload(indices)) { j := add(j, 1) } {
                 let col := byte(0, mload(add(add(indices, 32), j)))
                 let start := 1
-                if iszero(lt(col, 242)) {
-                    col := mul(sub(col, 242), 3)
+                if iszero(lt(col, 244)) {
+                    col := mul(sub(col, 244), 3)
                     start := mload(mload(add(trees, 96)))
                 }
                 let l := mload(add(q, shl(5, add(start, div(col, 6)))))
@@ -760,7 +760,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
     }
 
     /// The caller validates context limbs and recomputes the L1 transcript.
-    function evaluate(bytes calldata ctx8888, uint256 m, uint256 z2, L1Derived calldata derived)
+    function evaluate(bytes calldata ctx8984, uint256 m, uint256 z2, L1Derived calldata derived)
         external
         pure
         returns (uint256[116] memory)
@@ -769,6 +769,6 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
         assembly ("memory-safe") {
             mstore(0x40, 6304)
         }
-        return _binding(ctx8888, m, z2, derived);
+        return _binding(ctx8984, m, z2, derived);
     }
 }

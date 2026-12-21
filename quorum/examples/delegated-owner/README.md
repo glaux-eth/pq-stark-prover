@@ -8,7 +8,7 @@
 
 | Test | What it shows |
 |---|---|
-| `testSelfStopsTheDelegatedEoaAnsweringButNotItsConfiguration` | `rosterRoot()`, `policy()` and `SELF()` read back the council's values |
+| `testSelfStopsTheDelegatedEoaAnsweringButNotItsConfiguration` | `ROSTER_ROOT()`, `policy()` and `SELF()` read back the council's values |
 | `testEoaKeyPassesSafeEcdsaBranch` | Its key passes Safe 1.5.0 `v = 27/28` |
 | `testEoaKeyPassesSafeEthSignBranch` | Its key passes `v > 30` (eth_sign) |
 | `testEoaPassesSafeSenderAndApprovedHashBranch` | It passes `v = 1` as `msg.sender` or through `approveHash` |

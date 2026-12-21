@@ -50,8 +50,8 @@ contract ZeroDkgQuorumVerifierAdapter is IQuorumVerifier {
         returns (bool)
     {
         if (address(this) != SELF) return false;
-        // Match ZeroDkgQuorumController._authorize and QuorumWire.parse.
-        bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRoot, actionDigest, policy));
+        if (proof.length < 112 || keccak256(proof[:48]) != rosterRoot) return false;
+        bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, proof[:48], actionDigest, policy));
         bytes memory input = abi.encodeCall(IQuorumProofVerifier.verifyQuorumProof, (statementHash, policy, proof));
         return VerifierCall.check(address(verifier), verifierCodeHash, input);
     }

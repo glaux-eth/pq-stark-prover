@@ -21,13 +21,13 @@ fn check<const M: usize>(expected: f64) {
 
 #[test]
 fn finite_johnson_budget() {
-    check::<4>(101.820608);
-    check::<16>(101.637535);
-    check::<32>(101.424597);
+    check::<4>(101.820606);
+    check::<16>(101.637526);
+    check::<32>(101.424580);
     close(l0().proven_johnson_bits, 111.837583);
-    close(l1a().proven_johnson_bits, 108.897480);
+    close(l1a().proven_johnson_bits, 108.897418);
     close(l1b::<4>().proven_johnson_bits, 103.242077);
-    close(l1b::<16>().proven_johnson_bits, 103.241737);
-    close(l1b::<32>().proven_johnson_bits, 103.240648);
+    close(l1b::<16>().proven_johnson_bits, 103.241732);
+    close(l1b::<32>().proven_johnson_bits, 103.240629);
     close(l2().proven_johnson_bits, 102.602516);
 }

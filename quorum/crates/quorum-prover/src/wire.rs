@@ -10,10 +10,10 @@ use quorum_air::{
 };
 use stark_core::{Air, Error, Fft, Key, Proof, root};
 
-/// Keccak-256 of `glaux.quorum.stark.v1`.
+/// Keccak-256 of `glaux.quorum.stark.v2`.
 pub const PROGRAM_ID: Word = [
-    0xb8, 0x85, 0xee, 0x0b, 0xba, 0x72, 0xd5, 0x86, 0xf1, 0x89, 0xe9, 0x22, 0xbf, 0xd7, 0x65, 0xe9,
-    0x3d, 0x26, 0x2d, 0x20, 0x15, 0x3f, 0xed, 0xc8, 0xf7, 0xbe, 0x30, 0xea, 0x3b, 0xa0, 0xba, 0x7a,
+    0xff, 0xde, 0xee, 0xeb, 0x34, 0x49, 0x93, 0x6c, 0x02, 0x91, 0xc2, 0x11, 0x00, 0xb7, 0xe3, 0x7b,
+    0x24, 0x8a, 0x49, 0xec, 0x0a, 0xab, 0xda, 0x32, 0x1c, 0x48, 0x16, 0x8d, 0x56, 0x92, 0x53, 0x90,
 ];
 /// Keccak-256 of `glaux.quorum.action.v1`.
 pub const ACTION_TAG: Word = [
@@ -34,11 +34,11 @@ pub const ROTATE_TAG: Word = [
 const EXECUTE: u8 = 0;
 const CANCEL: u8 = 1;
 const ROTATE: u8 = 2;
-const STATEMENT_BYTES: usize = 96;
+const STATEMENT_BYTES: usize = 112;
 const PREFIX_BYTES: usize = STATEMENT_BYTES + 1;
-const EXECUTE_WORDS: usize = 13;
-const CANCEL_WORDS: usize = 8;
-const ROTATE_WORDS: usize = 11;
+const EXECUTE_WORDS: usize = 14;
+const CANCEL_WORDS: usize = 9;
+const ROTATE_WORDS: usize = 13;
 const L2_HEADER_BYTES: usize = 4664;
 const L2_OOD: core::ops::Range<usize> = 96..2976;
 const L2_FINAL: core::ops::Range<usize> = 3120..4656;
@@ -95,7 +95,7 @@ type Result<T> = core::result::Result<T, WireError>;
 pub struct RotationContext {
     pub chain_id: Word,
     pub controller: [u8; 20],
-    pub old_root: Word,
+    pub old_root: quorum_air::DigestBytes,
     pub old_policy: Policy,
     pub rotation_nonce: u64,
     pub valid_after: u64,
@@ -116,13 +116,14 @@ pub fn build_rotate_preimage(
     words[1] = context.chain_id;
     words[2][12..].copy_from_slice(&context.controller);
     words[3] = PROGRAM_ID;
-    words[4] = context.old_root;
-    words[5] = context.old_policy.to_bytes();
-    words[6][24..].copy_from_slice(&context.rotation_nonce.to_be_bytes());
-    words[7] = encode_hash(successor.root());
-    words[8] = new_policy.to_bytes();
-    words[9][24..].copy_from_slice(&context.valid_after.to_be_bytes());
-    words[10][24..].copy_from_slice(&context.valid_until.to_be_bytes());
+    check_root(&context.old_root)?;
+    words[4..6].as_flattened_mut()[..48].copy_from_slice(&context.old_root);
+    words[6] = context.old_policy.to_bytes();
+    words[7][24..].copy_from_slice(&context.rotation_nonce.to_be_bytes());
+    words[8..10].as_flattened_mut()[..48].copy_from_slice(&encode_hash(successor.root()));
+    words[10] = new_policy.to_bytes();
+    words[11][24..].copy_from_slice(&context.valid_after.to_be_bytes());
+    words[12][24..].copy_from_slice(&context.valid_until.to_be_bytes());
     check_rotation(&words, context.old_policy)?;
     Ok(ActionPreimage::Rotate(words))
 }
@@ -202,13 +203,20 @@ impl<'a> Body<'a> {
     }
 }
 
+fn check_root(root: &quorum_air::DigestBytes) -> Result<()> {
+    if *root == [0; 48] || decode_hash(root).is_err() {
+        return Err(WireError::Preimage);
+    }
+    Ok(())
+}
+
 fn check_rotation(words: &[Word], current: Policy) -> Result<()> {
-    let next = Policy::from_bytes(&words[8]).map_err(|_| WireError::Preimage)?;
-    if words[7] == [0; 32]
-        || decode_hash(&words[7]).is_err()
+    let next = Policy::from_bytes(&words[10]).map_err(|_| WireError::Preimage)?;
+    check_root(words[8..10].as_flattened().first_chunk().unwrap())?;
+    if words[9][16..] != [0; 16]
         || next.epoch() <= current.epoch()
-        || words[9][..24] != [0; 24]
-        || words[9] > words[10]
+        || words[11][..24] != [0; 24]
+        || words[11] > words[12]
     {
         return Err(WireError::Preimage);
     }
@@ -228,25 +236,27 @@ fn check_preimage(
         ROTATE => ROTATE_TAG,
         _ => return Err(WireError::Tag),
     };
+    check_root(&statement.roster_root)?;
     if words[0] != expected
         || words[2][..12] != [0; 12]
-        || words[6][..24] != [0; 24]
+        || words[7][..24] != [0; 24]
         || words.last().unwrap()[..24] != [0; 24]
         || words[3] != PROGRAM_ID
-        || words[4] != statement.roster_root
-        || words[5] != statement.policy_word
+        || words[4..6].as_flattened()[..48] != statement.roster_root
+        || words[5][16..] != [0; 16]
+        || words[6] != statement.policy_word
     {
         return Err(WireError::Preimage);
     }
     if tag == ROTATE {
         check_rotation(words, policy)?;
     } else if tag == EXECUTE {
-        if words[7][..12] != [0; 12] || words[9][..24] != [0; 24] || words[11][..24] != [0; 24] {
+        if words[8][..12] != [0; 12] || words[10][..24] != [0; 24] || words[12][..24] != [0; 24] {
             return Err(WireError::Preimage);
         }
         let mut modexp = [0; 32];
         modexp[31] = 5;
-        if words[7] == modexp {
+        if words[8] == modexp {
             return Err(WireError::ModexpTarget);
         }
     }

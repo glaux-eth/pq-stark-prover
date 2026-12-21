@@ -46,7 +46,7 @@ fn make_request(
     weight: u32,
     threshold: u32,
     proofs: [&[u8]; 2],
-    digest: impl FnOnce([u8; 32], [u8; 32]) -> [u8; 32],
+    digest: impl FnOnce([u8; 48], [u8; 32]) -> [u8; 32],
 ) -> ProveRequest {
     let mut proofs = proofs.into_iter();
     build_request(capacity, weight, threshold, digest, |_, _, _| {
@@ -58,7 +58,7 @@ fn build_request(
     capacity: Capacity,
     weight: u32,
     threshold: u32,
-    digest: impl FnOnce([u8; 32], [u8; 32]) -> [u8; 32],
+    digest: impl FnOnce([u8; 48], [u8; 32]) -> [u8; 32],
     mut prove_l0: impl FnMut(&[u8; 32], &slh_dsa::SecretKey, &[u8; 32]) -> SlhProof,
 ) -> ProveRequest {
     let keys = [[1, 2, 3], [4, 5, 6]].map(|[a, b, c]| {
@@ -213,7 +213,7 @@ fn reject_requests(capacity: Capacity, caches: &Caches) {
 /// of the proof can be altered.
 fn reject_tampering(mut certificate: QuorumCertificate) {
     // Roster root, action digest, mode, capacity, threshold and epoch.
-    for byte in [0, 32, 65, 67, 75, 82] {
+    for byte in [0, 32, 47, 48, 81, 83, 91, 98] {
         certificate.statement[byte] ^= 1;
         assert!(verify(&certificate).is_err(), "statement byte {byte}");
         certificate.statement[byte] ^= 1;
@@ -223,9 +223,9 @@ fn reject_tampering(mut certificate: QuorumCertificate) {
     let other = Capacity::ALL.into_iter().find(|&c| c != genuine).unwrap();
     certificate.capacity = other;
     assert_eq!(verify(&certificate), Err(ProveError::Capacity));
-    certificate.statement[67] = other as u8;
+    certificate.statement[83] = other as u8;
     assert!(verify(&certificate).is_err(), "proof under another key");
-    certificate.statement[67] = genuine as u8;
+    certificate.statement[83] = genuine as u8;
     certificate.capacity = genuine;
 
     certificate.l1b.nonce ^= 1;
@@ -277,29 +277,51 @@ fn e2e<const M: usize>(mut req: ProveRequest, capacity: Capacity) -> QuorumCerti
     certificate
 }
 
-fn execute_preimage(root: [u8; 32], policy: [u8; 32]) -> ActionPreimage {
-    let mut words = [[0u8; 32]; 13];
+fn execute_preimage(root: [u8; 48], policy: [u8; 32]) -> ActionPreimage {
+    let mut words = [[0u8; 32]; 14];
     words[0] = ACTION_TAG;
     words[1][31] = 1;
     words[2][31] = 0x11;
     words[3] = PROGRAM_ID;
-    words[4] = root;
-    words[5] = policy;
-    words[7][31] = 0x22;
-    words[9][24..].copy_from_slice(&100_000u64.to_be_bytes());
-    words[10] = keccak256(b"");
-    words[12][24..].copy_from_slice(&3600u64.to_be_bytes());
+    words[4..6].as_flattened_mut()[..48].copy_from_slice(&root);
+    words[6] = policy;
+    words[8][31] = 0x22;
+    words[10][24..].copy_from_slice(&100_000u64.to_be_bytes());
+    words[11] = keccak256(b"");
+    words[13][24..].copy_from_slice(&3600u64.to_be_bytes());
     ActionPreimage::Execute(words)
 }
 
+#[test]
+#[ignore = "regenerates the execute approval proofs"]
+fn export_wire_approvals() {
+    let cache = slh_air::preprocess_slh_l0().unwrap();
+    let mut i = 0;
+    build_request(
+        Capacity::C16,
+        u32::MAX,
+        u32::MAX,
+        |root, policy| keccak256(execute_preimage(root, policy).as_bytes()),
+        |public, secret, digest| {
+            let signature = slh_dsa::sign_pure(secret, digest, None);
+            let proof = slh_air::prove_slh_l0(&cache, public, digest, &signature).unwrap();
+            i += 1;
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/wire-approval-{i}.bin"));
+            std::fs::write(file, proof.to_bytes()).unwrap();
+            proof
+        },
+    );
+}
+
 const CONTROLLER_CALLDATA: &[u8] = b"quorum";
-const CONTROLLER_WIRE_BYTES: usize = 100_177;
+const CONTROLLER_WIRE_BYTES: usize = 99_217;
 
 fn controller_fixture_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/quorum")
 }
 
-fn controller_preimage(root: [u8; 32], policy: [u8; 32]) -> ActionPreimage {
+fn controller_preimage(root: [u8; 48], policy: [u8; 32]) -> ActionPreimage {
     let ActionPreimage::Execute(mut words) = execute_preimage(root, policy) else {
         unreachable!()
     };
@@ -308,10 +330,10 @@ fn controller_preimage(root: [u8; 32], policy: [u8; 32]) -> ActionPreimage {
         0x1d, 0x14, 0x99, 0xe6, 0x22, 0xd6, 0x96, 0x89, 0xcd, 0xf9, 0x00, 0x4d, 0x05, 0xec, 0x54,
         0x7d, 0x65, 0x0f, 0xf2, 0x11,
     ]);
-    words[6][31] = 1;
-    words[7][30..].copy_from_slice(&0x1000u16.to_be_bytes());
-    words[8][31] = 1;
-    words[10] = keccak256(CONTROLLER_CALLDATA);
+    words[7][31] = 1;
+    words[8][30..].copy_from_slice(&0x1000u16.to_be_bytes());
+    words[9][31] = 1;
+    words[11] = keccak256(CONTROLLER_CALLDATA);
     ActionPreimage::Execute(words)
 }
 
@@ -349,20 +371,20 @@ fn controller_fixture_metadata(action: &ActionPreimage, hash: [u8; 32], wire: &[
 }}
 "#,
         hex(&hash),
-        hex(&words[5]),
-        hex(&words[4]),
+        hex(&words[6]),
+        hex(&words[4..6].as_flattened()[..48]),
         wire.len(),
         hex(&keccak256(wire)),
         number(1),
         hex(&words[2][12..]),
         hex(CONTROLLER_CALLDATA),
-        number(6),
-        hex(&words[7][12..]),
-        number(8),
+        number(7),
+        hex(&words[8][12..]),
         number(9),
-        hex(&words[10]),
-        number(11),
-        number(12)
+        number(10),
+        hex(&words[11]),
+        number(12),
+        number(13)
     )
 }
 
@@ -372,7 +394,7 @@ fn verify_committed_controller_fixture() {
     let wire = std::fs::read(dir.join("controller-execute.bin")).unwrap();
     assert_eq!(wire.len(), CONTROLLER_WIRE_BYTES);
 
-    let statement = wire.first_chunk::<96>().unwrap();
+    let statement = wire.first_chunk::<112>().unwrap();
     let ParentStatement {
         roster_root,
         action_digest,
@@ -380,10 +402,10 @@ fn verify_committed_controller_fixture() {
     } = ParentStatement::from_bytes(*statement);
     let action = controller_preimage(roster_root, policy_word);
     assert_eq!(keccak256(action.as_bytes()), action_digest);
-    assert_eq!(&wire[97..97 + 416], action.as_bytes());
+    assert_eq!(&wire[113..113 + 448], action.as_bytes());
 
     // The final eight bytes of the L2 header carry the grinding witness, pinned by wireKeccak256.
-    let outer = 97 + 416 + quorum_air::wrap::CONTEXT_BYTES;
+    let outer = 113 + 448 + quorum_air::wrap::CONTEXT_BYTES;
     assert_ne!(&wire[outer + 4656..outer + 4664], &[0u8; 8]);
 
     let hash = statement_hash(statement);
@@ -431,7 +453,6 @@ fn export_controller_fixture() {
     };
     let action = controller_preimage(request.stmt.roster_root, request.stmt.policy_word);
     let wire = encode_quorum_proof(&certificate.statement, &action, &wrapped);
-    assert_eq!(wire.len(), CONTROLLER_WIRE_BYTES);
     verify_quorum_proof(hash, request.stmt.policy_word, &wire).unwrap();
     let dir = controller_fixture_dir();
     std::fs::write(
@@ -449,9 +470,9 @@ fn export_controller_fixture() {
 /// Every section of a complete execute proof is bound, and each check that
 /// precedes proof verification reports its own error.
 fn reject_wire_tampering(hash: [u8; 32], policy: [u8; 32], wire: &[u8]) {
-    const PREIMAGE: usize = 97;
-    const CONTEXT: usize = PREIMAGE + 416;
-    const OUTER: usize = CONTEXT + 8888;
+    const PREIMAGE: usize = 113;
+    const CONTEXT: usize = PREIMAGE + 448;
+    const OUTER: usize = CONTEXT + quorum_air::wrap::CONTEXT_BYTES;
     const MULTIPROOF: usize = OUTER + 4664;
     let check = |bad: &[u8]| verify_quorum_proof(hash, policy, bad);
     let set = |at: usize, bytes: &[u8]| {
@@ -473,23 +494,23 @@ fn reject_wire_tampering(hash: [u8; 32], policy: [u8; 32], wire: &[u8]) {
         verify_quorum_proof(hash, other, wire),
         Err(WireError::Policy)
     );
-    for at in [0, 32, 64, 95] {
+    for at in [0, 32, 47, 48, 80, 111] {
         assert_eq!(flip(at), Err(WireError::Statement), "statement byte {at}");
     }
-    assert_eq!(set(96, &[3]), Err(WireError::Tag));
+    assert_eq!(set(112, &[3]), Err(WireError::Tag));
     // Both other layouts require a different domain from the action tag.
-    assert_eq!(set(96, &[2]), Err(WireError::Preimage));
-    assert_eq!(set(96, &[1]), Err(WireError::Preimage));
+    assert_eq!(set(112, &[2]), Err(WireError::Preimage));
+    assert_eq!(set(112, &[1]), Err(WireError::Preimage));
     assert_eq!(flip(PREIMAGE + 63), Err(WireError::Preimage));
 
     let modulus = P.to_be_bytes();
-    for at in [CONTEXT, CONTEXT + 8872, OUTER + 96, OUTER + 4648] {
+    for at in [CONTEXT, CONTEXT + 8968, OUTER + 96, OUTER + 4648] {
         assert_eq!(set(at, &modulus), Err(WireError::Canonical), "word {at}");
     }
     assert_eq!(flip(CONTEXT + 335), Err(WireError::UnusedRoot));
 
     // Roots, the first and last bytes of each field section, and both nonces.
-    for at in [0, 48, 96, 144, 336, 7343, 7344, 8879, 8880, 8887] {
+    for at in [0, 48, 96, 144, 336, 7439, 7440, 8975, 8976, 8983] {
         assert!(flip(CONTEXT + at).is_err(), "context byte {at}");
     }
     for at in [0, 48, 96, 2975, 2976, 3120, 4655, 4656, 4663] {

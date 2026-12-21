@@ -14,17 +14,23 @@ interface IERC1271 {
 /// @notice The consumer supplies a domain-separated digest and enforces replay protection.
 /// @dev Use ZeroDkgSafeTxSigner for Safe transactions or ZeroDkgErc1271DigestSigner for application hashes.
 contract SafeQuorumErc1271Signer is IERC1271 {
+    error InvalidRoster();
     address public immutable SELF;
     IQuorumVerifier public immutable verifier;
     bytes32 public immutable verifierCodeHash;
-    bytes32 public immutable rosterRoot;
+    bytes32 public immutable ROSTER_ROOT;
+    bytes32 public immutable rosterRootHi;
+    bytes16 public immutable rosterRootLo;
     uint256 public immutable policy;
 
-    constructor(IQuorumVerifier verifier_, bytes32 rosterRoot_, uint256 policy_) {
+    constructor(IQuorumVerifier verifier_, bytes32 rosterRootHi_, bytes16 rosterRootLo_, uint256 policy_) {
         SELF = address(this);
         verifierCodeHash = VerifierCall.pin(address(verifier_));
         verifier = verifier_;
-        rosterRoot = rosterRoot_;
+        if (!Wire.isCanonicalDigest48(rosterRootHi_, rosterRootLo_)) revert InvalidRoster();
+        rosterRootHi = rosterRootHi_;
+        rosterRootLo = rosterRootLo_;
+        ROSTER_ROOT = keccak256(abi.encodePacked(rosterRootHi_, rosterRootLo_));
         policy = policy_;
     }
 
@@ -45,7 +51,7 @@ contract SafeQuorumErc1271Signer is IERC1271 {
         if (address(this) != SELF) return 0xffffffff;
         (bool ok, bytes32 digest, bytes calldata proof) = _prepare(hash, signature);
         if (!ok) return 0xffffffff;
-        bytes memory input = abi.encodeCall(IQuorumVerifier.verifyQuorum, (rosterRoot, digest, policy, proof));
+        bytes memory input = abi.encodeCall(IQuorumVerifier.verifyQuorum, (ROSTER_ROOT, digest, policy, proof));
         if (!VerifierCall.check(address(verifier), verifierCodeHash, input)) return 0xffffffff;
         return IERC1271.isValidSignature.selector;
     }
@@ -58,8 +64,8 @@ contract ZeroDkgSafeTxSigner is SafeQuorumErc1271Signer {
     error WindowRequired();
     error InvalidWindow();
 
-    constructor(IQuorumVerifier verifier_, bytes32 rosterRoot_, uint256 policy_)
-        SafeQuorumErc1271Signer(verifier_, rosterRoot_, policy_)
+    constructor(IQuorumVerifier verifier_, bytes32 rosterRootHi_, bytes16 rosterRootLo_, uint256 policy_)
+        SafeQuorumErc1271Signer(verifier_, rosterRootHi_, rosterRootLo_, policy_)
     {}
 
     function actionDigest(bytes32) public pure virtual override returns (bytes32) {
@@ -71,7 +77,16 @@ contract ZeroDkgSafeTxSigner is SafeQuorumErc1271Signer {
         // The signer occupies both address fields. Safe's transaction hash already commits to its nonce.
         Controller.Action memory action = Controller.Action(0, address(this), 0, 0, hash, validAfter, validUntil);
         return keccak256(
-            abi.encode(Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, rosterRoot, policy, action)
+            abi.encode(
+                Wire.ACTION_TAG,
+                block.chainid,
+                address(this),
+                Runtime.PROGRAM_ID,
+                rosterRootHi,
+                rosterRootLo,
+                policy,
+                action
+            )
         );
     }
 
@@ -96,8 +111,8 @@ contract ZeroDkgSafeTxSigner is SafeQuorumErc1271Signer {
 contract ZeroDkgErc1271DigestSigner is ZeroDkgSafeTxSigner {
     bytes32 public constant ERC1271_DIGEST_TAG = keccak256("glaux.quorum.erc1271.digest.v1");
 
-    constructor(IQuorumVerifier verifier_, bytes32 rosterRoot_, uint256 policy_)
-        ZeroDkgSafeTxSigner(verifier_, rosterRoot_, policy_)
+    constructor(IQuorumVerifier verifier_, bytes32 rosterRootHi_, bytes16 rosterRootLo_, uint256 policy_)
+        ZeroDkgSafeTxSigner(verifier_, rosterRootHi_, rosterRootLo_, policy_)
     {}
 
     function actionDigest(bytes32 hash, uint64 validAfter, uint64 validUntil) public view override returns (bytes32) {

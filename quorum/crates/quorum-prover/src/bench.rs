@@ -85,18 +85,18 @@ fn parse(args: &[OsString]) -> Result<Options, &'static str> {
     })
 }
 
-fn execute(root: Word, policy: Word) -> ActionPreimage {
-    let mut words = [[0; 32]; 13];
+fn execute(root: quorum_air::DigestBytes, policy: Word) -> ActionPreimage {
+    let mut words = [[0; 32]; 14];
     words[0] = ACTION_TAG;
     words[1][31] = 1;
     words[2][31] = 0x11;
     words[3] = PROGRAM_ID;
-    words[4] = root;
-    words[5] = policy;
-    words[7][31] = 0x22;
-    words[9][24..].copy_from_slice(&100_000u64.to_be_bytes());
-    words[10] = keccak256(b"");
-    words[12][24..].copy_from_slice(&3600u64.to_be_bytes());
+    words[4..6].as_flattened_mut()[..48].copy_from_slice(&root);
+    words[6] = policy;
+    words[8][31] = 0x22;
+    words[10][24..].copy_from_slice(&100_000u64.to_be_bytes());
+    words[11] = keccak256(b"");
+    words[13][24..].copy_from_slice(&3600u64.to_be_bytes());
     ActionPreimage::Execute(words)
 }
 
@@ -436,13 +436,13 @@ mod tests {
         );
         opts.skip_l2 = false;
         measurements.l2_wrap_prove_ms = Some(6.5);
-        measurements.wire_bytes = Some(100177);
+        measurements.wire_bytes = Some(99217);
         assert_eq!(
             measurements.report(&opts, Some(1234), Some(8)),
             report
                 .replace("true", "false")
                 .replace("wrap_prove_ms\":null", "wrap_prove_ms\":6.500")
-                .replace("wire_bytes\":null", "wire_bytes\":100177")
+                .replace("wire_bytes\":null", "wire_bytes\":99217")
                 .replace("peak_rss_kib\":null", "peak_rss_kib\":1234")
         );
     }

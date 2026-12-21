@@ -22,7 +22,7 @@ struct QuorumTranscript {
 }
 
 interface IQuorumTranscriptAndFri {
-    function run(bytes32 sh, bytes calldata stmt96, uint256 m, bytes calldata ctx8888, bytes calldata l2)
+    function run(bytes32 sh, bytes calldata stmt112, uint256 m, bytes calldata ctx8984, bytes calldata l2)
         external
         pure
         returns (QuorumTranscript memory);
@@ -30,7 +30,7 @@ interface IQuorumTranscriptAndFri {
 
 interface IQuorumRecAirEval {
     function evaluate(
-        bytes calldata ctx8888,
+        bytes calldata ctx8984,
         uint256 m,
         uint256 gamma,
         uint256 beta,
@@ -42,7 +42,7 @@ interface IQuorumRecAirEval {
 
 interface IQuorumFoldEval {
     function evaluate(
-        bytes calldata ctx8888,
+        bytes calldata ctx8984,
         uint256 m,
         uint256 gamma,
         uint256 beta,
@@ -55,7 +55,7 @@ interface IQuorumFoldEval {
 }
 
 interface IQuorumWrapBinding {
-    function evaluate(bytes calldata ctx8888, uint256 m, uint256 z2, L1Derived calldata derived)
+    function evaluate(bytes calldata ctx8984, uint256 m, uint256 z2, L1Derived calldata derived)
         external
         pure
         returns (uint256[116] memory);

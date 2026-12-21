@@ -165,8 +165,8 @@ fn group(count: u8, weight: u64, min: u64, max: u64) -> GroupSummary {
     GroupSummary {
         count,
         weight,
-        min: [fp(min), Fp::ZERO, Fp::ZERO, Fp::ZERO],
-        max: [fp(max), Fp::ZERO, Fp::ZERO, Fp::ZERO],
+        min: [fp(min), Fp::ZERO, Fp::ZERO, Fp::ZERO, Fp::ZERO, Fp::ZERO],
+        max: [fp(max), Fp::ZERO, Fp::ZERO, Fp::ZERO, Fp::ZERO, Fp::ZERO],
     }
 }
 
@@ -175,7 +175,7 @@ fn raw_trace_fold_mutations() {
     let air = TestParent(Engine::new().unwrap());
     let fixed = air.0.fixed_columns();
     let statement = Statement {
-        roster_root: encode_hash([fp(23); 4]),
+        roster_root: encode_hash([fp(23); 6]),
         action_digest: [73; 32],
         policy_word: Policy::new(Mode::Weighted, 16, u32::MAX, 1)
             .unwrap()
@@ -244,7 +244,7 @@ fn raw_trace_fold_mutations() {
             })
         });
         let failed_range = |row| {
-            evaluation.row(&main, &fixed, row)[272..286]
+            evaluation.row(&main, &fixed, row)[276..290]
                 .iter()
                 .any(|&v| v != Fp3::ZERO)
         };

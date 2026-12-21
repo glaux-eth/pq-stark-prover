@@ -14,15 +14,15 @@ type Parent = QuorumL1bAir<4>;
 fn geometry() {
     assert_eq!(
         (Parent::MAIN_COLS, Parent::PREP_COLS, Parent::AUX_COLS),
-        (183, 59, 7)
+        (185, 59, 7)
     );
     assert_eq!(
         (Parent::NUM_CONSTRAINTS, Parent::PUBLIC_INPUTS_LEN),
-        (286, 18)
+        (290, 18)
     );
-    assert_eq!(Parent::NEXT_COLS.len(), 36);
+    assert_eq!(Parent::NEXT_COLS.len(), 38);
     assert_eq!(Parent::NEXT_COLS, L1B_NEXT);
-    assert_eq!((L1B_AUX_START, ood_len::<Parent>()), (242, 292));
+    assert_eq!((L1B_AUX_START, ood_len::<Parent>()), (244, 296));
     assert!(matches!(QuorumL1bAir::<2>::new(), Err(Error::Parameters)));
     assert_eq!(
         Capacity::ALL.map(|c| (c.m(), c.query_bits())),
@@ -66,12 +66,12 @@ impl core::ops::Mul for Degree {
 fn check_fit<const M: usize>() {
     let air = QuorumL1bAir::<M>::new().unwrap();
     let geometry = air.geometry();
-    assert_eq!(geometry.verifier_end, 6_755);
+    assert_eq!(geometry.verifier_end, 6_759);
     assert!(geometry.verifier_end <= l1b::L1B_QUORUM_ROWS.start);
     assert!(geometry.quorum_end < L1B_PERIOD);
     assert!(geometry.alu_lanes.into_iter().all(|n| n < L1B_PERIOD));
     let fixed = air.fixed_columns();
-    for (column, n) in [(55, 3), (56, 1), (57, 1), (58, 135)] {
+    for (column, n) in [(55, 3), (56, 2), (57, 2), (58, 183)] {
         let rows: Vec<_> = (0..L1B_PERIOD)
             .filter(|&r| fixed[column][r] == Fp::ONE)
             .collect();
@@ -82,8 +82,8 @@ fn check_fit<const M: usize>() {
     air.eval_constraints(
         Frame {
             x: Degree(1),
-            current: &[Degree(1); 249],
-            next: &[Degree(1); 36],
+            current: &[Degree(1); 251],
+            next: &[Degree(1); 38],
             public: &[Fp::ZERO; 18],
             challenges: [Degree(0); 2],
             public_eval: Degree(0),
@@ -135,20 +135,20 @@ fn field(x: u32) -> Fp3 {
 #[test]
 fn quorum_residual_order() {
     let air = Parent::new().unwrap();
-    let mut c = [Fp3::ZERO; 249];
-    let mut next = [Fp3::ZERO; 36];
+    let mut c = [Fp3::ZERO; 251];
+    let mut next = [Fp3::ZERO; 38];
     let carry: [Fp3; 6] = core::array::from_fn(|i| field(23 + i as u32));
     let port: [Fp3; 6] = core::array::from_fn(|i| field(37 + i as u32));
     let shifted: [Fp3; 6] = core::array::from_fn(|i| field(53 + i as u32));
     c[130..136].copy_from_slice(&port);
     c[177..183].copy_from_slice(&carry);
     next[27..33].copy_from_slice(&shifted);
-    c[248] = field(41);
+    c[250] = field(41);
     c[174] = field(47);
-    c[183 + 15] = field(3);
-    c[183 + 56] = field(5);
-    c[183 + 57] = field(7);
-    c[183 + 58] = field(11);
+    c[185 + 15] = field(3);
+    c[185 + 56] = field(5);
+    c[185 + 57] = field(7);
+    c[185 + 58] = field(11);
     let bits: [Fp3; 8] = core::array::from_fn(|i| field(2 + i as u32));
     c[..8].copy_from_slice(&bits);
     let mut residuals = Vec::new();
@@ -170,6 +170,7 @@ fn quorum_residual_order() {
             shifted[i] - carry[i] - field(3) * (port[i] - carry[i]) + port[i],
         ]);
     }
+    expected.extend([Fp3::ZERO; 4]);
     expected.extend((0..6).map(|i| field(5) * (port[i] - carry[i])));
     expected
         .extend((0..6).map(|i| field(7) * (port[i] - if i == 0 { field(47) } else { Fp3::ZERO })));
@@ -209,21 +210,37 @@ fn mutations() {
         residuals
     };
     let row = |r: usize| {
-        let mut c = [Fp3::ZERO; 249];
+        let mut c = [Fp3::ZERO; 251];
         let x = g.pow(r as u64);
         c[174] = field((r / L1B_PERIOD) as u32);
         c[175] = Fp3::from_base((x - Fp::ONE).inv().unwrap_or_default());
         c[176] = Fp3::from_base((x - last).inv().unwrap_or_default());
         for (i, col) in fixed.iter().enumerate() {
-            c[183 + i] = Fp3::from_base(col[r % L1B_PERIOD]);
+            c[185 + i] = Fp3::from_base(col[r % L1B_PERIOD]);
         }
         (Fp3::from_base(x), c)
     };
 
+    for i in 0..2 {
+        let (x, mut c) = row(L1B_PERIOD - 2);
+        let mut next = [Fp3::ZERO; 38];
+        c[130 + i] = field(97);
+        assert_ne!(check(x, &c, &next)[261 + 2 * i], Fp3::ZERO);
+        next[33 + i] = field(97);
+        assert_eq!(check(x, &c, &next)[261 + 2 * i], Fp3::ZERO);
+        let high = (0..L1B_PERIOD)
+            .find(|&r| fixed[56][r] == Fp::ONE && fixed[8][r] == Fp::ONE)
+            .unwrap();
+        let (x, mut c) = row(L1B_PERIOD + high);
+        c[183 + i] = field(97);
+        assert_ne!(check(x, &c, &next)[264 + i], Fp3::ZERO);
+        c[130 + i] = field(97);
+        assert_eq!(check(x, &c, &next)[264 + i], Fp3::ZERO);
+    }
     for end in [L1B_PERIOD - 1, 2 * L1B_PERIOD - 1, n - 1] {
         let (x, mut c) = row(end);
-        let mut next = [Fp3::ZERO; 36];
-        c[248] = public_eval;
+        let mut next = [Fp3::ZERO; 38];
+        c[250] = public_eval;
         c[130] = field(258);
         c[131] = field(77);
         if end != n - 1 {
@@ -236,20 +253,20 @@ fn mutations() {
             assert_ne!(check(x, &c, &next)[residual], Fp3::ZERO, "row {end}");
             next[col] -= change;
         }
-        c[248] += Fp3::ONE;
+        c[250] += Fp3::ONE;
         assert_ne!(check(x, &c, &next)[247], Fp3::ZERO, "row {end}");
     }
     let (x, mut c) = row(L1B_PERIOD);
-    let mut next = [Fp3::ZERO; 36];
+    let mut next = [Fp3::ZERO; 38];
     c[177] = field(258);
     next[27] = c[177];
     assert_eq!(check(x, &c, &next)[249], Fp3::ZERO);
     next[27] -= field(256);
     assert_ne!(check(x, &c, &next)[249], Fp3::ZERO);
-    for (column, residual) in [(56, 260), (57, 266), (58, 280)] {
+    for (column, residual) in [(56, 264), (57, 270), (58, 284)] {
         let r = fixed[column].iter().position(|&x| x == Fp::ONE).unwrap() + L1B_PERIOD;
         let (x, mut c) = row(r);
-        let mut next = [Fp3::ZERO; 36];
+        let mut next = [Fp3::ZERO; 38];
         let good = match column {
             56 => {
                 c[177] = field(258);
@@ -271,8 +288,8 @@ fn mutations() {
     let r = fixed[55].iter().position(|&x| x == Fp::ONE).unwrap();
     let (x, mut c) = row(r);
     c[130..136].fill(field(9));
-    let mut next = [Fp3::ZERO; 36];
-    next[35] = air.public_eval(&public[..6], challenges);
+    let mut next = [Fp3::ZERO; 38];
+    next[37] = air.public_eval(&public[..6], challenges);
     let original = check(x, &c, &next);
     c[130] += Fp3::ONE;
     let changed = check(x, &c, &next);

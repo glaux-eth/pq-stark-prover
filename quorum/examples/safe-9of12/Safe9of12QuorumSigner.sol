@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.30;
 
-import {QuorumRecursiveVerifier} from "../../contracts/src/QuorumRecursiveVerifier.sol";
+import {IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {QuorumWire as Wire} from "../../contracts/src/QuorumWire.sol";
 import {QuorumRuntime as Runtime} from "../../contracts/src/generated/QuorumRuntime.sol";
 
@@ -18,10 +18,8 @@ function safe9of12Policy(uint64 epoch) pure returns (uint256) {
     return (uint256(0x01000710) << 224) | (uint256(9) << 160) | (uint256(epoch) << 96);
 }
 
-/// @notice Shared ERC-1271 path. Pins one QuorumRecursiveVerifier and calls
-///         verifyQuorumProof(bytes32 statementHash, uint256 policyWord, bytes calldata proof).
-/// @dev Unaudited research example. Mirrors ZeroDkgQuorumController's verifier pinning and its
-///      statement hash. Any verifier failure, malformed proof or code-hash drift yields 0xffffffff.
+/// @notice Shared ERC-1271 path. Pins one ERC-8569 verifier adapter.
+/// @dev Unaudited research example. Mirrors ZeroDkgQuorumController's verifier pinning. Any verifier failure, malformed proof or code-hash drift yields 0xffffffff.
 abstract contract QuorumErc1271Core is IERC1271 {
     error InvalidVerifier();
     error InvalidRoster();
@@ -34,18 +32,22 @@ abstract contract QuorumErc1271Core is IERC1271 {
     address public immutable QUORUM_VERIFIER;
     bytes32 public immutable QUORUM_VERIFIER_CODE_HASH;
     bytes32 public immutable ROSTER_ROOT;
+    bytes32 public immutable ROSTER_ROOT_HI;
+    bytes16 public immutable ROSTER_ROOT_LO;
     uint256 public immutable POLICY_WORD;
 
-    constructor(address verifier, bytes32 rosterRoot, uint256 policyWord) {
+    constructor(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint256 policyWord) {
         uint256 size = verifier.code.length;
         // Reject EOAs and 0xef01-prefixed delegation indicators (including EIP-7702 0xef0100).
         if (size == 0 || (size >= 2 && bytes2(verifier.code) == hex"ef01")) revert InvalidVerifier();
-        if (rosterRoot == bytes32(0)) revert InvalidRoster();
+        if (!Wire.isCanonicalDigest48(rosterRootHi, rosterRootLo)) revert InvalidRoster();
         if (Wire.capacity(policyWord) == 0) revert InvalidPolicy();
         SELF = address(this);
         QUORUM_VERIFIER = verifier;
         QUORUM_VERIFIER_CODE_HASH = verifier.codehash;
-        ROSTER_ROOT = rosterRoot;
+        ROSTER_ROOT_HI = rosterRootHi;
+        ROSTER_ROOT_LO = rosterRootLo;
+        ROSTER_ROOT = keccak256(abi.encodePacked(rosterRootHi, rosterRootLo));
         POLICY_WORD = policyWord;
     }
 
@@ -69,9 +71,7 @@ abstract contract QuorumErc1271Core is IERC1271 {
         address verifier = QUORUM_VERIFIER;
         if (verifier.codehash != QUORUM_VERIFIER_CODE_HASH) return false;
         uint256 policy = POLICY_WORD;
-        // Same statement hash as ZeroDkgQuorumController._authorize and QuorumWire.parse.
-        bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, ROSTER_ROOT, digest, policy));
-        bytes memory input = abi.encodeCall(QuorumRecursiveVerifier.verifyQuorumProof, (statementHash, policy, proof));
+        bytes memory input = abi.encodeCall(IQuorumVerifier.verifyQuorum, (ROSTER_ROOT, digest, policy, proof));
         // Copy at most one word and accept only a successful, canonical ABI true.
         assembly ("memory-safe") {
             let success := staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)
@@ -91,11 +91,11 @@ contract Safe9of12QuorumSigner is QuorumErc1271Core {
     uint256 public constant CAPACITY = 16;
     uint256 public constant COUNCIL_SIZE = 12;
 
-    constructor(address verifier, bytes32 rosterRoot, uint64 epoch)
-        QuorumErc1271Core(verifier, rosterRoot, safe9of12Policy(epoch))
+    constructor(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint64 epoch)
+        QuorumErc1271Core(verifier, rosterRootHi, rosterRootLo, safe9of12Policy(epoch))
     {}
 
-    /// @notice The 416-byte execute preimage (wire discriminant 0) for a Safe transaction hash and validity window.
+    /// @notice The 448-byte execute preimage (wire discriminant 0) for a Safe transaction hash and validity window.
     /// @dev This signer fills both address fields. The Safe hash fills calldataHash and already
     ///      commits to the chain, Safe address and Safe nonce.
     function actionPreimage(bytes32 safeTxHash, uint64 validAfter, uint64 validUntil)
@@ -104,8 +104,15 @@ contract Safe9of12QuorumSigner is QuorumErc1271Core {
         returns (bytes memory)
     {
         if (validUntil == 0 || validAfter > validUntil) revert InvalidWindow();
-        bytes memory domain =
-            abi.encode(Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, ROSTER_ROOT, POLICY_WORD);
+        bytes memory domain = abi.encode(
+            Wire.ACTION_TAG,
+            block.chainid,
+            address(this),
+            Runtime.PROGRAM_ID,
+            ROSTER_ROOT_HI,
+            ROSTER_ROOT_LO,
+            POLICY_WORD
+        );
         bytes memory action =
             abi.encode(uint64(0), address(this), uint256(0), uint64(0), safeTxHash, validAfter, validUntil);
         return bytes.concat(domain, action);

@@ -9,38 +9,38 @@ use quorum_air::{
 };
 use stark_core::{Opening, Query, ood_len};
 
-fn action(tag: u8, root: Word, policy: Word) -> ActionPreimage {
+fn action(tag: u8, root: quorum_air::DigestBytes, policy: Word) -> ActionPreimage {
     let mut execute = [[0; 32]; EXECUTE_WORDS];
     execute[1][31] = 1;
     execute[2][31] = 0x11;
     execute[3] = PROGRAM_ID;
-    execute[4] = root;
-    execute[5] = policy;
-    execute[6][31] = 1;
+    execute[4..6].as_flattened_mut()[..48].copy_from_slice(&root);
+    execute[6] = policy;
+    execute[7][31] = 1;
     if tag == EXECUTE {
         execute[0] = ACTION_TAG;
-        execute[7][31] = 0x22;
-        execute[9][31] = 1;
-        execute[12][31] = 2;
+        execute[8][31] = 0x22;
+        execute[10][31] = 1;
+        execute[13][31] = 2;
         ActionPreimage::Execute(execute)
     } else if tag == ROTATE {
         let mut rotate: [Word; ROTATE_WORDS] = execute[..ROTATE_WORDS].try_into().unwrap();
         rotate[0] = ROTATE_TAG;
-        rotate[7][31] = 5;
-        rotate[8] = Policy::new(Mode::Weighted, 64, 3, 2).unwrap().to_bytes();
-        rotate[9][31] = 1;
-        rotate[10][24..].fill(0xff);
+        rotate[8][31] = 5;
+        rotate[10] = Policy::new(Mode::Weighted, 64, 3, 2).unwrap().to_bytes();
+        rotate[11][31] = 1;
+        rotate[12][24..].fill(0xff);
         ActionPreimage::Rotate(rotate)
     } else {
         let mut cancel: [Word; CANCEL_WORDS] = execute[..CANCEL_WORDS].try_into().unwrap();
         cancel[0] = CANCEL_TAG;
-        cancel[7][31] = 2;
+        cancel[8][31] = 2;
         ActionPreimage::Cancel(cancel)
     }
 }
 
 fn sample(tag: u8) -> (ParentStatement, ActionPreimage, Vec<u8>) {
-    let roster_root = [7; 32];
+    let roster_root = [7; 48];
     let policy_word = Policy::new(Mode::Unweighted, 16, 1, 1).unwrap().to_bytes();
     let preimage = action(tag, roster_root, policy_word);
     let statement = ParentStatement {
@@ -60,26 +60,26 @@ fn verify_sample(wire: &[u8]) -> Result<()> {
     let statement = wire[..STATEMENT_BYTES].try_into().unwrap();
     verify_quorum_proof(
         statement_hash(&statement),
-        wire[64..96].try_into().unwrap(),
+        wire[80..112].try_into().unwrap(),
         wire,
     )
 }
 
 #[test]
 fn exact_wire_round_trip() {
-    assert_eq!(PROGRAM_ID, keccak256(b"glaux.quorum.stark.v1"));
+    assert_eq!(PROGRAM_ID, keccak256(b"glaux.quorum.stark.v2"));
     assert_eq!(ACTION_TAG, keccak256(b"glaux.quorum.action.v1"));
     assert_eq!(CANCEL_TAG, keccak256(b"glaux.quorum.cancel.v1"));
     assert_eq!(ROTATE_TAG, keccak256(b"glaux.quorum.rotate.v1"));
-    for (tag, len) in [(EXECUTE, 416), (CANCEL, 256), (ROTATE, 352)] {
+    for (tag, len) in [(EXECUTE, 448), (CANCEL, 288), (ROTATE, 416)] {
         let (statement, preimage, mut wire) = sample(tag);
         let start = PREFIX_BYTES + len;
-        assert_eq!(wire.len(), start + 8888 + 4664);
-        assert_eq!(&wire[..96], &statement.to_bytes());
-        assert_eq!(wire[96], tag);
-        assert_eq!(&wire[97..start], preimage.as_bytes());
+        assert_eq!(wire.len(), start + 8984 + 4664);
+        assert_eq!(&wire[..112], &statement.to_bytes());
+        assert_eq!(wire[112], tag);
+        assert_eq!(&wire[113..start], preimage.as_bytes());
         // The codec preserves the raw nonce and unrestricted K384 bytes.
-        wire[start + 8880..start + 8888 + 96].fill(0xff);
+        wire[start + 8976..start + 8984 + 96].fill(0xff);
         let body = Body::parse(
             statement_hash(&statement.to_bytes()),
             statement.policy_word,
@@ -87,7 +87,7 @@ fn exact_wire_round_trip() {
         )
         .unwrap();
         assert_eq!(body.capacity, Capacity::C16);
-        let words = wire[97..start].as_chunks::<32>().0;
+        let words = wire[113..start].as_chunks::<32>().0;
         let action = match tag {
             EXECUTE => ActionPreimage::Execute(words.try_into().unwrap()),
             ROTATE => ActionPreimage::Rotate(words.try_into().unwrap()),
@@ -104,15 +104,15 @@ fn exact_wire_round_trip() {
 fn shape_statement_and_policy_precedence() {
     let (st, _, mut wire) = sample(EXECUTE);
     assert_eq!(
-        verify_quorum_proof([0; 32], [0; 32], &wire[..96]),
+        verify_quorum_proof([0; 32], [0; 32], &wire[..112]),
         Err(WireError::Shape)
     );
-    wire[96] = 3;
+    wire[112] = 3;
     assert_eq!(
-        verify_quorum_proof([0; 32], [0; 32], &wire[..97]),
+        verify_quorum_proof([0; 32], [0; 32], &wire[..113]),
         Err(WireError::Tag)
     );
-    wire[96] = EXECUTE;
+    wire[112] = EXECUTE;
     assert_eq!(
         verify_quorum_proof([0; 32], [0; 32], &wire[..wire.len() - 1]),
         Err(WireError::Shape),
@@ -122,7 +122,7 @@ fn shape_statement_and_policy_precedence() {
         Err(WireError::Statement)
     );
     let hash = statement_hash(&st.to_bytes());
-    wire[97..129].copy_from_slice(&ROTATE_TAG);
+    wire[113..145].copy_from_slice(&ROTATE_TAG);
     assert_eq!(
         verify_quorum_proof(hash, [0; 32], &wire),
         Err(WireError::Policy)
@@ -140,25 +140,25 @@ fn shape_statement_and_policy_precedence() {
         (20, 1),
         (31, 1),
     ] {
-        wire[64 + index] = value;
+        wire[80 + index] = value;
         assert_eq!(
             verify_sample(&wire),
             Err(WireError::Policy),
             "policy byte {index}"
         );
-        wire[64 + index] = st.policy_word[index];
+        wire[80 + index] = st.policy_word[index];
     }
-    wire[67] = 32;
+    wire[83] = 32;
     assert_eq!(verify_sample(&wire), Err(WireError::Capacity));
-    wire[68] = 1;
+    wire[84] = 1;
     assert_eq!(verify_sample(&wire), Err(WireError::Capacity));
-    wire[64] = 2;
+    wire[80] = 2;
     assert_eq!(verify_sample(&wire), Err(WireError::Policy));
 }
 
 fn rehash_preimage(wire: &mut [u8], words: usize) {
     let digest = keccak256(&wire[PREFIX_BYTES..PREFIX_BYTES + 32 * words]);
-    wire[32..64].copy_from_slice(&digest);
+    wire[48..80].copy_from_slice(&digest);
 }
 
 #[test]
@@ -167,10 +167,10 @@ fn typed_preimages() {
         (
             EXECUTE,
             EXECUTE_WORDS,
-            &[0, 2, 3, 4, 5, 6, 7, 9, 11, 12][..],
+            &[0, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13][..],
         ),
-        (CANCEL, CANCEL_WORDS, &[0, 2, 3, 4, 5, 6, 7][..]),
-        (ROTATE, ROTATE_WORDS, &[0, 2, 3, 4, 5, 6, 8, 9, 10][..]),
+        (CANCEL, CANCEL_WORDS, &[0, 2, 3, 4, 5, 6, 7, 8][..]),
+        (ROTATE, ROTATE_WORDS, &[0, 2, 3, 4, 5, 6, 7, 10, 11, 12][..]),
     ] {
         let (_, _, wire) = sample(tag);
         for &word in invalid {
@@ -180,30 +180,30 @@ fn typed_preimages() {
             assert_eq!(verify_sample(&bad), Err(WireError::Preimage), "word {word}");
         }
         let mut bad = wire.clone();
-        bad[32] ^= 1;
+        bad[48] ^= 1;
         assert_eq!(verify_sample(&bad), Err(WireError::Preimage));
         for other in [ACTION_TAG, CANCEL_TAG, ROTATE_TAG] {
-            if other != wire[97..129] {
-                bad[97..129].copy_from_slice(&other);
+            if other != wire[113..145] {
+                bad[113..145].copy_from_slice(&other);
                 rehash_preimage(&mut bad, words);
                 assert_eq!(verify_sample(&bad), Err(WireError::Preimage));
             }
         }
     }
     let (_, _, mut wire) = sample(EXECUTE);
-    wire[PREFIX_BYTES + 7 * 32 + 31] = 5;
+    wire[PREFIX_BYTES + 8 * 32 + 31] = 5;
     assert_eq!(verify_sample(&wire), Err(WireError::ModexpTarget));
 }
 
 #[test]
 fn field_ranges_unused_root_and_grinding() {
     let (_, _, wire) = sample(EXECUTE);
-    let ctx = PREFIX_BYTES + 416;
+    let ctx = PREFIX_BYTES + 448;
     let outer = ctx + CONTEXT_BYTES;
     for offset in [
         ctx,
         ctx + 288,
-        ctx + 8872,
+        ctx + 8968,
         outer + 96,
         outer + 2968,
         outer + 3120,
@@ -227,9 +227,35 @@ fn parse_sample(wire: &[u8]) -> Result<Body<'_>> {
     let statement = wire[..STATEMENT_BYTES].try_into().unwrap();
     Body::parse(
         statement_hash(&statement),
-        wire[64..96].try_into().unwrap(),
+        wire[80..112].try_into().unwrap(),
         wire,
     )
+}
+
+#[test]
+fn canonical_roots_and_abi_padding() {
+    for (tag, words) in [
+        (EXECUTE, EXECUTE_WORDS),
+        (CANCEL, CANCEL_WORDS),
+        (ROTATE, ROTATE_WORDS),
+    ] {
+        let (_, _, wire) = sample(tag);
+        for limb in 0..6 {
+            let mut bad = wire.clone();
+            for offset in [0, PREFIX_BYTES + 4 * 32] {
+                let at = offset + limb * 8;
+                bad[at..at + 8].copy_from_slice(&P.to_be_bytes());
+            }
+            rehash_preimage(&mut bad, words);
+            assert_eq!(verify_sample(&bad), Err(WireError::Preimage));
+        }
+        for word in if tag == ROTATE { &[5, 9][..] } else { &[5][..] } {
+            let mut bad = wire.clone();
+            bad[PREFIX_BYTES + word * 32 + 16] = 1;
+            rehash_preimage(&mut bad, words);
+            assert_eq!(verify_sample(&bad), Err(WireError::Preimage));
+        }
+    }
 }
 
 #[test]
@@ -239,13 +265,13 @@ fn typed_preimage_width_boundaries() {
         (
             EXECUTE,
             EXECUTE_WORDS,
-            &[(2, 12), (6, 24), (7, 12), (9, 24), (11, 24), (12, 24)][..],
+            &[(2, 12), (7, 24), (8, 12), (10, 24), (12, 24), (13, 24)][..],
         ),
-        (CANCEL, CANCEL_WORDS, &[(2, 12), (6, 24), (7, 24)][..]),
+        (CANCEL, CANCEL_WORDS, &[(2, 12), (7, 24), (8, 24)][..]),
         (
             ROTATE,
             ROTATE_WORDS,
-            &[(2, 12), (6, 24), (9, 24), (10, 24)][..],
+            &[(2, 12), (7, 24), (11, 24), (12, 24)][..],
         ),
     ] {
         let (_, _, wire) = sample(tag);
@@ -270,9 +296,8 @@ fn rotate_checks_successor_and_inclusive_window() {
     assert_eq!(
         statement.action_digest,
         [
-            0x26, 0xf1, 0xa8, 0xf2, 0xce, 0xd7, 0x7c, 0xdf, 0x1c, 0xa7, 0x00, 0xf0, 0x6d, 0x87,
-            0x78, 0x50, 0x59, 0x1b, 0xd9, 0xd0, 0x06, 0x38, 0x2d, 0x2c, 0xf0, 0x95, 0x6c, 0x6b,
-            0x50, 0xe5, 0x1a, 0xd7,
+            27, 33, 164, 51, 55, 146, 15, 140, 3, 52, 6, 186, 189, 212, 52, 74, 103, 153, 46, 171,
+            29, 94, 34, 63, 116, 43, 91, 182, 206, 148, 57, 35
         ]
     );
     let replace = |index: usize, value: Word| {
@@ -283,35 +308,39 @@ fn rotate_checks_successor_and_inclusive_window() {
         bad
     };
     assert_eq!(
-        verify_sample(&replace(7, [0; 32])),
+        verify_sample(&replace(8, [0; 32])),
         Err(WireError::Preimage)
     );
-    for limb in 0..4 {
+    for limb in 0..6 {
         let mut root = [0; 32];
-        let range = limb * 8..limb * 8 + 8;
+        let start = (limb % 4) * 8;
+        let range = start..start + 8;
         root[range.clone()].copy_from_slice(&(P - 1).to_be_bytes());
-        assert!(parse_sample(&replace(7, root)).is_ok());
+        assert!(parse_sample(&replace(8 + limb / 4, root)).is_ok());
         root[range].copy_from_slice(&P.to_be_bytes());
-        assert_eq!(verify_sample(&replace(7, root)), Err(WireError::Preimage));
+        assert_eq!(
+            verify_sample(&replace(8 + limb / 4, root)),
+            Err(WireError::Preimage)
+        );
     }
     let policy = Policy::new(Mode::Weighted, 64, 3, 1).unwrap();
     assert_eq!(
-        verify_sample(&replace(8, policy.to_bytes())),
+        verify_sample(&replace(10, policy.to_bytes())),
         Err(WireError::Preimage)
     );
     let mut invalid = Policy::new(Mode::Weighted, 64, 3, 2).unwrap().to_bytes();
     invalid[31] = 1;
     assert_eq!(
-        verify_sample(&replace(8, invalid)),
+        verify_sample(&replace(10, invalid)),
         Err(WireError::Preimage)
     );
     assert_eq!(
-        verify_sample(&replace(10, [0; 32])),
+        verify_sample(&replace(12, [0; 32])),
         Err(WireError::Preimage)
     );
     let mut same = [0; 32];
     same[31] = 1;
-    assert!(parse_sample(&replace(10, same)).is_ok());
+    assert!(parse_sample(&replace(12, same)).is_ok());
 }
 
 #[test]
@@ -319,7 +348,7 @@ fn rotate_builder_binds_successor_and_rejects_lockout() {
     let context = RotationContext {
         chain_id: [0xab; 32],
         controller: [0xcd; 20],
-        old_root: [7; 32],
+        old_root: [7; 48],
         old_policy: Policy::new(Mode::Unweighted, 16, 1, 3).unwrap(),
         rotation_nonce: 0x0102030405060708,
         valid_after: 12,
@@ -337,11 +366,14 @@ fn rotate_builder_binds_successor_and_rejects_lockout() {
     };
     assert_eq!(words[1], context.chain_id);
     assert_eq!(words[2][12..], context.controller);
-    assert_eq!(words[6][24..], context.rotation_nonce.to_be_bytes());
-    assert_eq!(words[7], encode_hash(roster.root()));
-    assert_eq!(words[8], policy.to_bytes());
-    assert_eq!(words[9][24..], 12u64.to_be_bytes());
-    assert_eq!(words[10][24..], 34u64.to_be_bytes());
+    assert_eq!(words[7][24..], context.rotation_nonce.to_be_bytes());
+    assert_eq!(
+        words[8..10].as_flattened()[..48],
+        encode_hash(roster.root())
+    );
+    assert_eq!(words[10], policy.to_bytes());
+    assert_eq!(words[11][24..], 12u64.to_be_bytes());
+    assert_eq!(words[12][24..], 34u64.to_be_bytes());
     let st = ParentStatement {
         roster_root: context.old_root,
         action_digest: keccak256(preimage.as_bytes()),
@@ -381,7 +413,7 @@ fn rotate_builder_binds_successor_and_rejects_lockout() {
 
 #[test]
 fn modexp_refusal_is_exact_and_execute_only() {
-    let target = PREFIX_BYTES + 7 * 32;
+    let target = PREFIX_BYTES + 8 * 32;
     let (_, _, wire) = sample(EXECUTE);
     for low in [[0, 4], [0, 6], [1, 5]] {
         let mut near = wire.clone();
@@ -394,7 +426,7 @@ fn modexp_refusal_is_exact_and_execute_only() {
     refused[target + 31] = 5;
     rehash_preimage(&mut refused, EXECUTE_WORDS);
     assert_eq!(verify_sample(&refused), Err(WireError::ModexpTarget));
-    // Word seven of a cancel preimage is its expiry.
+    // Word eight of a cancel preimage is its expiry.
     let (_, _, mut cancel) = sample(CANCEL);
     cancel[target + 31] = 5;
     rehash_preimage(&mut cancel, CANCEL_WORDS);
@@ -422,9 +454,9 @@ fn outer_header_layout_and_query_parameters() {
 
 fn inner_context() -> ([Fp; CONTEXT], ParentStatement) {
     let mut context = [Fp::ZERO; CONTEXT];
-    context[42 + 3 * 249] = Fp::ONE;
+    context[42 + 3 * 251] = Fp::ONE;
     let statement = ParentStatement {
-        roster_root: [0; 32],
+        roster_root: [0; 48],
         action_digest: [0; 32],
         policy_word: Policy::new(Mode::Weighted, 16, 1, 1).unwrap().to_bytes(),
     };
@@ -447,13 +479,13 @@ fn grind_inner_context(context: &[Fp; CONTEXT], statement: &ParentStatement) -> 
             break;
         }
     }
-    t.absorb_fp3_slice(&cubic(&context[42..918]));
+    t.absorb_fp3_slice(&cubic(&context[42..930]));
     let _ = (t.squeeze_fp3(), t.squeeze_fp3());
     for j in 0..3 {
         t.absorb_digest(digest(18 + 6 * j));
         let _ = t.squeeze_fp3();
     }
-    t.absorb_fp3_slice(&cubic(&context[918..]));
+    t.absorb_fp3_slice(&cubic(&context[930..]));
     t.grind(L1_PARAMS.grinding)
 }
 

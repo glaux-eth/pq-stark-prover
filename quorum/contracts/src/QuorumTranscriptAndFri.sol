@@ -15,7 +15,7 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
     uint256 private constant L2_FINAL = 3120;
     uint256 private constant L2_NONCE = 4656;
 
-    function run(bytes32 sh, bytes calldata stmt96, uint256 m, bytes calldata ctx8888, bytes calldata l2)
+    function run(bytes32 sh, bytes calldata stmt112, uint256 m, bytes calldata ctx8984, bytes calldata l2)
         external
         pure
         returns (QuorumTranscript memory)
@@ -24,7 +24,7 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
         assembly ("memory-safe") {
             mstore(0x40, 13600)
         }
-        return _run(sh, stmt96, m, ctx8888, l2);
+        return _run(sh, stmt112, m, ctx8984, l2);
     }
 
     function _run(bytes32 sh, bytes calldata statement, uint256 m, bytes calldata ctx, bytes calldata l2)
@@ -37,8 +37,8 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
                 || l2.length < Wire.L2_HEADER_BYTES || (m != 4 && m != 16 && m != 32)
         ) return result;
         if (
-            !Merkle.canonical(ctx[:L1_NONCE]) || !Merkle.canonical(l2[Wire.L2_OOD_START:Wire.L2_OOD_END])
-                || !Merkle.canonical(l2[L2_FINAL:L2_NONCE])
+            !Merkle.canonical(statement[:48]) || !Merkle.canonical(ctx[:L1_NONCE])
+                || !Merkle.canonical(l2[Wire.L2_OOD_START:Wire.L2_OOD_END]) || !Merkle.canonical(l2[L2_FINAL:L2_NONCE])
         ) return result;
         if (m == 4 && (bytes32(ctx[288:320]) != 0 || bytes16(ctx[320:336]) != 0)) return result;
 
@@ -55,12 +55,14 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
         result.ok = true;
     }
 
-    /// Encode five 48-bit limbs and one 16-bit limb per statement word as field elements.
+    /// Copy six canonical root limbs, then W32-encode the action digest and policy.
     function _statementWords(bytes calldata statement) private pure returns (bytes memory words) {
         words = new bytes(144);
         assembly ("memory-safe") {
             let dst := add(words, 32)
-            for { let i := 0 } lt(i, 96) { i := add(i, 32) } {
+            calldatacopy(dst, statement.offset, 48)
+            dst := add(dst, 48)
+            for { let i := 48 } lt(i, 112) { i := add(i, 32) } {
                 let src := calldataload(add(statement.offset, i))
                 for { let j := 0 } lt(j, 5) { j := add(j, 1) } {
                     mstore(dst, shl(192, shr(208, src)))

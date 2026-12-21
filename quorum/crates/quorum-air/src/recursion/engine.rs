@@ -68,10 +68,19 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                 p[RANGE13] = fp((r & 8191) as u64);
             }
             if let Some(port) = step.quorum {
+                use super::parent::ParentPort;
+                if matches!(
+                    port,
+                    Port::Carry(true)
+                        | Port::End(true)
+                        | Port::Parent(ParentPort::Carry(true) | ParentPort::End(true))
+                ) {
+                    p[CONSTANT] = Fp::ONE;
+                }
                 let flag = match port {
                     Port::Outer(_) => Some(OUTER),
-                    Port::Carry => Some(FOLD_IN),
-                    Port::Index => Some(IDX),
+                    Port::Carry(_) => Some(FOLD_IN),
+                    Port::Index | Port::End(true) => Some(IDX),
                     Port::Byte(..) => Some(RANGE8),
                     Port::HashIn(..) => Some(HASH_INIT),
                     Port::HashOut(_) => Some(HASH_OUT),
@@ -151,7 +160,7 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
 }
 
 impl<S: ChildSpec> Air for Engine<S> {
-    const DOMAIN: &'static [u8] = b"glaux.quorum.fold.l1a.v1";
+    const DOMAIN: &'static [u8] = b"glaux.quorum.fold.l1a.v2";
     const MAIN_COLS: usize = MAIN_WIDTH;
     const PREP_COLS: usize = FIXED_WIDTH;
     const AUX_COLS: usize = 7;
@@ -160,12 +169,12 @@ impl<S: ChildSpec> Air for Engine<S> {
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
         137, 138, 139, 140, 141, 142, 143, 144,
         154, 155, 156, 166, 167, 168, 174,
-        177, 178, 179, 180, 181, 182,
+        177, 178, 179, 180, 181, 182, 183, 184,
         AUX_START, AUX_START + 5, AUX_START + 6,
     ];
     const MAX_DEGREE: usize = 8;
-    const NUM_CONSTRAINTS: usize = 304;
-    const PUBLIC_INPUTS_LEN: usize = 30;
+    const NUM_CONSTRAINTS: usize = 308;
+    const PUBLIC_INPUTS_LEN: usize = 36;
 
     fn public_eval(&self, public: &[Fp], challenges: [Fp3; 2]) -> Fp3 {
         public
@@ -201,19 +210,8 @@ impl<S: ChildSpec> Engine<S> {
         let c = f.current;
         let fixed = &c[MAIN_WIDTH..AUX_START];
         let one = F::lift(Fp::ONE);
-        let end = fixed[CONTROL + END];
-        let [first, last] = boundaries::<4, S, _>(&f);
-        emit(end * (c[AUX_START + 6] - f.public_eval));
-        // All of these ports are ABS rows, so the bridge is precisely c[130..136].
+        evaluate_carry::<4, S, _>(&f, fixed, &mut emit);
         let v = &c[130..136];
-        for (i, &word) in v.iter().enumerate() {
-            let carry = c[BASE_MAIN + i];
-            emit(first * carry);
-            emit(f.next[27 + i] - carry - end * (word - carry) + last * word);
-            emit(fixed[FOLD_IN] * (word - carry));
-            let index_word = if i == 0 { c[174] } else { F::default() };
-            emit(fixed[IDX] * (word - index_word));
-        }
         let mut byte = F::default();
         for (i, &bit) in c[..8].iter().enumerate() {
             emit(fixed[RANGE8] * bit * (bit - one));
@@ -232,8 +230,46 @@ impl<S: ChildSpec> Engine<S> {
             emit(fixed[HASH_INIT] * (input - expected));
         }
         for (i, &word) in v.iter().enumerate() {
-            let expected = if i < 4 { c[118 + i] } else { F::default() };
+            let expected = c[118 + i];
             emit(fixed[HASH_OUT] * (word - expected));
         }
+    }
+}
+
+// ABS rows expose six words at a time. CONSTANT selects the second carry
+// read and repurposes the index port for the high-word write before END.
+pub(super) fn evaluate_carry<const M: usize, S: ChildSpec, F: Field>(
+    f: &Frame<'_, F>,
+    fixed: &[F],
+    mut emit: impl FnMut(F),
+) {
+    let c = f.current;
+    let v = &c[130..136];
+    let [first, last] = boundaries::<M, S, _>(f);
+    let end = fixed[CONTROL + END];
+    let high = fixed[CONSTANT];
+    let read = fixed[outer(S::PERIOD) + 1];
+    let idx = fixed[outer(S::PERIOD) + 2];
+    let pre_end = idx * high;
+    emit(end * (c[MAIN_WIDTH + fixed.len() + 6] - f.public_eval));
+    for (i, &word) in v.iter().enumerate() {
+        let carry = c[BASE_MAIN + i];
+        emit(first * carry);
+        emit(f.next[27 + i] - carry - end * (word - carry) + last * word);
+    }
+    for i in 0..2 {
+        let carry = c[183 + i];
+        emit(first * carry);
+        emit(f.next[33 + i] - carry - pre_end * (v[i] - carry) + last * carry);
+    }
+    for (i, &word) in v.iter().enumerate() {
+        let low = c[BASE_MAIN + i];
+        let upper = if i < 2 { c[183 + i] } else { F::default() };
+        emit(read * (word - low - high * (upper - low)));
+    }
+    for (i, &word) in v.iter().enumerate() {
+        let index = if i == 0 { c[174] } else { F::default() };
+        let gate = if i < 2 { idx - pre_end } else { idx };
+        emit(gate * (word - index));
     }
 }

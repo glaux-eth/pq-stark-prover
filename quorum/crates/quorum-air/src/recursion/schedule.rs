@@ -6,7 +6,7 @@ use crate::fold::Port;
 
 pub const START: usize = 0;
 pub const END: usize = 1;
-pub const PUBLIC: usize = 2;
+pub const PAD5: usize = 2;
 pub const HEAD: usize = 3;
 pub const UPDATE: usize = 4;
 pub const CONT: usize = 5;
@@ -153,7 +153,6 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
     s[0].set(START);
     s[S::PERIOD - 1].set(END);
     for i in 0..public / 6 {
-        s[2 + i].set(PUBLIC);
         s[2 + i].absorb(Block::Public(6 * i));
         t.public.extend(ports(2 + i));
     }
@@ -227,7 +226,9 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
                     s[r].set(match len % 6 {
                         0 => PAD0,
                         2 => PAD2,
-                        _ => PAD3,
+                        3 => PAD3,
+                        5 => PAD5,
+                        _ => return Err(Error::Parameters),
                     });
                 }
                 r += 1;
@@ -377,6 +378,12 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
                 + s[PAD2]
                     * (if i >= 2 {
                         absorb[i] - delta(i, 2)
+                    } else {
+                        F::default()
+                    })
+                + s[PAD5]
+                    * (if i == 5 {
+                        absorb[i] - one
                     } else {
                         F::default()
                     })

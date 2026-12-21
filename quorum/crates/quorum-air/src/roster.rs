@@ -1,29 +1,31 @@
-//! Fixed-depth roster over four-word Poseidon2-W12 digests.
+//! Fixed-depth roster over six-word Poseidon2-W12 digests.
 use pq_field::Fp;
 use pq_hash::poseidon2_w12::Poseidon2W12Sponge;
 
-use crate::encoding::{Hash, Mode, Policy, TREE_DEPTH, Word, encode_hash, w32};
+use crate::encoding::{DigestBytes, Hash, Mode, Policy, TREE_DEPTH, Word, encode_hash, w32};
 
-pub const KEY_ID_TAG: u32 = 0x514b0101;
-pub const OCCUPIED_LEAF_TAG: u32 = 0x514b0102;
-pub const NODE_TAG: u32 = 0x514b0103;
-pub const EMPTY_LEAF_TAG: u32 = 0x514b0104;
+pub const KEY_ID_TAG: u32 = 0x514b0201;
+pub const OCCUPIED_LEAF_TAG: u32 = 0x514b0202;
+pub const NODE_TAG: u32 = 0x514b0203;
+pub const EMPTY_LEAF_TAG: u32 = 0x514b0204;
 pub const ROSTER_SIZE: usize = 1 << TREE_DEPTH;
 pub const DUMMY_PK: Word = [
     83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 16, 8, 66, 174, 89, 196, 192,
     86, 82, 222, 148, 194, 129, 53, 205, 70,
 ];
 pub const DUMMY_KEY_ID: Hash = [
-    Fp::from_canonical_checked(17155211715226741530).unwrap(),
-    Fp::from_canonical_checked(1898430509748714499).unwrap(),
-    Fp::from_canonical_checked(4489740467383326958).unwrap(),
-    Fp::from_canonical_checked(978607381777321873).unwrap(),
+    Fp::from_canonical_checked(15896533768007188390).unwrap(),
+    Fp::from_canonical_checked(3705462179041893538).unwrap(),
+    Fp::from_canonical_checked(16233828553448338538).unwrap(),
+    Fp::from_canonical_checked(18196127316812445348).unwrap(),
+    Fp::from_canonical_checked(4944417346576532438).unwrap(),
+    Fp::from_canonical_checked(14093361568897830832).unwrap(),
 ];
 
 fn hash(tag: u32, words: &[Fp]) -> Hash {
     let mut sponge = Poseidon2W12Sponge::new(tag);
     sponge.absorb(words);
-    sponge.finish()[..4].try_into().unwrap()
+    sponge.finish()
 }
 
 pub fn key_id(public_key: &Word) -> Hash {
@@ -35,7 +37,10 @@ pub fn occupied_leaf(id: Hash, weight: u32) -> Hash {
 }
 
 pub(crate) fn leaf(id: Hash, weight: Fp) -> Hash {
-    hash(OCCUPIED_LEAF_TAG, &[id[0], id[1], id[2], id[3], weight])
+    hash(
+        OCCUPIED_LEAF_TAG,
+        &[id[0], id[1], id[2], id[3], id[4], id[5], weight],
+    )
 }
 
 pub fn node(left: Hash, right: Hash) -> Hash {
@@ -60,7 +65,7 @@ pub struct MembershipPath {
 
 impl MembershipPath {
     pub fn verify(&self, root: Hash, id: Hash, weight: u32) -> bool {
-        if usize::from(self.index) >= ROSTER_SIZE || id == [Fp::ZERO; 4] || weight == 0 {
+        if usize::from(self.index) >= ROSTER_SIZE || id == [Fp::ZERO; 6] || weight == 0 {
             return false;
         }
         let digest =
@@ -88,7 +93,7 @@ pub enum RosterError {
 }
 
 pub struct Roster {
-    members: Vec<(Word, Member)>,
+    members: Vec<(DigestBytes, Member)>,
     tree: [Hash; 2 * ROSTER_SIZE],
 }
 
@@ -105,16 +110,16 @@ impl Roster {
         )
     }
 
-    fn with_ids(ids: impl Iterator<Item = (Word, Member)>) -> Result<Self, RosterError> {
+    fn with_ids(ids: impl Iterator<Item = (DigestBytes, Member)>) -> Result<Self, RosterError> {
         let mut members: Vec<_> = ids.collect();
         members.sort_unstable_by_key(|&(id, _)| id);
-        let mut tree = [[Fp::ZERO; 4]; 2 * ROSTER_SIZE];
+        let mut tree = [[Fp::ZERO; 6]; 2 * ROSTER_SIZE];
         tree[ROSTER_SIZE..].fill(empty_leaf());
         for (index, &(id, member)) in members.iter().enumerate() {
             if id == encode_hash(DUMMY_KEY_ID) {
                 return Err(RosterError::DummyKeyEnrolled);
             }
-            if id == [0; 32] {
+            if id == [0; 48] {
                 return Err(RosterError::ZeroId);
             }
             if index != 0 && id == members[index - 1].0 {
@@ -136,7 +141,7 @@ impl Roster {
         self.tree[1]
     }
 
-    pub fn members(&self) -> &[(Word, Member)] {
+    pub fn members(&self) -> &[(DigestBytes, Member)] {
         &self.members
     }
 
@@ -160,7 +165,7 @@ impl Roster {
             >= u64::from(policy.threshold())
     }
 
-    pub fn path(&self, id: &Word) -> Option<MembershipPath> {
+    pub fn path(&self, id: &DigestBytes) -> Option<MembershipPath> {
         let index = self.members.binary_search_by_key(id, |&(id, _)| id).ok()?;
         let leaf = ROSTER_SIZE + index;
         Some(MembershipPath {
@@ -208,7 +213,7 @@ mod tests {
             weight: 1,
         };
         assert!(matches!(
-            Roster::with_ids(core::iter::once(([0; 32], member))),
+            Roster::with_ids(core::iter::once(([0; 48], member))),
             Err(RosterError::ZeroId)
         ));
     }
