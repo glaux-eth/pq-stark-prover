@@ -201,7 +201,7 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(row["calldata_bytes"], quorum[name])
                 self.assertEqual(row["eip7623_floor_gas"], 21_000 + 40 * quorum[name])
                 self.assertTrue(row["fits_128kib"])
-                gas, total = (3_685_169, 5_370_057) if name == "quorum_verify" else (3_799_068, 5_490_276)
+                gas, total = (3_110_749, 4_795_637) if name == "quorum_verify" else (3_224_648, 4_915_856)
                 self.assertEqual(row["execution_gas"], gas)
                 self.assertEqual(row["total_gas"], total)
                 self.assertTrue(row["fits_eip7825"])
@@ -211,10 +211,19 @@ class CommandTests(unittest.TestCase):
                 "slh_first_over_128kib": 17,
                 "slh_first_over_eip7825": 18,
                 "slh_first_over_either": 17,
-                "quorum_verify": {"calldata_t": 14, "total_gas_t": 6},
-                "quorum_execute": {"calldata_t": 14, "total_gas_t": 6},
+                "quorum_verify": {"calldata_t": 14, "total_gas_t": 5},
+                "quorum_execute": {"calldata_t": 14, "total_gas_t": 5},
             },
         )
+
+    def test_blinded_controller_crossover(self):
+        raw = bench.RAW["slh"]
+        quorum = bench.transaction(bench.EXECUTE_BYTES, bench.EXECUTE_GAS)
+        for t in (4, 5, 13, 14):
+            with self.subTest(t=t):
+                tx = bench.transaction(t * raw.calldata_bytes, t * raw.execution_gas)
+                self.assertEqual(quorum["total_gas"] < tx["total_gas"], t >= 5)
+                self.assertEqual(quorum["calldata_bytes"] < tx["calldata_bytes"], t >= 14)
 
     def test_measured_gas_inputs_are_independent(self):
         report = self.report("--quorum-verify-gas", 1, "--quorum-execute-gas", 5_000_000)
@@ -252,7 +261,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(report["rows"]), 8)
         self.assertEqual(
             [(row["calldata_bytes"], row["execution_gas"]) for row in report["rows"][:4]],
-            [(20, 22), (60, 62), (40, 3_685_169), (50, 3_799_068)],
+            [(20, 22), (60, 62), (40, 3_110_749), (50, 3_224_648)],
         )
         self.assertEqual(report["break_even"]["quorum_execute"]["calldata_t"], 6)
         self.assertIn("2-of-7", bench.markdown(report))
@@ -271,13 +280,13 @@ class CommandTests(unittest.TestCase):
             "SCHEME_ID = 0x02",
             "EIPs#12932",
             "40 B public key and 40 B signing hash",
-            "5,490,276",
+            "4,915,856",
             "16 gas per nonzero byte",
             "40 per nonzero byte",
             "EIP-7623",
             "EIP-7825",
             "128 KiB",
-            "controller.execute | 14 | 6",
+            "controller.execute | 14 | 5",
             "100-of-100",
             "125,696",
         ):

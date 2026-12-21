@@ -3,6 +3,8 @@ pragma solidity 0.8.30;
 
 import {K384} from "stark-lib/K384.sol";
 import {K384Multiproof as Merkle} from "stark-lib/K384Multiproof.sol";
+import {GoldilocksExt3 as F} from "stark-lib/GoldilocksExt3.sol";
+import {QuorumDeepV050 as V050} from "./QuorumDeepV050.sol";
 import {QuorumTranscript} from "../src/IQuorumEvaluator.sol";
 import {QuorumPrecomputed as C} from "../src/generated/QuorumPrecomputed.sol";
 import {QuorumRecursiveVerifier} from "../src/QuorumRecursiveVerifier.sol";
@@ -32,6 +34,8 @@ contract ZkTranscriptHarness is QuorumTranscriptAndFri {
 }
 
 contract QuorumZkE2ETest is QuorumTestBase {
+    uint256 constant P = 0xffffffff00000001;
+    uint256 constant MASK = 0xffffffffffffffff;
     uint256 constant INNER = Wire.PREFIX_BYTES + Wire.EXECUTE_BYTES;
     uint256 constant OUTER = INNER + Wire.CONTEXT_BYTES;
 
@@ -65,15 +69,129 @@ contract QuorumZkE2ETest is QuorumTestBase {
         }
     }
 
-    function evaluate(bytes calldata coeffs) external pure returns (uint256) {
-        return Fri.finalValue(coeffs, 0, 2);
+    function evaluate(bytes calldata coeffs, uint256 offset, uint256 x) external pure returns (uint256 value) {
+        value = Fri.finalValue(coeffs, offset, x);
+        require(value == finalValue(coeffs, offset, x), "finalValue mismatch");
     }
 
     function testHighestCoefficient() public view {
         bytes memory coeffs = new bytes(65 * 24);
         coeffs[64 * 24 + 7] = 0x01;
         // 2^64 mod Goldilocks is 2^32 - 1.
-        require(this.evaluate(coeffs) == uint256(0xffffffff) << 128, "c64 omitted");
+        require(this.evaluate(coeffs, 0, 2) == uint256(0xffffffff) << 128, "c64 omitted");
+    }
+
+    // 49 words hold 65 triples of uint64 limbs and eight bytes of trailing data.
+    function testFuzzFinalValue(bytes32[49] calldata words, uint64 x) public view {
+        this.evaluate(abi.encodePacked("prefix00", words), 8, x);
+    }
+
+    function testFinalValueBoundaries() public view {
+        // The wire rejects limbs >= P. Also stress the evaluator with full-width raw limbs.
+        uint256[5] memory edges = [uint256(0), 1, P - 1, P, MASK];
+        bytes32[49] memory words;
+        for (uint256 i; i < edges.length; ++i) {
+            uint256 limb = edges[i];
+            bytes32 word = bytes32((limb << 192) | (limb << 128) | (limb << 64) | limb);
+            for (uint256 j; j < words.length; ++j) {
+                words[j] = word;
+            }
+            bytes memory data = abi.encodePacked("prefix00", words);
+            for (uint256 j; j < edges.length; ++j) {
+                this.evaluate(data, 8, edges[j]);
+            }
+        }
+    }
+
+    // Frozen v0.5.0 reference (a14bcaa), including reduction after every step.
+    function finalValue(bytes calldata p, uint256 offset, uint256 x) internal pure returns (uint256 value) {
+        assembly ("memory-safe") {
+            let start := add(p.offset, offset)
+            let a := 0
+            let b := 0
+            let c := 0
+            for { let i := add(start, 1560) } gt(i, start) {} {
+                i := sub(i, 24)
+                let v := calldataload(i)
+                a := mod(add(mul(a, x), shr(192, v)), P)
+                b := mod(add(mul(b, x), and(shr(128, v), MASK)), P)
+                c := mod(add(mul(c, x), and(shr(64, v), MASK)), P)
+            }
+            value := or(shl(128, a), or(shl(64, b), c))
+        }
+    }
+
+    // Independent 64-bit weights exercise each table entry, including values
+    // above P that cannot occur in a real table of rho powers.
+    function testFuzzBatchBaseAndDeep(bytes32[117] calldata words, uint192[5] calldata terms, uint24 draw) public view {
+        this.evaluate(abi.encodePacked(words), terms, draw);
+    }
+
+    function testBatchBaseAndDeepBoundaries() public view {
+        uint256[4] memory edges = [uint256(0), 1, P - 1, MASK];
+        bytes32[117] memory words;
+        uint192[5] memory terms;
+        for (uint256 i; i < edges.length; ++i) {
+            uint256 limb = edges[i];
+            bytes32 word = bytes32((limb << 192) | (limb << 128) | (limb << 64) | limb);
+            for (uint256 j; j < words.length; ++j) {
+                words[j] = word;
+            }
+            terms = [uint192(1), type(uint192).max, uint192(0), uint192(1 << 128), uint192(1)];
+            this.evaluate(abi.encodePacked(words), terms, 0);
+            uint192 high = uint192(((P - 1) << 128) | ((P - 1) << 64) | (P - 1));
+            terms = [high, high, high, high, high];
+            this.evaluate(abi.encodePacked(words), terms, type(uint24).max);
+            terms[2] = 1 << 128; // Multiplicative identity, last query slot.
+            this.evaluate(abi.encodePacked(words), terms, type(uint24).max - 1);
+        }
+    }
+
+    function _canonical(uint256 v) private pure returns (uint256) {
+        return F.pack((v >> 128) % P, ((v >> 64) & MASK) % P, (v & MASK) % P);
+    }
+
+    function evaluate(bytes calldata p, uint192[5] calldata terms, uint24 draw) external pure {
+        // Match QuorumTranscriptAndFri.run's scratch reservation before allocating structs.
+        assembly ("memory-safe") {
+            mstore(0x40, 11968)
+            for { let i := 0 } lt(i, 11808) { i := add(i, 32) } {
+                mstore(add(160, i), shr(192, calldataload(add(p.offset, shr(2, i)))))
+            }
+        }
+        Fri.Deep memory d;
+        d.w = 160;
+        // 369 weights, eight padding bytes, 70 columns, eight padding bytes,
+        // eight quotient triples and the mask triple.
+        uint256 at = 369 * 8 + 8;
+        uint256 q = at + 70 * 8 + 8;
+        {
+            (uint256 a, uint256 b) = Fri.batchBase(p, at, d, q);
+            (uint256 main, uint256 shifted) = V050.batchBase(p, at, d, q);
+            require(a == main && b == shifted, "batchBase mismatch");
+        }
+
+        Fri.Challenges memory c;
+        c.z = _canonical(terms[0]);
+        if ((c.z & MASK) == 0) c.z |= 1;
+        c.linear = _canonical(terms[1]);
+        c.eta = _canonical(terms[2]);
+        c.draws = new uint256[](17);
+        uint256 index = draw % 17;
+        c.draws[index] = draw;
+        d.az = _canonical(terms[3]);
+        d.ah = _canonical(terms[4]);
+        d.hz = F.mulBase(c.z, 0xf6b2cffe2306baac);
+        Fri.denominators(d, c);
+        uint256 actual = Fri.deep(p, c, d, at, q, index);
+
+        // Reconstruct the unscaled v0.5.0 factor independently using field operations.
+        uint256 x = F.fromBase(d.points[index]);
+        uint256 divisor = F.mul(F.sub(x, c.z), F.sub(x, d.hz));
+        uint256 factor = F.mul(F.add(x, c.linear), F.inv(divisor));
+        require(d.factor[index] == F.mul(c.eta, factor), "scaled factor mismatch");
+        d.factor[index] = factor;
+        require(actual == V050.deep(p, c, d, at, q, index), "deep mismatch");
     }
 
     function testExecuteBound() public pure {

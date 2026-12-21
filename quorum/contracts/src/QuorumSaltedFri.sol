@@ -35,7 +35,7 @@ library QuorumSaltedFri {
 
         uint256[17] points;
         uint256[17] inv;
-        uint256[17] factor;
+        uint256[17] factor; // eta * (x + linear) / ((x - z) * (x - hz))
         uint256[8] roots;
     }
 
@@ -128,16 +128,18 @@ library QuorumSaltedFri {
             shift := weight(w, 78)
         }
         d.ah = F.mul(shift, d.ah);
-        d.roots[0] = 1;
+        uint256 power = 1;
+        d.roots[0] = power;
         for (uint256 i = 1; i < 8; ++i) {
-            d.roots[i] = mulmod(d.roots[i - 1], ROOT_3, P);
+            power = mulmod(power, ROOT_3, P);
+            d.roots[i] = power;
         }
         denominators(d, challenges);
     }
 
     // Batch the 17 points and 17 base-field norms. The non-base-field
     // challenge guarantees both linear factors of every denominator are nonzero.
-    function denominators(Deep memory d, Challenges memory challenges) private pure {
+    function denominators(Deep memory d, Challenges memory challenges) internal pure {
         {
             uint256[96] memory powers = A.powers(ROOT_24);
             for (uint256 i; i < 17; ++i) {
@@ -147,6 +149,8 @@ library QuorumSaltedFri {
         uint256[17] memory prefix;
         uint256[17] memory norms;
         uint256 product = 1;
+        // eta * (x + linear) = x * eta + eta * linear, with x in the base field.
+        uint256 scaledLinear = F.mul(challenges.eta, challenges.linear);
         assembly ("memory-safe") {
             function denominator(x, z, h) -> a, b, c {
                 // Both factors have negative high limbs. Keep differences
@@ -161,15 +165,17 @@ library QuorumSaltedFri {
                 b := mod(add(add(mul(r, v), mul(s, u)), shl(1, mul(t, w))), P)
                 c := mod(add(add(mul(r, w), mul(s, v)), mul(t, u)), P)
             }
-            function factor(x, z, h, linear) -> value, norm {
+            function factor(x, z, h, linear, eta) -> value, norm {
                 let a, b, c := denominator(x, z, h)
-                let u := mod(add(mul(a, a), shl(1, mul(sub(P, b), c))), P)
-                let v := mod(add(shl(1, mul(c, c)), mul(sub(P, a), b)), P)
-                let w := mod(add(mul(b, b), mul(sub(P, a), c)), P)
+                // Adjugate limbs < 3P^2 and scaled numerator limbs < 2P.
+                // Norm < 15P^3 and each product limb < 30P^3 < 2^197.
+                let u := add(mul(a, a), shl(1, mul(sub(P, b), c)))
+                let v := add(shl(1, mul(c, c)), mul(sub(P, a), b))
+                let w := add(mul(b, b), mul(sub(P, a), c))
                 norm := mod(add(mul(a, u), shl(1, add(mul(b, w), mul(c, v)))), P)
-                a := add(x, shr(128, linear))
-                b := and(shr(64, linear), MASK)
-                c := and(linear, MASK)
+                a := add(mulmod(x, shr(128, eta), P), shr(128, linear))
+                b := add(mulmod(x, and(shr(64, eta), MASK), P), and(shr(64, linear), MASK))
+                c := add(mulmod(x, and(eta, MASK), P), and(linear, MASK))
                 value := or(
                     shl(128, mod(add(mul(a, u), shl(1, add(mul(b, w), mul(c, v)))), P)),
                     or(
@@ -183,7 +189,8 @@ library QuorumSaltedFri {
                 mstore(add(mload(add(d, 160)), i), product)
                 product := mulmod(product, x, P)
                 mstore(add(prefix, i), product)
-                let v, n := factor(x, mload(add(challenges, 32)), mload(add(d, 96)), mload(add(challenges, 96)))
+                let v, n :=
+                    factor(x, mload(add(challenges, 32)), mload(add(d, 96)), scaledLinear, mload(add(challenges, 128)))
                 mstore(add(norms, i), n)
                 product := mulmod(product, n, P)
                 mstore(add(mload(add(d, 192)), i), v)
@@ -213,44 +220,79 @@ library QuorumSaltedFri {
     }
 
     function batchBase(bytes calldata p, uint256 at, Deep memory d, uint256 quotient)
-        private
+        internal
         pure
         returns (uint256 main, uint256 shifted)
     {
         assembly ("memory-safe") {
-            function dot(w, src, n) -> value {
-                let a := 0
-                let b := 0
-                let c := 0
-                for { let end := add(src, mul(n, 8)) } lt(src, end) { src := add(src, 8) } {
-                    let v := shr(192, calldataload(src))
-                    a := add(a, mul(v, mload(w)))
-                    b := add(b, mul(v, mload(add(w, 3936))))
-                    c := add(c, mul(v, mload(add(w, 7872))))
-                    w := add(w, 32)
+            // M = 2^64 - 1 bounds even raw limbs. Main has 70 base products
+            // and eight cubic products (at most 5, 4, 3 products per lane).
+            // Hence main <= 110 M^2 < 2^135 and shifted <= 45 M^2 < 2^134.
+            function pack(a, b, c) -> v {
+                v := or(shl(128, mod(a, P)), or(shl(64, mod(b, P)), mod(c, P)))
+            }
+            function dot(src, weights) -> a, b, c, next {
+                // The three weight planes are 123 * 32 bytes apart.
+                // NEXT maps columns 0..11, 36..52, 54..69 to powers 78..122.
+                // Peel columns 52 (NEXT weight 106) and 53 (main only).
+                let x := shr(192, calldataload(add(src, 416)))
+                let y := shr(192, calldataload(add(src, 424)))
+                a := add(mul(x, mload(add(weights, 1664))), mul(y, mload(add(weights, 1696))))
+                b := add(mul(x, mload(add(weights, 5600))), mul(y, mload(add(weights, 5632))))
+                c := add(mul(x, mload(add(weights, 9536))), mul(y, mload(add(weights, 9568))))
+                let f := mul(x, mload(add(weights, 3392)))
+                let g := mul(x, mload(add(weights, 7328)))
+                let h := mul(x, mload(add(weights, 11264)))
+
+                // Four columns per step. i advances in weight bytes, i/4
+                // in calldata bytes. Skip 12..35 and the peeled pair.
+                let s := add(weights, 2496)
+                for { let i := 0 } lt(i, 2240) { i := add(i, 128) } {
+                    if eq(i, 384) { i := 1152 }
+                    if eq(i, 1664) {
+                        i := 1728
+                        s := add(s, 32)
+                    }
+                    let w := add(weights, i)
+                    let ptr := add(src, shr(2, i))
+                    x := shr(192, calldataload(ptr))
+                    y := shr(192, calldataload(add(ptr, 8)))
+                    a := add(a, add(mul(x, mload(w)), mul(y, mload(add(w, 32)))))
+                    b := add(b, add(mul(x, mload(add(w, 3936))), mul(y, mload(add(w, 3968)))))
+                    c := add(c, add(mul(x, mload(add(w, 7872))), mul(y, mload(add(w, 7904)))))
+                    f := add(f, add(mul(x, mload(s)), mul(y, mload(add(s, 32)))))
+                    g := add(g, add(mul(x, mload(add(s, 3936))), mul(y, mload(add(s, 3968)))))
+                    h := add(h, add(mul(x, mload(add(s, 7872))), mul(y, mload(add(s, 7904)))))
+
+                    x := shr(192, calldataload(add(ptr, 16)))
+                    y := shr(192, calldataload(add(ptr, 24)))
+                    a := add(a, add(mul(x, mload(add(w, 64))), mul(y, mload(add(w, 96)))))
+                    b := add(b, add(mul(x, mload(add(w, 4000))), mul(y, mload(add(w, 4032)))))
+                    c := add(c, add(mul(x, mload(add(w, 7936))), mul(y, mload(add(w, 7968)))))
+                    f := add(f, add(mul(x, mload(add(s, 64))), mul(y, mload(add(s, 96)))))
+                    g := add(g, add(mul(x, mload(add(s, 4000))), mul(y, mload(add(s, 4032)))))
+                    h := add(h, add(mul(x, mload(add(s, 7936))), mul(y, mload(add(s, 7968)))))
+                    s := add(s, 128)
                 }
-                value := or(shl(128, mod(a, P)), or(shl(64, mod(b, P)), mod(c, P)))
+                next := pack(f, g, h)
+
+                // Main-only columns 12..35.
+                for { let i := 384 } lt(i, 1152) { i := add(i, 128) } {
+                    let w := add(weights, i)
+                    let ptr := add(src, shr(2, i))
+                    x := shr(192, calldataload(ptr))
+                    y := shr(192, calldataload(add(ptr, 8)))
+                    a := add(a, add(mul(x, mload(w)), mul(y, mload(add(w, 32)))))
+                    b := add(b, add(mul(x, mload(add(w, 3936))), mul(y, mload(add(w, 3968)))))
+                    c := add(c, add(mul(x, mload(add(w, 7872))), mul(y, mload(add(w, 7904)))))
+                    x := shr(192, calldataload(add(ptr, 16)))
+                    y := shr(192, calldataload(add(ptr, 24)))
+                    a := add(a, add(mul(x, mload(add(w, 64))), mul(y, mload(add(w, 96)))))
+                    b := add(b, add(mul(x, mload(add(w, 4000))), mul(y, mload(add(w, 4032)))))
+                    c := add(c, add(mul(x, mload(add(w, 7936))), mul(y, mload(add(w, 7968)))))
+                }
             }
-            let weights := mload(d)
-            let src := add(p.offset, at)
-            main := dot(weights, src, 70)
-            // NEXT is 0..12, 36..53 and 54..70, weighted from rho^78.
-            shifted := dot(add(weights, 2496), src, 12)
-            function plus(u, v) -> sum {
-                sum := or(
-                    shl(128, addmod(shr(128, u), shr(128, v), P)),
-                    or(
-                        shl(64, addmod(and(shr(64, u), MASK), and(shr(64, v), MASK), P)),
-                        addmod(and(u, MASK), and(v, MASK), P)
-                    )
-                )
-            }
-            shifted := plus(shifted, dot(add(weights, 2880), add(src, 288), 17))
-            shifted := plus(shifted, dot(add(weights, 3424), add(src, 432), 16))
-            function addQuotient(w, q, v) -> value {
-                let a := shr(128, v)
-                let b := and(shr(64, v), MASK)
-                let z := and(v, MASK)
+            function addQuotient(w, q, a, b, z) -> value {
                 for { let end := add(w, 256) } lt(w, end) { w := add(w, 32) } {
                     let word := calldataload(q)
                     q := add(q, 24)
@@ -264,14 +306,16 @@ library QuorumSaltedFri {
                     b := add(b, add(add(mul(r, y), mul(s, x)), shl(1, mul(t, h))))
                     z := add(z, add(add(mul(r, h), mul(s, y)), mul(t, x)))
                 }
-                value := or(shl(128, mod(a, P)), or(shl(64, mod(b, P)), mod(z, P)))
+                value := pack(a, b, z)
             }
-            main := addQuotient(add(mload(d), 2240), add(p.offset, quotient), main)
+            let a, b, c, next := dot(add(p.offset, at), mload(d))
+            shifted := next
+            main := addQuotient(add(mload(d), 2240), add(p.offset, quotient), a, b, c)
         }
     }
 
     function deep(bytes calldata p, Challenges memory c, Deep memory d, uint256 at, uint256 quotient, uint256 index)
-        private
+        internal
         pure
         returns (uint256)
     {
@@ -290,7 +334,7 @@ library QuorumSaltedFri {
                 s := add(add(mul(i, p1), mul(j, p0)), shl(1, mul(k, p2)))
                 t := add(add(mul(i, p2), mul(j, p1)), mul(k, p0))
             }
-            function combine(u, v, st, ch, i) -> res {
+            function combine(u, v, st, ch, i) -> r0, r1, r2 {
                 let x := mload(add(mload(add(st, 128)), i))
                 let r, s, t := term(u, mload(add(st, 32)), x, mload(add(st, 96)))
                 let f, g, h := term(v, mload(add(st, 64)), x, mload(add(ch, 32)))
@@ -301,17 +345,21 @@ library QuorumSaltedFri {
                 let l := shr(128, factor)
                 let m := and(shr(64, factor), MASK)
                 let n := and(factor, MASK)
-                res := or(
-                    shl(128, mod(add(mul(r, l), shl(1, add(mul(s, n), mul(t, m)))), P)),
-                    or(
-                        shl(64, mod(add(add(mul(r, m), mul(s, l)), shl(1, mul(t, n))), P)),
-                        mod(add(add(mul(r, n), mul(s, m)), mul(t, l)), P)
-                    )
-                )
+                // Each term limb is below 5*(2P)^2. After adding both
+                // terms, multiplying by the scaled factor and adding the
+                // unscaled mask, each limb is below 200P^3 + 2^64 < 2^200.
+                r0 := add(mul(r, l), shl(1, add(mul(s, n), mul(t, m))))
+                r1 := add(add(mul(r, m), mul(s, l)), shl(1, mul(t, n)))
+                r2 := add(add(mul(r, n), mul(s, m)), mul(t, l))
             }
-            result := combine(a, b, d, c, shl(5, index))
+            let r0, r1, r2 := combine(a, b, d, c, shl(5, index))
+            let mask := calldataload(add(add(p.offset, quotient), 192))
+            result := or(
+                shl(128, mod(add(r0, shr(192, mask)), P)),
+                or(shl(64, mod(add(r1, and(shr(128, mask), MASK)), P)), mod(add(r2, and(shr(64, mask), MASK)), P))
+            )
         }
-        return U.add(A.load(p, quotient + 192), F.mul(c.eta, result));
+        return result;
     }
 
     // Inverse radix-eight transform, then evaluate the unscaled polynomial
@@ -439,19 +487,84 @@ library QuorumSaltedFri {
         return true;
     }
 
-    /// Evaluate all 65 coefficients at a base-field point.
+    /// Evaluate 65 cubic coefficients at a base-field point x < P.
     function finalValue(bytes calldata p, uint256 offset, uint256 x) internal pure returns (uint256 value) {
         assembly ("memory-safe") {
             let start := add(p.offset, offset)
-            let a := 0
-            let b := 0
-            let c := 0
-            for { let i := add(start, 1560) } gt(i, start) {} {
-                i := sub(i, 24)
-                let v := calldataload(i)
-                a := mod(add(mul(a, x), shr(192, v)), P)
-                b := mod(add(mul(b, x), and(shr(128, v), MASK)), P)
-                c := mod(add(mul(c, x), and(shr(64, v), MASK)), P)
+            // Seed with coefficients 64 and 63, leaving 21 triples.
+            let i := add(start, 1512)
+            let hi := calldataload(add(i, 24))
+            let lo := calldataload(i)
+            let a := mod(add(mul(shr(192, hi), x), shr(192, lo)), P)
+            let b := mod(add(mul(and(shr(128, hi), MASK), x), and(shr(128, lo), MASK)), P)
+            let c := mod(add(mul(and(shr(64, hi), MASK), x), and(shr(64, lo), MASK)), P)
+            // Deferred Horner reduction from MuncleUscles/pq-ratchets#990 (@JoshMelton, MIT).
+            // Scalar x keeps the lanes independent. M = 2^64 - 1 bounds x, every
+            // limb and the reduced accumulator. The three-step maximum is at most
+            // M^4 + M^3 + M^2 + M < (M+1)^4 = 2^256.
+            // Seven iterations of three triples, each computing v0 + x*(v1 + x*(v2 + x*acc)).
+            for {} gt(i, start) {} {
+                i := sub(i, 216)
+                {
+                    let v2 := calldataload(add(i, 192))
+                    let v1 := calldataload(add(i, 168))
+                    let v0 := calldataload(add(i, 144))
+                    a := mod(add(shr(192, v0), mul(x, add(shr(192, v1), mul(x, add(shr(192, v2), mul(x, a)))))), P)
+                    b := mod(
+                        add(
+                            and(shr(128, v0), MASK),
+                            mul(x, add(and(shr(128, v1), MASK), mul(x, add(and(shr(128, v2), MASK), mul(x, b)))))
+                        ),
+                        P
+                    )
+                    c := mod(
+                        add(
+                            and(shr(64, v0), MASK),
+                            mul(x, add(and(shr(64, v1), MASK), mul(x, add(and(shr(64, v2), MASK), mul(x, c)))))
+                        ),
+                        P
+                    )
+                }
+                {
+                    let v2 := calldataload(add(i, 120))
+                    let v1 := calldataload(add(i, 96))
+                    let v0 := calldataload(add(i, 72))
+                    a := mod(add(shr(192, v0), mul(x, add(shr(192, v1), mul(x, add(shr(192, v2), mul(x, a)))))), P)
+                    b := mod(
+                        add(
+                            and(shr(128, v0), MASK),
+                            mul(x, add(and(shr(128, v1), MASK), mul(x, add(and(shr(128, v2), MASK), mul(x, b)))))
+                        ),
+                        P
+                    )
+                    c := mod(
+                        add(
+                            and(shr(64, v0), MASK),
+                            mul(x, add(and(shr(64, v1), MASK), mul(x, add(and(shr(64, v2), MASK), mul(x, c)))))
+                        ),
+                        P
+                    )
+                }
+                {
+                    let v2 := calldataload(add(i, 48))
+                    let v1 := calldataload(add(i, 24))
+                    let v0 := calldataload(i)
+                    a := mod(add(shr(192, v0), mul(x, add(shr(192, v1), mul(x, add(shr(192, v2), mul(x, a)))))), P)
+                    b := mod(
+                        add(
+                            and(shr(128, v0), MASK),
+                            mul(x, add(and(shr(128, v1), MASK), mul(x, add(and(shr(128, v2), MASK), mul(x, b)))))
+                        ),
+                        P
+                    )
+                    c := mod(
+                        add(
+                            and(shr(64, v0), MASK),
+                            mul(x, add(and(shr(64, v1), MASK), mul(x, add(and(shr(64, v2), MASK), mul(x, c)))))
+                        ),
+                        P
+                    )
+                }
             }
             value := or(shl(128, a), or(shl(64, b), c))
         }
@@ -459,34 +572,67 @@ library QuorumSaltedFri {
 
     /// Salt bytes are opaque. Only payload words have field encodings.
     function read(bytes calldata proof, Merkle.Level memory l, uint256 tree, uint256 root)
-        private
+        internal
         pure
-        returns (uint256)
+        returns (uint256 result)
     {
-        uint256 cursor = l.start + l.count * l.width;
-        if (l.count == 0 || cursor > proof.length || root + 48 > proof.length) return 0;
-        bytes memory nodes = new bytes(l.count * 96);
-        uint256 tag = tree == 0 ? 0x51060100 : tree == 1 ? 0x51060300 : 0x51060400 + tree - 2;
-        for (uint256 i; i < l.count; ++i) {
-            uint256 at = l.start + i * l.width;
-            if (!Merkle.canonical(proof[at + 32:at + l.width])) return 0;
-            hashLeaf(proof[at:at + l.width], nodes, i, l.ids[i], tag);
+        uint256 count = l.count;
+        if (l.width < 32) revert();
+        uint256 cursor = l.start + count * l.width;
+        if (count == 0 || cursor > proof.length || root + 48 > proof.length) return 0;
+
+        // At most 17 nodes. hashLeaves initializes all three words of each
+        // node before walk reads them. Its scratch starts just past the array.
+        bytes memory nodes;
+        assembly ("memory-safe") {
+            nodes := mload(64)
+            let length := mul(count, 96)
+            mstore(nodes, length)
+            mstore(64, add(add(nodes, 32), length))
         }
-        return walk(proof, nodes, l.size, cursor, root);
+        if (hashLeaves(proof, l, leafHeader(tree, l.width), nodes)) {
+            result = walk(proof, nodes, l.size, cursor, root);
+        }
+        // No allocations escape, including on a non-canonical payload.
+        assembly ("memory-safe") {
+            mstore(64, nodes)
+        }
     }
 
-    function hashLeaf(bytes calldata leaf, bytes memory nodes, uint256 i, uint256 id, uint256 tag) private pure {
-        assembly ("memory-safe") {
-            let dest := add(add(nodes, 32), mul(i, 96))
-            mstore(dest, id)
-            let scratch := mload(64)
-            let width := leaf.length
-            mstore(scratch, or(shl(240, 0x8001), or(shl(208, tag), or(shl(176, id), shl(112, shr(3, sub(width, 32)))))))
-            calldatacopy(add(scratch, 18), leaf.offset, width)
-            mstore(add(dest, 32), keccak256(scratch, add(18, width)))
-            mstore8(scratch, 0x81)
-            mstore(add(dest, 64), keccak256(scratch, add(18, width)))
+    function leafHeader(uint256 tree, uint256 width) private pure returns (uint256) {
+        uint256 tag = tree == 0 ? 0x51060100 : tree == 1 ? 0x51060300 : 0x51060400 + tree - 2;
+        return (0x8001 << 240) | (tag << 208) | (((width - 32) >> 3) << 112);
+    }
+
+    function hashLeaves(bytes calldata proof, Merkle.Level memory l, uint256 header, bytes memory nodes)
+        private
+        pure
+        returns (bool)
+    {
+        uint256 at = l.start;
+        uint256 width = l.width;
+        uint256[] memory ids = l.ids;
+        // read checked width >= 32 and start + count * width <= proof.length.
+        unchecked {
+            for (uint256 i; i < l.count; ++i) {
+                if (!Merkle.canonical(proof[at + 32:at + width])) return false;
+                uint256 id = ids[i];
+                assembly ("memory-safe") {
+                    let dest := add(add(nodes, 32), mul(i, 96))
+                    mstore(dest, id)
+                    let scratch := mload(64)
+                    mstore(scratch, or(header, shl(176, id)))
+                    // Hash the full leaf including the 32-byte salt.
+                    calldatacopy(add(scratch, 18), add(proof.offset, at), width)
+                    let length := add(18, width)
+                    mstore(add(dest, 32), keccak256(scratch, length))
+                    mstore8(scratch, 0x81)
+                    mstore(add(dest, 64), keccak256(scratch, length))
+                }
+                at += width;
+            }
         }
+        return true;
     }
 
     function walk(bytes calldata proof, bytes memory nodes, uint256 size, uint256 cursor, uint256 root)
@@ -502,8 +648,11 @@ library QuorumSaltedFri {
                 let id := mload(i)
                 let hi := mload(add(i, 32))
                 let lo := mload(add(i, 64))
-                // Process four path bits per iteration before the short tail.
-                for { let limit := sub(upper, mul(stride, 3)) } and(lt(ptr, limit), lt(limit, upper)) {} {
+                // Each pair leaves the prefix at 0x80 for the next pair.
+                mstore8(0, 0x80)
+                let limit := sub(upper, mul(stride, 3))
+                if gt(limit, upper) { limit := 0 }
+                for {} lt(ptr, limit) {} {
                     switch and(id, 1)
                     case 0 {
                         mstore(2, hi)
@@ -515,7 +664,6 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
-                    mstore8(0, 0x80)
                     hi := keccak256(0, 98)
                     mstore8(0, 0x81)
                     lo := keccak256(0, 98)
@@ -531,10 +679,9 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
+                    lo := keccak256(0, 98)
                     mstore8(0, 0x80)
                     hi := keccak256(0, 98)
-                    mstore8(0, 0x81)
-                    lo := keccak256(0, 98)
                     ptr := add(ptr, stride)
                     switch and(id, 4)
                     case 0 {
@@ -547,7 +694,6 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
-                    mstore8(0, 0x80)
                     hi := keccak256(0, 98)
                     mstore8(0, 0x81)
                     lo := keccak256(0, 98)
@@ -563,10 +709,9 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
+                    lo := keccak256(0, 98)
                     mstore8(0, 0x80)
                     hi := keccak256(0, 98)
-                    mstore8(0, 0x81)
-                    lo := keccak256(0, 98)
                     ptr := add(ptr, stride)
                     id := shr(4, id)
                 }

@@ -15,7 +15,7 @@ import {QuorumTestBase} from "./QuorumVerifierWire.t.sol";
 
 contract QuorumGasProfileTest is QuorumTestBase {
     string private constant FIXTURE = "quorum/vectors/quorum/controller-execute.bin";
-    uint256 private constant VERIFY_GAS = 3_685_169;
+    uint256 private constant VERIFY_GAS = 3_110_749;
     uint256 private constant EIP170_LIMIT = 24_576;
     uint256 private constant CTX_START = Wire.PREFIX_BYTES + Wire.EXECUTE_BYTES;
     uint256 private constant L2_START = CTX_START + Wire.CONTEXT_BYTES;
@@ -56,11 +56,11 @@ contract QuorumGasProfileTest is QuorumTestBase {
     function testRuntimeSizes() public {
         emit log_string(vm.getEvmVersion());
         _size("QuorumRecursiveVerifier", address(verifier), 5_849);
-        _size("QuorumTranscriptAndFri", transcript, 14_690);
-        _size("QuorumRecAirEval", rec, 21_794);
-        _size("QuorumFoldEval", fold, 4_674);
-        _size("QuorumWrapBinding", binder, 11_699);
-        _size("QuorumWrapAirEval", wrap, 18_317);
+        _size("QuorumTranscriptAndFri", transcript, 15_486);
+        _size("QuorumRecAirEval", rec, 20_212);
+        _size("QuorumFoldEval", fold, 6_146);
+        _size("QuorumWrapBinding", binder, 15_503);
+        _size("QuorumWrapAirEval", wrap, 17_916);
         _size("ZeroDkgQuorumController", controller, 5_822);
     }
 
@@ -98,16 +98,16 @@ contract QuorumGasProfileTest is QuorumTestBase {
         );
         QuorumTranscript memory t = abi.decode(_staticResult(transcript, input, 1376), (QuorumTranscript));
         require(t.ok, "transcript");
-        uint256 helpers = _gas("QuorumTranscriptAndFri", 1_789_114);
+        uint256 helpers = _gas("QuorumTranscriptAndFri", 1_510_094);
         helpers += _l1Gas(ctx, m, t);
 
         input = abi.encodeCall(IQuorumWrapBinding.evaluate, (ctx, m, t.z2, t.derived));
         uint256[119] memory binding = abi.decode(_staticResult(binder, input, 3808), (uint256[119]));
-        helpers += _gas("QuorumWrapBinding", 875_935);
+        helpers += _gas("QuorumWrapBinding", 659_808);
         bytes memory ood = _slice(l2, Wire.L2_OOD_START, Wire.L2_OOD_END - Wire.L2_OOD_START);
         input = abi.encodeCall(IQuorumWrapAirEval.evaluate, (binding, ood, t.z2, t.alpha2));
         require(abi.decode(_staticResult(wrap, input, 32), (bool)), "wrap identity");
-        helpers += _gas("QuorumWrapAirEval", 401_156);
+        helpers += _gas("QuorumWrapAirEval", 369_917);
 
         uint256 overhead = VERIFY_GAS - helpers;
         emit log_named_uint("QuorumRecursiveVerifier own gas", overhead);
@@ -118,12 +118,12 @@ contract QuorumGasProfileTest is QuorumTestBase {
         bytes memory input =
             abi.encodeCall(IQuorumRecAirEval.evaluate, (ctx, m, t.gamma, t.beta, t.alpha, t.derived.z, t.publicEval));
         (uint256 base, uint256 rhs) = abi.decode(_staticResult(rec, input, 64), (uint256, uint256));
-        gasUsed = _gas("QuorumRecAirEval", 445_269);
+        gasUsed = _gas("QuorumRecAirEval", 432_861);
         input = abi.encodeCall(
             IQuorumFoldEval.evaluate, (ctx, m, t.gamma, t.beta, t.alpha, t.derived.z, t.publicEval, base, rhs)
         );
         require(abi.decode(_staticResult(fold, input, 32), (bool)), "L1 identity");
-        gasUsed += _gas("QuorumFoldEval", 82_832);
+        gasUsed += _gas("QuorumFoldEval", 47_206);
     }
 
     function _slice(bytes memory data, uint256 start, uint256 length) private pure returns (bytes memory out) {

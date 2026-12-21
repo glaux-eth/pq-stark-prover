@@ -169,6 +169,19 @@ contract QuorumFullE2ETest is QuorumTestBase {
         _rejectProof(bytes.concat(proof, hex"00"));
     }
 
+    function testRejectCorruptedEvaluatorOpenings() public view {
+        bytes memory proof = vm.readFileBinary(FIXTURE);
+        uint256 l1 = CONTEXT_START + Wire.L1_OOD_START;
+        uint256 l2 = L2_START + Wire.L2_OOD_START;
+        // Change one limb in a live Fold opening, a WrapAir tap and a quotient chunk.
+        uint256[3] memory offsets = [l1 + 24 * 130 + 23, l2 + 24 * 12 + 23, l2 + 24 * 70 + 23];
+        for (uint256 i; i < offsets.length; ++i) {
+            proof[offsets[i]] ^= 0x01;
+            require(!verifier.verifyQuorumProof(statementHash, policy, proof), "corrupted opening accepted");
+            proof[offsets[i]] ^= 0x01;
+        }
+    }
+
     function testRejectCrossTagExecuteAndModexpTarget() public {
         bytes memory proof = vm.readFileBinary(FIXTURE);
         bytes32 hash = _replacePreimageWord(proof, 0, Wire.ROTATE_TAG);

@@ -3,7 +3,7 @@
 **Unaudited research benchmark. Nothing in the quorum verifier uses this code.**
 
 The example ports the [`fp4-goldilocks`](../../../fp4/README.md) arithmetic and K384 transcript to Solidity
-and checks them bit for bit against the Rust golden vectors. The design rationale, parity matrix and v0.5.0
+and checks them bit for bit against the Rust golden vectors. The design rationale, parity matrix and integration
 constraints live in [`quorum/docs/fp4-leansphincs-v050-bench.md`](../../docs/fp4-leansphincs-v050-bench.md).
 
 | File | Role |

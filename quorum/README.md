@@ -12,7 +12,20 @@ The blinded program uses `keccak256("glaux.quorum.stark.zk.v1")`. Signatures bin
 
 ## Proof and transaction size
 
-The [capacity-16 controller fixture](vectors/quorum/controller-execute.json) records the exact size and hash of a fresh blinded proof with two active approvals: **103,993 bytes** on the wire, **104,388 bytes** of `ZeroDkgQuorumController.execute` ABI calldata (104,504 B signed Type-2 RLP), **3,685,169 gas** for `QuorumRecursiveVerifier.verifyQuorumProof`, and **3,799,068 execution gas** for `ZeroDkgQuorumController.execute` (**5,474,744 gas** fixture tx estimate; **5,490,276 gas** worst-case all-nonzero calldata model, Prague == Osaka). Masking changes the roots and Fiat–Shamir draws. Multiproof length varies with shared siblings, including between proofs of the same approvals.
+The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.
+
+The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for `v0.5.1`.
+
+| Operation | Gas |
+| --- | ---: |
+| `QuorumRecursiveVerifier.verifyQuorumProof` | 3,110,749 |
+| `ZeroDkgQuorumController.execute` including verification and target call | 3,224,648 |
+| Fixture transaction with 1,061 zero bytes and a 2,800 gas refund | 4,900,324 |
+| Worst-case transaction with all calldata priced as nonzero and no refund | 4,915,856 |
+
+The worst case for this fixture uses **29.3%** of the EIP-7825 gas cap. Holding the fixture cost fixed, the [comparison with raw SLH-DSA](docs/security-council-profiles.md#modeled-transactions) first favors the blinded proof at **`t* = 5`** for gas and **`t* = 14`** for calldata.
+
+Masking changes the roots and Fiat–Shamir draws. Multiproof length varies with shared siblings, including between proofs of the same approvals.
 
 With 17 distinct draws and no sibling sharing, the execute wire is at most
 `561 + 9032 + 4760 + 17 × (592 + 248 + 3 × 224 + 48 × (24 + 24 + 21 + 18 + 15)) = 123,289` bytes.

@@ -70,7 +70,7 @@ The transparent baseline wire used half-open byte ranges. Bytes `[0,96)` were
 of the baseline `PROGRAM_ID` followed by those bytes. Byte 96 selected execute (0) or cancel (1). The ABI
 preimage started at 97 and spanned 416 or 256 bytes. Context started at 513 or 353, L2 at 9,401 or 9,241.
 
-The live `v0.5.0` [QuorumWire](../contracts/src/QuorumWire.sol) and [profile](../PROFILE.md) differ.
+The live `v0.5.1` [QuorumWire](../contracts/src/QuorumWire.sol) and [profile](../PROFILE.md) differ.
 The statement spans `[0,112)` and contains the 48-byte `[Fp; 6]` roster root, the action digest and the policy word.
 Byte 112 holds discriminant `0`, `1` or `2` (`EXECUTE`, `CANCEL`, `ROTATE`). The 448-, 288- or 416-byte
 ABI preimage starts at 113. The blinded L1b context is 9,032 bytes, and Part 2 gives the blinded L2 layout.
@@ -86,7 +86,7 @@ At capacity 16 the fourth baseline L1b FRI root `[288,336)` had to be zero and w
 absorption. The 28 L1b draws were publicly derivable from this context and indexed the LDE codeword.
 Hiding them would have required moving transcript replay behind a different proof boundary. Roster
 indices and the L0 and L1a query lists were internal inputs to recursive verification. As the claim
-boundary states, the `v0.5.0` L1b context still determines all 28 draws publicly.
+boundary states, the `v0.5.1` L1b context still determines all 28 draws publicly.
 
 ## Part 1 · Rust protocol candidate
 
@@ -112,7 +112,7 @@ of the product of fold arities so every round divides the new exclusive degree b
 | L2 | 56 | 512 | 33,280 | 65 |
 
 Keep all FFT domains and FRI group sizes powers of two. The [baseline FRI](../../crates/stark-core/src/fri.rs)
-derived round sizes from a power-of-two final length. In `v0.5.0`, [`quorum-zk`](../crates/quorum-zk/src/fold.rs)
+derived round sizes from a power-of-two final length. In `v0.5.1`, [`quorum-zk`](../crates/quorum-zk/src/fold.rs)
 uses [pinned fold arities](../crates/quorum-zk/src/params.rs) and tracks the degree bound separately
 from the domain size. Preserve cyclic END, carry,
 lookup and public boundary equations on H. Recheck symbolic degrees for every selector and transition.

@@ -89,6 +89,17 @@ library QuorumPrecomputed {
         r[302] = uint256(m == 4 ? 0x158ee068c8241329 : m == 16 ? 0xcc9e5a57b8343b3f : 0x22e1fbf03f8b95d6) << 170;
     }
 
+    // Reserve the register file at its fixed address without clearing it. The
+    // evaluators allocate it first and store every register before reading it.
+    function allocate(uint256 words) internal pure returns (uint256[] memory r) {
+        assembly ("memory-safe") {
+            if iszero(eq(mload(64), 128)) { revert(0, 0) }
+            r := 128
+            mstore(r, words)
+            mstore(64, add(160, shl(5, words)))
+        }
+    }
+
     function squareN(uint256 x, uint256 bits) internal pure returns (uint256) {
         assembly ("memory-safe") {
             let a := shr(128, x)
@@ -135,27 +146,48 @@ library QuorumPrecomputed {
         }
     }
 
+    // Eight low-to-high quotient chunks times the vanishing polynomial. Pairs of
+    // Horner steps fit without an intermediate reduction (less than 2^200).
     function quotient8(bytes calldata ood, uint256 start, uint256 zn) internal pure returns (uint256 value) {
         assembly ("memory-safe") {
-            function step(q, x, y, z, k) -> v {
-                let a := shr(128, q)
-                let b := and(shr(64, q), MASK)
-                let c := and(q, MASK)
-                let u := mod(add(shr(128, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
-                let h := mod(add(and(shr(64, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)
-                let w := mod(add(and(k, MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
-                v := or(shl(128, u), or(shl(64, h), w))
-            }
-            let begin := add(ood.offset, mul(24, start))
+            let d := add(ood.offset, mul(24, start))
             let x := shr(128, zn)
             let y := and(shr(64, zn), MASK)
             let z := and(zn, MASK)
-            value := shr(64, calldataload(add(begin, 168)))
-            for { let d := add(begin, 168) } gt(d, begin) {} {
-                d := sub(d, 24)
-                value := step(value, x, y, z, shr(64, calldataload(d)))
+            let c := calldataload(add(d, 168))
+            let a := shr(192, c)
+            let b := and(shr(128, c), MASK)
+            c := and(shr(64, c), MASK)
+            for { let ptr := add(d, 168) } gt(ptr, add(d, 24)) {} {
+                ptr := sub(ptr, 48)
+                {
+                    let k := calldataload(add(ptr, 24))
+                    let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
+                    let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                    c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
+                    a := u
+                    b := h
+                }
+                {
+                    let k := calldataload(ptr)
+                    let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
+                    let h := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)
+                    c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
+                    a := u
+                    b := h
+                }
             }
-            value := step(value, add(x, sub(P, 1)), y, z, 0)
+            {
+                let k := calldataload(d)
+                let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
+                let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
+                x := add(x, sub(P, 1))
+                value := or(shl(128,
+                    mod(add(mul(u, x), shl(1, add(mul(h, z), mul(c, y)))), P)), or(shl(64,
+                    mod(add(add(mul(u, y), mul(h, x)), shl(1, mul(c, z))), P)),
+                    mod(add(add(mul(u, z), mul(h, y)), mul(c, x)), P)))
+            }
         }
     }
 

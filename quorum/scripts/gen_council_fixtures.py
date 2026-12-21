@@ -158,7 +158,7 @@ can hold up to 128 members.
 
 **{assumptions["model"]}**
 
-The v0.5.0 blinded [controller measurement](../README.md#proof-and-transaction-size)
+The v0.5.1 blinded [controller measurement](../README.md#proof-and-transaction-size)
 supplies {bench.WIRE_BYTES:,} B on the wire, {EXECUTE.calldata_bytes:,} B of ABI calldata and {EXECUTE.execution_gas:,} execution gas,
 including verification and the target call. The estimates hold these values fixed.
 Proof length, capacity and target execution can change actual costs.

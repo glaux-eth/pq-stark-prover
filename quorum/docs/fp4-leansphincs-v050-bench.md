@@ -1,4 +1,4 @@
-# v0.5.0 quartic Goldilocks bench and leanSPHINCS mapping
+# Quartic Goldilocks bench and leanSPHINCS mapping
 
 **Unaudited research note.** This bench isolates the on-chain cost of `Fp4` arithmetic before any verifier
 adopts it. It changes no verifier, generated contract, wire format, program ID or verification key. The
@@ -114,7 +114,7 @@ Cheap arithmetic is not enough. Two architectural limits from the
    (131,072 B) pool limit. See
    [proof size and transaction limits](../../docs/fp4-profile-spec.md#proof-size-and-transaction-limits).
 
-`Fp4` is not integrated into the `v0.5.0` prover or verifier; any future integration must reschedule or
+`Fp4` is not integrated into the `v0.5.1` prover or verifier. Any future integration must reschedule or
 repack `WrapAir` and cut proof size first. These bench numbers only establish that per-operation EVM
 arithmetic cost is not the blocker.
 
