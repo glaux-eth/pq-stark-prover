@@ -15,14 +15,16 @@ REQUIRED_CLASSES = {
     "wire.unused-fri-root", "statement.hash-arg", "statement.prefix-mutated",
     "statement.rehashed-stale-proof", "policy.arg-mismatch", "policy.field-invalid",
     "policy.alternate-valid-stale", "policy.capacity-geometry", "preimage.tag",
-    "preimage.rotate-refused", "preimage.dirty-width", "preimage.program", "preimage.root",
+    "preimage.cross-tag", "preimage.dirty-width", "preimage.program", "preimage.root",
+    "rotate.zero-root", "rotate.noncanonical-root", "rotate.invalid-policy",
+    "rotate.nonincreasing-epoch", "rotate.reversed-window", "rotate.dirty-width",
     "preimage.policy", "preimage.digest", "preimage.field-rehashed-stale",
     "preimage.modexp-target", "l1b.root", "l1b.final", "l1b.grinding", "ood.l1b-base",
     "ood.l1b-quorum", "ood.l2", "l2.root", "l2.fri-root", "l2.final", "l2.grinding",
     "l2.statement-binding",
 }
 WIRE_ERRORS = {
-    "Shape", "Tag", "Statement", "Policy", "Preimage", "RotationRefused", "ModexpTarget",
+    "Shape", "Tag", "Statement", "Policy", "Preimage", "ModexpTarget",
     "Canonical", "UnusedRoot", "Grinding", "Transcript", "Multiproof", "Fri", "OodL1b",
     "OodL2", "Capacity",
 }
@@ -38,7 +40,7 @@ POLICY = bytes.fromhex("0100071000000000000000010000000000000001" + "00" * 12)
 def synthetic_base(kind):
     execute = kind == "execute"
     root = bytes(range(32))
-    domain = b"glaux.quorum.action.v1" if execute else b"glaux.quorum.cancel.v1"
+    domain = f"glaux.quorum.{'action' if execute else kind}.v1".encode()
     words = [
         gen.keccak256(domain),
         (1).to_bytes(32, "big"),
@@ -48,11 +50,15 @@ def synthetic_base(kind):
         POLICY,
         (1).to_bytes(32, "big"),
     ]
-    words.extend([(0x22).to_bytes(32, "big"), *([bytes(32)] * 4)] if execute else [])
+    if execute:
+        words.extend([(0x22).to_bytes(32, "big"), *([bytes(32)] * 4)])
+    elif kind == "rotate":
+        successor = POLICY[:12] + (2).to_bytes(8, "big") + POLICY[20:]
+        words.extend([bytes([7]) * 32, successor, (1).to_bytes(32, "big")])
     words.append((2).to_bytes(32, "big"))
     preimage = b"".join(words)
     return (
-        root + gen.keccak256(preimage) + POLICY + bytes([0 if execute else 1])
+        root + gen.keccak256(preimage) + POLICY + bytes([gen.BASE_LAYOUTS[kind][0]])
         + preimage + bytes(8_888 + 4_664) + b"\x91\x82\x73\x64"
     )
 
@@ -86,6 +92,8 @@ class CorpusTests(unittest.TestCase):
                          12521, 14057, 14065)),
             ("cancel", (0, 96, 97, 353, 689, 7697, 9233, 9241, 9337, 12217,
                         12361, 13897, 13905)),
+            ("rotate", (0, 96, 97, 449, 785, 7793, 9329, 9337, 9433, 12313,
+                        12457, 13993, 14001)),
         ):
             with self.subTest(kind=kind):
                 length = len(synthetic_base(kind))
@@ -104,15 +112,15 @@ class CorpusTests(unittest.TestCase):
             ("transcriptAndFri", "wrapBinding", "wrapAirEval", "recAirEval", "foldEval")
         ))
         bases = corpus["bases"]
-        self.assertEqual(set(bases), {"execute", "cancel"})
-        for kind, tag, length in (("execute", 0, 416), ("cancel", 1, 256)):
+        self.assertEqual(set(bases), {"execute", "cancel", "rotate"})
+        for kind, tag, length in (("execute", 0, 416), ("cancel", 1, 256), ("rotate", 2, 352)):
             self.assertEqual(bases[kind], {
                 "tag": tag, "capacity": 16, "preimageBytes": length,
                 "offsets": gen.section_offsets(kind),
             })
 
         cases = corpus["cases"]
-        self.assertEqual(len(REQUIRED_CLASSES), 36)
+        self.assertEqual(len(REQUIRED_CLASSES), 42)
         self.assertEqual({case["class"] for case in cases}, REQUIRED_CLASSES)
         self.assertEqual(len(cases), len({case["id"] for case in cases}))
         self.assertEqual({op["op"] for case in cases for op in case["ops"]}, OPS)
@@ -138,7 +146,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(gen.build_corpus(), corpus)
 
     def test_every_case_replays(self):
-        bases = {kind: synthetic_base(kind) for kind in ("execute", "cancel")}
+        bases = {kind: synthetic_base(kind) for kind in gen.BASE_LAYOUTS}
         for case in gen.build_corpus()["cases"]:
             with self.subTest(case=case["id"]):
                 base = bases[case["base"]]
@@ -147,6 +155,53 @@ class CorpusTests(unittest.TestCase):
                 self.assertEqual(result, gen.apply_case(case, base))
                 self.assertEqual(len(result[0]), 32)
                 self.assertEqual(len(result[1]), 32)
+
+    def test_rotation_mutations_rebind_only_the_intended_fields(self):
+        base = synthetic_base("rotate")
+        changes = {
+            "preimage.cross-tag-action": (97, gen.keccak256(b"glaux.quorum.action.v1")),
+            "preimage.cross-tag-cancel": (97, gen.keccak256(b"glaux.quorum.cancel.v1")),
+            "rotate.zero-root": (321, bytes(32)),
+            "rotate.invalid-policy": (373, b"\x01"),
+            "rotate.nonincreasing-epoch": (365, POLICY[12:20]),
+            "rotate.reversed-window": (385, (1).to_bytes(32, "big") + bytes(32)),
+            "rotate.dirty-width-nonce": (312, b"\x01"),
+            "rotate.dirty-width-valid-after": (408, b"\x01"),
+            "rotate.dirty-width-valid-until": (440, b"\x01"),
+        }
+        for i in range(4):
+            changes[f"rotate.noncanonical-root-{i}"] = (321 + 8 * i, gen.GOLDILOCKS_MODULUS)
+        cases = {case["id"]: case for case in gen.build_corpus()["cases"]}
+        for name, (offset, data) in changes.items():
+            with self.subTest(case=name):
+                case = cases[f"rotate/{name}"]
+                expected = bytearray(base)
+                expected[offset:offset + len(data)] = data
+                expected[32:64] = gen.keccak256(expected[97:449])
+                self.assertEqual(gen.apply_case(case, base), (statement_hash(expected), POLICY, expected))
+                self.assertEqual(case["expect"]["rust"], "Preimage")
+        for kind, end in (("execute", 513), ("cancel", 353)):
+            case = cases[f"{kind}/preimage.cross-tag-rotate"]
+            digest, _, proof = gen.apply_case(case, synthetic_base(kind))
+            self.assertEqual(proof[97:129], gen.keccak256(b"glaux.quorum.rotate.v1"))
+            self.assertEqual(proof[32:64], gen.keccak256(proof[97:end]))
+            self.assertEqual(digest, statement_hash(proof))
+
+    def test_rotation_vector_matches_rust_and_solidity(self):
+        # Same fields as sample(ROTATE) and testRotationWireVector.
+        base = bytearray(synthetic_base("rotate"))
+        base[:32] = base[225:257] = bytes([7]) * 32
+        base[321:353] = (5).to_bytes(32, "big")
+        base[353:357] = bytes.fromhex("01010740")
+        base[361:365] = (3).to_bytes(4, "big")
+        base[441:449] = bytes([255]) * 8
+        digest, _, proof = gen.apply_ops(base, [
+            {"op": "rehashPreimage"}, {"op": "argStatementHash", "value": "recompute"},
+        ])
+        self.assertEqual(proof[32:64].hex(),
+                         "26f1a8f2ced77cdf1ca700f06d877850591bd9d006382d2cf0956c6b50e51ad7")
+        self.assertEqual(digest.hex(),
+                         "cbb091f88e8f76f1ad876606d9c6c8d0ed090ce370830a173512fca1849f3a94")
 
     def test_coherent_rebindings_keep_stark_bytes(self):
         rebound = {
@@ -158,7 +213,7 @@ class CorpusTests(unittest.TestCase):
                 continue
             with self.subTest(case=case["id"]):
                 base = synthetic_base(case["base"])
-                end_preimage = 513 if case["base"] == "execute" else 353
+                end_preimage = gen.section_offsets(case["base"])["l1b.roots"]
                 digest, policy, mutated = gen.apply_case(case, base)
                 self.assertEqual(digest, statement_hash(mutated))
                 self.assertNotEqual(digest, statement_hash(base))
@@ -167,6 +222,8 @@ class CorpusTests(unittest.TestCase):
                 self.assertEqual(policy, mutated[64:96])
                 self.assertEqual(policy, mutated[257:289])
                 self.assertEqual(mutated[end_preimage:], base[end_preimage:])
+                if case["base"] == "rotate":
+                    self.assertGreater(mutated[365:373], policy[12:20])
 
     def test_alternate_policy_keeps_boundary_epoch_nonzero(self):
         case = next(case for case in gen.build_corpus()["cases"]
@@ -229,7 +286,7 @@ class MutationTests(unittest.TestCase):
         )
 
     def test_rehash_preimage(self):
-        for kind, end in (("execute", 513), ("cancel", 353)):
+        for kind, end in (("execute", 513), ("cancel", 353), ("rotate", 449)):
             with self.subTest(kind=kind):
                 base = synthetic_base(kind)
                 ops = [{"op": "set", "offset": end - 1, "hex": "0xff"}, {"op": "rehashPreimage"}]

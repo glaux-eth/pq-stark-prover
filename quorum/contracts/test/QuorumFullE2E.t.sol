@@ -68,7 +68,7 @@ contract QuorumFullE2ETest is QuorumTestBase {
         verifier = QuorumRecursiveVerifier(
             _deploy("QuorumRecursiveVerifier", abi.encode(transcript, binder, wrap, rec, fold))
         );
-        controller = new Controller(address(verifier), root, policyWord, address(this));
+        controller = Controller(payable(_deploy("ZeroDkgQuorumController", abi.encode(verifier, root, policyWord))));
         require(address(controller) == FIXTURE_CONTROLLER, "fixture controller address");
         vm.etch(TARGET, type(QuorumActionTarget).runtimeCode);
         new QuorumTestFunding{value: 1}(payable(address(controller)));
@@ -168,10 +168,10 @@ contract QuorumFullE2ETest is QuorumTestBase {
         _rejectProof(bytes.concat(proof, hex"00"));
     }
 
-    function testRejectRotateTagAndModexpTarget() public {
+    function testRejectCrossTagExecuteAndModexpTarget() public {
         bytes memory proof = vm.readFileBinary(FIXTURE);
         bytes32 hash = _replacePreimageWord(proof, 0, Wire.ROTATE_TAG);
-        require(!verifier.verifyQuorumProof(hash, policy, proof), "rotate tag accepted");
+        require(!verifier.verifyQuorumProof(hash, policy, proof), "rotate under execute");
 
         hash = _replacePreimageWord(proof, 0, Wire.ACTION_TAG);
         require(hash == statementHash, "fixture statement mismatch");
@@ -185,15 +185,10 @@ contract QuorumFullE2ETest is QuorumTestBase {
         require(!_nonceUsed(controller, action.nonce), "invalid target consumed nonce");
     }
 
-    function testControllerPinsVerifierAndRejectsDelegation() public {
+    function testControllerPinsVerifier() public {
         bytes memory getter = abi.encodeWithSignature("VERIFIER_CODE_HASH()");
         bytes32 pin = abi.decode(_staticResult(address(controller), getter, 32), (bytes32));
         require(pin == address(verifier).codehash, "incorrect verifier pin");
-        address delegated = address(0x2000);
-        vm.etch(delegated, abi.encodePacked(hex"ef0100", address(verifier)));
-        vm.expectRevert(Controller.InvalidVerifier.selector);
-        new Controller(delegated, ROOT, policy, address(this));
-
         vm.etch(address(verifier), hex"00");
         bytes memory proof = vm.readFileBinary(FIXTURE);
         vm.expectRevert(Controller.InvalidVerifier.selector);

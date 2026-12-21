@@ -5,6 +5,7 @@ use quorum_air::{
     QuorumL1bAir,
     encoding::Mode,
     l1b::{L1_PARAMS, l1b_key},
+    roster::Member,
 };
 use stark_core::{Opening, Query, ood_len};
 
@@ -22,6 +23,14 @@ fn action(tag: u8, root: Word, policy: Word) -> ActionPreimage {
         execute[9][31] = 1;
         execute[12][31] = 2;
         ActionPreimage::Execute(execute)
+    } else if tag == ROTATE {
+        let mut rotate: [Word; ROTATE_WORDS] = execute[..ROTATE_WORDS].try_into().unwrap();
+        rotate[0] = ROTATE_TAG;
+        rotate[7][31] = 5;
+        rotate[8] = Policy::new(Mode::Weighted, 64, 3, 2).unwrap().to_bytes();
+        rotate[9][31] = 1;
+        rotate[10][24..].fill(0xff);
+        ActionPreimage::Rotate(rotate)
     } else {
         let mut cancel: [Word; CANCEL_WORDS] = execute[..CANCEL_WORDS].try_into().unwrap();
         cancel[0] = CANCEL_TAG;
@@ -62,7 +71,7 @@ fn exact_wire_round_trip() {
     assert_eq!(ACTION_TAG, keccak256(b"glaux.quorum.action.v1"));
     assert_eq!(CANCEL_TAG, keccak256(b"glaux.quorum.cancel.v1"));
     assert_eq!(ROTATE_TAG, keccak256(b"glaux.quorum.rotate.v1"));
-    for (tag, len) in [(EXECUTE, 416), (CANCEL, 256)] {
+    for (tag, len) in [(EXECUTE, 416), (CANCEL, 256), (ROTATE, 352)] {
         let (statement, preimage, mut wire) = sample(tag);
         let start = PREFIX_BYTES + len;
         assert_eq!(wire.len(), start + 8888 + 4664);
@@ -81,6 +90,7 @@ fn exact_wire_round_trip() {
         let words = wire[97..start].as_chunks::<32>().0;
         let action = match tag {
             EXECUTE => ActionPreimage::Execute(words.try_into().unwrap()),
+            ROTATE => ActionPreimage::Rotate(words.try_into().unwrap()),
             _ => ActionPreimage::Cancel(words.try_into().unwrap()),
         };
         assert_eq!(
@@ -97,7 +107,7 @@ fn shape_statement_and_policy_precedence() {
         verify_quorum_proof([0; 32], [0; 32], &wire[..96]),
         Err(WireError::Shape)
     );
-    wire[96] = 2;
+    wire[96] = 3;
     assert_eq!(
         verify_quorum_proof([0; 32], [0; 32], &wire[..97]),
         Err(WireError::Tag)
@@ -160,6 +170,7 @@ fn typed_preimages() {
             &[0, 2, 3, 4, 5, 6, 7, 9, 11, 12][..],
         ),
         (CANCEL, CANCEL_WORDS, &[0, 2, 3, 4, 5, 6, 7][..]),
+        (ROTATE, ROTATE_WORDS, &[0, 2, 3, 4, 5, 6, 8, 9, 10][..]),
     ] {
         let (_, _, wire) = sample(tag);
         for &word in invalid {
@@ -171,8 +182,13 @@ fn typed_preimages() {
         let mut bad = wire.clone();
         bad[32] ^= 1;
         assert_eq!(verify_sample(&bad), Err(WireError::Preimage));
-        bad[97..129].copy_from_slice(&ROTATE_TAG);
-        assert_eq!(verify_sample(&bad), Err(WireError::RotationRefused));
+        for other in [ACTION_TAG, CANCEL_TAG, ROTATE_TAG] {
+            if other != wire[97..129] {
+                bad[97..129].copy_from_slice(&other);
+                rehash_preimage(&mut bad, words);
+                assert_eq!(verify_sample(&bad), Err(WireError::Preimage));
+            }
+        }
     }
     let (_, _, mut wire) = sample(EXECUTE);
     wire[PREFIX_BYTES + 7 * 32 + 31] = 5;
@@ -226,6 +242,11 @@ fn typed_preimage_width_boundaries() {
             &[(2, 12), (6, 24), (7, 12), (9, 24), (11, 24), (12, 24)][..],
         ),
         (CANCEL, CANCEL_WORDS, &[(2, 12), (6, 24), (7, 24)][..]),
+        (
+            ROTATE,
+            ROTATE_WORDS,
+            &[(2, 12), (6, 24), (9, 24), (10, 24)][..],
+        ),
     ] {
         let (_, _, wire) = sample(tag);
         for &(word, start) in fields {
@@ -240,6 +261,122 @@ fn typed_preimage_width_boundaries() {
             assert!(parse_sample(&wide).is_ok(), "word {word}");
         }
     }
+}
+
+#[test]
+fn rotate_checks_successor_and_inclusive_window() {
+    let (statement, _, wire) = sample(ROTATE);
+    // Shared with testRotationWireVector in QuorumRotationE2E.t.sol.
+    assert_eq!(
+        statement.action_digest,
+        [
+            0x26, 0xf1, 0xa8, 0xf2, 0xce, 0xd7, 0x7c, 0xdf, 0x1c, 0xa7, 0x00, 0xf0, 0x6d, 0x87,
+            0x78, 0x50, 0x59, 0x1b, 0xd9, 0xd0, 0x06, 0x38, 0x2d, 0x2c, 0xf0, 0x95, 0x6c, 0x6b,
+            0x50, 0xe5, 0x1a, 0xd7,
+        ]
+    );
+    let replace = |index: usize, value: Word| {
+        let mut bad = wire.clone();
+        let at = PREFIX_BYTES + index * 32;
+        bad[at..at + 32].copy_from_slice(&value);
+        rehash_preimage(&mut bad, ROTATE_WORDS);
+        bad
+    };
+    assert_eq!(
+        verify_sample(&replace(7, [0; 32])),
+        Err(WireError::Preimage)
+    );
+    for limb in 0..4 {
+        let mut root = [0; 32];
+        let range = limb * 8..limb * 8 + 8;
+        root[range.clone()].copy_from_slice(&(P - 1).to_be_bytes());
+        assert!(parse_sample(&replace(7, root)).is_ok());
+        root[range].copy_from_slice(&P.to_be_bytes());
+        assert_eq!(verify_sample(&replace(7, root)), Err(WireError::Preimage));
+    }
+    let policy = Policy::new(Mode::Weighted, 64, 3, 1).unwrap();
+    assert_eq!(
+        verify_sample(&replace(8, policy.to_bytes())),
+        Err(WireError::Preimage)
+    );
+    let mut invalid = Policy::new(Mode::Weighted, 64, 3, 2).unwrap().to_bytes();
+    invalid[31] = 1;
+    assert_eq!(
+        verify_sample(&replace(8, invalid)),
+        Err(WireError::Preimage)
+    );
+    assert_eq!(
+        verify_sample(&replace(10, [0; 32])),
+        Err(WireError::Preimage)
+    );
+    let mut same = [0; 32];
+    same[31] = 1;
+    assert!(parse_sample(&replace(10, same)).is_ok());
+}
+
+#[test]
+fn rotate_builder_binds_successor_and_rejects_lockout() {
+    let context = RotationContext {
+        chain_id: [0xab; 32],
+        controller: [0xcd; 20],
+        old_root: [7; 32],
+        old_policy: Policy::new(Mode::Unweighted, 16, 1, 3).unwrap(),
+        rotation_nonce: 0x0102030405060708,
+        valid_after: 12,
+        valid_until: 34,
+    };
+    let roster = Roster::new(&[Member {
+        public_key: [1; 32],
+        weight: 3,
+    }])
+    .unwrap();
+    let policy = Policy::new(Mode::Weighted, 64, 3, 4).unwrap();
+    let preimage = build_rotate_preimage(context, &roster, policy).unwrap();
+    let ActionPreimage::Rotate(words) = &preimage else {
+        panic!()
+    };
+    assert_eq!(words[1], context.chain_id);
+    assert_eq!(words[2][12..], context.controller);
+    assert_eq!(words[6][24..], context.rotation_nonce.to_be_bytes());
+    assert_eq!(words[7], encode_hash(roster.root()));
+    assert_eq!(words[8], policy.to_bytes());
+    assert_eq!(words[9][24..], 12u64.to_be_bytes());
+    assert_eq!(words[10][24..], 34u64.to_be_bytes());
+    let st = ParentStatement {
+        roster_root: context.old_root,
+        action_digest: keccak256(preimage.as_bytes()),
+        policy_word: context.old_policy.to_bytes(),
+    };
+    let wire = encode_quorum_proof(
+        &st.to_bytes(),
+        &preimage,
+        &[0; CONTEXT_BYTES + L2_HEADER_BYTES],
+    );
+    assert_eq!(parse_sample(&wire).unwrap().capacity, Capacity::C16);
+    for invalid in [
+        Policy::new(Mode::Weighted, 64, 4, 4).unwrap(),
+        Policy::new(Mode::Unweighted, 16, 1, 4).unwrap(),
+    ] {
+        assert_eq!(
+            build_rotate_preimage(context, &roster, invalid),
+            Err(WireError::UnreachableThreshold)
+        );
+    }
+    for epoch in [2, 3] {
+        let stale = Policy::new(Mode::Weighted, 64, 3, epoch).unwrap();
+        assert_eq!(
+            build_rotate_preimage(context, &roster, stale),
+            Err(WireError::Preimage)
+        );
+    }
+    let reversed = RotationContext {
+        valid_after: 35,
+        ..context
+    };
+    assert_eq!(
+        build_rotate_preimage(reversed, &roster, policy),
+        Err(WireError::Preimage)
+    );
 }
 
 #[test]

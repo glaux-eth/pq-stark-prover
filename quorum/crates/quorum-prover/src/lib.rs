@@ -12,7 +12,10 @@ use slh_air::SlhProof;
 
 pub use prove::{Caches, prove, verify};
 pub use quorum_air::{by_capacity, fold::Statement as ParentStatement, l1b::Capacity};
-pub use wire::{ActionPreimage, WireError, encode_quorum_proof, verify_quorum_proof};
+pub use wire::{
+    ActionPreimage, RotationContext, WireError, build_rotate_preimage, encode_quorum_proof,
+    verify_quorum_proof,
+};
 
 pub struct Approval {
     pub public_key: Word,

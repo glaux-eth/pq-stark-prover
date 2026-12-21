@@ -12,6 +12,10 @@ library QuorumWire {
     uint256 internal constant PREFIX_BYTES = 97;
     uint256 internal constant EXECUTE_BYTES = 416;
     uint256 internal constant CANCEL_BYTES = 256;
+    uint256 internal constant ROTATE_BYTES = 352;
+    uint8 internal constant TAG_EXECUTE = 0;
+    uint8 internal constant TAG_CANCEL = 1;
+    uint8 internal constant TAG_ROTATE = 2;
     uint256 internal constant CONTEXT = 1110;
     uint256 internal constant CONTEXT_BYTES = (CONTEXT + 1) * 8;
     uint256 internal constant L1_OOD_START = 336;
@@ -27,8 +31,9 @@ library QuorumWire {
     {
         if (proof.length < PREFIX_BYTES) return (0, 0);
         uint8 tag = uint8(proof[STATEMENT_BYTES]);
-        if (tag > 1) return (0, 0);
-        preimageEnd = PREFIX_BYTES + (tag == 0 ? EXECUTE_BYTES : CANCEL_BYTES);
+        if (tag > TAG_ROTATE) return (0, 0);
+        preimageEnd =
+            PREFIX_BYTES + (tag == TAG_EXECUTE ? EXECUTE_BYTES : tag == TAG_CANCEL ? CANCEL_BYTES : ROTATE_BYTES);
         if (proof.length < preimageEnd + CONTEXT_BYTES + L2_HEADER_BYTES) return (0, 0);
         if (keccak256(abi.encodePacked(Runtime.PROGRAM_ID, proof[:STATEMENT_BYTES])) != statementHash) return (0, 0);
         if (uint256(bytes32(proof[64:96])) != policy) return (0, 0);
@@ -40,20 +45,35 @@ library QuorumWire {
 
     function _checkPreimage(uint8 tag, bytes calldata statement, bytes calldata preimage) private pure returns (bool) {
         bytes32 typeTag = bytes32(preimage[:32]);
-        if (typeTag == ROTATE_TAG) return false;
+        bytes32 expected = tag == TAG_EXECUTE ? ACTION_TAG : tag == TAG_CANCEL ? CANCEL_TAG : ROTATE_TAG;
         if (
-            typeTag != (tag == 0 ? ACTION_TAG : CANCEL_TAG) || _word(preimage, 2) >> 160 != 0
-                || _word(preimage, 6) >> 64 != 0 || _word(preimage, preimage.length / 32 - 1) >> 64 != 0
+            typeTag != expected || _word(preimage, 2) >> 160 != 0 || _word(preimage, 6) >> 64 != 0
+                || _word(preimage, preimage.length / 32 - 1) >> 64 != 0
                 || bytes32(_word(preimage, 3)) != Runtime.PROGRAM_ID
                 || bytes32(_word(preimage, 4)) != bytes32(statement[:32])
                 || bytes32(_word(preimage, 5)) != bytes32(statement[64:96])
         ) return false;
-        if (tag == 0) {
+        if (tag == TAG_EXECUTE) {
             uint256 target = _word(preimage, 7);
             if (target >> 160 != 0 || _word(preimage, 9) >> 64 != 0 || _word(preimage, 11) >> 64 != 0) return false;
             if (target == 5) return false;
+        } else if (tag == TAG_ROTATE) {
+            if (!isCanonicalDigest32(bytes32(_word(preimage, 7)))) return false;
+            uint256 newPolicy = _word(preimage, 8);
+            if (capacity(newPolicy) == 0 || epoch(newPolicy) <= epoch(_word(statement, 2))) return false;
+            uint256 validAfter = _word(preimage, 9);
+            if (validAfter >> 64 != 0 || validAfter > _word(preimage, 10)) return false;
         }
         return keccak256(preimage) == bytes32(statement[32:64]);
+    }
+
+    function isCanonicalDigest32(bytes32 root) internal pure returns (bool) {
+        if (root == bytes32(0)) return false;
+        for (uint256 i; i < 4; ++i) {
+            if (uint64(bytes8(root)) >= 0xffffffff00000001) return false;
+            root <<= 64;
+        }
+        return true;
     }
 
     function _word(bytes calldata data, uint256 index) private pure returns (uint256 word) {

@@ -476,8 +476,9 @@ fn reject_wire_tampering(hash: [u8; 32], policy: [u8; 32], wire: &[u8]) {
     for at in [0, 32, 64, 95] {
         assert_eq!(flip(at), Err(WireError::Statement), "statement byte {at}");
     }
-    assert_eq!(set(96, &[2]), Err(WireError::Tag));
-    // The cancel shape reads the action tag where it requires the cancel tag.
+    assert_eq!(set(96, &[3]), Err(WireError::Tag));
+    // Both other layouts require a different domain from the action tag.
+    assert_eq!(set(96, &[2]), Err(WireError::Preimage));
     assert_eq!(set(96, &[1]), Err(WireError::Preimage));
     assert_eq!(flip(PREIMAGE + 63), Err(WireError::Preimage));
 

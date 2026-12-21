@@ -2,7 +2,7 @@
 use pq_field::Fp;
 use pq_hash::poseidon2_w12::Poseidon2W12Sponge;
 
-use crate::encoding::{Hash, TREE_DEPTH, Word, encode_hash, w32};
+use crate::encoding::{Hash, Mode, Policy, TREE_DEPTH, Word, encode_hash, w32};
 
 pub const KEY_ID_TAG: u32 = 0x514b0101;
 pub const OCCUPIED_LEAF_TAG: u32 = 0x514b0102;
@@ -140,6 +140,26 @@ impl Roster {
         &self.members
     }
 
+    /// Can an approval set within the proof capacity reach this threshold?
+    /// The coordinator must separately confirm key availability.
+    pub fn meets_policy(&self, policy: Policy) -> bool {
+        if self.members.is_empty() {
+            return false;
+        }
+        if policy.mode() == Mode::Unweighted {
+            return self.members.len() >= policy.threshold() as usize
+                && self.members.iter().all(|(_, member)| member.weight == 1);
+        }
+        let mut weights: Vec<_> = self.members.iter().map(|(_, m)| m.weight).collect();
+        weights.sort_unstable_by(|a, b| b.cmp(a));
+        weights
+            .into_iter()
+            .take(usize::from(policy.capacity()))
+            .map(u64::from)
+            .sum::<u64>()
+            >= u64::from(policy.threshold())
+    }
+
     pub fn path(&self, id: &Word) -> Option<MembershipPath> {
         let index = self.members.binary_search_by_key(id, |&(id, _)| id).ok()?;
         let leaf = ROSTER_SIZE + index;
@@ -153,6 +173,33 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_reachability_respects_mode_and_capacity() {
+        let roster = |weights: &[u32]| {
+            let members: Vec<_> = weights
+                .iter()
+                .enumerate()
+                .map(|(i, &weight)| Member {
+                    public_key: [i as u8; 32],
+                    weight,
+                })
+                .collect();
+            Roster::new(&members).unwrap()
+        };
+        let count = |n| Policy::new(Mode::Unweighted, 16, n, 2).unwrap();
+        let weight = |n| Policy::new(Mode::Weighted, 16, n, 2).unwrap();
+        assert!(!roster(&[]).meets_policy(count(1)));
+        assert!(roster(&[1, 1]).meets_policy(count(2)));
+        assert!(!roster(&[1, 1]).meets_policy(count(3)));
+        assert!(!roster(&[1, 2]).meets_policy(count(1)));
+        assert!(roster(&[u32::MAX, 1]).meets_policy(weight(u32::MAX)));
+        let mut weights = [1; 17];
+        weights[16] = 4;
+        let weighted = roster(&weights);
+        assert!(weighted.meets_policy(weight(19)));
+        assert!(!weighted.meets_policy(weight(20)));
+    }
 
     #[test]
     fn rejects_zero_id() {

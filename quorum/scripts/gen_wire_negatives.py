@@ -115,7 +115,11 @@ STATEMENT_BYTES = 3 * WORD_BYTES
 TAG_OFFSET = STATEMENT_BYTES
 PREIMAGE_OFFSET = TAG_OFFSET + 1
 BASE_CAPACITY = 16
-BASE_LAYOUTS = {"execute": (0, 13 * WORD_BYTES), "cancel": (1, 8 * WORD_BYTES)}
+BASE_LAYOUTS = {
+    "execute": (0, 13 * WORD_BYTES),
+    "cancel": (1, 8 * WORD_BYTES),
+    "rotate": (2, 11 * WORD_BYTES),
+}
 KIND_BY_TAG = {tag: kind for kind, (tag, _) in BASE_LAYOUTS.items()}
 
 # Upper bound with all 17 queries opening distinct leaves and full sibling paths.
@@ -264,6 +268,7 @@ def _cases(kind):
     offsets = section_offsets(kind)
     preimage, l1_ood = offsets["preimage"], offsets["l1b.ood"]
     preimage_policy = preimage + 5 * WORD_BYTES
+    new_policy = preimage + 8 * WORD_BYTES
     rehash = {"op": "rehashPreimage"}
     recompute = {"op": "argStatementHash", "value": "recompute"}
     policy_from_prefix = {"op": "argPolicyWord", "value": "fromPrefix"}
@@ -307,9 +312,11 @@ def _cases(kind):
     add("policy.field-invalid", "Policy", "policy",
         _set(POLICY_OFFSET + 20, b"\x01"), _set(preimage_policy + 20, b"\x01"),
         rehash, recompute, policy_from_prefix, cheap=True)
+    # _change_epoch produces unequal leading bytes, hence an epoch below uint64.max.
+    advance = [_set(new_policy + 12, b"\xff" * 8)] if kind == "rotate" else []
     add("policy.alternate-valid-stale", "Grinding", "l1b",
         *_change_epoch(POLICY_OFFSET), *_change_epoch(preimage_policy),
-        rehash, recompute, policy_from_prefix)
+        *advance, rehash, recompute, policy_from_prefix)
     add("policy.capacity-geometry", "Grinding", "l1b",
         _set(POLICY_OFFSET + 3, b"\x40"), _set(preimage_policy + 3, b"\x40"),
         rehash, recompute, policy_from_prefix)
@@ -320,8 +327,31 @@ def _cases(kind):
     add("preimage.tag", "Preimage", "preimage",
         {"op": "splice", "offset": preimage, "delete": WORD_BYTES,
          "source": preimage + 3 * WORD_BYTES, "length": WORD_BYTES}, rehash, recompute, cheap=True)
-    add("preimage.rotate-refused", "RotationRefused", "preimage",
-        _set(preimage, ROTATE_TAG), rehash, recompute, cheap=True)
+    if kind == "rotate":
+        def reject(category, *ops, suffix=""):
+            add(category, "Preimage", "preimage", *ops, rehash, recompute, cheap=True, suffix=suffix)
+
+        for domain in ("action", "cancel"):
+            tag = keccak256(f"glaux.quorum.{domain}.v1".encode())
+            reject("preimage.cross-tag", _set(preimage, tag), suffix=f"-{domain}")
+        root = preimage + 7 * WORD_BYTES
+        reject("rotate.zero-root", _set(root, bytes(WORD_BYTES)))
+        for limb in range(4):
+            reject("rotate.noncanonical-root", _set(root + limb * FIELD_BYTES, GOLDILOCKS_MODULUS),
+                   suffix=f"-{limb}")
+        reject("rotate.invalid-policy", _set(new_policy + 20, b"\x01"))
+        reject("rotate.nonincreasing-epoch", {
+            "op": "splice", "offset": new_policy + 12, "delete": 8,
+            "source": POLICY_OFFSET + 12, "length": 8,
+        })
+        reject("rotate.reversed-window", _set(preimage + 9 * WORD_BYTES, (1).to_bytes(32, "big")),
+               _set(preimage + 10 * WORD_BYTES, bytes(WORD_BYTES)))
+        for index, field in ((6, "nonce"), (9, "valid-after"), (10, "valid-until")):
+            reject("rotate.dirty-width", _set(preimage + index * WORD_BYTES + 23, b"\x01"),
+                   suffix=f"-{field}")
+    else:
+        add("preimage.cross-tag", "Preimage", "preimage",
+            _set(preimage, ROTATE_TAG), rehash, recompute, cheap=True, suffix="-rotate")
     add("preimage.dirty-width", "Preimage", "preimage", _set(preimage + 2 * WORD_BYTES, b"\x01"),
         rehash, recompute, cheap=True)
     add("preimage.program", "Preimage", "preimage",
