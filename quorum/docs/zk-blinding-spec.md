@@ -18,7 +18,8 @@ The policy tests a minimum count or weight. It does not assert exactly `t` signa
 `rosterRoot`, `policyWord`, `actionDigest` and `PROGRAM_ID` remain public, as do the ABI preimage,
 capacity, mode, threshold, epoch, nonce and validity fields. A uniquely qualifying subset has no anonymity set.
 `Executed(nonce,target,digest)`, `NonceCancelled(nonce,digest)` and the quorum-proven
-`RosterRotated(rotationNonce,oldRosterRoot,newRosterRoot,newPolicyWord)` must remain free of signer records. Target behavior, sender choice,
+`RosterRotated(rotationNonce,oldRosterRootHi,newRosterRootHi,oldRosterRootLo,newRosterRootLo,newPolicyWord)`
+must remain free of signer records. Target behavior, sender choice,
 network timing, selective publication and deliberate disclosure by a malicious prover can identify signers.
 
 ## Historical transparent baseline leakage inventory

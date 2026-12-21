@@ -15,13 +15,13 @@ I wrote this example for L2 Security Council teams (Arbitrum-, Optimism- and Saf
 
 1. It decodes the 16-byte big-endian `(validAfter, validUntil)` prefix from `signature`, verifies `signature.length >= 16` and `validUntil != 0 && validAfter <= block.timestamp <= validUntil`, and maps `(h, validAfter, validUntil)` to the signed action digest `d = actionDigest(h, validAfter, validUntil)` with `proof = signature[16:]`. Set `validUntil = type(uint64).max` for explicit non-expiring approvals.
 2. It rechecks that `QUORUM_VERIFIER.codehash == QUORUM_VERIFIER_CODE_HASH`. A mismatch returns `0xffffffff`.
-3. It calls `IQuorumVerifier.verifyQuorum(ROSTER_ROOT, d, POLICY_WORD, proof)` on the pinned ERC-8569 adapter. `ROSTER_ROOT` is the Keccak-256 hash of the packed 48-byte root.
+3. It calls `IQuorumVerifier.verifyQuorum(ROSTER_ROOT, d, POLICY_WORD, proof)` on the pinned draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400) adapter. `ROSTER_ROOT` is the Keccak-256 hash of the packed 48-byte root.
 4. The [adapter](../ZeroDkgQuorumVerifierAdapter.sol) checks the commitment against the proof prefix and calls the pinned recursive verifier with `keccak256(abi.encodePacked(Runtime.PROGRAM_ID, proof[:48], d, POLICY_WORD))`.
 5. It returns `0x1626ba7e` only for a successful call inside the valid window that returns exactly 32 bytes equal to ABI `true`. Every other completed validation returns `0xffffffff` instead of reverting: an expired, not-yet-valid, zero-`validUntil`, inverted or short envelope, a revert, empty or noncanonical return data, out-of-gas in the verifier, or a malformed, truncated, padded or corrupted proof.
 
 This return guarantee assumes the caller supplies enough gas for the signer to ABI-encode the proof and execute the `STATICCALL`. If gas runs out inside the signer before the `STATICCALL` (for example, while copying the ~100 KB proof into memory), the call reverts with out-of-gas as usual and returns nothing. Only out-of-gas *inside the verifier* becomes `0xffffffff`: the `STATICCALL` forwards `gas()`, [EIP-150](https://eips.ethereum.org/EIPS/eip-150) keeps 1/64 of it in the signer, and that remainder has to cover the few return-data checks and the return itself.
 
-The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint64 epoch)` follows `ZeroDkgQuorumController` on root and policy validation and widens the verifier delegation check to any delegation indicator beginning with `0xef01` (including 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) `0xef0100 || address` indicators). It reverts with `InvalidVerifier()` for an account without code or a `0xef01`-prefixed indicator. It reverts with `InvalidRoster()` for a zero or noncanonical root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable, and `isValidSignature` refuses delegated execution (`address(this) != SELF`) as defense in depth (which disallows EIP-1167 clones). To rotate the roster, I deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
+The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint64 epoch)` follows `ZeroDkgQuorumController` on root, policy, and `0xef01`-prefix delegation validation (including 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) `0xef0100 || address` indicators). It reverts with `InvalidVerifier()` for an account without code or a `0xef01`-prefixed indicator. It reverts with `InvalidRoster()` for a zero or noncanonical root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable, and `isValidSignature` refuses delegated execution (`address(this) != SELF`) as defense in depth (which disallows EIP-1167 clones). To rotate the roster, I deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
 
 ### Policy word
 
@@ -107,7 +107,7 @@ FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/exa
 The bench below proves and verifies a 9-of-12 count-mode proof (capacity 16, threshold 9, epoch 1) in Rust only. It uses deterministic public test keys and a synthetic execute preimage (chain 1, controller `0x11`), so its proof cannot feed this signer. I have not recorded its timings or RAM here.
 
 ```sh
-cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- \
+cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover -- \
   bench --capacity 16 --approvals 9 --roster-size 12 --json
 ```
 

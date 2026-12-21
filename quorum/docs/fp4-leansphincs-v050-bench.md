@@ -114,15 +114,17 @@ Cheap arithmetic is not enough. Two architectural limits from the
    (131,072 B) pool limit. See
    [proof size and transaction limits](../../docs/fp4-profile-spec.md#proof-size-and-transaction-limits).
 
-Any v0.5.0 integration has to reschedule or repack `WrapAir` and cut proof size first. These bench numbers
-can only show whether per-operation cost is a further obstacle.
+`Fp4` is not integrated into the `v0.5.0` prover or verifier; any future integration must reschedule or
+repack `WrapAir` and cut proof size first. These bench numbers only establish that per-operation EVM
+arithmetic cost is not the blocker.
 
 ## leanSPHINCS `SCHEME_ID = 0x02` at L0
 
 - `SCHEME_ID_LEAN_SPHINCS = 0x02` in [`lean-sphincs-recursion`](../../lean-sphincs/crates/lean-sphincs-recursion/src/lib.rs).
   The profile spec still lists `SCHEME_ID = 2` as reserved until its AIR and bridge are specified.
-- The public key and the message are 40 B each. The v0.5.0 plan cites EIPs#12932 for the 40-byte key
-  encoding. Nothing in this repository pins that reference, so verify it independently.
+- The public key and the message are 40 B each, matching the 40-byte key layout referenced alongside
+  [security-council-profiles.md](security-council-profiles.md) (upstream [EIPs#12932](https://github.com/ethereum/EIPs/pull/12932)
+  remains external to this repository and should be verified independently).
 - The L0 statement has `PUBLIC_INPUTS_LEN = 14` words: seven per 40-byte string. Each word holds a 6-byte
   big-endian chunk (the last one 4 bytes) and starts a new limb for each string
   ([`public_words`](../../lean-sphincs/crates/lean-sphincs-air/src/lib.rs)). Every word is below `2^48`,

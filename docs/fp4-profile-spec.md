@@ -1,4 +1,4 @@
-# pq-stark-prover v0.4.0 · Goldilocks⁴ and K384
+# Quartic Goldilocks (`Fp4`) and K384 Profile Specification
 
 **Proposed profile.** Target at least 128 classical Johnson bits per padded batch.
 Use `Fp4 = Goldilocks^4` for challenges and openings throughout L0 → L1a → L1b → L2.
@@ -258,11 +258,11 @@ A new transcript can change path sharing.
 | Fp4 | 31 | 2,266 | 173,992 | 183,224 | −52,152 |
 
 **Zero-DKG STARK Quorum.** The committed [quorum encoder and fixture](../quorum/README.md#offline-reproduction)
-use `Fp3`. Measuring headroom for a quartic quorum requires an `Fp4` encoder
-and fixture. With this envelope and proof geometry the public data budget
-`130528 - wire4` is 23,800 B at 17 draws and −10,816 B at 24.
-As a proxy, a two-key SLH record plus header costs `352 + 33 + 64 = 449 B`.
-After padding, transaction headroom is 23,336 B and −11,288 B respectively.
+use `Fp3`. In `v0.5.0`, the blinded `Fp3` quorum fixture uses `103,993 B` wire (`104,388 B` execute
+calldata, `104,504 B` signed RLP) and up to `123,289 B` wire / `123,684 B` calldata with zero sibling
+sharing, leaving ~`7.4 KB` of headroom under `131,072 B`. Measuring headroom for a quartic (`Fp4`)
+quorum requires an `Fp4` encoder and fixture, and any blinded `Fp4` quorum must cut proof size before
+fitting below 128 KiB.
 
 ## EVM acceptance and scheme compatibility
 

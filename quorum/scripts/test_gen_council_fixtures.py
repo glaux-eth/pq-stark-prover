@@ -195,7 +195,8 @@ class CommandTests(unittest.TestCase):
 
         quorum = gen.SCRIPT.parents[1]
         repository = quorum.parent
-        # The root README and changelog link into quorum/ and to their own headings.
+        # Check relative Markdown anchors across quorum/ plus root README/CHANGELOG
+        # targeting any in-repo Markdown file (including docs/, fp4/, lean-sphincs/).
         roots = {repository / "README.md", repository / "CHANGELOG.md"}
         documents = {
             path: path.read_text("utf-8")
@@ -208,8 +209,10 @@ class CommandTests(unittest.TestCase):
         root_links = 0
         for path, text in documents.items():
             for target, anchor in re.findall(r"\]\(([^()\s#]*\.md|)#([^()\s]+)\)", text):
+                if "://" in target:
+                    continue
                 resolved = (path.parent / target).resolve() if target else path
-                if "://" in target or not (resolved.is_relative_to(quorum) or resolved in roots):
+                if not resolved.is_relative_to(repository) or not resolved.is_file():
                     continue
                 links += 1
                 root_links += path in roots
