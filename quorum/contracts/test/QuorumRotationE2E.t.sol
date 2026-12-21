@@ -7,7 +7,6 @@ import {QuorumWire as Wire} from "../src/QuorumWire.sol";
 import {QuorumRuntime as Runtime} from "../src/generated/QuorumRuntime.sol";
 import {IQuorumProofVerifier, ZeroDkgQuorumController as Controller} from "../src/ZeroDkgQuorumController.sol";
 import {QuorumTestBase, StatementVerifier} from "./QuorumVerifierWire.t.sol";
-import {SafeTxWireProbe} from "./SafeQuorumErc1271Signer.t.sol";
 
 contract QuorumRotationE2ETest is QuorumTestBase {
     uint256 private constant STEP = 1 << 96;
@@ -16,13 +15,14 @@ contract QuorumRotationE2ETest is QuorumTestBase {
     uint256 private constant P = 0xffffffff00000001;
 
     Controller private controller;
+    bool private targetCalled;
     IQuorumProofVerifier private verifier;
 
     function setUp() public {
         vm.chainId(1);
         vm.warp(100);
         // Synthetic proofs use the actual wire parser but skip the recursive STARK.
-        verifier = new SafeTxWireProbe();
+        verifier = IQuorumProofVerifier(_deployArtifact("SafeQuorumErc1271Signer.t.sol:SafeTxWireProbe", ""));
         controller = Controller(payable(_deploy("ZeroDkgQuorumController", abi.encode(verifier, ROOT, LO, POLICY))));
     }
 
@@ -95,6 +95,48 @@ contract QuorumRotationE2ETest is QuorumTestBase {
             200,
             _wire(B, NEXT, 1, bytes.concat(_domain(Wire.CANCEL_TAG, B, NEXT), abi.encode(uint64(1), uint64(200))))
         );
+    }
+
+    function testTerminalEpochFreezesOnlyRotation() public {
+        uint256 terminal = POLICY | (uint256(type(uint64).max) << 96);
+        Controller.Rotation memory r = _rotation();
+        r.newPolicyWord = terminal;
+        controller.rotateRoster(r, _proof(ROOT, POLICY, r));
+        r = Controller.Rotation(1, ROOT, LO, terminal, 100, 200);
+        bytes memory proof = _proof(B, terminal, r);
+        vm.expectRevert(Controller.InvalidEpoch.selector);
+        controller.rotateRoster(r, proof);
+
+        Controller.Action memory a = Controller.Action(1, address(0x123456), 0, 100_000, keccak256(""), 0, 200);
+        controller.execute(
+            a, "", _wire(B, terminal, 0, bytes.concat(_domain(Wire.ACTION_TAG, B, terminal), abi.encode(a)))
+        );
+        bytes memory cancel = bytes.concat(_domain(Wire.CANCEL_TAG, B, terminal), abi.encode(uint64(2), uint64(200)));
+        controller.cancelNonce(2, 200, _wire(B, terminal, 1, cancel));
+        require(_nonceUsed(controller, 1) && _nonceUsed(controller, 2));
+        _state(B, terminal, 1);
+    }
+
+    function testExecutedTargetCannotReenterAnyAuthorization() public {
+        bytes memory data = abi.encodeCall(this.reenter, ());
+        Controller.Action memory a = Controller.Action(1, address(this), 0, 500_000, keccak256(data), 0, 200);
+        bytes memory preimage = bytes.concat(_domain(Wire.ACTION_TAG, ROOT, POLICY), abi.encode(a));
+        controller.execute(a, data, _wire(ROOT, POLICY, 0, preimage));
+        require(targetCalled, "target skipped");
+        require(_nonceUsed(controller, 1) && !_nonceUsed(controller, 2));
+        _state(ROOT, POLICY, 0);
+    }
+
+    function reenter() external {
+        require(msg.sender == address(controller));
+        targetCalled = true;
+        Controller.Action memory a = Controller.Action(2, address(0x123456), 0, 100_000, keccak256(""), 0, 200);
+        vm.expectRevert(Controller.Reentrant.selector);
+        controller.rotateRoster(_rotation(), "");
+        vm.expectRevert(Controller.Reentrant.selector);
+        controller.cancelNonce(2, 200, "");
+        vm.expectRevert(Controller.Reentrant.selector);
+        controller.execute(a, "", "");
     }
 
     function testCycleRejectsOriginalRotationAndReboundReplay() public {

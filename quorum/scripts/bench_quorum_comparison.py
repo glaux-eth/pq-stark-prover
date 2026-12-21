@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare raw signatures and transparent quorum proofs offline.
+"""Compare raw signatures and blinded quorum proofs offline.
 
 Run without arguments for Markdown on stdout. Supply measured execution gas
 excluding intrinsic and calldata gas. The controller measurement already
@@ -17,6 +17,18 @@ import unicodedata
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+# Blinded C=16 fixture in quorum/README.md. Controller gas includes verification.
+WIRE_BYTES = 103_993
+VERIFY_GAS = 3_685_169
+EXECUTE_BYTES = 104_388
+EXECUTE_GAS = 3_799_068
+LEAN_SPHINCS = {
+    "scheme_id": "0x02",
+    "public_key_bytes": 40,
+    "signing_hash_bytes": 40,
+    "draft": "https://github.com/ethereum/EIPs/pull/12932",
+}
 
 BASE_GAS = 21_000
 GAS_CAP = 1 << 24
@@ -57,9 +69,8 @@ class Regime:
 
 RAW = {
     "slh": Regime("SLH-DSA-SHA2-128s (GlauxSlhVerifier)", 7_856, 856_821),
-    "lean0": Regime("leanSPHINCS (hegota-devnet-0, 144-bit, draft, non-NIST)", 5_646, 21_200),
     "lean1": Regime(
-        "leanSPHINCS (hegota-devnet-1, 160-bit, PR #90, draft, non-NIST)", 6_772, 91_330
+        "leanSPHINCS (SCHEME_ID = 0x02, 160-bit, EIPs#12932, draft, non-NIST)", 6_772, 91_330
     ),
 }
 
@@ -184,7 +195,8 @@ def build_report(args: argparse.Namespace, profiles: list[tuple[int, int]]) -> d
         "schema_version": 1,
         "assumptions": {
             "envelope": ENVELOPE,
-            "quorum_profile": "transparent",
+            "quorum_profile": "blinded",
+            "lean_sphincs": LEAN_SPHINCS,
             "gossip_limit_bytes": GOSSIP_LIMIT,
             "eip7825_gas_cap": GAS_CAP,
             "base_gas": BASE_GAS,
@@ -212,8 +224,8 @@ def markdown(report: dict) -> str:
         "# Quorum transaction comparison",
         "",
         (
-            "Each raw transaction carries one signature per signer. The transparent "
-            "Zero-DKG STARK model uses one fixed-size proof for every threshold. "
+            "Each raw transaction carries one signature per signer. The v0.5.0 blinded "
+            "Zero-DKG STARK estimate uses the C=16 fixture size at every threshold. "
             "The wire estimate excludes ABI overhead. The controller calldata already "
             "includes the proof, and its execution gas includes verification."
         ),
@@ -235,7 +247,9 @@ def markdown(report: dict) -> str:
             "",
             (
                 "The default SLH-DSA execution cost comes from the fips205-evm-bench / "
-                "slh-dsa-verifier baseline. Pending values require measured execution gas."
+                "slh-dsa-verifier baseline. The [leanSPHINCS draft]"
+                f"({LEAN_SPHINCS['draft']}) uses a 40 B public key and 40 B signing hash. "
+                "Raw calldata counts only signatures."
             ),
             "",
             "## Break-even against raw SLH-DSA",
@@ -284,8 +298,7 @@ def markdown(report: dict) -> str:
     )
     names = {
         "slh": "SLH-DSA",
-        "lean0": "leanSPHINCS devnet-0",
-        "lean1": "leanSPHINCS devnet-1",
+        "lean1": "leanSPHINCS 0x02",
         "quorum_verify": "Wire proof",
         "quorum_execute": "controller.execute",
     }
@@ -460,24 +473,26 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--quorum-proof-bytes",
         type=positive_int,
-        default=98_929,
-        help="transparent quorum wire proof size",
+        default=WIRE_BYTES,
+        help="blinded quorum wire proof size",
     )
     parser.add_argument(
         "--quorum-calldata-bytes",
         type=positive_int,
-        default=100_177,
+        default=EXECUTE_BYTES,
         help="complete controller.execute calldata size including proof",
     )
     parser.add_argument(
         "--quorum-verify-gas",
         type=positive_int,
-        help="measured proof verification gas (pending if omitted)",
+        default=VERIFY_GAS,
+        help="measured proof verification gas",
     )
     parser.add_argument(
         "--quorum-execute-gas",
         type=positive_int,
-        help="measured controller execution gas including verification (pending if omitted)",
+        default=EXECUTE_GAS,
+        help="measured controller execution gas including verification",
     )
     parser.add_argument(
         "--json-out",

@@ -1,3 +1,4 @@
+use crate::checkpoint::Checkpoints;
 use crate::{
     Approval, Capacity, ParentStatement, ProveError, ProveRequest, QuorumCertificate, by_capacity,
     keys,
@@ -12,9 +13,15 @@ use quorum_air::{
     roster::{MembershipPath, key_id},
 };
 use stark_core::Error;
+use std::{
+    borrow::Borrow,
+    time::{Duration, Instant},
+};
 
 type Result<T> = core::result::Result<T, ProveError>;
 
+/// Reusable eager caches for the borrowed API. Use [`prove_streaming`] to
+/// release each layer before allocating the next.
 pub struct Caches {
     capacity: Capacity,
     l1a: L1aPreprocessing,
@@ -23,13 +30,18 @@ pub struct Caches {
 
 impl Caches {
     pub fn new(capacity: Capacity) -> Result<Self> {
-        let l1a = QuorumFoldAir::new()?.preprocess()?;
-        if l1a.key().root != keys::l1a_key().root {
-            return Err(Error::Parameters.into());
-        }
+        let l1a = prepare_l1a(&QuorumFoldAir::new()?)?;
         let l1b = by_capacity!(capacity, prepare_l1b())?;
         Ok(Self { capacity, l1a, l1b })
     }
+}
+
+fn prepare_l1a(air: &QuorumFoldAir) -> Result<L1aPreprocessing> {
+    let cache = air.preprocess()?;
+    if cache.key().root != keys::l1a_key().root {
+        return Err(Error::Parameters.into());
+    }
+    Ok(cache)
 }
 
 fn prepare_l1b<const M: usize>() -> Result<L1Cache> {
@@ -89,21 +101,28 @@ fn validate_approvals(request: &ProveRequest, policy: Policy) -> Result<Vec<&App
 }
 
 pub fn prove(request: &ProveRequest, caches: &Caches) -> Result<QuorumCertificate> {
-    let policy = policy(&request.stmt)?;
-    let capacity = Capacity::from_policy(policy);
-    if capacity != caches.capacity || request.approvals.len() > capacity as usize {
-        return Err(ProveError::Capacity);
+    let capacity = caches.capacity;
+    let (certificate, _) = by_capacity!(capacity, prove_for(request, Some(caches), None))?;
+    Ok(certificate)
+}
+
+#[derive(Default)]
+pub struct FoldTimes {
+    pub preprocessing: Duration,
+    pub l1a: Duration,
+    pub l1b: Duration,
+}
+
+/// Consume the request so even its active L0 proofs are gone before L1b.
+pub fn prove_streaming(
+    request: ProveRequest,
+    checkpoints: Option<&Checkpoints>,
+) -> Result<(QuorumCertificate, FoldTimes)> {
+    let capacity = Capacity::from_policy(policy(&request.stmt)?);
+    if let Some(files) = checkpoints {
+        files.check(&request)?;
     }
-    if request.approvals.is_empty() {
-        return Err(ProveError::EmptyQuorum);
-    }
-    let approvals = validate_approvals(request, policy)?;
-    let l1b = by_capacity!(capacity, prove_for(caches, &request.stmt, &approvals))?;
-    Ok(QuorumCertificate {
-        capacity,
-        statement: request.stmt.to_bytes(),
-        l1b,
-    })
+    by_capacity!(capacity, prove_for(request, None, checkpoints))
 }
 
 struct Group<'a> {
@@ -139,22 +158,11 @@ impl<'a> Group<'a> {
         statement: &ParentStatement,
         expected: GroupSummary,
         group: usize,
-        padding: Option<&(l0::SlhCache, slh_dsa::Signature)>,
+        padding: &[l0::SlhProof],
     ) -> Result<L1aProof> {
-        let mut dummies = Vec::new();
-        for i in self.approvals.len()..SLOT_COUNT {
-            let (cache, sig) = padding.ok_or(Error::Parameters)?;
-            dummies.push(l0::prove_l0_slot(
-                cache,
-                &keys::DUMMY_PK,
-                &keys::DUMMY_MSG,
-                sig,
-                (group * SLOT_COUNT + i) as u32,
-            )?);
-        }
         let children = core::array::from_fn(|i| match self.approvals.get(i) {
             Some(a) => &a.l0,
-            None => &dummies[i - self.approvals.len()],
+            None => &padding[i - self.approvals.len()],
         });
         let (actual, proof) = air
             .prove_group(
@@ -176,11 +184,57 @@ impl<'a> Group<'a> {
     }
 }
 
-fn prove_for<const M: usize>(
-    caches: &Caches,
-    statement: &ParentStatement,
-    approvals: &[&Approval],
-) -> Result<quorum_air::l1b::L1Proof> {
+// Dummy slots and empty groups share public inputs. A copied checkpoint
+// would verify in another position but reuse the same blinded commitment.
+fn check_distinct(proofs: &[l0::SlhProof]) -> Result<()> {
+    for (i, proof) in proofs.iter().enumerate() {
+        if proofs[..i].iter().any(|other| other.main == proof.main) {
+            return Err(ProveError::Checkpoint("repeated proof commitment".into()));
+        }
+    }
+    Ok(())
+}
+
+fn padding_proofs(
+    start: usize,
+    end: usize,
+    files: Option<&Checkpoints>,
+) -> Result<Vec<l0::SlhProof>> {
+    let mut setup = None;
+    (start..end)
+        .map(|slot| {
+            Checkpoints::l0_or_prove(files, slot, &keys::DUMMY_PK, &keys::DUMMY_MSG, || {
+                let (cache, sig) = match &setup {
+                    Some(pair) => pair,
+                    None => setup.insert((l0::preprocess_slh_l0()?, keys::dummy_signature())),
+                };
+                Ok(l0::prove_l0_slot(
+                    cache,
+                    &keys::DUMMY_PK,
+                    &keys::DUMMY_MSG,
+                    sig,
+                    slot as u32,
+                )?)
+            })
+        })
+        .collect()
+}
+
+fn fold_groups<const M: usize>(
+    request: &ProveRequest,
+    cached: Option<&L1aPreprocessing>,
+    files: Option<&Checkpoints>,
+    times: &mut FoldTimes,
+) -> Result<([GroupSummary; M], Vec<L1aProof>)> {
+    let statement = &request.stmt;
+    let policy = policy(statement)?;
+    if Capacity::from_policy(policy).m() != M || request.approvals.len() > M * SLOT_COUNT {
+        return Err(ProveError::Capacity);
+    }
+    if request.approvals.is_empty() {
+        return Err(ProveError::EmptyQuorum);
+    }
+    let approvals = validate_approvals(request, policy)?;
     let groups: Vec<_> = (0..M)
         .map(|i| {
             let start = (i * SLOT_COUNT).min(approvals.len());
@@ -197,26 +251,70 @@ fn prove_for<const M: usize>(
     }
     summarize_parent(statement, &summaries).map_err(fold_error)?;
 
+    let padding = padding_proofs(approvals.len(), M * SLOT_COUNT, files)?;
+    check_distinct(&padding)?;
     let air = QuorumFoldAir::new()?;
-    let padding = if approvals.len() < M * SLOT_COUNT {
-        Some((l0::preprocess_slh_l0()?, keys::dummy_signature()))
-    } else {
-        None
+    let mut owned = None;
+    let mut proofs = Vec::with_capacity(M);
+    let mut remaining = padding.as_slice();
+    for (i, (group, summary)) in groups.iter().zip(summaries).enumerate() {
+        let (dummies, tail) = remaining.split_at(SLOT_COUNT - group.approvals.len());
+        remaining = tail;
+        proofs.push(Checkpoints::l1a_or_prove(files, i, &air, summary, || {
+            // Complete resumes use the pinned verification key without preprocessing.
+            let cache = match cached.or(owned.as_ref()) {
+                Some(cache) => cache,
+                None => {
+                    let start = Instant::now();
+                    let cache = owned.insert(prepare_l1a(&air)?);
+                    times.preprocessing += start.elapsed();
+                    cache
+                }
+            };
+            group.prove(&air, cache, statement, summary, i, dummies)
+        })?);
+    }
+    check_distinct(&proofs)?;
+    Ok((summaries, proofs))
+}
+
+fn prove_for<const M: usize>(
+    request: impl Borrow<ProveRequest>,
+    caches: Option<&Caches>,
+    files: Option<&Checkpoints>,
+) -> Result<(QuorumCertificate, FoldTimes)> {
+    let mut times = FoldTimes::default();
+    let statement = request.borrow().stmt;
+    let start = Instant::now();
+    let (summaries, proofs) =
+        fold_groups::<M>(request.borrow(), caches.map(|c| &c.l1a), files, &mut times)?;
+    drop(request);
+    times.l1a = start.elapsed() - times.preprocessing;
+
+    let owned;
+    let cache = match caches {
+        Some(caches) => &caches.l1b,
+        None => {
+            let start = Instant::now();
+            owned = prepare_l1b::<M>()?;
+            times.preprocessing += start.elapsed();
+            &owned
+        }
     };
-    let proofs = groups
-        .iter()
-        .zip(summaries)
-        .enumerate()
-        .map(|(i, (group, summary))| {
-            group.prove(&air, &caches.l1a, statement, summary, i, padding.as_ref())
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let start = Instant::now();
     let children = core::array::from_fn(|i| &proofs[i]);
-    prove_l1b(&caches.l1b, statement, children, &summaries).map_err(|error| match error {
+    let l1b = prove_l1b(cache, &statement, children, &summaries).map_err(|error| match error {
         ProveL1bError::Fold(error) => fold_error(error),
         ProveL1bError::Sampling => ProveError::Sampling,
         ProveL1bError::Proof(error) => error.into(),
-    })
+    })?;
+    times.l1b = start.elapsed();
+    let certificate = QuorumCertificate {
+        capacity: Capacity::from_m(M)?,
+        statement: statement.to_bytes(),
+        l1b,
+    };
+    Ok((certificate, times))
 }
 
 fn fold_error(error: ParentFoldError) -> ProveError {
@@ -245,4 +343,33 @@ fn verify_for<const M: usize>(
 ) -> Result<()> {
     verify_l1b::<M>(&keys::l1b_key::<M>()?, statement, proof)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quorum_air::encoding::Mode;
+
+    #[test]
+    fn copied_padding_checkpoint_cannot_fill_two_slots() {
+        let dir = std::env::temp_dir().join(format!("quorum-padding-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let stmt = ParentStatement {
+            roster_root: [7; 48],
+            action_digest: [8; 32],
+            policy_word: Policy::new(Mode::Unweighted, 128, 126, 1)
+                .unwrap()
+                .to_bytes(),
+        };
+        let files = Checkpoints::open(&dir, stmt, Capacity::C128, 126, 128).unwrap();
+        let fixture = include_bytes!("../tests/fixtures/dummy.bin");
+        for slot in 126..128 {
+            std::fs::write(dir.join(format!("l0-{slot}.bin")), fixture).unwrap();
+        }
+        let padding = padding_proofs(126, 128, Some(&files)).unwrap();
+        assert_eq!(padding[0].to_bytes(), fixture.as_slice());
+        assert!(check_distinct(&padding[..1]).is_ok());
+        assert!(check_distinct(&padding).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

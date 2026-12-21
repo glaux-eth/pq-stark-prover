@@ -75,18 +75,28 @@ use pq_hash::GenericMerkleProof;
 use quorum_zk::stark::{Opening, Query, ood_len};
 use stark_core::Error;
 /// Parse the fixed L0 layout. Call verify_slh_l0 before using a proof.
-pub fn decode_l0(mut bytes: &[u8]) -> Result<SlhProof> {
+pub fn decode_l0(bytes: &[u8]) -> Result<SlhProof> {
+    decode_fixed::<SlhAir>(bytes, SLH_L0_PARAMS, &OPENINGS_SLH_L0)
+}
+
+// L0 and L1a use the same salted Poseidon layout. All lengths come from the AIR.
+pub(crate) fn decode_fixed<A: stark_core::Air>(
+    mut bytes: &[u8],
+    params: stark_core::Params,
+    openings: &[(usize, usize); 8],
+) -> Result<Proof<Poseidon2W12>> {
     let main = read_digest(&mut bytes)?;
     let aux = Some(read_digest(&mut bytes)?);
     let quotient = read_digest(&mut bytes)?;
-    let ood = read_many(ood_len::<SlhAir>(), || read_cubic(&mut bytes))?;
-    let rounds = OPENINGS_SLH_L0.len() - 4;
+    let ood = read_many(ood_len::<A>(), || read_cubic(&mut bytes))?;
+    let rounds = openings.len() - 4;
     let fri = read_many(rounds, || read_digest(&mut bytes))?;
-    let final_poly = read_many(SLH_L0_PARAMS.final_len, || read_cubic(&mut bytes))?;
+    let final_poly = read_many(params.final_len, || read_cubic(&mut bytes))?;
     let nonce = u64::from_be_bytes(take(&mut bytes)?);
-    let queries = read_many(SLH_L0_PARAMS.queries, || {
-        let mut openings = OPENINGS_SLH_L0
-            .into_iter()
+    let queries = read_many(params.queries, || {
+        let mut openings = openings
+            .iter()
+            .copied()
             .enumerate()
             .map(|(tree, (width, depth))| {
                 let salt = if tree == 1 {

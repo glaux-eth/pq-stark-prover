@@ -5,6 +5,8 @@ on:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'README.md'
+      - 'CHANGELOG.md'
       - 'crates/**'
       - 'contracts/**'
       - 'quorum/**'
@@ -13,6 +15,8 @@ on:
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'README.md'
+      - 'CHANGELOG.md'
       - 'crates/**'
       - 'contracts/**'
       - 'quorum/**'
@@ -110,3 +114,5 @@ jobs:
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/fp4-bench \
             forge test --offline --out quorum/target/fp4-bench-out-osaka --cache-path quorum/target/fp4-bench-cache-osaka \
             --match-path 'quorum/examples/fp4-bench/*.t.sol' -vv
+      - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
+        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench

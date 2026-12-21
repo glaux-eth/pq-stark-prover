@@ -3,6 +3,7 @@ pragma solidity 0.8.30;
 
 import {IERC165, IQuorumVerifier} from "./IQuorumVerifier.sol";
 import {IQuorumProofVerifier} from "../contracts/src/ZeroDkgQuorumController.sol";
+import {QuorumWire as Wire} from "../contracts/src/QuorumWire.sol";
 import {QuorumRuntime as Runtime} from "../contracts/src/generated/QuorumRuntime.sol";
 
 /// @dev Both the signer and the adapter pin their immediate dependency.
@@ -51,6 +52,7 @@ contract ZeroDkgQuorumVerifierAdapter is IQuorumVerifier {
     {
         if (address(this) != SELF) return false;
         if (proof.length < 112 || keccak256(proof[:48]) != rosterRoot) return false;
+        if (!Wire.isCanonicalDigest48(bytes32(proof[:32]), bytes16(proof[32:48]))) return false;
         bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, proof[:48], actionDigest, policy));
         bytes memory input = abi.encodeCall(IQuorumProofVerifier.verifyQuorumProof, (statementHash, policy, proof));
         return VerifierCall.check(address(verifier), verifierCodeHash, input);

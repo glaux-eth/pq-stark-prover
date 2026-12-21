@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import gen_council_fixtures as gen
+from gen_wire_negatives import keccak256
 
 
 class PolicyTests(unittest.TestCase):
@@ -76,6 +78,29 @@ class PolicyTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def test_published_execute_estimates_distinguish_fixture_from_byte_pricing(self):
+        quorum = gen.SCRIPT.parents[1]
+        fixture = quorum / "vectors" / "quorum" / "controller-execute.bin"
+        proof = fixture.read_bytes()
+        data = bytes.fromhex(json.loads(fixture.with_suffix(".json").read_bytes())["calldata"][2:])
+
+        def dynamic(blob):
+            return len(blob).to_bytes(32, "big") + blob + bytes(-len(blob) % 32)
+
+        # The last seven words of the execute preimage are the static Action tuple.
+        selector = keccak256(b"execute((uint64,address,uint256,uint64,bytes32,uint64,uint64),bytes,bytes)")[:4]
+        action = proof[113 + 7 * 32:113 + 448]
+        head = action + (9 * 32).to_bytes(32, "big") + (9 * 32 + len(dynamic(data))).to_bytes(32, "big")
+        calldata = selector + head + dynamic(data) + dynamic(proof)
+        self.assertEqual(len(calldata), gen.EXECUTE.calldata_bytes)
+        self.assertEqual(calldata.count(0), 1_061)
+        gas = gen.EXECUTE.execution_gas
+        actual = gen.bench.transaction(len(calldata), gas - 2_800, zero_bytes=calldata.count(0))
+        worst = gen.bench.transaction(len(calldata), gas)
+        readme = (quorum.parent / "README.md").read_text("utf-8")
+        for label, tx in (("Fixture", actual), ("Worst-case", worst)):
+            self.assertIn(f"| {label} transaction | {tx['total_gas']:,} |", readme)
+
     def test_controller_uses_full_execute_calldata_at_every_capacity(self):
         report = gen.build_report()
         self.assertIn(
@@ -85,6 +110,8 @@ class ModelTests(unittest.TestCase):
         fixture = (
             gen.SCRIPT.parents[1] / "vectors" / "quorum" / "controller-execute.bin"
         )
+        self.assertEqual(fixture.stat().st_size, 103_993)
+        self.assertEqual(report["assumptions"]["wire_bytes"], fixture.stat().st_size)
         # Selector, nine head words, two lengths, one target word and padded proof.
         calldata = 4 + 12 * 32 + ((fixture.stat().st_size + 31) // 32) * 32
         self.assertEqual(calldata, 104_388)
@@ -99,6 +126,11 @@ class ModelTests(unittest.TestCase):
             self.assertIs(tx["fits_eip7825"], True)
 
     def test_raw_costs_and_limits_for_all_profiles(self):
+        lean = gen.build_report()["assumptions"]["lean_sphincs"]
+        self.assertEqual(lean["scheme_id"], "0x02")
+        self.assertEqual(lean["public_key_bytes"], 40)
+        self.assertEqual(lean["signing_hash_bytes"], 40)
+        self.assertTrue(lean["draft"].endswith("/12932"))
         units = {
             "slh": (7856, 856_821),
             "lean1": (6772, 91_330),
@@ -152,6 +184,42 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(gen.DOCUMENT.read_bytes(), out.getvalue().encode("utf-8"))
         self.assertIn("Unaudited", out.getvalue())
         self.assertIn("modeled from the measured C=16", out.getvalue())
+
+    def test_markdown_anchors_resolve(self):
+        # GitHub slugs: lowercase, drop punctuation other than "-", spaces to "-".
+        def slugs(text):
+            return {
+                re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+                for heading in re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+            } | set(re.findall(r'<a id="([^"]+)"></a>', text))
+
+        quorum = gen.SCRIPT.parents[1]
+        repository = quorum.parent
+        # Check relative Markdown anchors across quorum/ plus root README/CHANGELOG
+        # targeting any in-repo Markdown file (including docs/, fp4/, lean-sphincs/).
+        roots = {repository / "README.md", repository / "CHANGELOG.md"}
+        documents = {
+            path: path.read_text("utf-8")
+            for path in quorum.rglob("*.md")
+            if "target" not in path.relative_to(quorum).parts
+        }
+        documents[gen.DOCUMENT] = gen.markdown(gen.build_report())
+        documents.update((path, path.read_text("utf-8")) for path in roots)
+        links = 0
+        root_links = 0
+        for path, text in documents.items():
+            for target, anchor in re.findall(r"\]\(([^()\s#]*\.md|)#([^()\s]+)\)", text):
+                if "://" in target:
+                    continue
+                resolved = (path.parent / target).resolve() if target else path
+                if not resolved.is_relative_to(repository) or not resolved.is_file():
+                    continue
+                links += 1
+                root_links += path in roots
+                with self.subTest(source=path.relative_to(repository), link=f"{target}#{anchor}"):
+                    self.assertIn(anchor, slugs(resolved.read_text("utf-8")))
+        self.assertGreater(links, 10)
+        self.assertGreater(root_links, 15)
 
     def test_check_rejects_stale_bytes_without_rewriting(self):
         original = gen.DOCUMENT.read_bytes()

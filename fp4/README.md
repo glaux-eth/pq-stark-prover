@@ -1,13 +1,16 @@
-# Quartic Goldilocks v0.4.0
+# Quartic Goldilocks
 
 **Unaudited research prototype.** `fp4-goldilocks` is a standalone,
 dependency-free `no_std` crate for Rust 1.85 or later (MIT). It implements
 quartic arithmetic, the K384 transcript and a classical soundness estimator.
 
-The v0.4.0 prover and verifiers still use cubic challenges. Integrating the
-[proposed profile](../docs/fp4-profile-spec.md) is planned for v0.5.0.
-It requires coordinated changes to the protocol domain, verification keys,
-program ID, proof layout and recursive schedules.
+The `v0.5.0` prover and verifiers still use cubic (`Fp3`) challenges. The
+[proposed Fp4 profile](../docs/fp4-profile-spec.md) is **not integrated in
+`v0.5.0`**: reaching 128 classical Johnson bits remains blocked by the L2
+`WrapAir` schedule (9,728 vs 8,192 slots) and transaction size (150,552 B vs
+the 128 KiB pool limit). Integrating it later will require coordinated changes
+to the protocol domain, verification keys, program ID, proof layout and
+recursive schedules.
 
 ## Field and wire format
 

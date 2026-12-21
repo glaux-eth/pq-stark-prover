@@ -22,6 +22,20 @@ For the fixture action, the selector, nine ABI head words, two lengths, one targ
 
 Every physical slot requires an independently blinded L0 proof. Empty groups also incur the full L1a cost. Cached preprocessing is reusable. The prover obtains new OS entropy for each proof attempt and fails on entropy errors. The test vectors use public test keys and fresh randomness. Do not use the test keys for production.
 
+The benchmark uses `prove_streaming` at all capacities. It releases L0 preprocessing and signing keys before L1a, then releases the L0 proofs and L1a preprocessing before allocating L1b. L2 starts after the L1b cache has been dropped. The borrowed `prove` API still accepts reusable eager caches from `Caches::new`.
+
+Run from the repository root. This example stops after verifying L1b.
+
+```sh
+cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover -- \
+  bench --capacity 128 --approvals 100 --roster-size 128 --skip-l2 --json \
+  --checkpoint-dir quorum/target/bench-128
+```
+
+Use a dedicated directory with one writer. Repeat the command to resume, or omit `--skip-l2` to include wrapping. The manifest binds the statement, capacity, approval and roster counts, and L0 through L1b key and preprocessing commitments. Each completed L0 slot and L1a group is written to a temporary file and renamed. Reload verifies the proof against its expected inputs. An invalid file or mismatched manifest stops the run. Only missing proofs are generated. L1b and L2 are recomputed on each run.
+
+The JSON field `l1_fold_prove_ms` is the sum of `l1a_prove_total_ms` and `l1b_prove_ms`. The L1a stage includes approval validation, padding and checkpoint I/O. Both stages exclude L1 preprocessing, reported in `l1_caches_ms`. Active L0 signing and proving times count newly generated proofs only.
+
 ## Architecture
 
 ### Four-layer recursive STARK

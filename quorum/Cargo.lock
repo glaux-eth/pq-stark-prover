@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "quorum-air"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "air",
  "pq-field",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "quorum-prover"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "air",
  "pq-field",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "quorum-zk"
-version = "0.1.0"
+version = "0.5.0"
 dependencies = [
  "air",
  "pq-field",

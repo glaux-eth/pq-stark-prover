@@ -44,11 +44,26 @@ const L2_HEADER_BYTES: usize = 4760;
 const L2_OOD: core::ops::Range<usize> = 96..3048;
 const L2_FINAL: core::ops::Range<usize> = 3192..4752;
 
+/// Rotation words validated by [`build_rotate_preimage`].
+///
+/// ```compile_fail
+/// use quorum_prover::RotatePreimage;
+/// let unchecked = RotatePreimage([[0; 32]; 13]);
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RotatePreimage([Word; ROTATE_WORDS]);
+
+impl RotatePreimage {
+    pub fn words(&self) -> &[Word; ROTATE_WORDS] {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ActionPreimage {
     Execute([Word; EXECUTE_WORDS]),
     Cancel([Word; CANCEL_WORDS]),
-    Rotate([Word; ROTATE_WORDS]),
+    Rotate(RotatePreimage),
 }
 
 impl ActionPreimage {
@@ -56,7 +71,7 @@ impl ActionPreimage {
         match self {
             Self::Execute(words) => words.as_flattened(),
             Self::Cancel(words) => words.as_flattened(),
-            Self::Rotate(words) => words.as_flattened(),
+            Self::Rotate(rotation) => rotation.words().as_flattened(),
         }
     }
 
@@ -126,7 +141,7 @@ pub fn build_rotate_preimage(
     words[11][24..].copy_from_slice(&context.valid_after.to_be_bytes());
     words[12][24..].copy_from_slice(&context.valid_until.to_be_bytes());
     check_rotation(&words, context.old_policy)?;
-    Ok(ActionPreimage::Rotate(words))
+    Ok(ActionPreimage::Rotate(RotatePreimage(words)))
 }
 
 pub fn statement_hash(statement: &[u8; STATEMENT_BYTES]) -> Word {

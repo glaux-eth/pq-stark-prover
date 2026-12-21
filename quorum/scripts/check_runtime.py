@@ -83,7 +83,7 @@ CALL_FREE = STORAGE_FREE - {RECURSIVE}
 MASKED = re.compile(rb"""//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.DOTALL)
 # A member call, a call with options, or a call on a parenthesized or indexed callee.
 NESTED_CALL = re.compile(rb"\.\s*[a-zA-Z_$][\w$]*\s*[({]|[)\]]\s*[({]")
-FUNCTION = re.compile(rb"\bfunction\s+(_callTarget|execute)\s*(?=\()")
+FUNCTION = re.compile(rb"\bfunction\s+(_callTarget|execute|cancelNonce|rotateRoster)\s*(?=\()")
 FUNCTION_TYPE = re.compile(rb"(?<![\w$])function\s*\(")
 HEADER_TOKEN = re.compile(rb"[a-zA-Z_$][\w$]*|[();{.]")
 CALL_TARGET = re.compile(rb"(?<![\w$])_callTarget(?![\w$])")
@@ -358,6 +358,10 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "wireOnly.verifyQuorum(",
         )):
             return
+        if name == "QuorumSignerPolicyTest" and expression.startswith((
+            "signer.isValidSignature(", "adapter.verifyQuorum(",
+        )):
+            return
         if name == "QuorumAdapterRootTest" and expression.startswith(("adapter.verifyQuorum(",)):
             return
     if (
@@ -376,6 +380,13 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
         and op == 0xFA
         and name == "QuorumZkE2ETest"
         and expression.startswith(("harness.maskOffset(", "this.evaluate("))
+    ):
+        return
+    if (
+        site.path.name == "QuorumZkE2E.t.sol"
+        and op == 0xFA
+        and name == "QuorumSaltedFriTest"
+        and expression.startswith("this.saltedAuthenticate(")
     ):
         return
     if not allowed:
@@ -771,6 +782,7 @@ def check_controller_guard(source: Path, call: CallSite) -> set[int]:
     data = mask(source.read_bytes())
     controller = contract_bodies(data).get(CONTROLLER.encode())
     invocations = set()
+    required = {b"cancelNonce", b"rotateRoster"}
     targets = []
     guarded = []
     declarations = set()
@@ -814,9 +826,18 @@ def check_controller_guard(source: Path, call: CallSite) -> set[int]:
             span = (start, closing_delimiter(data, start, ord("{"), ord("}")))
             if is_target:
                 targets.append(span)
-            elif non_reentrant:
-                guarded.append(span)
+            elif function[1] == b"execute":
+                if non_reentrant:
+                    guarded.append(span)
+                    invocations.update(non_reentrant)
+            else:
+                if not non_reentrant:
+                    raise ValueError(f"{CONTROLLER}: {function[1].decode()} requires nonReentrant")
+                required.discard(function[1])
                 invocations.update(non_reentrant)
+
+    if required:
+        raise ValueError(f"{CONTROLLER}: missing guarded {min(required).decode()}")
 
     if call.path != source or len(targets) != 1 or not targets[0][0] < call.start < targets[0][1]:
         raise ValueError(f"{CONTROLLER}: CALL must be inside _callTarget")

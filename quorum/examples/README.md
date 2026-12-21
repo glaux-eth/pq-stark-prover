@@ -26,7 +26,8 @@ All three signers take `(adapter, rosterRootHi, rosterRootLo, policy)` as immuta
 Use the full [policy word](../PROFILE.md#statement-and-policy), including the epoch. Rotate by
 replacing the signer in the consuming account. A successful [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271)
 check returns `0x1626ba7e`. Invalid proofs, failed verifier calls and expired or invalid validity
-windows return `0xffffffff`.
+windows return `0xffffffff`. The signers also reject rotation proofs (discriminant `2`).
+The ERC-8569 adapter still supports rotation for controller callers.
 
 ## Safe transactions
 

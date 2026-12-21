@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -193,6 +194,7 @@ class RuntimeChecks(unittest.TestCase):
 
     def controller_source(
         self, modifier: str = "nonReentrant", extra_function: str = "", *,
+        cancel: str = "nonReentrant", rotate: str = "nonReentrant",
         outside: bool = False, target_visibility: str = "private",
         lock: str = LOCK, binding: str = "address verifier = VERIFIER;",
         static: str = CTRL_STATIC, verifier_type: str = "address",
@@ -213,6 +215,8 @@ class RuntimeChecks(unittest.TestCase):
                     {before_call}
                     return _callTarget /* target */ (data);
                 }}
+                function cancelNonce() external {cancel} {{ /* cancel */ }}
+                function rotateRoster() external {rotate} {{ /* rotate */ }}
                 function verify() private {{
                     {binding}
                     assembly ("memory-safe") {{ let result := {static} }}
@@ -576,6 +580,14 @@ class RuntimeChecks(unittest.TestCase):
                 self.write_ast(RECURSIVE, edited)
                 self.assert_rejected("AST")
 
+    def test_cancel_and_rotate_require_the_controller_lock(self) -> None:
+        for option, name in (("cancel", "cancelNonce"), ("rotate", "rotateRoster")):
+            for modifier in ("", "/* nonReentrant */", "other(nonReentrant)", "Other.nonReentrant"):
+                with self.subTest(name=name, modifier=modifier):
+                    self.controller_source(**{option: modifier})
+                    self.controller_artifact()
+                    self.assert_rejected(f"{name} requires nonReentrant")
+
     def test_build_info_ast_controller_bindings(self) -> None:
         self.controller_source(file_scope="interface IQuorumVerifier {}", verifier_type="IQuorumVerifier",
                                binding="address verifier = address(VERIFIER);")
@@ -591,6 +603,10 @@ class RuntimeChecks(unittest.TestCase):
             self.ast_node(CONTROLLER, "IdentifierPath", "nonReentrant returns",
                           name="nonReentrant", referencedDeclaration=12),
             self.ast_node(CONTROLLER, "RevertStatement", "revert Reentrant()"),
+            self.ast_node(CONTROLLER, "IdentifierPath", "nonReentrant { /* cancel */ }",
+                          name="nonReentrant", referencedDeclaration=12),
+            self.ast_node(CONTROLLER, "IdentifierPath", "nonReentrant { /* rotate */ }",
+                          name="nonReentrant", referencedDeclaration=12),
         ]
         self.write_ast(CONTROLLER, nodes, build_out=self.osaka)
         self.assert_accepted()
@@ -598,6 +614,7 @@ class RuntimeChecks(unittest.TestCase):
             (1, {"referencedDeclaration": 11}), (2, {"mutability": "mutable"}),
             (3, {"referencedDeclaration": 12}), (4, {"nodeType": "FunctionDefinition"}),
             (5, {"referencedDeclaration": 99}), (6, {"nodeType": "FunctionCall"}),
+            (7, {"referencedDeclaration": 99}), (8, {"referencedDeclaration": 99}),
         ):
             with self.subTest(change=change):
                 edited = nodes.copy()
@@ -1039,6 +1056,19 @@ class RuntimeChecks(unittest.TestCase):
     def test_example_artifacts(self) -> None:
         self.examples()
         self.assert_accepted()
+
+    def test_repository_sources_pin_the_compiler(self) -> None:
+        # Floating pragmas let a deployment compile examples with an unchecked solc.
+        quorum = Path(__file__).resolve().parents[1]
+        pragma = re.compile(rb"^pragma solidity =?0\.8\.30;$", re.MULTILINE)
+        paths = sorted(path for folder in ("contracts", "examples", "crates")
+                       for path in (quorum / folder).rglob("*.sol"))
+        self.assertTrue(paths)
+        for path in paths:
+            with self.subTest(path=path.relative_to(quorum)):
+                data = path.read_bytes()
+                self.assertEqual(len(re.findall(rb"^\s*pragma solidity\b", data, re.MULTILINE)), 1)
+                self.assertRegex(data, pragma)
 
     def test_unknown_example_even_with_empty_runtime(self) -> None:
         self.examples()
