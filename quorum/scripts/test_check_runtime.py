@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -1055,6 +1056,19 @@ class RuntimeChecks(unittest.TestCase):
     def test_example_artifacts(self) -> None:
         self.examples()
         self.assert_accepted()
+
+    def test_repository_sources_pin_the_compiler(self) -> None:
+        # Floating pragmas let a deployment compile examples with an unchecked solc.
+        quorum = Path(__file__).resolve().parents[1]
+        pragma = re.compile(rb"^pragma solidity =?0\.8\.30;$", re.MULTILINE)
+        paths = sorted(path for folder in ("contracts", "examples", "crates")
+                       for path in (quorum / folder).rglob("*.sol"))
+        self.assertTrue(paths)
+        for path in paths:
+            with self.subTest(path=path.relative_to(quorum)):
+                data = path.read_bytes()
+                self.assertEqual(len(re.findall(rb"^\s*pragma solidity\b", data, re.MULTILINE)), 1)
+                self.assertRegex(data, pragma)
 
     def test_unknown_example_even_with_empty_runtime(self) -> None:
         self.examples()

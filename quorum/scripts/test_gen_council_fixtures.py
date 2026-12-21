@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -159,6 +160,32 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(gen.DOCUMENT.read_bytes(), out.getvalue().encode("utf-8"))
         self.assertIn("Unaudited", out.getvalue())
         self.assertIn("modeled from the measured C=16", out.getvalue())
+
+    def test_markdown_anchors_resolve(self):
+        # GitHub slugs: lowercase, drop punctuation other than "-", spaces to "-".
+        def slugs(text):
+            return {
+                re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+                for heading in re.findall(r"^#+ (.+)$", text, re.MULTILINE)
+            }
+
+        quorum = gen.SCRIPT.parents[1]
+        documents = {
+            path: path.read_text("utf-8")
+            for path in quorum.rglob("*.md")
+            if "target" not in path.relative_to(quorum).parts
+        }
+        documents[gen.DOCUMENT] = gen.markdown(gen.build_report())
+        links = 0
+        for path, text in documents.items():
+            for target, anchor in re.findall(r"\]\(([^()\s#]*\.md|)#([^()\s]+)\)", text):
+                resolved = (path.parent / target).resolve() if target else path
+                if "://" in target or not resolved.is_relative_to(quorum):
+                    continue
+                links += 1
+                with self.subTest(source=path.relative_to(quorum), link=f"{target}#{anchor}"):
+                    self.assertIn(anchor, slugs(resolved.read_text("utf-8")))
+        self.assertGreater(links, 10)
 
     def test_check_rejects_stale_bytes_without_rewriting(self):
         original = gen.DOCUMENT.read_bytes()

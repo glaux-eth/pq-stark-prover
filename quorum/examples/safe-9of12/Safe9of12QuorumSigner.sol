@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.30;
+pragma solidity 0.8.30;
 
 import {IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {QuorumWire as Wire} from "../../contracts/src/QuorumWire.sol";

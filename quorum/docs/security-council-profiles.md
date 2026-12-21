@@ -24,7 +24,7 @@ can hold up to 128 members.
 
 **All transaction figures are modeled from the measured C=16 fixture with two active approvals and the raw signature inputs.**
 
-The v0.5.0 blinded [controller measurement](../README.md#measured-evm-gas-and-transaction-size)
+The v0.5.0 blinded [controller measurement](../README.md#proof-and-transaction-size)
 supplies 103,993 B on the wire, 104,388 B of ABI calldata and 3,799,068 execution gas,
 including verification and the target call. The estimates hold these values fixed.
 Proof length, capacity and target execution can change actual costs.
