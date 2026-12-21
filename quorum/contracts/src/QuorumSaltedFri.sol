@@ -163,9 +163,11 @@ library QuorumSaltedFri {
             }
             function factor(x, z, h, linear) -> value, norm {
                 let a, b, c := denominator(x, z, h)
-                let u := mod(add(mul(a, a), shl(1, mul(sub(P, b), c))), P)
-                let v := mod(add(shl(1, mul(c, c)), mul(sub(P, a), b)), P)
-                let w := mod(add(mul(b, b), mul(sub(P, a), c)), P)
+                // Adjugate limbs are below 3P^2. Even with x + linear[0] < 2P,
+                // the norm and each product limb stay below 18P^3 < 2^197.
+                let u := add(mul(a, a), shl(1, mul(sub(P, b), c)))
+                let v := add(shl(1, mul(c, c)), mul(sub(P, a), b))
+                let w := add(mul(b, b), mul(sub(P, a), c))
                 norm := mod(add(mul(a, u), shl(1, add(mul(b, w), mul(c, v)))), P)
                 a := add(x, shr(128, linear))
                 b := and(shr(64, linear), MASK)
@@ -439,19 +441,84 @@ library QuorumSaltedFri {
         return true;
     }
 
-    /// Evaluate all 65 coefficients at a base-field point.
+    /// Evaluate 65 cubic coefficients at a base-field point x < P.
     function finalValue(bytes calldata p, uint256 offset, uint256 x) internal pure returns (uint256 value) {
         assembly ("memory-safe") {
             let start := add(p.offset, offset)
-            let a := 0
-            let b := 0
-            let c := 0
-            for { let i := add(start, 1560) } gt(i, start) {} {
-                i := sub(i, 24)
-                let v := calldataload(i)
-                a := mod(add(mul(a, x), shr(192, v)), P)
-                b := mod(add(mul(b, x), and(shr(128, v), MASK)), P)
-                c := mod(add(mul(c, x), and(shr(64, v), MASK)), P)
+            // Seed with coefficients 64 and 63, leaving 21 triples.
+            let i := add(start, 1512)
+            let hi := calldataload(add(i, 24))
+            let lo := calldataload(i)
+            let a := mod(add(mul(shr(192, hi), x), shr(192, lo)), P)
+            let b := mod(add(mul(and(shr(128, hi), MASK), x), and(shr(128, lo), MASK)), P)
+            let c := mod(add(mul(and(shr(64, hi), MASK), x), and(shr(64, lo), MASK)), P)
+            // Deferred Horner reduction from MuncleUscles/pq-ratchets#990 (@JoshMelton, MIT).
+            // Scalar x keeps the lanes independent. M = 2^64 - 1 bounds x, every
+            // limb and the reduced accumulator. The three-step maximum is at most
+            // M^4 + M^3 + M^2 + M < (M+1)^4 = 2^256.
+            // Seven iterations of three triples, each computing v0 + x*(v1 + x*(v2 + x*acc)).
+            for {} gt(i, start) {} {
+                i := sub(i, 216)
+                {
+                    let v2 := calldataload(add(i, 192))
+                    let v1 := calldataload(add(i, 168))
+                    let v0 := calldataload(add(i, 144))
+                    a := mod(add(shr(192, v0), mul(x, add(shr(192, v1), mul(x, add(shr(192, v2), mul(x, a)))))), P)
+                    b := mod(
+                        add(
+                            and(shr(128, v0), MASK),
+                            mul(x, add(and(shr(128, v1), MASK), mul(x, add(and(shr(128, v2), MASK), mul(x, b)))))
+                        ),
+                        P
+                    )
+                    c := mod(
+                        add(
+                            and(shr(64, v0), MASK),
+                            mul(x, add(and(shr(64, v1), MASK), mul(x, add(and(shr(64, v2), MASK), mul(x, c)))))
+                        ),
+                        P
+                    )
+                }
+                {
+                    let v2 := calldataload(add(i, 120))
+                    let v1 := calldataload(add(i, 96))
+                    let v0 := calldataload(add(i, 72))
+                    a := mod(add(shr(192, v0), mul(x, add(shr(192, v1), mul(x, add(shr(192, v2), mul(x, a)))))), P)
+                    b := mod(
+                        add(
+                            and(shr(128, v0), MASK),
+                            mul(x, add(and(shr(128, v1), MASK), mul(x, add(and(shr(128, v2), MASK), mul(x, b)))))
+                        ),
+                        P
+                    )
+                    c := mod(
+                        add(
+                            and(shr(64, v0), MASK),
+                            mul(x, add(and(shr(64, v1), MASK), mul(x, add(and(shr(64, v2), MASK), mul(x, c)))))
+                        ),
+                        P
+                    )
+                }
+                {
+                    let v2 := calldataload(add(i, 48))
+                    let v1 := calldataload(add(i, 24))
+                    let v0 := calldataload(i)
+                    a := mod(add(shr(192, v0), mul(x, add(shr(192, v1), mul(x, add(shr(192, v2), mul(x, a)))))), P)
+                    b := mod(
+                        add(
+                            and(shr(128, v0), MASK),
+                            mul(x, add(and(shr(128, v1), MASK), mul(x, add(and(shr(128, v2), MASK), mul(x, b)))))
+                        ),
+                        P
+                    )
+                    c := mod(
+                        add(
+                            and(shr(64, v0), MASK),
+                            mul(x, add(and(shr(64, v1), MASK), mul(x, add(and(shr(64, v2), MASK), mul(x, c)))))
+                        ),
+                        P
+                    )
+                }
             }
             value := or(shl(128, a), or(shl(64, b), c))
         }

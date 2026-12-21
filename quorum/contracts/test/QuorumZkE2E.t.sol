@@ -32,6 +32,8 @@ contract ZkTranscriptHarness is QuorumTranscriptAndFri {
 }
 
 contract QuorumZkE2ETest is QuorumTestBase {
+    uint256 constant P = 0xffffffff00000001;
+    uint256 constant MASK = 0xffffffffffffffff;
     uint256 constant INNER = Wire.PREFIX_BYTES + Wire.EXECUTE_BYTES;
     uint256 constant OUTER = INNER + Wire.CONTEXT_BYTES;
 
@@ -65,15 +67,56 @@ contract QuorumZkE2ETest is QuorumTestBase {
         }
     }
 
-    function evaluate(bytes calldata coeffs) external pure returns (uint256) {
-        return Fri.finalValue(coeffs, 0, 2);
+    function evaluate(bytes calldata coeffs, uint256 offset, uint256 x) external pure returns (uint256 value) {
+        value = Fri.finalValue(coeffs, offset, x);
+        require(value == finalValue(coeffs, offset, x), "finalValue mismatch");
     }
 
     function testHighestCoefficient() public view {
         bytes memory coeffs = new bytes(65 * 24);
         coeffs[64 * 24 + 7] = 0x01;
         // 2^64 mod Goldilocks is 2^32 - 1.
-        require(this.evaluate(coeffs) == uint256(0xffffffff) << 128, "c64 omitted");
+        require(this.evaluate(coeffs, 0, 2) == uint256(0xffffffff) << 128, "c64 omitted");
+    }
+
+    // 49 words hold 65 triples of uint64 limbs and eight bytes of trailing data.
+    function testFuzzFinalValue(bytes32[49] calldata words, uint64 x) public view {
+        this.evaluate(abi.encodePacked("prefix00", words), 8, x);
+    }
+
+    function testFinalValueBoundaries() public view {
+        // The wire rejects limbs >= P. Also stress the evaluator with full-width raw limbs.
+        uint256[4] memory edges = [uint256(0), 1, P - 1, MASK];
+        bytes32[49] memory words;
+        for (uint256 i; i < edges.length; ++i) {
+            uint256 limb = edges[i];
+            bytes32 word = bytes32((limb << 192) | (limb << 128) | (limb << 64) | limb);
+            for (uint256 j; j < words.length; ++j) {
+                words[j] = word;
+            }
+            bytes memory data = abi.encodePacked("prefix00", words);
+            for (uint256 j; j < edges.length; ++j) {
+                this.evaluate(data, 8, edges[j]);
+            }
+        }
+    }
+
+    // Frozen v0.5.0 reference (a14bcaa), including reduction after every step.
+    function finalValue(bytes calldata p, uint256 offset, uint256 x) internal pure returns (uint256 value) {
+        assembly ("memory-safe") {
+            let start := add(p.offset, offset)
+            let a := 0
+            let b := 0
+            let c := 0
+            for { let i := add(start, 1560) } gt(i, start) {} {
+                i := sub(i, 24)
+                let v := calldataload(i)
+                a := mod(add(mul(a, x), shr(192, v)), P)
+                b := mod(add(mul(b, x), and(shr(128, v), MASK)), P)
+                c := mod(add(mul(c, x), and(shr(64, v), MASK)), P)
+            }
+            value := or(shl(128, a), or(shl(64, b), c))
+        }
     }
 
     function testExecuteBound() public pure {
