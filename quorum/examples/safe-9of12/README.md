@@ -61,7 +61,7 @@ The signer fills both address fields, `h` fills `calldataHash`, and `(validAfter
    - The coordinator computes `h = safe.getTransactionHash(...)`, chooses `(validAfter, validUntil)`, and publishes `actionPreimage(h, validAfter, validUntil)`.
    - Each member recomputes `h` from the transaction fields and checks both the preimage and validity window.
    - Each member signs `actionDigest(h, validAfter, validUntil)` with SLH-DSA.
-5. **Prove.** The coordinator builds the wire proof with discriminant `0` and that preimage. In v0.5.0 there is no CLI for custom preimages. Proving goes through the `quorum_prover` library (`prove`, `prove_wrap`, `encode_quorum_proof`), as in [`bench.rs`](../../crates/quorum-prover/src/bench.rs).
+5. **Prove.** The coordinator builds the wire proof with discriminant `0` and that preimage. In v0.5.0 there is no CLI for custom preimages. Follow [`bench.rs`](../../crates/quorum-prover/src/bench.rs) to call `quorum_prover::prove_streaming`, `quorum_air::wrap::prove_wrap` and `quorum_prover::encode_quorum_proof` in order.
 6. **Submit.** Wrap `bytes memory sig = abi.encodePacked(validAfter, validUntil, proof);`, check `signer.isValidSignature(h, sig) == 0x1626ba7e`, then pass this as the Safe `signatures` field:
 
    ```solidity

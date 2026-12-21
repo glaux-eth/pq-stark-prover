@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import gen_council_fixtures as gen
+from gen_wire_negatives import keccak256
 
 
 class PolicyTests(unittest.TestCase):
@@ -77,6 +78,29 @@ class PolicyTests(unittest.TestCase):
 
 
 class ModelTests(unittest.TestCase):
+    def test_published_execute_estimates_distinguish_fixture_from_byte_pricing(self):
+        quorum = gen.SCRIPT.parents[1]
+        fixture = quorum / "vectors" / "quorum" / "controller-execute.bin"
+        proof = fixture.read_bytes()
+        data = bytes.fromhex(json.loads(fixture.with_suffix(".json").read_bytes())["calldata"][2:])
+
+        def dynamic(blob):
+            return len(blob).to_bytes(32, "big") + blob + bytes(-len(blob) % 32)
+
+        # The last seven words of the execute preimage are the static Action tuple.
+        selector = keccak256(b"execute((uint64,address,uint256,uint64,bytes32,uint64,uint64),bytes,bytes)")[:4]
+        action = proof[113 + 7 * 32:113 + 448]
+        head = action + (9 * 32).to_bytes(32, "big") + (9 * 32 + len(dynamic(data))).to_bytes(32, "big")
+        calldata = selector + head + dynamic(data) + dynamic(proof)
+        self.assertEqual(len(calldata), gen.EXECUTE.calldata_bytes)
+        self.assertEqual(calldata.count(0), 1_061)
+        gas = gen.EXECUTE.execution_gas
+        actual = gen.bench.transaction(len(calldata), gas - 2_800, zero_bytes=calldata.count(0))
+        worst = gen.bench.transaction(len(calldata), gas)
+        readme = (quorum.parent / "README.md").read_text("utf-8")
+        for label, tx in (("Fixture", actual), ("Worst-case", worst)):
+            self.assertIn(f"| {label} transaction | {tx['total_gas']:,} |", readme)
+
     def test_controller_uses_full_execute_calldata_at_every_capacity(self):
         report = gen.build_report()
         self.assertIn(

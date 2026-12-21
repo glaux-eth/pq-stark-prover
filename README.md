@@ -62,12 +62,12 @@ Rust and Foundry verified the same blinded two-approval proof at capacity 16 und
 | --- | ---: | --- |
 | `verifyQuorumProof` | 3,685,169 | Measured execution |
 | `ZeroDkgQuorumController.execute` | 3,799,068 | Measured execution including verification and the target call |
-| Fixture transaction | 5,474,744 | Estimated from the fixture's actual calldata byte mix |
-| Worst-case transaction | 5,490,276 | All-nonzero calldata model (`32.7%` of the EIP-7825 gas cap) |
+| Fixture transaction | 5,474,744 | Actual calldata byte mix after a 2,800 gas refund |
+| Worst-case transaction | 5,490,276 | All 104,388 bytes priced as nonzero, no refund (`32.7%` of the EIP-7825 gas cap) |
 
-The [wire proof](quorum/vectors/quorum/controller-execute.bin) is **103,993 B** and the `execute` ABI calldata is **104,388 B**. The [estimated signed Type 2 transaction](quorum/README.md#proof-and-transaction-size) is **104,504 B** including the RLP envelope, below Geth's **128 KiB** transaction pool limit. Masking changes multiproof sibling sharing from proof to proof. With no sibling sharing, the execute wire is at most **123,289 B** and its calldata at most **123,684 B**.
+The [wire proof](quorum/vectors/quorum/controller-execute.bin) is **103,993 B** and the `execute` ABI calldata is **104,388 B**. The [estimated signed Type 2 transaction](quorum/README.md#proof-and-transaction-size) is **104,504 B** including the RLP envelope, below Geth's **128 KiB** transaction pool limit. Masking changes multiproof sibling sharing from proof to proof. With no sibling sharing, the execute wire is at most **123,289 B**. For the fixture action, this gives at most **123,684 B** of calldata. Larger target data adds its own ABI-padded length.
 
-The comparison uses the capacity-16 worst case of 5,490,276 gas. Modeled raw verification costs 4,933,585 gas for five signers and 5,916,102 for six, so the proof saves gas from six approvals (`t* = 6`). Raw signatures take 102,128 B for 13 signers and 109,984 B for 14, so the 104,388 B of calldata is smaller from 14 approvals (`t* = 14`). At `9-of-12` the modeled raw transaction costs 8,863,653 gas, **1.61×** the quorum worst case. The model uses the same reference for higher thresholds, whose gas remains unmeasured. To reproduce the comparison, pass the fixture measurements explicitly. [Council cost model](quorum/docs/security-council-profiles.md) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
+The comparison uses the capacity-16 fixture size and its worst-case byte pricing of 5,490,276 gas. Modeled raw verification costs 4,933,585 gas for five signers and 5,916,102 for six, so the proof saves gas from six approvals (`t* = 6`). Raw signatures take 102,128 B for 13 signers and 109,984 B for 14, so the 104,388 B of calldata is smaller from 14 approvals (`t* = 14`). At `9-of-12` the modeled raw transaction costs 8,863,653 gas, **1.61×** the quorum worst case. The model uses the same reference for higher thresholds, whose gas remains unmeasured. To reproduce the comparison, pass the fixture measurements explicitly. [Council cost model](quorum/docs/security-council-profiles.md) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
 
 ```sh
 python3 -B quorum/scripts/bench_quorum_comparison.py \
@@ -83,7 +83,7 @@ The controller prevents replay and authorizes roster or policy changes through p
 
 ### Safe 1.5.0 `9-of-12` and `IQuorumVerifier` (`0xcf61b5e4`)
 
-The [adapter](quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) advertises a single-method interface through ERC-165. `verifyQuorum(bytes32,bytes32,uint256,bytes)` takes a roster root, action digest, policy and proof. The [ERC-1271 signers](quorum/examples/README.md) support Safe transaction hashes, domain-separated application hashes and canonical action digests from Zodiac modules.
+The [adapter](quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) advertises a single-method interface through ERC-165. `verifyQuorum(bytes32,bytes32,uint256,bytes)` takes the Keccak-256 hash of the packed 48-byte roster root, the action digest, the policy and the proof. The [ERC-1271 signers](quorum/examples/README.md) support Safe transaction hashes, domain-separated application hashes and canonical action digests from Zodiac modules.
 
 The [worked council example](quorum/examples/safe-9of12/README.md) uses one contract owner. The roster commits to 12 members. The proof policy requires nine distinct approvals at capacity 16. Safe handles execution and the nonce.
 

@@ -38,9 +38,9 @@ class ExampleRuntimeChecks(unittest.TestCase):
         for fork in ("prague", "osaka"):
             self.write(fork, source, name, runtime, mapping)
 
-    def check(self) -> int:
+    def check(self, example: str = "demo") -> int:
         return checker.check_example(
-            self.target / "demo-out", self.target / "demo-out-osaka", self.examples / "demo"
+            self.target / "demo-out", self.target / "demo-out-osaka", self.examples / example
         )
 
     def test_counts_identical_non_test_runtimes(self):
@@ -55,6 +55,12 @@ class ExampleRuntimeChecks(unittest.TestCase):
     def test_rejects_clz_instruction(self):
         self.both("Demo.sol", "Demo", "5f1e00", source_map(3))
         with self.assertRaisesRegex(ValueError, "CLZ opcode at 1"):
+            self.check()
+
+    def test_checks_both_source_maps(self):
+        self.write("prague", "Demo.sol", "Demo", "00fe1e", source_map(1))
+        self.write("osaka", "Demo.sol", "Demo", "00fe1e", source_map(3))
+        with self.assertRaisesRegex(ValueError, "CLZ opcode at 2"):
             self.check()
 
     def test_rejects_clz_after_long_push_without_source_map(self):
@@ -100,6 +106,36 @@ class ExampleRuntimeChecks(unittest.TestCase):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         self.assertEqual(self.check(), 2)
 
+    def test_missing_or_empty_example_cannot_pass_on_shared_artifacts(self):
+        self.both("Shared.sol", "Shared", "00")
+        for name in ("missing", "empty"):
+            if name == "empty":
+                (self.examples / name).mkdir()
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "example"):
+                self.check(name)
+
+    def test_library_stub_cannot_replace_benchmark_in_both_forks(self):
+        example = self.examples / "fp4-bench"
+        example.mkdir()
+        (example / "GoldilocksExt4.sol").touch()
+        self.both("GoldilocksExt4.sol", "GoldilocksExt4", "5f5ffd")
+        for runtime in (None, ""):
+            if runtime is not None:
+                self.both("GoldilocksExt4.sol", "GoldilocksExt4Bench", runtime)
+            with self.subTest(runtime=runtime), self.assertRaisesRegex(ValueError, "GoldilocksExt4Bench"):
+                self.check(example.name)
+        self.both("GoldilocksExt4.sol", "GoldilocksExt4Bench", "00")
+        self.assertEqual(self.check(example.name), 2)
+
+    def test_delegated_owner_requires_imported_signer(self):
+        example = self.examples / "delegated-owner"
+        example.mkdir()
+        (example / "QuorumSigner7702.t.sol").touch()
+        self.both("ZeroDkgQuorumVerifierAdapter.sol", "ZeroDkgQuorumVerifierAdapter", "00")
+        self.both("Unrelated.sol", "ZeroDkgSafeTxSigner", "00")
+        with self.assertRaisesRegex(ValueError, "SafeQuorumErc1271Signer.sol"):
+            self.check(example.name)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]
@@ -116,11 +152,13 @@ class ExampleRuntimeChecks(unittest.TestCase):
     def test_default_examples_match_workflow(self):
         workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "quorum.yml"
         text = workflow.read_text("utf-8")
-        self.assertIn("python3 quorum/scripts/check_example_runtime.py", text)
+        invocation = "python3 quorum/scripts/check_example_runtime.py " + " ".join(checker.EXAMPLES)
+        before, command, _ = text.partition("run: " + invocation)
+        self.assertTrue(command)
         for name in checker.EXAMPLES:
             with self.subTest(example=name):
-                self.assertIn(f"--out quorum/target/{name}-out ", text)
-                self.assertIn(f"--out quorum/target/{name}-out-osaka ", text)
+                self.assertIn(f"--out quorum/target/{name}-out ", before)
+                self.assertIn(f"--out quorum/target/{name}-out-osaka ", before)
 
 
 if __name__ == "__main__":

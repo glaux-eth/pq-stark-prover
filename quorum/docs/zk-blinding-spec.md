@@ -34,32 +34,32 @@ fixed and cubic auxiliary. NEXT counts shifted columns. OOD counts cubic values 
 | L1b QuorumL1bAir | 32,768/131,072/262,144 | 183/59/7 | 36 | 292 | 286 | 64/28/24 | 8·8·8 then stop/4/8 | 64 |
 | L2 QuorumWrapAir | 32,768 | 69/0/0 | 44 | 120 | 114 | 512/17/29 | 8·8·8 | 64 |
 
-All four use degree eight and seven quotient chunks. L0 through L1b sample with replacement.
-L2 draws distinct 24-bit indices, then sorts and deduplicates per tree after projection.
+All four baseline layers used degree eight and seven quotient chunks. L0 through L1b sampled with replacement.
+L2 drew distinct 24-bit indices, then sorted and deduplicated per tree after projection.
 The following exposures distinguish private inputs to a parent from bytes available on chain.
 
-* **L0 → L1a.** The 12 authenticated words encode the public key and digest. SHA-2 state, signature
-  paths, chain indices and lookup accumulators depend on the approval. Publishing the pair defeats privacy.
-* **L1a → L1b.** Four 16,384-row slots verify physical children. Ports `[130,136)` carry witness words,
-  including data for key hashing and depth-seven membership. Directions and siblings identify roster paths.
-  Columns 177, 178 and 179–182 carry `count + 256·closed`, weight and the last ID. The 30 child inputs
-  expose 18 statement words, count, weight, minimum and maximum IDs (four words each), then two zeros.
-* **L1b → L2.** Each 8,192-row period consumes a summary. The same six carry columns, comparison
-  bytes, threshold slack, memory and range buses and Horner accumulator depend on group boundaries.
-  Only the 18 statement words are public inputs to L1b. The published context exposes further evaluations.
+* **L0 → L1a.** The 12 authenticated words encoded the public key and digest. SHA-2 state, signature
+  paths, chain indices and lookup accumulators depended on the approval. Publishing the pair defeated privacy.
+* **L1a → L1b.** Four 16,384-row slots verified physical children. Ports `[130,136)` carried witness words,
+  including data for key hashing and depth-seven membership. Directions and siblings identified roster paths.
+  Columns 177, 178 and 179–182 carried `count + 256·closed`, weight and the last ID. The 30 child inputs
+  exposed 18 statement words, count, weight, minimum and maximum IDs (four words each), then two zeros.
+* **L1b → L2.** Each 8,192-row period consumed a summary. The same six carry columns, comparison
+  bytes, threshold slack, memory and range buses and Horner accumulator depended on group boundaries.
+  Only the 18 statement words were public inputs to L1b. The published context exposed further evaluations.
 * **Ordering and padding.** Baseline assembly sorted by encoded ID, filled an active prefix,
   inserted a pinned dummy L0 and reused one all-dummy L1a across empty groups. Endpoints, partial
   groups and repeated subproofs gave recognizable structure wherever exposed. The current
   [assembly](../crates/quorum-prover/src/prove.rs) reproves every dummy slot and empty group.
-* **All layers.** [Composition and DEEP](../../crates/stark-core/src/algebra.rs) reveal current columns
-  and quotient chunks at `z`, plus NEXT at `h·z` for trace generator `h`. Queries authenticate unsalted
-  LDE rows, sibling digests and complete FRI groups. Public fixed tables can be reconstructed.
-  Main/fixed/auxiliary/quotient leaf widths in base words are `216/66/36/21`, `183/62/21/21`,
-  `183/59/21/21` and `69/0/0/21`. A fold of arity `a` opens `3a` words. The final coefficients,
-  roots, nonce and query-dependent lengths are also observable to the corresponding verifier.
-* **Published L2.** [Wrap witness](../crates/quorum-air/src/wrap/witness.rs) embeds L1b rows, path
-  siblings, direction bits, sponge states and DEEP/FRI registers. L2 exposes evaluations of this trace.
-  Inner query leaves are absent from calldata as standalone records. An LDE evaluation mixes rows.
+* **All layers.** [Composition and DEEP](../../crates/stark-core/src/algebra.rs) revealed current columns
+  and quotient chunks at `z`, plus NEXT at `h·z` for trace generator `h`. Queries authenticated unsalted
+  LDE rows, sibling digests and complete FRI groups. Public fixed tables could be reconstructed.
+  Main/fixed/auxiliary/quotient leaf widths in base words were `216/66/36/21`, `183/62/21/21`,
+  `183/59/21/21` and `69/0/0/21`. A fold of arity `a` opened `3a` words. The final coefficients,
+  roots, nonce and query-dependent lengths were also observable to the corresponding verifier.
+* **Published L2.** [Wrap witness](../crates/quorum-air/src/wrap/witness.rs) embedded L1b rows, path
+  siblings, direction bits, sponge states and DEEP/FRI registers. L2 exposed evaluations of this trace.
+  Inner query leaves were absent from calldata as standalone records. An LDE evaluation mixes rows.
   Witness dependence alone establishes neither efficient signer recovery nor a hiding guarantee.
 
 ### Public wire at the baseline
@@ -70,7 +70,7 @@ of the baseline `PROGRAM_ID` followed by those bytes. Byte 96 selected execute (
 preimage started at 97 and spanned 416 or 256 bytes. Context started at 513 or 353, L2 at 9,401 or 9,241.
 
 The live `v0.5.0` [QuorumWire](../contracts/src/QuorumWire.sol) and [profile](../PROFILE.md) differ.
-The statement spans `[0,112)`: the 48-byte `[Fp; 6]` roster root, the action digest and the policy word.
+The statement spans `[0,112)` and contains the 48-byte `[Fp; 6]` roster root, the action digest and the policy word.
 Byte 112 holds discriminant `0`, `1` or `2` (`EXECUTE`, `CANCEL`, `ROTATE`). The 448-, 288- or 416-byte
 ABI preimage starts at 113. The blinded L1b context is 9,032 bytes, and Part 2 gives the blinded L2 layout.
 
@@ -110,10 +110,10 @@ of the product of fold arities so every round divides the new exclusive degree b
 | L1b | 78 | 512/2,048/4,096 | 33,280/133,120/266,240 | 65 |
 | L2 | 56 | 512 | 33,280 | 65 |
 
-Keep all FFT domains and FRI group sizes powers of two. Separate the degree counter from the domain
-size in [FRI](../../crates/stark-core/src/fri.rs). Pin the arity list and enforce the exact final bound
-on the existing final domain. Current `Params::check` requires a power-of-two final length and
-`rounds` derives sizes from it. Both need a versioned replacement. Preserve cyclic END, carry,
+Keep all FFT domains and FRI group sizes powers of two. The [baseline FRI](../../crates/stark-core/src/fri.rs)
+derived round sizes from a power-of-two final length. In `v0.5.0`, [`quorum-zk`](../crates/quorum-zk/src/fold.rs)
+uses [pinned fold arities](../crates/quorum-zk/src/params.rs) and tracks the degree bound separately
+from the domain size. Preserve cyclic END, carry,
 lookup and public boundary equations on H. Recheck symbolic degrees for every selector and transition.
 
 ### Quotient, FRI and commitment hiding
@@ -121,7 +121,7 @@ lookup and public boundary equations on H. Recheck symbolic degrees for every se
 1. Commit masked main before lookup challenges. Build auxiliary values from the original H rows,
    mask and commit them before composition challenge `α`. Keep `MAX_DEGREE <= 8` and require
    `deg C < 8K` for the combined residual. Compute `Q = C/(X^n − 1)` on a 16n-point coset disjoint from H.
-   Reject a nonzero remainder or high coefficients. The current 8n transform can alias the masked result.
+   Reject a nonzero remainder or high coefficients. The baseline 8n transform could alias the masked result.
 2. Since `deg Q < 7n + 8r < 8n`, split Q into **eight** stride-n chunks `Q_i` of degree below n.
    For independent uniform polynomials `S_0…S_6` over Fp3 of degree below r, set `S_−1 = S_7 = 0` and
    `U_i = Q_i + X^n S_i − S_(i−1)`. Each has degree below K. Adjacent terms cancel exactly in
@@ -202,7 +202,7 @@ The [runtime checker](../scripts/check_runtime.py) compares the Prague and Osaka
 1. Publish independent cryptographic review of the joint simulator and Fiat–Shamir compilation, including
    oracle programming, salted authentication paths, recursive composition, aborts, grinding and repeated
    proofs. Require explicit advantage bounds and resolution of every privacy or soundness finding.
-2. Pre-register balanced, blinded trials across capacities, modes and both actions. Match public inputs,
+2. Pre-register balanced, blinded trials across capacities, modes and all three actions. Match public inputs,
    swap adjacent and distant leaves, vary partial groups and weights, and repeat identical witnesses.
    Split by roster and action. Test all wire regions, length, gas, event and cross-proof correlations.
    Require positive controls with injected leakage, no significant held-out distinguisher after multiplicity

@@ -5,9 +5,18 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from check_runtime import artifacts, code, instructions
+from check_runtime import ADAPTER_SOURCE, EXAMPLE_CONTRACTS, artifacts, code, instructions
 
-EXAMPLES = ("delegated-owner", "safe-9of12", "fp4-bench")
+# Pin concrete contracts by source and name. The delegated-owner directory contains
+# only tests, and GoldilocksExt4.sol also emits a library stub.
+EXAMPLES = {
+    "delegated-owner": EXAMPLE_CONTRACTS,
+    "safe-9of12": {
+        "Safe9of12QuorumSigner": "Safe9of12QuorumSigner.sol",
+        "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
+    },
+    "fp4-bench": {"GoldilocksExt4Bench": "GoldilocksExt4.sol"},
+}
 EIP170_LIMIT = 24_576
 CLZ = 0x1E
 
@@ -40,8 +49,15 @@ def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
     osaka = artifacts(osaka_out)
     if missing := sorted(prague.keys() ^ osaka.keys()):
         raise ValueError(f"{missing[0]}: artifact present in only one fork")
-    # Every non-test source in the example folder must produce a checked runtime.
-    expected = {path.name for path in example_dir.glob("*.sol") if not path.name.endswith(".t.sol")}
+    sources = {path.name for path in example_dir.glob("*.sol") if path.is_file()}
+    if not sources:
+        raise ValueError(f"{example_dir}: no example sources found")
+    expected = {source for source in sources if not source.endswith(".t.sol")}
+    required = {
+        Path(source) / f"{name}.json" for name, source in EXAMPLES.get(example_dir.name, {}).items()
+    }
+    if not expected and not required:
+        raise ValueError(f"{example_dir}: no expected example runtimes")
     checked = 0
     for path, artifact in sorted(prague.items()):
         if path.parent.name.endswith(".t.sol"):
@@ -54,13 +70,17 @@ def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
             continue
         if len(runtime) > EIP170_LIMIT:
             raise ValueError(f"{path}: {len(runtime)} bytes exceeds EIP-170 limit of {EIP170_LIMIT}")
-        for pc, op in executable(path.stem, artifact, runtime):
-            if op == CLZ:
-                raise ValueError(f"{path}: CLZ opcode at {pc}")
+        for built in (artifact, osaka[path]):
+            for pc, op in executable(path.stem, built, runtime):
+                if op == CLZ:
+                    raise ValueError(f"{path}: CLZ opcode at {pc}")
         expected.discard(path.parent.name)
+        required.discard(path)
         checked += 1
     if checked == 0:
         raise ValueError(f"{prague_out}: no non-test runtime artifacts checked")
+    if required:
+        raise ValueError(f"{prague_out}: no runtime artifact for {min(required)}")
     if expected:
         raise ValueError(f"{prague_out}: no runtime artifact for {', '.join(sorted(expected))}")
     return checked
