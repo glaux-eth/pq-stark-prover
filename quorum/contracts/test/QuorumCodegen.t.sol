@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+import {QuorumTestBase} from "./QuorumVerifierWire.t.sol";
+import {QuorumWrapAirEvalV050, QuorumQuotientV050} from "./QuorumWrapAirEvalV050.sol";
+import {IQuorumWrapAirEval} from "../src/IQuorumEvaluator.sol";
+import {QuorumPrecomputed as A} from "../src/generated/QuorumPrecomputed.sol";
+import {GoldilocksExt3 as F} from "stark-lib/GoldilocksExt3.sol";
+
+contract QuorumCodegenTest is QuorumTestBase {
+    uint256 private constant P = 0xffffffff00000001;
+    uint256 private constant WIDE = (1 << 85) - 1;
+    uint256 private constant LIMIT = P << 21;
+    uint256 private constant MAX = ((P - 1) << 128) | ((P - 1) << 64) | (P - 1);
+    address private current;
+    address private frozen;
+
+    function setUp() public {
+        current = _deploy("QuorumWrapAirEval");
+        frozen = _deploy("QuorumWrapAirEvalV050");
+    }
+
+    function _canonical(uint256 v) private pure returns (uint256) {
+        (uint256 a, uint256 b, uint256 c) = F.unpack(v);
+        return F.pack(a % P, b % P, c % P);
+    }
+
+    function _wide(uint256 v) private pure returns (uint256) {
+        return (((v >> 170) % LIMIT) << 170) | ((((v >> 85) & WIDE) % LIMIT) << 85) | ((v & WIDE) % LIMIT);
+    }
+
+    function _narrow(uint256 v) private pure returns (uint256) {
+        return F.pack((v >> 170) % P, ((v >> 85) & WIDE) % P, (v & WIDE) % P);
+    }
+
+    // Local Yul functions cannot be called via the ABI. A Rust test pins this block to DOT2.
+    // forgefmt: disable-start
+    function _dot2(uint256 i, uint256 j, uint256 k, uint256 l) private pure returns (uint256 result) {
+        assembly ("memory-safe") {
+            // Each lane sums at most ten products of 85-bit factors, below 2^174.
+            // The guard keeps one shared copy, as in times.
+            function dot2(v, w, s, t) -> r {
+                if iszero(or(v, s)) { leave }
+                let a := shr(170, v)
+                let b := and(shr(85, v), WIDE)
+                let c := and(v, WIDE)
+                let x := shr(170, w)
+                let y := and(shr(85, w), WIDE)
+                let z := and(w, WIDE)
+                let e := add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))
+                let f := add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))
+                let g := add(add(mul(a, z), mul(b, y)), mul(c, x))
+                a := shr(170, s)
+                b := and(shr(85, s), WIDE)
+                c := and(s, WIDE)
+                x := shr(170, t)
+                y := and(shr(85, t), WIDE)
+                z := and(t, WIDE)
+                r := or(shl(170,
+                    mod(add(e, add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)),or(shl(85,
+                    mod(add(f, add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)),
+                    mod(add(g, add(add(mul(a, z), mul(b, y)), mul(c, x))), P)))
+            }
+            result := dot2(i,j,k,l)
+        }
+    }
+    // forgefmt: disable-end
+
+    function _checkDot(uint256 a, uint256 b, uint256 c, uint256 d) private pure {
+        uint256 expected = F.add(F.mul(_narrow(a), _narrow(b)), F.mul(_narrow(c), _narrow(d)));
+        require(_dot2(a, b, c, d) == A.wide(expected), "dot2 lanes");
+    }
+
+    function testFuzzDot2(uint256 a, uint256 b, uint256 c, uint256 d) public pure {
+        _checkDot(_wide(a), _wide(b), _wide(c), _wide(d));
+    }
+
+    function testDot2Boundaries() public pure {
+        uint256 high = ((LIMIT - 1) << 170) | ((LIMIT - 1) << 85) | (LIMIT - 1);
+        uint256 max = A.wide(MAX);
+        _checkDot(high, high, high, high);
+        _checkDot(0, high, 0, high);
+        _checkDot(0, max, max, high);
+        _checkDot(high, max, 0, max);
+        _checkDot(1, 1 << 85, 1, 1);
+        _checkDot(1 << 170, max, 1 << 170, A.wide(F.pack(1, 1, 1)));
+    }
+
+    // Write a big-endian cubic without changing either adjacent opening.
+    function _put(bytes memory data, uint256 index, uint256 value) private pure {
+        require(index * 24 + 24 <= data.length);
+        assembly ("memory-safe") {
+            let ptr := add(add(data, 24), mul(index, 24))
+            mstore(ptr, or(shl(192, shr(192, mload(ptr))), value))
+        }
+    }
+
+    function checkQuotient(bytes calldata ood, uint256 start, uint256 zn) external pure {
+        uint256 result = A.quotient8(ood, start, zn);
+        require(F.isCanonical(result), "quotient range");
+        require(result == QuorumQuotientV050.quotient8(ood, start, zn), "quotient mismatch");
+    }
+
+    function _checkQuotient(bytes memory ood, uint256 start, uint256 zn) private view {
+        _staticResult(address(this), abi.encodeCall(this.checkQuotient, (ood, start, zn)), 0);
+    }
+
+    function testFuzzQuotient8(uint192[8] calldata chunks, uint192 zn, bool outer) public view {
+        uint256 start = outer ? 70 : 251;
+        bytes memory ood = new bytes(24 * (start + 9));
+        _put(ood, start - 1, MAX);
+        for (uint256 i; i < 8; ++i) {
+            _put(ood, start + i, _canonical(chunks[i]));
+        }
+        _put(ood, start + 8, MAX);
+        _checkQuotient(ood, start, _canonical(zn));
+    }
+
+    function testQuotient8Boundaries() public view {
+        bytes memory chunks = new bytes(192);
+        _checkQuotient(chunks, 0, MAX);
+        for (uint256 i; i < 8; ++i) {
+            _put(chunks, i, MAX);
+            _checkQuotient(chunks, 0, MAX);
+            _put(chunks, i, 0);
+        }
+        for (uint256 i; i < 8; ++i) {
+            _put(chunks, i, MAX);
+        }
+        _checkQuotient(chunks, 0, 0);
+        _checkQuotient(chunks, 0, F.fromBase(1));
+        _checkQuotient(chunks, 0, MAX);
+    }
+
+    function _evaluate(uint256[119] memory binding, bytes memory ood, uint256 z, uint256 alpha)
+        private
+        view
+        returns (bool)
+    {
+        bytes memory input = abi.encodeCall(IQuorumWrapAirEval.evaluate, (binding, ood, z, alpha));
+        return abi.decode(_staticResult(current, input, 32), (bool));
+    }
+
+    function _checkWrap(uint256[119] memory binding, bytes memory ood, uint256 z, uint256 alpha) private view {
+        // The evaluator only returns a bool. Use the frozen sum as the expected RHS
+        // with a constant quotient, then perturb it by exactly one field unit.
+        bytes memory input = abi.encodeCall(QuorumWrapAirEvalV050.residualSum, (binding, ood, alpha));
+        uint256 sum = abi.decode(_staticResult(frozen, input, 32), (uint256));
+        uint256 zn = z;
+        for (uint256 i; i < 15; ++i) {
+            zn = F.square(zn);
+        }
+        uint256 q = F.mul(sum, F.inv(F.sub(zn, F.fromBase(1))));
+        _put(ood, 70, q);
+        require(_evaluate(binding, ood, z, alpha), "wrap sum mismatch");
+        _put(ood, 70, F.add(q, F.fromBase(1)));
+        require(!_evaluate(binding, ood, z, alpha), "corrupted quotient accepted");
+    }
+
+    function testFuzzWrapAir(bytes32 seed, uint192 point, uint192 alpha) public view {
+        uint256[119] memory binding;
+        bytes memory ood = new bytes(24 * A.L2_OOD);
+        for (uint256 i; i < A.L2_OOD; ++i) {
+            if (i < 70 || i >= 78) _put(ood, i, _canonical(uint256(keccak256(abi.encode(seed, i)))));
+        }
+        for (uint256 i; i < binding.length; ++i) {
+            binding[i] = A.wide(_canonical(uint256(keccak256(abi.encode(seed, A.L2_OOD + i)))));
+        }
+        uint256 z = _canonical(point);
+        if ((z & type(uint64).max) == 0) ++z;
+        _checkWrap(binding, ood, z, _canonical(alpha));
+    }
+
+    function testWrapAirBoundaries() public view {
+        uint256[119] memory binding;
+        bytes memory ood = new bytes(24 * A.L2_OOD);
+        _checkWrap(binding, ood, 1, 0);
+        for (uint256 i; i < A.L2_OOD; ++i) {
+            if (i < 70 || i >= 78) _put(ood, i, MAX);
+        }
+        for (uint256 i = 4; i < binding.length; ++i) {
+            binding[i] = A.wide(MAX);
+        }
+        for (uint256 i; i < 4; ++i) {
+            binding[i] = A.wide(MAX);
+            _checkWrap(binding, ood, MAX, MAX);
+            binding[i] = 0;
+        }
+        for (uint256 i; i < 4; ++i) {
+            binding[i] = A.wide(MAX);
+        }
+        _checkWrap(binding, ood, MAX, 0);
+        _checkWrap(binding, ood, MAX, F.fromBase(1));
+        _checkWrap(binding, ood, MAX, MAX);
+    }
+
+    function testWrapAirInputGuards() public view {
+        // Zero gates and alpha make both sides zero. Only the input guards should reject.
+        uint256[119] memory binding;
+        bytes memory ood = new bytes(24 * A.L2_OOD);
+        require(_evaluate(binding, ood, 1, 0), "zero sum");
+        require(!_evaluate(binding, ood, 0, 0), "zero z");
+        require(!_evaluate(binding, ood, F.fromBase(1), 0), "base z");
+        require(!_evaluate(binding, ood, P, 0), "noncanonical z");
+        require(!_evaluate(binding, ood, 1, P), "noncanonical alpha");
+        require(!_evaluate(binding, new bytes(ood.length - 1), 1, 0), "short openings");
+    }
+}

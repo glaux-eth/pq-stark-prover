@@ -32,7 +32,8 @@ const POSEIDON: &str = include_str!("../../../../xtask/src/poseidon.yul");
 const HORNER: &str = include_str!("../../../../xtask/src/residuals.yul");
 const RECURSIVE_AIR: &str = include_str!("../../../../contracts/src/lib/RecursiveAir.sol");
 // The sum of two products with a single packing and one reduction per lane.
-const DOT2: &str = "            // Each lane sums at most ten products of 85-bit factors, below 2^174.
+const DOT2: &str =
+    "            // Each lane sums at most ten products of 85-bit factors, below 2^174.
             // The guard keeps one shared copy, as in times.
             function dot2(v, w, s, t) -> r {
                 if iszero(or(v, s)) { leave }
@@ -302,9 +303,7 @@ fn ood_range() -> (usize, usize) {
 
 fn last_x_by_capacity() -> String {
     let [last4, last16, last32] = [4, 16, 32].map(last_x);
-    format!(
-        "uint256(m == 4 ? 0x{last4:016x} : m == 16 ? 0x{last16:016x} : 0x{last32:016x}) << 170"
-    )
+    format!("uint256(m == 4 ? 0x{last4:016x} : m == 16 ? 0x{last16:016x} : 0x{last32:016x}) << 170")
 }
 
 // The wrap totals are four registers that receive the ungated phase sums.
@@ -1238,6 +1237,12 @@ pub fn generate(dir: &Path, check: bool) -> io::Result<()> {
 mod tests {
     use super::*;
     use pq_field::Fp3;
+
+    #[test]
+    fn foundry_dot2_matches_codegen() {
+        let harness = include_str!("../../../contracts/test/QuorumCodegen.t.sol");
+        assert!(harness.contains(DOT2), "refresh the Foundry dot2 harness");
+    }
 
     #[test]
     fn codegen_deterministic_sources_and_check() {
