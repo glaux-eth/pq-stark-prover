@@ -88,7 +88,7 @@ contract QuorumZkE2ETest is QuorumTestBase {
 
     function testFinalValueBoundaries() public view {
         // The wire rejects limbs >= P. Also stress the evaluator with full-width raw limbs.
-        uint256[4] memory edges = [uint256(0), 1, P - 1, MASK];
+        uint256[5] memory edges = [uint256(0), 1, P - 1, P, MASK];
         bytes32[49] memory words;
         for (uint256 i; i < edges.length; ++i) {
             uint256 limb = edges[i];
