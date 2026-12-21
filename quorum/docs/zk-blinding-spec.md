@@ -47,9 +47,10 @@ The following exposures distinguish private inputs to a parent from bytes availa
 * **L1b → L2.** Each 8,192-row period consumes a summary. The same six carry columns, comparison
   bytes, threshold slack, memory and range buses and Horner accumulator depend on group boundaries.
   Only the 18 statement words are public inputs to L1b. The published context exposes further evaluations.
-* **Ordering and padding.** [Assembly](../crates/quorum-prover/src/prove.rs) sorts by encoded ID,
-  fills an active prefix, inserts a pinned dummy L0 and reuses one all-dummy L1a across empty groups.
-  Endpoints, partial groups and repeated subproofs give recognizable structure wherever exposed.
+* **Ordering and padding.** Baseline assembly sorted by encoded ID, filled an active prefix,
+  inserted a pinned dummy L0 and reused one all-dummy L1a across empty groups. Endpoints, partial
+  groups and repeated subproofs gave recognizable structure wherever exposed. The current
+  [assembly](../crates/quorum-prover/src/prove.rs) reproves every dummy slot and empty group.
 * **All layers.** [Composition and DEEP](../../crates/stark-core/src/algebra.rs) reveal current columns
   and quotient chunks at `z`, plus NEXT at `h·z` for trace generator `h`. Queries authenticate unsalted
   LDE rows, sibling digests and complete FRI groups. Public fixed tables can be reconstructed.

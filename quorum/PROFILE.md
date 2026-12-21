@@ -82,7 +82,7 @@ The tests reuse a pinned real L0 proof for the production transcript and padded 
 | Shifted openings, cubic OOD values | 38, 297 |
 | Residuals, maximum degree | 292, 8 |
 | Commitment and transcript | Poseidon2-W12 commitments and K384 transcript, domain `glaux.quorum.fold.l1b.v2` |
-| FRI | Blowup 64, 28 draws with replacement, 24 grinding bits, arity 8 with a shorter final round, final length 65 |
+| FRI | Blowup 64, 28 draws with replacement, 24 grinding bits, arities 8·8·8, 8·8·8·4 or 8·8·8·8 at capacities 16, 64 or 128, final length 65 |
 
 The 18 public field words are `R[6], W32(D), W32(P)`. Each child must authenticate this same statement. L1b carries the cumulative count and weight, the maximum ID seen so far and the closed flag. For each pair of successive nonempty groups, the second group's minimum ID must exceed the first group's maximum. An empty or partial child closes the fold to further approvals. The final count must be between 1 and capacity, and the achieved count or weight must meet the policy threshold. The threshold difference uses four bytes plus a seven-bit high limb.
 
