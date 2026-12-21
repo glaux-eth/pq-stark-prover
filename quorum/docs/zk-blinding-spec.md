@@ -8,7 +8,7 @@ A future release will need to integrate blinding into the prover and recursive c
 On-chain enforcement in Solidity is planned. The v0.4.0 verifier checks only transparent proofs.
 The goal is **public signer-subset anonymity** for an honest prover with fresh private randomness.
 
-Fix the same 128-leaf roster, public policy, action or cancellation, controller state and submission conditions.
+Fix the same 128-leaf roster, public policy, action, cancellation or rotation, controller state and submission conditions.
 Let an efficient classical observer choose two valid sets of approvals from different subsets of `t`
 occupied leaves, with the roster and weights known. Publish a fresh proof for one set chosen by a fair coin.
 Require negligible advantage `|Pr[correct] − 1/2|` across repeated, adaptively chosen statements.
@@ -19,8 +19,8 @@ The policy tests a minimum count or weight. It does not assert exactly `t` signa
 
 `rosterRoot`, `policyWord`, `actionDigest` and `PROGRAM_ID` remain public, as do the ABI preimage,
 capacity, mode, threshold, epoch, nonce and validity fields. A uniquely qualifying subset has no anonymity set.
-`Executed(nonce,target,digest)`, `NonceCancelled(nonce,digest)` and the separate administrative
-`RosterRotated(rosterRoot,policyWord)` must remain free of signer records. Target behavior, sender choice,
+`Executed(nonce,target,digest)`, `NonceCancelled(nonce,digest)` and the quorum-proven
+`RosterRotated(rotationNonce,oldRosterRoot,newRosterRoot,newPolicyWord)` must remain free of signer records. Target behavior, sender choice,
 network timing, selective publication and deliberate disclosure by a malicious prover can identify signers.
 
 **Zero coordinator privacy.** A collector of raw SLH-DSA approvals knows who signed. Even an L0 proof

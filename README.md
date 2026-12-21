@@ -77,7 +77,7 @@ python3 -B quorum/scripts/bench_quorum_comparison.py \
 
 Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py)
 
-The controller prevents replay. Its `ROSTER_ADMIN` can replace the roster and threshold without a quorum proof. The transparent quorum profile uses no zero-knowledge blinding and gives no signer anonymity guarantee. See the [off-chain quorum benchmark](quorum/README.md#off-chain-proving-benchmark) for proving stages and peak RAM. [Controller](quorum/contracts/src/ZeroDkgQuorumController.sol) · [Quorum profile](quorum/PROFILE.md)
+The controller prevents replay and authorizes roster or policy changes through STARK-proven `ROTATE_TAG` proofs with sequential rotation nonces and strictly increasing epochs (no unilateral `ROSTER_ADMIN`). The transparent quorum profile uses no zero-knowledge blinding and gives no signer anonymity guarantee. See the [off-chain quorum benchmark](quorum/README.md#off-chain-proving-benchmark) for proving stages and peak RAM. [Controller](quorum/contracts/src/ZeroDkgQuorumController.sol) · [Quorum profile](quorum/PROFILE.md)
 
 ### Safe 1.5.0 `9-of-12` and `IQuorumVerifier` (`0xcf61b5e4`)
 
