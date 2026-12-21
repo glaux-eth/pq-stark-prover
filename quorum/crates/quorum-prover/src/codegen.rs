@@ -31,6 +31,78 @@ const CUBIC: &str = include_str!("../../../../xtask/src/cubic.yul");
 const POSEIDON: &str = include_str!("../../../../xtask/src/poseidon.yul");
 const HORNER: &str = include_str!("../../../../xtask/src/residuals.yul");
 const RECURSIVE_AIR: &str = include_str!("../../../../contracts/src/lib/RecursiveAir.sol");
+// The sum of two products with a single packing and one reduction per lane.
+const DOT2: &str = "            // Each lane sums at most ten products of 85-bit factors, below 2^174.
+            // The guard keeps one shared copy, as in times.
+            function dot2(v, w, s, t) -> r {
+                if iszero(or(v, s)) { leave }
+                let a := shr(170, v)
+                let b := and(shr(85, v), WIDE)
+                let c := and(v, WIDE)
+                let x := shr(170, w)
+                let y := and(shr(85, w), WIDE)
+                let z := and(w, WIDE)
+                let e := add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))
+                let f := add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))
+                let g := add(add(mul(a, z), mul(b, y)), mul(c, x))
+                a := shr(170, s)
+                b := and(shr(85, s), WIDE)
+                c := and(s, WIDE)
+                x := shr(170, t)
+                y := and(shr(85, t), WIDE)
+                z := and(t, WIDE)
+                r := or(shl(170,
+                    mod(add(e, add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)),or(shl(85,
+                    mod(add(f, add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)),
+                    mod(add(g, add(add(mul(a, z), mul(b, y)), mul(c, x))), P)))
+            }
+";
+const QUOTIENT8: &str =
+    "    // Eight low-to-high quotient chunks times the vanishing polynomial. Pairs of
+    // Horner steps fit without an intermediate reduction (less than 2^200).
+    function quotient8(bytes calldata ood, uint256 start, uint256 zn) internal pure returns (uint256 value) {
+        assembly (\"memory-safe\") {
+            let d := add(ood.offset, mul(24, start))
+            let x := shr(128, zn)
+            let y := and(shr(64, zn), MASK)
+            let z := and(zn, MASK)
+            let c := calldataload(add(d, 168))
+            let a := shr(192, c)
+            let b := and(shr(128, c), MASK)
+            c := and(shr(64, c), MASK)
+            for { let ptr := add(d, 168) } gt(ptr, add(d, 24)) {} {
+                ptr := sub(ptr, 48)
+                {
+                    let k := calldataload(add(ptr, 24))
+                    let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
+                    let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                    c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
+                    a := u
+                    b := h
+                }
+                {
+                    let k := calldataload(ptr)
+                    let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
+                    let h := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)
+                    c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
+                    a := u
+                    b := h
+                }
+            }
+            {
+                let k := calldataload(d)
+                let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
+                let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
+                x := add(x, sub(P, 1))
+                value := or(shl(128,
+                    mod(add(mul(u, x), shl(1, add(mul(h, z), mul(c, y)))), P)), or(shl(64,
+                    mod(add(add(mul(u, y), mul(h, x)), shl(1, mul(c, z))), P)),
+                    mod(add(add(mul(u, z), mul(h, y)), mul(c, x)), P)))
+            }
+        }
+    }
+";
 const QUOTIENT_START: usize = L1B_AUX_START + L1B_AUX;
 const NEXT_START: usize = L1B_OOD - L1B_NEXT.len();
 const Z: usize = L1B_OOD;
@@ -42,6 +114,8 @@ const LAST_X: usize = Z + 5;
 const INPUTS: usize = Z + 6;
 const TAPS: usize = 118;
 const FOLD_RESIDUALS: usize = L1B_RESIDUALS - L1B_BASE_RESIDUALS;
+// The leading wrap residuals belong to the phase-gated Poseidon chip.
+const WRAP_PHASE_RESIDUALS: usize = 36;
 const REC: &str = "QuorumRecAirEval";
 const FOLD: &str = "QuorumFoldEval";
 const PRECOMPUTED: &str = "QuorumPrecomputed.sol";
@@ -221,7 +295,20 @@ fn addr(index: usize) -> usize {
     160 + 32 * index
 }
 
-fn poseidon_taps(out: &mut String, wrap: bool) {
+fn ood_range() -> (usize, usize) {
+    let end = wrap::CONTEXT_BYTES - 8 - 24 * quorum_air::l1b::L1_PARAMS.final_len;
+    (end - 24 * L1B_OOD, end)
+}
+
+fn last_x_by_capacity() -> String {
+    let [last4, last16, last32] = [4, 16, 32].map(last_x);
+    format!(
+        "uint256(m == 4 ? 0x{last4:016x} : m == 16 ? 0x{last16:016x} : 0x{last32:016x}) << 170"
+    )
+}
+
+// The wrap totals are four registers that receive the ungated phase sums.
+fn poseidon_taps(out: &mut String, wrap_totals: Option<usize>) {
     let total = (0..12)
         .map(|i| format!("mload(add(p,{}))", 32 * i))
         .reduce(|a, b| format!("add({a},{b})"))
@@ -236,10 +323,10 @@ fn poseidon_taps(out: &mut String, wrap: bool) {
         let term = match d {
             1 => v,
             2 => format!("shl(1,{v})"),
-            3 => format!("add({v},shl(1,{v}))"),
+            3 => format!("mul(3,{v})"),
             4 => format!("shl(2,{v})"),
             d if d == P - 2 => format!("sub(shr(3,BIAS_32P),shl(1,{v}))"),
-            d if d == P - 3 => format!("sub(shr(3,BIAS_32P),add({v},shl(1,{v})))"),
+            d if d == P - 3 => format!("sub(shr(3,BIAS_32P),mul(3,{v}))"),
             d if d == P - 4 => format!("sub(shr(3,BIAS_32P),shl(2,{v}))"),
             _ => format!("scale({v},{d})"),
         };
@@ -249,65 +336,78 @@ fn poseidon_taps(out: &mut String, wrap: bool) {
         )
         .unwrap();
     }
+    // Both evaluators store ungated differences. The packed P in every partial
+    // round comes from the existing bias.
     out.push_str(
         &POSEIDON
+            .replace(",gate)", ")")
+            .replace("save(", "mstore(")
+            .replace("wide(P,P,P)", "shr(5,BIAS_32P)")
             .replace("@SUM@", &total)
             .replace("@DIAG@", diagonal.trim_end()),
     );
-    if wrap {
-        out.push_str("            function save(d,v,g) { mstore(d,add(mload(d),times(g,v))) }\n");
+    if let Some(totals) = wrap_totals {
+        horner_function(out);
+        let next = addr(QuorumWrapAir::<4>::MAIN_COLS + 8);
+        let p = addr(INPUTS + QuorumWrapAir::<4>::NUM_CONSTRAINTS);
+        let taps = |i: usize| addr(12 + i);
+        let slot = |i: usize| addr(INPUTS + i);
+        let total = |i: usize| addr(totals + i);
+        // Every phase reuses the same 36 slots. The third phase has no
+        // residuals 22 and 23, and the last one ends at residual 24.
         writeln!(
             out,
             "            {{
-                let base := 160
-                let p := {}
-                let dst := {}
                 let rc := add(rounds,32)
-                mcopy(p,base,384)
-                mix(p)",
-            addr(INPUTS + QuorumWrapAir::<4>::NUM_CONSTRAINTS),
-            addr(INPUTS)
+                mcopy({p},160,384)
+                mix({p})
+                full({p},rc)
+                capture({p},{t0},{d0})
+                full({p},add(rc,96))
+                capture({p},{t12},{d12})
+                full({p},add(rc,192))
+                capture({p},{next},{d24})
+                mstore({h0},horner({d36},{d0},alpha))
+                mcopy({p},160,384)
+                full({p},add(rc,288))
+                capture({p},{t0},{d0})
+                partial({p},add(rc,384),{t12},{d12},12)
+                capture({p},{next},{d24})
+                mstore({h1},horner({d36},{d0},alpha))
+                mcopy({p},160,384)
+                partial({p},add(rc,480),{t0},{d0},10)
+                full({p},add(rc,560))
+                capture({p},{t10},{d10})
+                full({p},add(rc,656))
+                mstore({d22},0)
+                mstore({d23},0)
+                capture({p},{next},{d24})
+                mstore({h2},horner({d36},{d0},alpha))
+                mcopy({p},160,384)
+                full({p},add(rc,752))
+                capture({p},{t0},{d0})
+                full({p},add(rc,848))
+                capture({p},{t12},{d12})
+                mstore({h3},horner({d24},{d0},alpha))
+            }}",
+            t0 = taps(0),
+            t10 = taps(10),
+            t12 = taps(12),
+            d0 = slot(0),
+            d10 = slot(10),
+            d12 = slot(12),
+            d22 = slot(22),
+            d23 = slot(23),
+            d24 = slot(24),
+            d36 = slot(WRAP_PHASE_RESIDUALS),
+            h0 = total(0),
+            h1 = total(1),
+            h2 = total(2),
+            h3 = total(3),
         )
         .unwrap();
-        let next = 32 * (QuorumWrapAir::<4>::MAIN_COLS + 8);
-        let phase = next + 32 * QuorumWrapAir::<4>::NEXT_COLS.len();
-        writeln!(
-            out,
-            "                let taps := add(base,384)
-                let shifted := add(base,{next})
-                let phases := add(base,{phase})
-                let g := mload(phases)
-                full(p,rc)
-                capture(p,taps,dst,g)
-                full(p,add(rc,96))
-                capture(p,add(taps,384),add(dst,384),g)
-                full(p,add(rc,192))
-                capture(p,shifted,add(dst,768),g)
-                g := mload(add(phases,32))
-                mcopy(p,base,384)
-                full(p,add(rc,288))
-                capture(p,taps,dst,g)
-                partial(p,add(rc,384),add(taps,384),add(dst,384),12,g)
-                capture(p,shifted,add(dst,768),g)
-                g := mload(add(phases,64))
-                mcopy(p,base,384)
-                partial(p,add(rc,480),taps,dst,10,g)
-                full(p,add(rc,560))
-                capture(p,add(taps,320),add(dst,320),g)
-                full(p,add(rc,656))
-                capture(p,shifted,add(dst,768),g)
-                g := mload(add(phases,96))
-                mcopy(p,base,384)
-                full(p,add(rc,752))
-                capture(p,taps,dst,g)
-                full(p,add(rc,848))
-                capture(p,add(taps,384),add(dst,384),g)"
-        )
-        .unwrap();
-        out.push_str("            }\n");
         return;
     }
-    out.push_str("            function save(d,v,unused) { mstore(d,v) }\n");
     writeln!(
         out,
         "            {{
@@ -318,14 +418,14 @@ fn poseidon_taps(out: &mut String, wrap: bool) {
                 mix(p)
                 for {{let j := 0}} lt(j,1536) {{j := add(j,384)}} {{
                     full(p,rc)
-                    capture(p,add({},j),add(dst,j),0)
+                    capture(p,add({},j),add(dst,j))
                     rc := add(rc,96)
                 }}
-                partial(p,rc,{},add(dst,1536),22,0)
+                partial(p,rc,{},add(dst,1536),22)
                 rc := add(rc,176)
                 for {{let j := 0}} lt(j,1536) {{j := add(j,384)}} {{
                     full(p,rc)
-                    capture(p,add({},j),add(add(dst,2240),j),0)
+                    capture(p,add({},j),add(add(dst,2240),j))
                     rc := add(rc,96)
                 }}
             }}",
@@ -338,14 +438,69 @@ fn poseidon_taps(out: &mut String, wrap: bool) {
     .unwrap();
 }
 
-// Lower the live arithmetic to baseline 85-bit lanes. Bounds count multiples
-// of P per lane. One subtraction bias per lane prevents cross-lane borrows.
+// The baseline Horner loop as a function over [end, ptr), packed in 85-bit
+// lanes. Its first step of each pair stays below 2^131 and its second below 2^198.
+fn horner_function(out: &mut String) {
+    const SUM: &str = "sum := or(shl(128,a),or(shl(64,b),c))";
+    assert!(HORNER.contains(SUM));
+    out.push_str("            function horner(ptr,end,point) -> out {\n");
+    out.push_str(
+        &HORNER
+            .replace("10784", "end")
+            .replace("alpha", "point")
+            .replace(SUM, "out := or(shl(170,a),or(shl(85,b),c))"),
+    );
+    out.push_str("            }\n");
+}
+
+/// A scheduled value, kept inline until it is stored. Products stay apart from
+/// the other summands so that additions can fuse them in pairs. The bound counts
+/// multiples of P per lane and every rendered product is reduced.
+#[derive(Default)]
+struct Value {
+    rest: Option<String>,
+    rest_bound: u32,
+    products: Vec<(String, String)>,
+    cost: u32,
+}
+
+impl Value {
+    fn new(expr: String, bound: u32, cost: u32) -> Self {
+        Self {
+            rest: Some(expr),
+            rest_bound: bound,
+            products: Vec::new(),
+            cost,
+        }
+    }
+
+    fn bound(&self) -> u32 {
+        self.rest_bound + u32::try_from(self.products.len().div_ceil(2)).unwrap()
+    }
+
+    fn render(&self) -> String {
+        let products = self.products.chunks(2).map(|pair| match pair {
+            [(a, b), (c, d)] => format!("dot2({a},{b},{c},{d})"),
+            [(a, b)] => format!("times({a},{b})"),
+            _ => unreachable!(),
+        });
+        self.rest
+            .iter()
+            .cloned()
+            .chain(products)
+            .reduce(|a, b| format!("add({a},{b})"))
+            .unwrap()
+    }
+}
+
+// Lower the live arithmetic to baseline 85-bit lanes. One subtraction bias per
+// lane prevents cross-lane borrows. Also return the use count of each register.
 fn schedule(
     trace: &Trace,
     residuals: &[Reg],
     first_residual: usize,
     scratch: usize,
-) -> (String, usize) {
+) -> (String, usize, Vec<usize>) {
     let mut uses = vec![0; INPUTS + trace.nodes.len()];
     for &Reg(reg) in residuals {
         uses[reg] += 1;
@@ -361,62 +516,124 @@ fn schedule(
 
     let mut code = String::from("            let pad := wide(P,P,P)\n");
     let mut values: Vec<_> = (0..INPUTS)
-        .map(|i| (format!("mload({})", addr(i)), 1u32, 0))
+        .map(|i| Value::new(format!("mload({})", addr(i)), 1, 0))
         .collect();
     let mut words = scratch;
     for (i, node) in trace.nodes.iter().enumerate() {
         let value = match *node {
-            _ if uses[INPUTS + i] == 0 => (String::new(), 0, 0),
-            Expr::Literal(value) => (format!("shl(170,{value})"), 1, 0),
+            _ if uses[INPUTS + i] == 0 => Value::default(),
+            Expr::Literal(value) => Value::new(format!("shl(170,{value})"), 1, 0),
             Expr::Binary(op, a, b) => {
-                let (x, x_bound, x_cost) = &values[a.0];
-                let (y, y_bound, y_cost) = &values[b.0];
-                let (expr, bound) = match op {
-                    Op::Add if x_bound + y_bound <= 1 << 21 => {
-                        (format!("add({x},{y})"), x_bound + y_bound)
-                    }
-                    Op::Add => (format!("add(reduce({x}),reduce({y}))"), 2),
-                    Op::Sub if x_bound + y_bound.next_power_of_two() <= 1 << 21 => (
-                        format!(
-                            "sub(add({x},shl({},pad)),{y})",
-                            y_bound.next_power_of_two().ilog2()
-                        ),
-                        x_bound + y_bound.next_power_of_two(),
+                let (x, y) = (&values[a.0], &values[b.0]);
+                let cost = 1 + x.cost + y.cost;
+                let value = match op {
+                    Op::Add if x.bound() + y.bound() <= 1 << 21 => Value {
+                        rest: match (&x.rest, &y.rest) {
+                            (Some(x), Some(y)) => Some(format!("add({x},{y})")),
+                            (x, y) => x.as_ref().or(y.as_ref()).cloned(),
+                        },
+                        rest_bound: x.rest_bound + y.rest_bound,
+                        products: x.products.iter().chain(&y.products).cloned().collect(),
+                        cost,
+                    },
+                    Op::Add => Value::new(
+                        format!("add(reduce({}),reduce({}))", x.render(), y.render()),
+                        2,
+                        cost,
                     ),
-                    Op::Sub => (format!("sub(add(reduce({x}),pad),reduce({y}))"), 2),
-                    Op::Mul => {
-                        let expr = match (trace.literal(a), trace.literal(b)) {
-                            (Some(k), _) => format!("scale({y},{k})"),
-                            (_, Some(k)) => format!("scale({x},{k})"),
-                            _ if a == b => format!("square({x})"),
-                            _ => format!("times({x},{y})"),
+                    Op::Sub if x.bound() + y.bound().next_power_of_two() <= 1 << 21 => {
+                        let multiple = y.bound().next_power_of_two();
+                        let bias = match multiple.ilog2() {
+                            0 => "pad".to_owned(),
+                            bits => format!("shl({bits},pad)"),
                         };
-                        (expr, 1)
+                        Value::new(
+                            format!("sub(add({},{bias}),{})", x.render(), y.render()),
+                            x.bound() + multiple,
+                            cost,
+                        )
                     }
+                    Op::Sub => Value::new(
+                        format!(
+                            "sub(add(reduce({}),pad),reduce({}))",
+                            x.render(),
+                            y.render()
+                        ),
+                        2,
+                        cost,
+                    ),
+                    Op::Mul => match (trace.literal(a), trace.literal(b)) {
+                        (Some(k), _) => Value::new(format!("scale({},{k})", y.render()), 1, cost),
+                        (_, Some(k)) => Value::new(format!("scale({},{k})", x.render()), 1, cost),
+                        _ if a == b => Value::new(format!("square({})", x.render()), 1, cost),
+                        _ => Value {
+                            products: vec![(x.render(), y.render())],
+                            cost,
+                            ..Value::default()
+                        },
+                    },
                 };
-                let cost = 1 + x_cost + y_cost;
                 if uses[INPUTS + i] == 1 && cost <= 3 {
-                    (expr, bound, cost)
+                    value
                 } else {
                     let ptr = addr(words);
-                    writeln!(code, "            mstore({ptr},{expr})").unwrap();
+                    writeln!(code, "            mstore({ptr},{})", value.render()).unwrap();
                     words += 1;
-                    (format!("mload({ptr})"), bound, 0)
+                    Value::new(format!("mload({ptr})"), value.bound(), 0)
                 }
             }
         };
         values.push(value);
     }
     for (i, &Reg(reg)) in residuals.iter().enumerate() {
-        let (expr, _, _) = &values[reg];
         writeln!(
             code,
-            "            mstore({},{expr})",
-            addr(first_residual + i)
+            "            mstore({},{})",
+            addr(first_residual + i),
+            values[reg].render()
         )
         .unwrap();
     }
-    (code, words)
+    (code, words, uses)
+}
+
+// Load only the registers read by the fold residuals.
+fn fold_loads(uses: &[usize], words: usize) -> String {
+    assert!([GAMMA, BETA, GROUPS].iter().all(|&i| uses[i] == 0));
+    assert!([Z, PUBLIC_EVAL, LAST_X].iter().all(|&i| uses[i] != 0));
+    let (_, open) = RECURSIVE_AIR
+        .split_once("            function open(")
+        .unwrap();
+    let (open, _) = open.split_once("\n            }\n").unwrap();
+    let mut out = format!(
+        "    function _load(bytes calldata context, uint256 m, uint256 z, uint256 publicEval)
+        private pure returns (uint256[] memory r)
+    {{
+        r = A.allocate({words});
+        z = A.wide(z);
+        publicEval = A.wide(publicEval);
+        uint256 last = {};
+        assembly (\"memory-safe\") {{
+            function open({open}
+            }}
+",
+        last_x_by_capacity()
+    );
+    let (start, _) = ood_range();
+    for i in (0..L1B_OOD).filter(|&i| uses[i] != 0) {
+        writeln!(
+            out,
+            "            mstore({},open(add(context.offset,{})))",
+            addr(i),
+            start + 24 * i
+        )
+        .unwrap();
+    }
+    for (i, name) in [(Z, "z"), (PUBLIC_EVAL, "publicEval"), (LAST_X, "last")] {
+        writeln!(out, "            mstore({},{name})", addr(i)).unwrap();
+    }
+    out.push_str("        }\n    }\n\n");
+    out
 }
 
 fn evaluator(trace: &Trace, base: bool) -> String {
@@ -426,7 +643,7 @@ fn evaluator(trace: &Trace, base: bool) -> String {
         (FOLD, L1B_BASE_RESIDUALS, L1B_RESIDUALS, 0)
     };
     let residual_count = end - start;
-    let (code, words) = schedule(
+    let (code, words, uses) = schedule(
         trace,
         &trace.residuals[start + taps..end],
         INPUTS + taps,
@@ -447,17 +664,20 @@ fn evaluator(trace: &Trace, base: bool) -> String {
     out.push_str("\n    /// The verifier supplies canonical openings and derives the challenges and public evaluation.\n");
     if !base {
         out.push_str("    /// The verifier supplies base and rhs from the base evaluator for the same inputs.\n");
+        out.push_str("    /// The unnamed gamma and beta do not occur in the fold residuals.\n");
     }
-    out.push_str(
+    let [gamma, beta] = if base { [" gamma", " beta"] } else { [""; 2] };
+    writeln!(
+        out,
         "    function evaluate(
         bytes calldata context,
         uint256 m,
-        uint256 gamma,
-        uint256 beta,
+        uint256{gamma},
+        uint256{beta},
         uint256 alpha,
-        uint256 z,
-",
-    );
+        uint256 z,"
+    )
+    .unwrap();
     if base {
         // The quotient helper uses no memory, so the register file is still
         // the first allocation made by either entry point.
@@ -482,16 +702,20 @@ fn evaluator(trace: &Trace, base: bool) -> String {
 ",
         );
     }
-    writeln!(
-        out,
-        "        uint256[] memory r = new uint256[]({words});
-        A.prepare(r, context, m, z, gamma, beta, publicEval);"
-    )
-    .unwrap();
     if base {
-        out.push_str("        base = _evaluate(r, alpha);\n");
+        writeln!(
+            out,
+            "        uint256[] memory r = A.allocate({words});
+        A.prepare(r, context, m, z, gamma, beta, publicEval);
+        base = _evaluate(r, alpha);"
+        )
+        .unwrap();
     } else {
-        out.push_str("        return A.checkFold(base, _evaluate(r, alpha), rhs, alpha);\n");
+        out.push_str(
+            "        uint256[] memory r = _load(context, m, z, publicEval);
+        return A.checkFold(base, _evaluate(r, alpha), rhs, alpha);
+",
+        );
     }
 
     out.push_str(
@@ -500,6 +724,9 @@ fn evaluator(trace: &Trace, base: bool) -> String {
     // forgefmt: disable-start
 ",
     );
+    if !base {
+        out.push_str(&fold_loads(&uses, words));
+    }
     writeln!(
         out,
         "    // Residuals [{start}, {end}) in reverse Horner order.
@@ -511,9 +738,10 @@ fn evaluator(trace: &Trace, base: bool) -> String {
     }
     out.push_str("        assembly (\"memory-safe\") {\n");
     out.push_str(CUBIC);
+    out.push_str(DOT2);
     out.push_str("            if iszero(eq(registers,128)) { revert(0,0) }\n");
     if base {
-        poseidon_taps(&mut out, false);
+        poseidon_taps(&mut out, None);
     } else {
         let (_, arithmetic) = POSEIDON.split_once("            function square").unwrap();
         let (arithmetic, _) = arithmetic.split_once("            function quad").unwrap();
@@ -533,11 +761,11 @@ fn evaluator(trace: &Trace, base: bool) -> String {
     out
 }
 
-fn wrap_evaluator() -> String {
-    type Wrap = QuorumWrapAir<4>;
+type Wrap = QuorumWrapAir<4>;
+
+fn wrap_trace() -> Trace {
     let ood = quorum_zk::stark::ood_len::<Wrap>();
     let shift = Wrap::MAIN_COLS + quorum_zk::CHUNKS;
-    let count = Wrap::NUM_CONSTRAINTS;
     assert!(ood + 119 <= INPUTS);
     TRACE.set(Trace::default());
     let current: Vec<_> = (0..Wrap::MAIN_COLS).map(Reg).collect();
@@ -556,15 +784,23 @@ fn wrap_evaluator() -> String {
         |r| TRACE.with_borrow_mut(|t| t.residuals.push(r)),
     );
     let trace = TRACE.take();
-    assert_eq!(trace.residuals.len(), count);
+    assert_eq!(trace.residuals.len(), Wrap::NUM_CONSTRAINTS);
+    trace
+}
+
+fn wrap_evaluator() -> String {
+    let ood = quorum_zk::stark::ood_len::<Wrap>();
+    let count = Wrap::NUM_CONSTRAINTS;
+    let trace = wrap_trace();
     // The first 36 residuals are the phase-gated Poseidon chip. Lower those
     // with the same native round kernels as L1b, then schedule the live DAG.
-    let (code, words) = schedule(
+    let (code, totals, _) = schedule(
         &trace,
-        &trace.residuals[36..],
-        INPUTS + 36,
+        &trace.residuals[WRAP_PHASE_RESIDUALS..],
+        INPUTS + WRAP_PHASE_RESIDUALS,
         INPUTS + count + 12,
     );
+    let words = totals + 4;
     let mut out = format!(
         r#"{HEADER}import {{QuorumPrecomputed as A}} from "./QuorumPrecomputed.sol";
 import {{GoldilocksExt3 as F}} from "stark-lib/GoldilocksExt3.sol";
@@ -579,7 +815,7 @@ contract QuorumWrapAirEval {{
         external pure returns (bool)
     {{
         if (ood.length != {} || uint64(z) == 0 || !F.isCanonical(z) || !F.isCanonical(alpha)) return false;
-        uint256[] memory registers = new uint256[]({words});
+        uint256[] memory registers = A.allocate({words});
         A.loadWide(registers, ood);
         assembly ("memory-safe") {{
             if iszero(eq(registers,128)) {{ revert(0,0) }}
@@ -590,22 +826,37 @@ contract QuorumWrapAirEval {{
     function _evaluate(uint256[] memory registers, uint256 alpha) private pure returns (uint256 sum) {{
         bytes memory rounds = A.ROUNDS;
         assembly ("memory-safe") {{
-{CUBIC}            if iszero(eq(registers,128)) {{ revert(0,0) }}
+{CUBIC}{DOT2}            if iszero(eq(registers,128)) {{ revert(0,0) }}
+            alpha := expand(alpha)
 "#,
         24 * ood,
         32 * (ood + 1),
         Wrap::MAIN_COLS
     );
-    poseidon_taps(&mut out, true);
+    poseidon_taps(&mut out, Some(totals));
     out.push_str(&code);
+    // With H_k the ungated Horner sum of phase k, the 36 gated residuals
+    // contribute sum_k g_k H_k and the others start at alpha^36 = (alpha^9)^4.
+    assert_eq!(WRAP_PHASE_RESIDUALS, 36);
+    let gated = |k| format!("mload({}),mload({})", addr(ood + k), addr(totals + k));
     writeln!(
         out,
-        "            alpha := expand(alpha)\n            {{ let ptr := {}",
-        addr(INPUTS + count)
+        "            let high := horner({},{},alpha)
+            let power := square(square(square(alpha)))
+            power := square(square(times(power,alpha)))
+            sum := narrow(add(times(high,power),add(dot2({},{}),dot2({},{}))))
+        }}
+    }}
+    // forgefmt: disable-end
+}}",
+        addr(INPUTS + count),
+        addr(INPUTS + WRAP_PHASE_RESIDUALS),
+        gated(0),
+        gated(1),
+        gated(2),
+        gated(3),
     )
     .unwrap();
-    out.push_str(&HORNER.replace("10784", &addr(INPUTS).to_string()));
-    out.push_str("            }\n        }\n    }\n    // forgefmt: disable-end\n}\n");
     out
 }
 
@@ -690,9 +941,8 @@ fn precomputed() -> String {
         .collect();
     data(&mut out, "ROUNDS", &rounds);
 
-    let ood_end = wrap::CONTEXT_BYTES - 8 - 24 * quorum_air::l1b::L1_PARAMS.final_len;
-    let ood_start = ood_end - 24 * L1B_OOD;
-    let [last4, last16, last32] = [4, 16, 32].map(last_x);
+    let (ood_start, ood_end) = ood_range();
+    let last = last_x_by_capacity();
     let [bits4, bits16, bits32] = [4usize, 16, 32].map(|m| (m * L1B_PERIOD).ilog2());
     writeln!(
         out,
@@ -728,23 +978,35 @@ fn precomputed() -> String {
         r[{BETA}] = wide(beta);
         r[{PUBLIC_EVAL}] = wide(publicEval);
         r[{GROUPS}] = m << 170;
-        r[{LAST_X}] = uint256(m == 4 ? 0x{last4:016x} : m == 16 ? 0x{last16:016x} : 0x{last32:016x}) << 170;
+        r[{LAST_X}] = {last};
+    }}
+
+    // Reserve the register file at its fixed address without clearing it. The
+    // evaluators allocate it first and store every register before reading it.
+    function allocate(uint256 words) internal pure returns (uint256[] memory r) {{
+        assembly (\"memory-safe\") {{
+            if iszero(eq(mload(64), 128)) {{ revert(0, 0) }}
+            r := 128
+            mstore(r, words)
+            mstore(64, add(160, shl(5, words)))
+        }}
     }}
 "
     )
     .unwrap();
-    for name in ["squareN", "wide", "loadWide", "quotient"] {
+    for name in ["squareN", "wide", "loadWide"] {
         let signature = format!("    function {name}(");
         let start = RECURSIVE_AIR.find(&signature).unwrap();
         let body = &RECURSIVE_AIR[start..];
         let end = body.find("\n    }\n").unwrap() + "\n    }\n".len();
-        let helper=body[..end].replace("function quotient(","function quotient8(")
- .replace("add(begin, 144)","add(begin, 168)")
- .replace("for { let src := ood.offset } lt(src, add(ood.offset, ood.length))", "let src := ood.offset\n            let end := add(src, ood.length)\n            for {} iszero(gt(add(src, 96), end))")
+        let helper=body[..end].replace("for { let src := ood.offset } lt(src, add(ood.offset, ood.length))", "let src := ood.offset\n            let end := add(src, ood.length)\n            for {} iszero(gt(add(src, 96), end))")
  .replace("d := add(d, 128)\n            }","d := add(d, 128)\n            }\n            for {} lt(src, end) { src := add(src, 24) } {\n                mstore(d, open(src))\n                d := add(d, 32)\n            }");
         out.push_str(&helper);
         out.push('\n');
     }
+    assert_eq!(quorum_zk::CHUNKS, 8);
+    out.push_str(QUOTIENT8);
+    out.push('\n');
     writeln!(
         out,
         "    function checkFold(uint256 base, uint256 quorum, uint256 rhs, uint256 alpha) internal pure returns (bool valid) {{
@@ -1077,6 +1339,98 @@ mod tests {
         }))
     }
 
+    fn evaluate_nodes(trace: &Trace, values: &mut Vec<Fp3>) {
+        for node in &trace.nodes {
+            let value = match *node {
+                Expr::Literal(value) => Fp3::from_base(Fp::from_canonical_checked(value).unwrap()),
+                Expr::Binary(Op::Add, Reg(a), Reg(b)) => values[a] + values[b],
+                Expr::Binary(Op::Sub, Reg(a), Reg(b)) => values[a] - values[b],
+                Expr::Binary(Op::Mul, Reg(a), Reg(b)) => values[a] * values[b],
+            };
+            values.push(value);
+        }
+    }
+
+    type Lanes = [u128; 3];
+
+    fn field(lanes: Lanes) -> Fp3 {
+        Fp3(lanes.map(Fp::from_u128_reduced))
+    }
+
+    fn lanes(value: Fp3) -> Lanes {
+        value.0.map(|v| u128::from(v.as_u64()))
+    }
+
+    // Evaluate one scheduled expression on separate lanes. This also rejects
+    // every borrow and every sum that would leave its 85-bit lane.
+    fn expression(input: &mut &str, memory: &BTreeMap<usize, Lanes>) -> Lanes {
+        let text = *input;
+        let (name, mut rest) = text.split_at(text.find(['(', ',', ')']).unwrap_or(text.len()));
+        if !rest.starts_with('(') {
+            *input = rest;
+            return match name {
+                "pad" => [P.into(); 3],
+                _ => [name.parse().unwrap(), 0, 0],
+            };
+        }
+        let mut args = Vec::new();
+        while !rest.starts_with(')') {
+            rest = &rest[1..];
+            args.push(expression(&mut rest, memory));
+        }
+        *input = &rest[1..];
+        let value: Lanes = match (name, args.as_slice()) {
+            ("mload", &[[at, ..]]) => memory[&usize::try_from(at).unwrap()],
+            ("shl", &[[170, ..], value]) => value,
+            ("shl", &[[bits, ..], value]) => value.map(|v| v << bits),
+            ("add", &[a, b]) => core::array::from_fn(|i| a[i] + b[i]),
+            ("sub", &[a, b]) => core::array::from_fn(|i| a[i].checked_sub(b[i]).unwrap()),
+            ("reduce", &[a]) => lanes(field(a)),
+            ("scale", &[a, k]) => lanes(field(a) * field(k)),
+            ("square", &[a]) => lanes(field(a) * field(a)),
+            ("times", &[a, b]) => lanes(field(a) * field(b)),
+            ("dot2", &[a, b, c, d]) => lanes(field(a) * field(b) + field(c) * field(d)),
+            _ => panic!("unexpected scheduled operation {name}"),
+        };
+        assert!(value.iter().all(|&v| v < 1 << 85));
+        value
+    }
+
+    fn check_schedule(trace: &Trace, residuals: &[Reg], expect_dot2: bool) {
+        let mut values: Vec<_> = (0..INPUTS).map(sample).collect();
+        evaluate_nodes(trace, &mut values);
+        let (code, _, uses) = schedule(trace, residuals, INPUTS, INPUTS + residuals.len());
+        if expect_dot2 {
+            assert!(code.contains("dot2("));
+        }
+        // An input missing from the use counts is also missing from memory.
+        let mut memory: BTreeMap<_, _> = (0..INPUTS)
+            .filter(|&i| uses[i] != 0)
+            .map(|i| (addr(i), lanes(values[i])))
+            .collect();
+        let mut lines = code.lines().map(str::trim);
+        assert_eq!(lines.next(), Some("let pad := wide(P,P,P)"));
+        for line in lines {
+            let store = line.strip_prefix("mstore(").unwrap();
+            let (at, mut value) = store.strip_suffix(')').unwrap().split_once(',').unwrap();
+            let result = expression(&mut value, &memory);
+            assert!(value.is_empty());
+            memory.insert(at.parse().unwrap(), result);
+        }
+        for (i, &Reg(reg)) in residuals.iter().enumerate() {
+            assert_eq!(field(memory[&addr(INPUTS + i)]), values[reg]);
+        }
+    }
+
+    #[test]
+    fn codegen_schedule_matches_symbolic_residuals() {
+        let trace = circuit();
+        check_schedule(&trace, &trace.residuals[TAPS..L1B_BASE_RESIDUALS], true);
+        check_schedule(&trace, &trace.residuals[L1B_BASE_RESIDUALS..], false);
+        let trace = wrap_trace();
+        check_schedule(&trace, &trace.residuals[WRAP_PHASE_RESIDUALS..], true);
+    }
+
     fn check_residuals<const M: usize>(trace: &Trace) {
         let air = QuorumL1bAir::<M>::new().unwrap();
         let mut values: Vec<_> = (0..INPUTS).map(sample).collect();
@@ -1094,15 +1448,7 @@ mod tests {
             },
             |value| native.push(value),
         );
-        for node in &trace.nodes {
-            let value = match *node {
-                Expr::Literal(value) => Fp3::from_base(Fp::from_canonical_checked(value).unwrap()),
-                Expr::Binary(Op::Add, Reg(a), Reg(b)) => values[a] + values[b],
-                Expr::Binary(Op::Sub, Reg(a), Reg(b)) => values[a] - values[b],
-                Expr::Binary(Op::Mul, Reg(a), Reg(b)) => values[a] * values[b],
-            };
-            values.push(value);
-        }
+        evaluate_nodes(trace, &mut values);
         let compiled: Vec<_> = trace.residuals.iter().map(|&Reg(i)| values[i]).collect();
         assert_eq!(compiled, native);
 
