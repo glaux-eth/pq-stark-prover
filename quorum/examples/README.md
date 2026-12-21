@@ -109,7 +109,7 @@ validation rules; ERC-4337 accounts should use `SafeQuorumErc1271Signer` (which 
 timestamp-free) and return packed validity bounds through `validationData`.
 
 The [end-to-end test](../contracts/test/SafeQuorumErc1271Signer.t.sol) uses the
-100,177-byte [controller proof](../vectors/quorum/controller-execute.bin) for
+99,217-byte [controller proof](../vectors/quorum/controller-execute.bin) for
 direct digest verification and rejects that proof for cancellation. Tests of
 synthetic cancellation, Safe and application preimages use
 `QuorumWire.parse` and skip the STARK verification step.

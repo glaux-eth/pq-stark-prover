@@ -76,7 +76,7 @@ Signature validation does not execute anything. Safe does the execution and nonc
 
 None of the numbers in this section comes from a 9-approval Safe transaction. I have not executed one.
 
-The [v2 controller measurements](../../README.md#measured-evm-gas-and-transaction-size) cover two approvals under a weighted policy at capacity 16. The Safe signature field adds 65 bytes for the owner entry, 32 for the length and 16 for the window. A 9-of-12 transaction also incurs Safe and adapter execution costs.
+The [controller measurements](../../README.md#measured-evm-gas-and-transaction-size) cover two approvals under a weighted policy at capacity 16. The Safe signature field adds 65 bytes for the owner entry, 32 for the length and 16 for the window. A 9-of-12 transaction also incurs Safe and adapter execution costs.
 
 ## Honest limits
 
@@ -113,7 +113,7 @@ cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- \
 
 ## Test & Mutation Matrix
 
-Tests live in `Safe9of12QuorumSigner.t.sol`. "STARK" means the real six-contract verifier checks the committed 100,177 B proof. "Wire" means `SafeWireProbe` (`QuorumWire.parse` only).
+Tests live in `Safe9of12QuorumSigner.t.sol`. "STARK" means the real six-contract verifier checks the committed 99,217 B proof. "Wire" means `SafeWireProbe` (`QuorumWire.parse` only).
 
 | Test | Verifier | What it checks |
 | --- | --- | --- |
