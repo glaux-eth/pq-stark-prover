@@ -64,20 +64,28 @@ The following exposures distinguish private inputs to a parent from bytes availa
 
 ### Public wire at the baseline
 
-[QuorumWire](../contracts/src/QuorumWire.sol) uses half-open byte ranges. Bytes `[0,96)` are
-`rosterRoot || actionDigest || policyWord`. The statement hash is Keccak-256 of `PROGRAM_ID` followed
-by those bytes. Byte 96 selects execute (0) or cancel (1). The ABI preimage starts at 97 and spans
-416 or 256 bytes. Context starts at 513 or 353, L2 at 9,401 or 9,241. Each table row resets its origin.
+The transparent baseline wire used half-open byte ranges. Bytes `[0,96)` were
+`rosterRoot || actionDigest || policyWord` with a 32-byte roster root. The statement hash was Keccak-256
+of the baseline `PROGRAM_ID` followed by those bytes. Byte 96 selected execute (0) or cancel (1). The ABI
+preimage started at 97 and spanned 416 or 256 bytes. Context started at 513 or 353, L2 at 9,401 or 9,241.
+
+The live `v0.5.0` [QuorumWire](../contracts/src/QuorumWire.sol) and [profile](../PROFILE.md) differ.
+The statement spans `[0,112)`: the 48-byte `[Fp; 6]` roster root, the action digest and the policy word.
+Byte 112 holds discriminant `0`, `1` or `2` (`EXECUTE`, `CANCEL`, `ROTATE`). The 448-, 288- or 416-byte
+ABI preimage starts at 113. The blinded L1b context is 9,032 bytes, and Part 2 gives the blinded L2 layout.
+
+The baseline sections were serialized as follows. Each table row resets its origin.
 
 | Section | Relative ranges in serialization order |
 |---|---|
 | L1b, 8,888 B | `[0,144)` main/auxiliary/quotient roots, `[144,336)` FRI roots, `[336,7344)` OOD, `[7344,8880)` final, `[8880,8888)` nonce |
 | L2 | `[0,96)` main/quotient roots, `[96,2976)` OOD, `[2976,3120)` FRI roots, `[3120,4656)` final, `[4656,4664)` nonce, then five multiproofs |
 
-At capacity 16 the fourth L1b FRI root `[288,336)` must be zero and is skipped during absorption.
-The 28 L1b draws are publicly derivable from this context. They index the LDE codeword.
-Hiding these draws would require moving transcript replay behind a different proof boundary.
-Roster indices and the L0 and L1a query lists are internal inputs to recursive verification.
+At capacity 16 the fourth baseline L1b FRI root `[288,336)` had to be zero and was skipped during
+absorption. The 28 L1b draws were publicly derivable from this context and indexed the LDE codeword.
+Hiding them would have required moving transcript replay behind a different proof boundary. Roster
+indices and the L0 and L1a query lists were internal inputs to recursive verification. As the claim
+boundary states, the `v0.5.0` L1b context still determines all 28 draws publicly.
 
 ## Part 1 · Rust protocol candidate
 

@@ -1,0 +1,88 @@
+"""Check standalone example builds for fork parity, EIP-170 size and the absence of CLZ."""
+
+import argparse
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+
+from check_runtime import artifacts, code, instructions
+
+EXAMPLES = ("delegated-owner", "safe-9of12", "fp4-bench")
+EIP170_LIMIT = 24_576
+CLZ = 0x1E
+
+
+def opcodes(runtime: bytes) -> Iterator[tuple[int, int]]:
+    """Walk every byte as code, skipping only PUSH1..PUSH32 immediates."""
+    pc = 0
+    while pc < len(runtime):
+        op = runtime[pc]
+        yield pc, op
+        pc += 1 + (op - 0x5F if 0x60 <= op <= 0x7F else 0)
+
+
+def executable(name: str, artifact: dict, runtime: bytes) -> Iterator[tuple[int, int]]:
+    """Prefer the compiler source map, which stops before data. Otherwise scan all bytes."""
+    source_map = artifact["deployedBytecode"].get("sourceMap")
+    if not source_map:
+        yield from opcodes(runtime)
+        return
+    for pc, op, _ in instructions(name, runtime, source_map):
+        yield pc, op
+
+
+def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
+    """Return the number of non-test runtimes checked in one example build pair."""
+    for directory in (prague_out, osaka_out):
+        if not directory.is_dir():
+            raise ValueError(f"{directory}: missing build directory")
+    prague = artifacts(prague_out)
+    osaka = artifacts(osaka_out)
+    if missing := sorted(prague.keys() ^ osaka.keys()):
+        raise ValueError(f"{missing[0]}: artifact present in only one fork")
+    # Every non-test source in the example folder must produce a checked runtime.
+    expected = {path.name for path in example_dir.glob("*.sol") if not path.name.endswith(".t.sol")}
+    checked = 0
+    for path, artifact in sorted(prague.items()):
+        if path.parent.name.endswith(".t.sol"):
+            continue
+        runtime = code(artifact)
+        if runtime != code(osaka[path]):
+            raise ValueError(f"{path}: Prague and Osaka runtimes differ")
+        if not runtime:
+            # Interfaces and abstract contracts have no runtime.
+            continue
+        if len(runtime) > EIP170_LIMIT:
+            raise ValueError(f"{path}: {len(runtime)} bytes exceeds EIP-170 limit of {EIP170_LIMIT}")
+        for pc, op in executable(path.stem, artifact, runtime):
+            if op == CLZ:
+                raise ValueError(f"{path}: CLZ opcode at {pc}")
+        expected.discard(path.parent.name)
+        checked += 1
+    if checked == 0:
+        raise ValueError(f"{prague_out}: no non-test runtime artifacts checked")
+    if expected:
+        raise ValueError(f"{prague_out}: no runtime artifact for {', '.join(sorted(expected))}")
+    return checked
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", type=Path, default=Path("quorum/target"))
+    parser.add_argument("--examples-dir", type=Path, default=Path("quorum/examples"))
+    parser.add_argument("examples", nargs="*", default=list(EXAMPLES))
+    args = parser.parse_args(argv)
+    try:
+        for name in args.examples:
+            count = check_example(
+                args.target / f"{name}-out", args.target / f"{name}-out-osaka", args.examples_dir / name,
+            )
+            print(f"{name}: {count} identical runtimes <= {EIP170_LIMIT} B, 0 CLZ")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"example runtime check failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

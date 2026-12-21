@@ -167,25 +167,32 @@ class CommandTests(unittest.TestCase):
             return {
                 re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
                 for heading in re.findall(r"^#+ (.+)$", text, re.MULTILINE)
-            }
+            } | set(re.findall(r'<a id="([^"]+)"></a>', text))
 
         quorum = gen.SCRIPT.parents[1]
+        repository = quorum.parent
+        # The root README and changelog link into quorum/ and to their own headings.
+        roots = {repository / "README.md", repository / "CHANGELOG.md"}
         documents = {
             path: path.read_text("utf-8")
             for path in quorum.rglob("*.md")
             if "target" not in path.relative_to(quorum).parts
         }
         documents[gen.DOCUMENT] = gen.markdown(gen.build_report())
+        documents.update((path, path.read_text("utf-8")) for path in roots)
         links = 0
+        root_links = 0
         for path, text in documents.items():
             for target, anchor in re.findall(r"\]\(([^()\s#]*\.md|)#([^()\s]+)\)", text):
                 resolved = (path.parent / target).resolve() if target else path
-                if "://" in target or not resolved.is_relative_to(quorum):
+                if "://" in target or not (resolved.is_relative_to(quorum) or resolved in roots):
                     continue
                 links += 1
-                with self.subTest(source=path.relative_to(quorum), link=f"{target}#{anchor}"):
+                root_links += path in roots
+                with self.subTest(source=path.relative_to(repository), link=f"{target}#{anchor}"):
                     self.assertIn(anchor, slugs(resolved.read_text("utf-8")))
         self.assertGreater(links, 10)
+        self.assertGreater(root_links, 15)
 
     def test_check_rejects_stale_bytes_without_rewriting(self):
         original = gen.DOCUMENT.read_bytes()

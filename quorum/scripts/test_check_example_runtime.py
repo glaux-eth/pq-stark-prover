@@ -1,0 +1,127 @@
+"""Exercise the example runtime checker with synthetic Foundry artifacts."""
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import check_example_runtime as checker
+
+
+def source_map(count: int) -> str:
+    return ";".join(["0:1:0"] * count)
+
+
+class ExampleRuntimeChecks(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.target = self.root / "target"
+        self.examples = self.root / "examples"
+        (self.examples / "demo").mkdir(parents=True)
+        (self.examples / "demo" / "Demo.sol").write_text("")
+        (self.examples / "demo" / "Demo.t.sol").write_text("")
+
+    def write(self, fork: str, source: str, name: str, runtime: str, mapping: str | None = None) -> None:
+        suffix = "-out" if fork == "prague" else "-out-osaka"
+        path = self.target / f"demo{suffix}" / source / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        deployed = {"object": "0x" + runtime}
+        if mapping is not None:
+            deployed["sourceMap"] = mapping
+        path.write_text(json.dumps({"deployedBytecode": deployed}))
+
+    def both(self, source: str, name: str, runtime: str, mapping: str | None = None) -> None:
+        for fork in ("prague", "osaka"):
+            self.write(fork, source, name, runtime, mapping)
+
+    def check(self) -> int:
+        return checker.check_example(
+            self.target / "demo-out", self.target / "demo-out-osaka", self.examples / "demo"
+        )
+
+    def test_counts_identical_non_test_runtimes(self):
+        # PUSH1 0x1e is data, so this runtime holds no CLZ instruction.
+        self.both("Demo.sol", "Demo", "601e00", source_map(2))
+        self.both("Demo.sol", "IDemo", "")
+        # Test contracts may differ between forks and exceed EIP-170.
+        self.write("prague", "Demo.t.sol", "DemoTest", "1e" * 30_000)
+        self.write("osaka", "Demo.t.sol", "DemoTest", "00")
+        self.assertEqual(self.check(), 1)
+
+    def test_rejects_clz_instruction(self):
+        self.both("Demo.sol", "Demo", "5f1e00", source_map(3))
+        with self.assertRaisesRegex(ValueError, "CLZ opcode at 1"):
+            self.check()
+
+    def test_rejects_clz_after_long_push_without_source_map(self):
+        self.both("Demo.sol", "Demo", "7f" + "1e" * 32 + "1e")
+        with self.assertRaisesRegex(ValueError, "CLZ opcode at 33"):
+            self.check()
+
+    def test_source_map_excludes_data_after_invalid(self):
+        self.both("Demo.sol", "Demo", "00fe1e", source_map(1))
+        self.assertEqual(self.check(), 1)
+        # Without a source map every byte counts as code.
+        self.both("Demo.sol", "Demo", "00fe1e")
+        with self.assertRaisesRegex(ValueError, "CLZ opcode at 2"):
+            self.check()
+
+    def test_rejects_fork_mismatch_and_missing_artifact(self):
+        self.write("prague", "Demo.sol", "Demo", "00", source_map(1))
+        self.write("osaka", "Demo.sol", "Demo", "5f00", source_map(2))
+        with self.assertRaisesRegex(ValueError, "runtimes differ"):
+            self.check()
+        self.write("osaka", "Demo.sol", "Demo", "00", source_map(1))
+        self.write("prague", "Demo.sol", "Extra", "00", source_map(1))
+        with self.assertRaisesRegex(ValueError, "only one fork"):
+            self.check()
+
+    def test_rejects_oversized_runtime(self):
+        self.both("Demo.sol", "Demo", "00" * (checker.EIP170_LIMIT + 1))
+        with self.assertRaisesRegex(ValueError, "exceeds EIP-170"):
+            self.check()
+        self.both("Demo.sol", "Demo", "00" * checker.EIP170_LIMIT)
+        self.assertEqual(self.check(), 1)
+
+    def test_fails_closed_without_checked_artifacts(self):
+        with self.assertRaisesRegex(ValueError, "missing build directory"):
+            self.check()
+        self.both("Demo.t.sol", "DemoTest", "00", source_map(1))
+        self.both("Demo.sol", "IDemo", "")
+        with self.assertRaisesRegex(ValueError, "no non-test runtime"):
+            self.check()
+        self.both("Shared.sol", "Shared", "00", source_map(1))
+        with self.assertRaisesRegex(ValueError, "no runtime artifact for Demo.sol"):
+            self.check()
+        self.both("Demo.sol", "Demo", "00", source_map(1))
+        self.assertEqual(self.check(), 2)
+
+    def test_main_reports_success_and_failure(self):
+        self.both("Demo.sol", "Demo", "00", source_map(1))
+        args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(checker.main(args), 0)
+        self.assertIn("demo: 1 identical runtimes", out.getvalue())
+        self.both("Demo.sol", "Demo", "1e", source_map(1))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(checker.main(args), 1)
+        self.assertIn("CLZ", err.getvalue())
+
+    def test_default_examples_match_workflow(self):
+        workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "quorum.yml"
+        text = workflow.read_text("utf-8")
+        self.assertIn("python3 quorum/scripts/check_example_runtime.py", text)
+        for name in checker.EXAMPLES:
+            with self.subTest(example=name):
+                self.assertIn(f"--out quorum/target/{name}-out ", text)
+                self.assertIn(f"--out quorum/target/{name}-out-osaka ", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

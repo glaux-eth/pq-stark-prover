@@ -84,3 +84,78 @@ contract QuorumZkE2ETest is QuorumTestBase {
         require(bound == 123289 && 4 + 12 * 32 + ((bound + 31) / 32) * 32 < 128 * 1024);
     }
 }
+
+/// Synthetic L2 openings: K384 salts are raw bytes, payload limbs are canonical field words.
+contract QuorumSaltedFriTest {
+    uint64 constant GOLDILOCKS = 0xffffffff00000001;
+
+    function saltedAuthenticate(bytes calldata p) external pure returns (bool) {
+        // Seventeen equal draws collapse to one opening at position zero in every tree.
+        uint256[] memory draws = new uint256[](17);
+        Merkle.Level[5] memory levels;
+        return Fri.authenticate(p, draws, levels);
+    }
+
+    function testRawSaltIsOpaqueAndPayloadIsCanonical() public view {
+        // Every 64-bit limb of this salt is at least P. Only payload limbs are field words.
+        bytes32 salt = bytes32(type(uint256).max);
+        require(this.saltedAuthenticate(_saltedOpenings(salt, GOLDILOCKS - 1)), "all-ones salt rejected");
+        require(!this.saltedAuthenticate(_saltedOpenings(salt, GOLDILOCKS)), "payload limb P accepted");
+        require(!this.saltedAuthenticate(_saltedOpenings(salt, type(uint64).max)), "payload limb 2^64-1 accepted");
+    }
+
+    /// Build the five salted openings with matching roots, so only the payload limb can fail.
+    function _saltedOpenings(bytes32 salt, uint64 limb) private pure returns (bytes memory p) {
+        p = new bytes(11168);
+        uint256 at = Wire.L2_HEADER_BYTES;
+        for (uint256 j; j < 5; ++j) {
+            _write(p, at, abi.encodePacked(salt));
+            // The first payload limb follows the 32-byte raw salt.
+            if (j == 0) {
+                _write(p, at + 32, abi.encodePacked(limb));
+            }
+            at = _open(p, at, j);
+        }
+        require(at == p.length, "opening layout");
+    }
+
+    /// Commit opening j at position zero, a left child at every level, with zero siblings.
+    function _open(bytes memory p, uint256 at, uint256 j) private pure returns (uint256) {
+        uint256 width;
+        bytes32 hi;
+        bytes16 lo;
+        {
+            uint256 words = j == 0 ? 70 : j == 1 ? 27 : 24;
+            uint256 tag = j == 0 ? 0x51060100 : j == 1 ? 0x51060300 : 0x51060400 + j - 2;
+            width = 32 + 8 * words;
+            // Leaf prefix: 0x8001, tree tag, projected index zero and payload word count.
+            bytes memory header = abi.encodePacked((0x8001 << 240) | (tag << 208) | (words << 112));
+            (hi, lo) = _k384(bytes.concat(_slice(header, 0, 18), _slice(p, at, width)));
+        }
+        uint256 depth = j < 2 ? 24 : 27 - 3 * j;
+        for (uint256 k; k < depth; ++k) {
+            (hi, lo) = _k384(abi.encodePacked(bytes2(0x8002), hi, lo, bytes32(0), bytes16(0)));
+        }
+        _write(p, j < 2 ? 48 * j : 3048 + 48 * (j - 2), abi.encodePacked(hi, lo));
+        return at + width + 48 * depth;
+    }
+
+    function _k384(bytes memory preimage) private pure returns (bytes32 hi, bytes16 lo) {
+        hi = keccak256(preimage);
+        preimage[0] = 0x81;
+        lo = bytes16(keccak256(preimage));
+    }
+
+    function _slice(bytes memory data, uint256 start, uint256 length) private pure returns (bytes memory out) {
+        out = new bytes(length);
+        for (uint256 i; i < length; ++i) {
+            out[i] = data[start + i];
+        }
+    }
+
+    function _write(bytes memory data, uint256 start, bytes memory value) private pure {
+        for (uint256 i; i < value.length; ++i) {
+            data[start + i] = value[i];
+        }
+    }
+}

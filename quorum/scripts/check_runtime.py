@@ -382,6 +382,13 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
         and expression.startswith(("harness.maskOffset(", "this.evaluate("))
     ):
         return
+    if (
+        site.path.name == "QuorumZkE2E.t.sol"
+        and op == 0xFA
+        and name == "QuorumSaltedFriTest"
+        and expression.startswith("this.saltedAuthenticate(")
+    ):
+        return
     if not allowed:
         raise ValueError(f"{name}: disallowed harness call 0x{op:02x} at {pc}: {expression}")
 
