@@ -128,9 +128,11 @@ library QuorumSaltedFri {
             shift := weight(w, 78)
         }
         d.ah = F.mul(shift, d.ah);
-        d.roots[0] = 1;
+        uint256 power = 1;
+        d.roots[0] = power;
         for (uint256 i = 1; i < 8; ++i) {
-            d.roots[i] = mulmod(d.roots[i - 1], ROOT_3, P);
+            power = mulmod(power, ROOT_3, P);
+            d.roots[i] = power;
         }
         denominators(d, challenges);
     }
@@ -570,34 +572,67 @@ library QuorumSaltedFri {
 
     /// Salt bytes are opaque. Only payload words have field encodings.
     function read(bytes calldata proof, Merkle.Level memory l, uint256 tree, uint256 root)
-        private
+        internal
         pure
-        returns (uint256)
+        returns (uint256 result)
     {
-        uint256 cursor = l.start + l.count * l.width;
-        if (l.count == 0 || cursor > proof.length || root + 48 > proof.length) return 0;
-        bytes memory nodes = new bytes(l.count * 96);
-        uint256 tag = tree == 0 ? 0x51060100 : tree == 1 ? 0x51060300 : 0x51060400 + tree - 2;
-        for (uint256 i; i < l.count; ++i) {
-            uint256 at = l.start + i * l.width;
-            if (!Merkle.canonical(proof[at + 32:at + l.width])) return 0;
-            hashLeaf(proof[at:at + l.width], nodes, i, l.ids[i], tag);
+        uint256 count = l.count;
+        if (l.width < 32) revert();
+        uint256 cursor = l.start + count * l.width;
+        if (count == 0 || cursor > proof.length || root + 48 > proof.length) return 0;
+
+        // At most 17 nodes. hashLeaves initializes all three words of each
+        // node before walk reads them. Its scratch starts just past the array.
+        bytes memory nodes;
+        assembly ("memory-safe") {
+            nodes := mload(64)
+            let length := mul(count, 96)
+            mstore(nodes, length)
+            mstore(64, add(add(nodes, 32), length))
         }
-        return walk(proof, nodes, l.size, cursor, root);
+        if (hashLeaves(proof, l, leafHeader(tree, l.width), nodes)) {
+            result = walk(proof, nodes, l.size, cursor, root);
+        }
+        // No allocations escape, including on a non-canonical payload.
+        assembly ("memory-safe") {
+            mstore(64, nodes)
+        }
     }
 
-    function hashLeaf(bytes calldata leaf, bytes memory nodes, uint256 i, uint256 id, uint256 tag) private pure {
-        assembly ("memory-safe") {
-            let dest := add(add(nodes, 32), mul(i, 96))
-            mstore(dest, id)
-            let scratch := mload(64)
-            let width := leaf.length
-            mstore(scratch, or(shl(240, 0x8001), or(shl(208, tag), or(shl(176, id), shl(112, shr(3, sub(width, 32)))))))
-            calldatacopy(add(scratch, 18), leaf.offset, width)
-            mstore(add(dest, 32), keccak256(scratch, add(18, width)))
-            mstore8(scratch, 0x81)
-            mstore(add(dest, 64), keccak256(scratch, add(18, width)))
+    function leafHeader(uint256 tree, uint256 width) private pure returns (uint256) {
+        uint256 tag = tree == 0 ? 0x51060100 : tree == 1 ? 0x51060300 : 0x51060400 + tree - 2;
+        return (0x8001 << 240) | (tag << 208) | (((width - 32) >> 3) << 112);
+    }
+
+    function hashLeaves(bytes calldata proof, Merkle.Level memory l, uint256 header, bytes memory nodes)
+        private
+        pure
+        returns (bool)
+    {
+        uint256 at = l.start;
+        uint256 width = l.width;
+        uint256[] memory ids = l.ids;
+        // read checked width >= 32 and start + count * width <= proof.length.
+        unchecked {
+            for (uint256 i; i < l.count; ++i) {
+                if (!Merkle.canonical(proof[at + 32:at + width])) return false;
+                uint256 id = ids[i];
+                assembly ("memory-safe") {
+                    let dest := add(add(nodes, 32), mul(i, 96))
+                    mstore(dest, id)
+                    let scratch := mload(64)
+                    mstore(scratch, or(header, shl(176, id)))
+                    // Hash the full leaf including the 32-byte salt.
+                    calldatacopy(add(scratch, 18), add(proof.offset, at), width)
+                    let length := add(18, width)
+                    mstore(add(dest, 32), keccak256(scratch, length))
+                    mstore8(scratch, 0x81)
+                    mstore(add(dest, 64), keccak256(scratch, length))
+                }
+                at += width;
+            }
         }
+        return true;
     }
 
     function walk(bytes calldata proof, bytes memory nodes, uint256 size, uint256 cursor, uint256 root)
@@ -613,8 +648,11 @@ library QuorumSaltedFri {
                 let id := mload(i)
                 let hi := mload(add(i, 32))
                 let lo := mload(add(i, 64))
-                // Process four path bits per iteration before the short tail.
-                for { let limit := sub(upper, mul(stride, 3)) } and(lt(ptr, limit), lt(limit, upper)) {} {
+                // Each pair leaves the prefix at 0x80 for the next pair.
+                mstore8(0, 0x80)
+                let limit := sub(upper, mul(stride, 3))
+                if gt(limit, upper) { limit := 0 }
+                for {} lt(ptr, limit) {} {
                     switch and(id, 1)
                     case 0 {
                         mstore(2, hi)
@@ -626,7 +664,6 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
-                    mstore8(0, 0x80)
                     hi := keccak256(0, 98)
                     mstore8(0, 0x81)
                     lo := keccak256(0, 98)
@@ -642,10 +679,9 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
+                    lo := keccak256(0, 98)
                     mstore8(0, 0x80)
                     hi := keccak256(0, 98)
-                    mstore8(0, 0x81)
-                    lo := keccak256(0, 98)
                     ptr := add(ptr, stride)
                     switch and(id, 4)
                     case 0 {
@@ -658,7 +694,6 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
-                    mstore8(0, 0x80)
                     hi := keccak256(0, 98)
                     mstore8(0, 0x81)
                     lo := keccak256(0, 98)
@@ -674,10 +709,9 @@ library QuorumSaltedFri {
                         mstore(50, hi)
                         mstore(82, lo)
                     }
+                    lo := keccak256(0, 98)
                     mstore8(0, 0x80)
                     hi := keccak256(0, 98)
-                    mstore8(0, 0x81)
-                    lo := keccak256(0, 98)
                     ptr := add(ptr, stride)
                     id := shr(4, id)
                 }
