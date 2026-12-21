@@ -2,11 +2,9 @@
 
 ## Claim boundary
 
-**Research proposal. The transparent profile in v0.4.0 provides no signer anonymity guarantee.**
-The experimental [Rust primitives](../crates/quorum-zk/) leave the proof format unchanged.
-A future release will need to integrate blinding into the prover and recursive checks.
-On-chain enforcement in Solidity is planned. The v0.4.0 verifier checks only transparent proofs.
-The goal is **public signer-subset anonymity** for an honest prover with fresh private randomness.
+**Unaudited research candidate for public signer-subset anonymity.** An independent audit of the recursive Fiat–Shamir simulator is still pending. There is **zero coordinator privacy**. A coordinator receiving raw SLH-DSA approvals or L0 proofs with keys knows who signed. There is **no receipt-freeness or coercion resistance**.
+
+The L1b context publicly determines all 28 query indices. These refer to masked LDE codewords with salted witness leaves. Fixed preprocessing stays public. A uniquely qualifying subset (for example unanimity or dominant weights) has no anonymity set. Network timing, sender choice and target behavior can still reveal participants.
 
 Fix the same 128-leaf roster, public policy, action, cancellation or rotation, controller state and submission conditions.
 Let an efficient classical observer choose two valid sets of approvals from different subsets of `t`
@@ -23,15 +21,9 @@ capacity, mode, threshold, epoch, nonce and validity fields. A uniquely qualifyi
 `RosterRotated(rotationNonce,oldRosterRoot,newRosterRoot,newPolicyWord)` must remain free of signer records. Target behavior, sender choice,
 network timing, selective publication and deliberate disclosure by a malicious prover can identify signers.
 
-**Zero coordinator privacy.** A collector of raw SLH-DSA approvals knows who signed. Even an L0 proof
-handed over with its public key identifies the signer. Raw signatures are transferable receipts.
-There is **no receipt-freeness and no coercion resistance**. Blind collection, MPC or TEE aggregation
-and decentralized relayers require separate trust and metadata analyses and are outside this specification.
+## Historical transparent baseline leakage inventory
 
-## Transparent baseline leakage inventory
-
-The [profile](../PROFILE.md), [SLH parameters](../../crates/slh-air/src/lib.rs) and
-[wrap geometry](../crates/quorum-air/src/wrap.rs) give the following baseline. Columns are main,
+The table below records the earlier transparent geometry for comparison. See the [current profile](../PROFILE.md) for the blinded wire. Columns are main,
 fixed and cubic auxiliary. NEXT counts shifted columns. OOD counts cubic values at both points combined.
 `B/q/g` denotes LDE blowup, initial FRI draws and grinding bits. Slash-separated capacities follow 16/64/128.
 
@@ -55,9 +47,10 @@ The following exposures distinguish private inputs to a parent from bytes availa
 * **L1b → L2.** Each 8,192-row period consumes a summary. The same six carry columns, comparison
   bytes, threshold slack, memory and range buses and Horner accumulator depend on group boundaries.
   Only the 18 statement words are public inputs to L1b. The published context exposes further evaluations.
-* **Ordering and padding.** [Assembly](../crates/quorum-prover/src/prove.rs) sorts by encoded ID,
-  fills an active prefix, inserts a pinned dummy L0 and reuses one all-dummy L1a across empty groups.
-  Endpoints, partial groups and repeated subproofs give recognizable structure wherever exposed.
+* **Ordering and padding.** Baseline assembly sorted by encoded ID, filled an active prefix,
+  inserted a pinned dummy L0 and reused one all-dummy L1a across empty groups. Endpoints, partial
+  groups and repeated subproofs gave recognizable structure wherever exposed. The current
+  [assembly](../crates/quorum-prover/src/prove.rs) reproves every dummy slot and empty group.
 * **All layers.** [Composition and DEEP](../../crates/stark-core/src/algebra.rs) reveal current columns
   and quotient chunks at `z`, plus NEXT at `h·z` for trace generator `h`. Queries authenticate unsalted
   LDE rows, sibling digests and complete FRI groups. Public fixed tables can be reconstructed.
@@ -157,19 +150,13 @@ L1a verifies blinded L0, and L1b verifies blinded L1a, with Poseidon2-W12 transc
 Constrain child challenges, projected path bits, salt absorption, OOD identities, masked DEEP equality,
 folds and final evaluation. Retain all ordering, membership, padding and threshold checks. Child public
 tuples, salts and openings stay in the parent's masked witness. Regenerate fixed roots and verifier keys.
-Check both arithmetic lanes and port schedules. Verifier ports currently end at 11,316 and 6,755
-exclusive, leaving 972 and 413 rows before quorum work at 12,288 and 7,168. Budget 48·8 and 30·8
-additional permutations respectively for seven salted trees and one wider quotient per draw.
+The verifier ports end at 11,702 and 7,002 exclusive, leaving 586 and 166 rows before quorum work. The L1a schedule reuses spare absorption capacity in the last blocks. Both ALU lanes fit their periods.
 
-L1b uses Poseidon2-W12 commitments and a K384 transcript. L2 privately authenticates its salted
-openings and checks every FRI round for each of the 28 public draws. Preserve 256 permutation
-slots per query. Baseline usage is 199/227/235. The six-word prefixes add 6/7/7 slots and the
-quotient payload grows from 21 to 27 words, adding one more. Show that mask arithmetic and routing
-fit the remaining 50/21/13 slots or redesign and rebudget. Only L2 opening salts are public.
+L1b uses Poseidon2-W12 commitments and a K384 transcript. L2 authenticates salted openings and checks every FRI round for the 28 public draws. At capacity 16 the three FRI trees make six salted trees including main, auxiliary and quotient. At capacities 64 and 128 four FRI trees bring the total to seven. Fixed leaves have no salt. The resulting usage is 206/235/243 slots per 256-slot query. The projection column starts at the prefixed index and debits each unrotated path bit times its positional weight. The last quotient block supplies M for the cross-multiplied masked DEEP equality. Only L2 opening salts are public.
 
 ## Part 2 · Solidity verification and deployment
 
-Assign a distinct public program ID and transcript domains. Bind the new keys, mask schedule, encodings
+The program ID is `keccak256("glaux.quorum.stark.zk.v1")`. Bind the new keys, mask schedule, encodings
 and degree limits. Require fresh signatures for the new program. Reject mixed versions and trailing bytes.
 Keep the [controller](../contracts/src/ZeroDkgQuorumController.sol) nonce, target and codehash checks.
 
@@ -182,51 +169,25 @@ Keep the [controller](../contracts/src/ZeroDkgQuorumController.sol) nonce, targe
   selectors and challenges. `QuorumWrapAirEval` checks the L2 identity. Regenerate all offsets, scratch
   bounds and helper pins in [the dispatcher](../contracts/src/QuorumRecursiveVerifier.sol).
 
-With unchanged trace widths, the extra quotient OOD and final coefficient add 48 B to each header.
-L1b now has 293 OOD values, final at 7,368, nonce at 8,928 and length 8,936. L2 has 121 OOD values,
-FRI roots at 3,000, final at 3,144, nonce at 4,704 and multiproofs at 4,712. These are proposed offsets.
+L1b carries 297 cubic OOD values starting at 336, 65 final coefficients at 7,464 and a nonce at 9,024, for 9,032 bytes. L2 uses 70 main and 45 shifted openings. Its 123 cubic OOD values start at 96, three FRI roots at 3,048, 65 final coefficients at 3,192, nonce at 4,752 and salted multiproofs at 4,760. `QuorumSaltedFri` treats each K384 salt as 32 opaque bytes. The leaf hash binds the K384 leaf tag, domain tag, projected index, width, salt and field payload.
 
 ### Soundness and resource gates
 
-[Quorum accounting](../crates/quorum-air/src/security.rs) sums `4m·ε0 + m·ε1a + ε1b + ε2 + εlookup`
-for `m = capacity/4`, including padding. [Baseline tests](../crates/quorum-air/tests/security_budget.rs)
-give **101.820608/101.637535/101.424597 classical Johnson bits** over Fp3. These are interactive
-estimates excluding hash attacks, signature forgery and reduction losses. They give no privacy or QROM bound.
+| Capacity | L0 | L1a | L1b | L2 | Composed |
+|---:|---:|---:|---:|---:|---:|
+| 16 | 111.569186 | 108.562954 | 102.928932 | 102.413398 | 101.578338 |
+| 64 | 111.569186 | 108.562954 | 102.928659 | 102.413398 | 101.386772 |
+| 128 | 111.569186 | 108.562954 | 102.927786 | 102.413398 | 101.165310 |
 
-At rate `ρ = K/D`, the finite query term `2^(−g)·(9√ρ/8)^q` loses `q·log2(K/n)/2` bits relative
-to baseline, about 0.27/0.34/0.31/0.19 by layer. Re-derive composition, proximity, DEEP, masking,
-fold and lookup errors before accepting ≥100 bits per layer and >101 composed at every capacity.
-Grinding affects only the query term. [Security reduction §3.2](../../docs/security-reduction.md)
-explains the cubic non-query ceiling for the related three-layer system. A future ≥128-bit classical
-target needs a separate Fp4 analysis, retuned draws and grinding, wider arithmetic and new wire budgets.
+These classical interactive estimates use the blinded rate `(n + r)/(n B)`. The masking allowance adds one proximity term and a collision term for a fresh nonzero cubic challenge. The union includes lookup errors, every physical L0 slot and each L1a group. This accounting excludes signature forgery, hash attacks and Fiat–Shamir reduction losses. It gives no privacy or QROM bound.
 
-The [committed execute fixture](../vectors/quorum/controller-execute.json) has two approvals at capacity 16.
-Use **100,177 B** (90,776 B L2) over the older 98,929 B profile figure. Raw headroom to 128 KiB is
-30,895 B. With the same paths, allow 96 B of headers, `17·48` B of extra quotient and mask values and
-at most `5·17·32` B of salts, giving 103,809 B. New roots change paths. A conservative execute bound
-without sibling sharing is `513 + 8936 + 4712 + 17·(584 + 248 + 3·224 + 48·(24+24+21+18+15))`
-= **122,961 B**. Check the full signed transaction against 131,072 B including ABI padding, target
-data and envelope. The proof bound alone leaves 8,111 B for those costs.
+[Quorum accounting](../crates/quorum-air/src/security.rs) sums `4m·ε0 + m·ε1a + ε1b + ε2 + εlookup` for `m = capacity/4`. The masking allowance is `gap / 3 + list² / (p³ − 1)` using the same proximity gap and list bound as the batch estimate. The affine challenge is sampled after the joint quotient and mask commitment. This is a candidate estimate subject to independent review. Grinding affects only the query term.
 
-Deployed bytes from matching Prague and Osaka artifacts under [Foundry settings](../foundry.toml)
-use solc 0.8.30, 10,000 optimizer runs, no via-IR or CBOR. [EIP-170](https://eips.ethereum.org/EIPS/eip-170)
-allows 24,576 B per contract. The controller is separate from the six-contract verifier.
+With 17 distinct draws and no sibling sharing, the execute wire is at most
+`561 + 9032 + 4760 + 17 × (592 + 248 + 3 × 224 + 48 × (24 + 24 + 21 + 18 + 15)) = 123,289` bytes.
+For the fixture action, the selector, nine ABI head words, two lengths, one target-data word and padded proof give at most **123,684 bytes** of calldata, below 131,072. Larger target data adds its own padded length. The transaction envelope is separate.
 
-| Runtime | Baseline B | Free B |
-|---|---:|---:|
-| QuorumRecursiveVerifier | 5,153 | 19,423 |
-| QuorumTranscriptAndFri | 19,907 | 4,669 |
-| QuorumWrapBinding | 12,997 | 11,579 |
-| QuorumWrapAirEval | 11,942 | 12,634 |
-| QuorumRecAirEval | 21,522 | 3,054 |
-| QuorumFoldEval | 4,148 | 20,428 |
-
-[End-to-end measurements](../contracts/test/QuorumFullE2E.t.sol) on both forks give **2,966,675**
-verifier execution gas and **4,692,557** transaction gas. Execute uses 3,095,101 gas including verification,
-plus 1,617,356 intrinsic less 19,900 refund. The [calldata floor](https://eips.ethereum.org/EIPS/eip-7623)
-is 4,011,890 for 1,077 zero and 99,503 nonzero bytes. The 103,809 B scenario adds 3,648 padded bytes,
-costing up to 58,368 intrinsic gas or 145,920 on the floor branch for those bytes. Reprice the entire
-byte mix and measure extra hashing, copying, interpolation and field operations. Blinded on-chain gas remains unmeasured.
+The [runtime checker](../scripts/check_runtime.py) compares the Prague and Osaka artifacts. The [end-to-end suite](../contracts/test/QuorumFullE2E.t.sol) measures execution and calldata costs with the [committed proof](../vectors/quorum/controller-execute.json).
 
 ## Exit criteria before any public anonymity claim
 

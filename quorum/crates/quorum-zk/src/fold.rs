@@ -1,0 +1,143 @@
+use super::*;
+use fft::{horner, parallel, unshift};
+
+#[derive(Clone, Copy)]
+pub struct Round {
+    size: usize,
+    k: usize,
+    offset: Fp,
+}
+pub fn rounds(n: usize, p: Params) -> Vec<Round> {
+    let mut list = Vec::new();
+    let mut size = n * p.blowup;
+    let mut offset = W;
+    for &k in profile(n, p).unwrap().folds() {
+        list.push(Round { size, k, offset });
+        size /= k;
+        offset = offset.pow(k as u64);
+    }
+    list
+}
+impl Round {
+    fn count(self) -> usize {
+        self.size / self.k
+    }
+    fn group(self, data: &[Fp3], i: usize) -> [Fp3; 8] {
+        let mut group = [Fp3::ZERO; 8];
+        for (j, v) in group[..self.k].iter_mut().enumerate() {
+            *v = data[i + j * self.count()];
+        }
+        group
+    }
+    fn row(self, data: &[Fp3], i: usize) -> Vec<Fp> {
+        self.group(data, i)[..self.k]
+            .iter()
+            .flat_map(|x| x.0)
+            .collect()
+    }
+    fn point(self, i: usize) -> Fp {
+        self.offset * root(self.size).pow(i as u64)
+    }
+    fn fold(self, inv: &Fft, mut group: [Fp3; 8], beta: Fp3, inverse_x: Fp) -> Fp3 {
+        inv.apply(&mut group[..self.k]);
+        horner(&group[..self.k], beta.mul_base(inverse_x))
+    }
+}
+pub struct Layer<H: LeafHasher> {
+    tree: Tree<H>,
+    key: LeafKey,
+    data: Vec<Fp3>,
+    round: Round,
+}
+impl<H: LeafHasher> Layer<H> {
+    pub fn root(&self) -> H::Digest {
+        self.tree.root()
+    }
+    pub fn open(&self, i: usize) -> Opening<H> {
+        let base = i % self.round.count();
+        Opening {
+            salt: Some(self.key.blinding(base as u32)),
+            row: self.round.row(&self.data, base),
+            path: self.tree.open(base).unwrap(),
+        }
+    }
+}
+pub fn commit<H: LeafHasher>(
+    t: &mut H::Transcript,
+    mut data: Vec<Fp3>,
+    p: Params,
+    rng: &mut ProofRng,
+) -> Result<(Vec<Layer<H>>, Vec<Fp3>)> {
+    let mut layers = Vec::new();
+    let mut offset = W;
+    for r in rounds(data.len() / p.blowup, p) {
+        let key = rng
+            .leaves(Oracle::Fri(layers.len() as u8))
+            .map_err(invalid)?;
+        let mut hashes = vec![H::hash_leaf(&[]); r.count()];
+        parallel(&mut hashes, |i, d| {
+            *d = key.hash::<H>(i as u32, &r.row(&data, i)).unwrap()
+        });
+        let tree = Tree::<H>::from_hashes(hashes).unwrap();
+        t.absorb_digest(tree.root());
+        let beta = t.squeeze_fp3();
+        let inv = Fft::new(r.k, true);
+        let mut next = vec![Fp3::ZERO; r.count()];
+        let ratio = root(r.size).inv().unwrap();
+        let initial = r.offset.inv().unwrap();
+        fft::chunks(&mut next, |start, part| {
+            let mut inverse_x = initial * ratio.pow(start as u64);
+            for (j, v) in part.iter_mut().enumerate() {
+                *v = r.fold(&inv, r.group(&data, start + j), beta, inverse_x);
+                inverse_x *= ratio;
+            }
+        });
+        layers.push(Layer {
+            key,
+            tree,
+            data,
+            round: r,
+        });
+        data = next;
+        offset = offset.pow(r.k as u64);
+    }
+    Fft::new(data.len(), true).apply(&mut data);
+    if data[p.final_len..].iter().any(|&x| x != Fp3::ZERO) {
+        return Err(Error::Fri);
+    }
+    data.truncate(p.final_len);
+    unshift(&mut data, offset);
+    t.absorb_fp3_slice(&data);
+    Ok((layers, data))
+}
+pub fn verify<H: LeafHasher>(
+    layer: crate::Layer,
+    proof: &Proof<H>,
+    steps: &[(Round, Fp3)],
+    q: &Query<H>,
+    i: usize,
+    mut value: Fp3,
+) -> Result<()> {
+    if q.fri.len() != steps.len() {
+        return Err(Error::Shape);
+    }
+    let mut point = Fp::ONE;
+    for (j, ((&(r, beta), &d), opening)) in steps.iter().zip(&proof.fri).zip(&q.fri).enumerate() {
+        let base = i % r.count();
+        opening.authenticate(layer, Oracle::Fri(j as u8), d, base, r.count())?;
+        let mut group = [Fp3::ZERO; 8];
+        for (dst, &v) in group.iter_mut().zip(opening.row.as_chunks::<3>().0) {
+            *dst = Fp3(v);
+        }
+        if group[(i % r.size) / r.count()] != value {
+            return Err(Error::Fri);
+        }
+        let x = r.point(base);
+        value = r.fold(&Fft::new(r.k, true), group, beta, x.inv().unwrap());
+        point = x.pow(r.k as u64);
+    }
+    if horner(&proof.final_poly, Fp3::lift(point)) != value {
+        return Err(Error::Fri);
+    }
+    Ok(())
+}

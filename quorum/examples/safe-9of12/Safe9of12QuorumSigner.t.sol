@@ -10,7 +10,7 @@ import {QuorumRuntime as Runtime} from "../../contracts/src/generated/QuorumRunt
 import {QuorumTestBase} from "../../contracts/test/QuorumVerifierWire.t.sol";
 
 /// @dev Same verification path as Safe9of12QuorumSigner, but the hash is the action digest. This lets the
-///      committed 99,217 B controller proof (weighted policy, C = 16) exercise the real STARK verifier.
+///      committed 103,993 B controller proof (weighted policy, C = 16) exercise the real STARK verifier.
 contract FixtureDigestSigner is QuorumErc1271Core {
     constructor(address verifier, bytes32 rosterRoot, bytes16 low, uint256 policyWord)
         QuorumErc1271Core(verifier, rosterRoot, low, policyWord)
@@ -87,7 +87,7 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
 
     function setUp() public {
         bytes memory proof = vm.readFileBinary(FIXTURE);
-        require(proof.length == 99_217, "fixture length");
+        require(proof.length == 103_993, "fixture length");
         (root, lo, digest, fixturePolicy) = _statement(proof);
         require(Wire.capacity(fixturePolicy) == 16, "fixture capacity");
 

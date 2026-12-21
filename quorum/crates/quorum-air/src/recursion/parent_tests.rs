@@ -9,8 +9,7 @@ use crate::{
     fold::{GroupSummary, Port, Statement},
     l1b::{L1A_PUBLIC, L1B_FIXED, L1B_PERIOD, L1B_QUORUM_ROWS, OPENINGS_QUORUM_L1A},
 };
-use pq_hash::Transcript;
-use stark_core::{Key, Proof, Query, ood_len};
+use quorum_zk::stark::Key;
 
 /// Constant child polynomials give the fold test control of authenticated
 /// summaries while exercising transcript replay, openings and the full bus.
@@ -37,10 +36,7 @@ struct TestSpec;
 
 impl ChildSpec for TestSpec {
     type Child = ConstantGroup;
-    const PARAMS: Params = Params {
-        grinding: 19,
-        ..crate::l1a::PARAMS
-    };
+    const PARAMS: Params = crate::l1a::PARAMS;
     const PERIOD: usize = L1B_PERIOD;
     const ROWS: usize = crate::l1a::ROWS;
     const QUORUM_START: usize = L1B_QUORUM_ROWS.start;
@@ -117,48 +113,15 @@ impl Air for TestParent {
 }
 
 fn constant_proof(words: &[Fp]) -> SlhProof {
-    let [main, fixed, aux, quotient, f0, f1, f2, f3] =
-        OPENINGS_QUORUM_L1A.map(|(width, depth)| uniform_opening(width, depth));
-    let fri = [f0, f1, f2, f3];
-    let mut proof = Proof {
-        main: main.0,
-        aux: Some(aux.0),
-        quotient: quotient.0,
-        ood: vec![Fp3::ZERO; ood_len::<ConstantGroup>()],
-        fri: fri.each_ref().map(|f| f.0).to_vec(),
-        final_poly: vec![Fp3::ZERO; TestSpec::PARAMS.final_len],
-        nonce: 0,
-        queries: vec![
-            Query {
-                main: main.1,
-                fixed: Some(fixed.1),
-                aux: Some(aux.1),
-                quotient: quotient.1,
-                fri: fri.map(|f| f.1).to_vec(),
-            };
-            TestSpec::PARAMS.queries
-        ],
-    };
-    let key = TestSpec::key();
-    let mut t = key.prefix::<ConstantGroup>().unwrap();
-    t.absorb_fp_slice(words);
-    for (digest, challenges) in [(proof.main, 2), (aux.0, 1), (proof.quotient, 1)] {
-        t.absorb_digest(digest);
-        for _ in 0..challenges {
-            t.squeeze_fp3();
-        }
-    }
-    t.absorb_fp3_slice(&proof.ood);
-    t.squeeze_fp3();
-    t.squeeze_fp3();
-    for &digest in &proof.fri {
-        t.absorb_digest(digest);
-        t.squeeze_fp3();
-    }
-    t.absorb_fp3_slice(&proof.final_poly);
-    proof.nonce = t.grind(TestSpec::PARAMS.grinding);
-    stark_core::verify(&ConstantGroup, &key, words, &proof).unwrap();
-    proof
+    thread_local! { static FIXTURES:std::cell::RefCell<std::collections::BTreeMap<Vec<u64>,SlhProof>>=const{std::cell::RefCell::new(std::collections::BTreeMap::new())}; }
+    FIXTURES.with_borrow_mut(|cache| {
+        cache
+            .entry(words.iter().map(|x| x.as_u64()).collect())
+            .or_insert_with(|| {
+                super::tests::zeros::<TestSpec>(words, TestSpec::key(), &ConstantGroup)
+            })
+            .clone()
+    })
 }
 
 fn group(count: u8, weight: u64, min: u64, max: u64) -> GroupSummary {
@@ -244,7 +207,7 @@ fn raw_trace_fold_mutations() {
             })
         });
         let failed_range = |row| {
-            evaluation.row(&main, &fixed, row)[276..290]
+            evaluation.row(&main, &fixed, row)[278..292]
                 .iter()
                 .any(|&v| v != Fp3::ZERO)
         };

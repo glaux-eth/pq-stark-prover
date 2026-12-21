@@ -6,6 +6,7 @@ rust-version = "1.100.1"
 license = "MIT"
 
 [dependencies]
+quorum-zk = { path = "../quorum-zk" }
 air = { path = "../../../crates/air" }
 pq-field = { path = "../../../crates/pq-field" }
 pq-hash = { path = "../../../crates/pq-hash" }
@@ -13,6 +14,3 @@ stark-core = { path = "../../../crates/stark-core", features = ["std"] }
 slh-air = { path = "../../../crates/slh-air" }
 slh-dsa = { path = "../../../crates/slh-dsa" }
 quorum-air = { path = "../quorum-air" }
-
-[dev-dependencies]
-quorum-air = { path = "../quorum-air", features = ["fixture-proving"] }

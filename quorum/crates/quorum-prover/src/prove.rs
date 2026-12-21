@@ -2,6 +2,7 @@ use crate::{
     Approval, Capacity, ParentStatement, ProveError, ProveRequest, QuorumCertificate, by_capacity,
     keys,
 };
+use quorum_air::l0::{self, slh_l0_key, verify_slh_l0};
 use quorum_air::{
     QuorumFoldAir, QuorumL1bAir, Word,
     encoding::{Policy, PolicyError, encode_hash},
@@ -10,7 +11,6 @@ use quorum_air::{
     l1b::{L1Cache, ParentFoldError, ProveL1bError, prove_l1b, summarize_parent, verify_l1b},
     roster::{MembershipPath, key_id},
 };
-use slh_air::{SlhProof, slh_l0_key, verify_slh_l0};
 use stark_core::Error;
 
 type Result<T> = core::result::Result<T, ProveError>;
@@ -107,20 +107,19 @@ pub fn prove(request: &ProveRequest, caches: &Caches) -> Result<QuorumCertificat
 }
 
 struct Group<'a> {
-    children: [&'a SlhProof; SLOT_COUNT],
+    approvals: &'a [&'a Approval],
     pairs: [(Word, Word); SLOT_COUNT],
     slots: [Slot; SLOT_COUNT],
 }
 
 impl<'a> Group<'a> {
-    fn new(dummy: &'a SlhProof, digest: Word, approvals: &[&'a Approval]) -> Self {
+    fn new(digest: Word, approvals: &'a [&'a Approval]) -> Self {
         let mut group = Self {
-            children: [dummy; SLOT_COUNT],
+            approvals,
             pairs: [(keys::DUMMY_PK, keys::DUMMY_MSG); SLOT_COUNT],
             slots: [Slot::default(); SLOT_COUNT],
         };
         for (i, approval) in approvals.iter().enumerate() {
-            group.children[i] = &approval.l0;
             group.pairs[i] = (approval.public_key, digest);
             group.slots[i] = Slot::active(
                 approval.weight,
@@ -139,9 +138,33 @@ impl<'a> Group<'a> {
         cache: &L1aPreprocessing,
         statement: &ParentStatement,
         expected: GroupSummary,
+        group: usize,
+        padding: Option<&(l0::SlhCache, slh_dsa::Signature)>,
     ) -> Result<L1aProof> {
+        let mut dummies = Vec::new();
+        for i in self.approvals.len()..SLOT_COUNT {
+            let (cache, sig) = padding.ok_or(Error::Parameters)?;
+            dummies.push(l0::prove_l0_slot(
+                cache,
+                &keys::DUMMY_PK,
+                &keys::DUMMY_MSG,
+                sig,
+                (group * SLOT_COUNT + i) as u32,
+            )?);
+        }
+        let children = core::array::from_fn(|i| match self.approvals.get(i) {
+            Some(a) => &a.l0,
+            None => &dummies[i - self.approvals.len()],
+        });
         let (actual, proof) = air
-            .prove_checked(cache, statement, self.children, &self.pairs, &self.slots)
+            .prove_group(
+                cache,
+                statement,
+                children,
+                &self.pairs,
+                &self.slots,
+                group as u32,
+            )
             .map_err(|error| match error {
                 L1aError::Sampling => ProveError::Sampling,
                 L1aError::Proof(error) => error.into(),
@@ -158,10 +181,14 @@ fn prove_for<const M: usize>(
     statement: &ParentStatement,
     approvals: &[&Approval],
 ) -> Result<quorum_air::l1b::L1Proof> {
-    let dummy = keys::load_dummy_l0()?;
-    let groups: Vec<_> = approvals
-        .chunks(SLOT_COUNT)
-        .map(|group| Group::new(&dummy, statement.action_digest, group))
+    let groups: Vec<_> = (0..M)
+        .map(|i| {
+            let start = (i * SLOT_COUNT).min(approvals.len());
+            Group::new(
+                statement.action_digest,
+                &approvals[start..(start + SLOT_COUNT).min(approvals.len())],
+            )
+        })
         .collect();
     let mut summaries = [GroupSummary::default(); M];
     for (group, summary) in groups.iter().zip(&mut summaries) {
@@ -171,23 +198,20 @@ fn prove_for<const M: usize>(
     summarize_parent(statement, &summaries).map_err(fold_error)?;
 
     let air = QuorumFoldAir::new()?;
-    let proofs: Vec<_> = groups
+    let padding = if approvals.len() < M * SLOT_COUNT {
+        Some((l0::preprocess_slh_l0()?, keys::dummy_signature()))
+    } else {
+        None
+    };
+    let proofs = groups
         .iter()
-        .zip(&summaries)
-        .map(|(group, &summary)| group.prove(&air, &caches.l1a, statement, summary))
-        .collect::<Result<_>>()?;
-    let empty = (groups.len() < M)
-        .then(|| {
-            Group::new(&dummy, statement.action_digest, &[]).prove(
-                &air,
-                &caches.l1a,
-                statement,
-                GroupSummary::default(),
-            )
+        .zip(summaries)
+        .enumerate()
+        .map(|(i, (group, summary))| {
+            group.prove(&air, &caches.l1a, statement, summary, i, padding.as_ref())
         })
-        .transpose()?;
-    let children = core::array::from_fn(|i| proofs.get(i).or(empty.as_ref()).unwrap());
-
+        .collect::<Result<Vec<_>>>()?;
+    let children = core::array::from_fn(|i| &proofs[i]);
     prove_l1b(&caches.l1b, statement, children, &summaries).map_err(|error| match error {
         ProveL1bError::Fold(error) => fold_error(error),
         ProveL1bError::Sampling => ProveError::Sampling,

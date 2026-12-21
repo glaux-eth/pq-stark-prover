@@ -34,7 +34,7 @@ pub const ROOT: usize = 26;
 pub const FIXED: usize = 27;
 pub const FREE: usize = 28;
 pub const SHORT: usize = 29;
-pub const MAIN_END: usize = 30;
+pub const ZERO_INDEX: usize = 30;
 pub const FLAGS: usize = 31;
 pub const WEIGHT: usize = FLAGS;
 pub const OFFSET: usize = FLAGS + 1;
@@ -43,6 +43,7 @@ pub const CONTROLS: usize = FLAGS + 2;
 #[derive(Default, Clone)]
 pub struct Step {
     pub flags: u64,
+    pub eta: bool,
     pub constant: Fp,
     pub weight: Fp,
     pub offset: Fp,
@@ -60,6 +61,7 @@ pub enum Block {
     Fri(usize),
     Ood(usize),
     Poly(usize),
+    Prefix(usize, usize),
     Leaf(usize, usize, usize),
     Sibling(usize, usize, usize),
 }
@@ -83,6 +85,7 @@ pub struct Inputs {
     pub z: usize,
     pub rho: usize,
     pub linear: usize,
+    pub eta: usize,
     pub ood: Vec<usize>,
     pub betas: Vec<usize>,
     pub poly: Vec<usize>,
@@ -173,11 +176,13 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
         &mut s,
         &mut r,
         12,
-        stark_core::ood_len::<S::Child>() * 3,
+        quorum_zk::stark::ood_len::<S::Child>() * 3,
         Block::Ood,
     );
     t.rho = challenge(&mut s, &mut r);
     t.linear = challenge(&mut s, &mut r);
+    t.eta = challenge(&mut s, &mut r);
+    s[r - 1].eta = true;
     for j in 0..4 {
         roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Fri(j)));
         t.betas.push(challenge(&mut s, &mut r));
@@ -207,13 +212,30 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
     for j in 0..S::PARAMS.queries {
         let mut q = Query::default();
         for (tree, (len, depth)) in S::OPENINGS.iter().copied().enumerate() {
-            if r + len / 6 + depth + 1 > S::QUORUM_START {
+            if r + len / 6 + depth + 1 + usize::from(tree != 1) > S::QUORUM_START {
                 return Err(Error::Parameters);
             }
             s[r - 1].set(LEAF);
-            s[r - 1].data = Some(Block::Leaf(j, tree, 0));
-            let mut group = vec![0, 0];
-            for k in 1..=len / 6 {
+            let head = &mut s[r - 1];
+            let mut group = vec![];
+            let first = if tree == 1 {
+                head.constant = Fp::ONE;
+                head.data = Some(Block::Leaf(j, tree, 0));
+                group.resize(2, 0);
+                1
+            } else {
+                let layer = if S::HORNER_PUBLIC {
+                    quorum_zk::Layer::L1a
+                } else {
+                    quorum_zk::Layer::L0
+                };
+                head.constant = Fp::from(crate::leaf_domain(layer, tree)?.tag());
+                head.offset = fp(len as u64);
+                head.weight = Fp::ONE;
+                head.data = Some(Block::Prefix(j, tree));
+                0
+            };
+            for k in first..=len / 6 {
                 s[r].set(CONT);
                 if 6 * k < len {
                     s[r].absorb(Block::Leaf(j, tree, k * 6));
@@ -259,6 +281,10 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
                 step.constant = g.pow(1 << bit);
                 if h == 0 {
                     step.set(FIRST);
+                    // Fixed leaves retain their first payload block for LO and HI.
+                    if tree == 1 {
+                        step.set(ZERO_INDEX);
+                    }
                     step.offset = if tree < fri_start {
                         W
                     } else {
@@ -269,6 +295,7 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
                         step.links[1] = port(first_index + 2 * j, 0);
                     }
                 } else {
+                    step.offset = fp(1 << h);
                     step.set(DM);
                 }
                 if tree == 0 {
@@ -276,7 +303,7 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
                 } else {
                     step.links[0] = q.bits[bit];
                 }
-                if h == 1 || h == 2 {
+                if tree == 1 && (h == 1 || h == 2) {
                     step.set(if h == 1 { LO } else { HI });
                     group[h - 1] = port(r, 1);
                 }
@@ -287,7 +314,7 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
             }
             s[r].set(ROOT);
             if tree == 0 {
-                s[r].set(MAIN_END);
+                s[r].set(ZERO_INDEX);
             }
             if tree == 1 {
                 s[r].set(FIXED);
@@ -359,7 +386,8 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
         emit(
             (one - s[END]) * (n[14 + i] - state[i])
                 - s[UPDATE] * (one - s[FREE]) * (out[i] - state[i])
-                - s[LEAF] * (absorb[i] - state[i]),
+                - s[LEAF] * (absorb[i] - state[i])
+                + delta(i, 0) * (s[FIRST] * (one - s[ZERO_INDEX]) + s[DM] * s[OFFSET]) * bit,
         );
         emit((s[HEAD] + s[POW]) * (c[i] - state[i]));
         emit(s[HEAD] * (c[6 + i] - delta(i, 0) * c[MAIN_WIDTH + CONSTANT]));
@@ -372,7 +400,7 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
                     - delta(i, 2) * c[172]),
         );
         emit(s[LEAF] * (n[i] - absorb[i]));
-        emit(s[LEAF] * (n[6 + i] - delta(i, 0)));
+        emit(s[LEAF] * (n[6 + i] - delta(i, 0) * c[MAIN_WIDTH + CONSTANT]));
         emit(
             s[PAD0] * (absorb[i] - delta(i, 0))
                 + s[PAD2]
@@ -404,6 +432,10 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
         let value = if i < 6 { absorb[i] } else { F::default() };
         emit(s[CONT] * (n[i] - out[i] - value));
     }
+    // The retired sponge register carries the prefix position. Debit
+    // unrotated path weights, using the same linked bits as the path.
+    emit(s[LEAF] * s[WEIGHT] * (absorb[1] - s[OFFSET]));
+    emit((s[ROOT] - s[FIXED]) * state[0]);
     let beta = f.challenges[1];
     let beta3 = beta * beta * beta;
     let block = absorb
@@ -419,7 +451,7 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
     );
     emit(bit * (one - bit));
     // The main path consumes the sampled index, ending at zero.
-    emit(s[MAIN_END] * c[137]);
+    emit(s[ZERO_INDEX] * c[137]);
     emit(s[PATH] * (n[12] - c[137] + s[WEIGHT] * bit));
     emit((s[FIRST] - s[MAIN]) * c[137]);
     emit(s[FIRST] * (c[138] - s[OFFSET]));

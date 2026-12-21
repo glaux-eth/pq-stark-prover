@@ -54,7 +54,7 @@ contract QuorumFullE2ETest is QuorumTestBase {
         vm.chainId(1);
         vm.warp(1);
         bytes memory proof = vm.readFileBinary(FIXTURE);
-        require(proof.length == 99_217, "controller fixture length");
+        require(proof.length == 103_993, "controller fixture length");
         (bytes32 root, bytes16 lo, bytes32 digest, uint256 policyWord) = _statement(proof);
         policy = policyWord;
         require(Wire.capacity(policyWord) == 16, "fixture capacity");
@@ -203,12 +203,12 @@ contract QuorumFullE2ETest is QuorumTestBase {
         bytes memory input = abi.encodeCall(
             IQuorumTranscriptAndFri.run, (statementHash, _slice(proof, 0, Wire.STATEMENT_BYTES), 4, ctx, l2)
         );
-        QuorumTranscript memory t = abi.decode(_staticResult(transcript, input, 1344), (QuorumTranscript));
+        QuorumTranscript memory t = abi.decode(_staticResult(transcript, input, 1376), (QuorumTranscript));
         require(t.ok, "transcript rejected proof");
         _checkL1Identity(ctx, t);
 
         input = abi.encodeCall(IQuorumWrapBinding.evaluate, (ctx, 4, t.z2, t.derived));
-        uint256[116] memory binding = abi.decode(_staticResult(binder, input, 3712), (uint256[116]));
+        uint256[119] memory binding = abi.decode(_staticResult(binder, input, 3808), (uint256[119]));
         bytes memory l2Ood = _slice(l2, Wire.L2_OOD_START, Wire.L2_OOD_END - Wire.L2_OOD_START);
         input = abi.encodeCall(IQuorumWrapAirEval.evaluate, (binding, l2Ood, t.z2, t.alpha2));
         require(abi.decode(_staticResult(wrap, input, 32), (bool)), "wrap identity failed");

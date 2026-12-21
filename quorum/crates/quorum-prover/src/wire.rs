@@ -8,12 +8,13 @@ use quorum_air::{
     roster::Roster,
     wrap::{CONTEXT, CONTEXT_BYTES, L1Transcript, QuorumWrapAir, l2_key},
 };
-use stark_core::{Air, Error, Fft, Key, Proof, root};
+use quorum_zk::stark::{Key, Proof};
+use stark_core::{Air, Error, Fft, root};
 
-/// Keccak-256 of `glaux.quorum.stark.v2`.
+/// Keccak-256 of `glaux.quorum.stark.zk.v1`.
 pub const PROGRAM_ID: Word = [
-    0xff, 0xde, 0xee, 0xeb, 0x34, 0x49, 0x93, 0x6c, 0x02, 0x91, 0xc2, 0x11, 0x00, 0xb7, 0xe3, 0x7b,
-    0x24, 0x8a, 0x49, 0xec, 0x0a, 0xab, 0xda, 0x32, 0x1c, 0x48, 0x16, 0x8d, 0x56, 0x92, 0x53, 0x90,
+    187, 189, 38, 101, 33, 144, 24, 242, 72, 251, 28, 159, 77, 173, 161, 76, 58, 240, 180, 77, 233,
+    131, 54, 47, 213, 107, 235, 136, 55, 53, 237, 86,
 ];
 /// Keccak-256 of `glaux.quorum.action.v1`.
 pub const ACTION_TAG: Word = [
@@ -39,9 +40,9 @@ const PREFIX_BYTES: usize = STATEMENT_BYTES + 1;
 const EXECUTE_WORDS: usize = 14;
 const CANCEL_WORDS: usize = 9;
 const ROTATE_WORDS: usize = 13;
-const L2_HEADER_BYTES: usize = 4664;
-const L2_OOD: core::ops::Range<usize> = 96..2976;
-const L2_FINAL: core::ops::Range<usize> = 3120..4656;
+const L2_HEADER_BYTES: usize = 4760;
+const L2_OOD: core::ops::Range<usize> = 96..3048;
+const L2_FINAL: core::ops::Range<usize> = 3192..4752;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ActionPreimage {
@@ -348,15 +349,14 @@ impl<'a> L2Header<'a> {
         t.absorb_digest(self.bytes[..48].try_into().unwrap());
         let alpha = t.squeeze_fp3();
         t.absorb_digest(self.bytes[48..96].try_into().unwrap());
-        let z = loop {
-            let z = t.squeeze_fp3();
-            if z.0[2] != Fp::ZERO {
-                break z;
-            }
-        };
+        let z = t.squeeze_fp3();
+        if z.0[2] == Fp::ZERO {
+            return Err(WireError::Transcript);
+        }
         t.absorb_fp3_slice(&self.ood);
         let rho = t.squeeze_fp3();
         let linear = t.squeeze_fp3();
+        let eta = quorum_zk::Eta::new(t.squeeze_fp3()).map_err(|_| WireError::Transcript)?;
         let beta = core::array::from_fn(|i| {
             let start = L2_OOD.end + 48 * i;
             t.absorb_digest(self.bytes[start..start + 48].try_into().unwrap());
@@ -383,6 +383,7 @@ impl<'a> L2Header<'a> {
             z,
             rho,
             linear,
+            eta,
             beta,
             draws,
         })
@@ -394,6 +395,7 @@ struct L2Transcript {
     z: Fp3,
     rho: Fp3,
     linear: Fp3,
+    eta: quorum_zk::Eta,
     beta: [Fp3; 3],
     draws: Vec<usize>,
 }
@@ -404,7 +406,7 @@ impl L2Transcript {
         let arity = key.params.arity;
         let inverse = Fft::new(arity, true);
         let domain = key.n * key.params.blowup;
-        let width = QuorumWrapAir::<M>::MAIN_COLS + QuorumWrapAir::<M>::MAX_DEGREE - 1;
+        let width = QuorumWrapAir::<M>::MAIN_COLS + quorum_zk::CHUNKS;
         let (current, shifted) = proof.ood.split_at(width);
         let at_z = horner(current, self.rho);
         let shift_scale = self.rho.pow(width as u64);
@@ -431,14 +433,15 @@ impl L2Transcript {
             let mut size = domain;
             let mut x = W * root(size).pow(draw as u64);
             let point = Fp3::from_base(x);
-            let at_x = horner(&row, self.rho);
+            let at_x = horner(&row[..width], self.rho);
             let at_shifted_x = QuorumWrapAir::<M>::NEXT_COLS
                 .iter()
                 .rev()
                 .fold(Fp3::ZERO, |a, &col| a * self.rho + row[col]);
-            let mut value = (point + self.linear)
+            let deep = (point + self.linear)
                 * ((at_x - at_z) * (point - self.z).inv().unwrap()
                     + shift_scale * (at_shifted_x - at_shifted) * (point - hz).inv().unwrap());
+            let mut value = self.eta.mix(row[width], deep);
             for (opening, &beta) in query.fri.iter().zip(&self.beta) {
                 let stride = size / arity;
                 let lane = (draw % size) / stride;
@@ -467,8 +470,16 @@ impl L2Transcript {
         public: &[Fp; 12],
         ood: &[Fp3],
     ) -> Result<()> {
-        stark_core::check_identity(air, key.n, public, [Fp3::ZERO; 2], self.alpha, self.z, ood)
-            .map_err(|_| WireError::OodL2)
+        quorum_zk::stark::check_identity(
+            air,
+            key.n,
+            public,
+            [Fp3::ZERO; 2],
+            self.alpha,
+            self.z,
+            ood,
+        )
+        .map_err(|_| WireError::OodL2)
     }
 }
 

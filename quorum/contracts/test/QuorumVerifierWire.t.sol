@@ -115,7 +115,7 @@ contract QuorumVerifierWireTest is QuorumTestBase {
 
     function _wire(uint8 tag, bytes memory preimage) private pure returns (bytes32, bytes memory) {
         bytes32 digest = keccak256(preimage);
-        bytes memory proof = abi.encodePacked(ROOT, LO, digest, POLICY, tag, preimage, new bytes(8984 + 4664));
+        bytes memory proof = abi.encodePacked(ROOT, LO, digest, POLICY, tag, preimage, new bytes(9032 + 4760));
         return (_statementHash(ROOT, LO, digest, POLICY), proof);
     }
 
@@ -139,7 +139,7 @@ contract QuorumVerifierWireTest is QuorumTestBase {
     }
 
     function testWireDiscriminantsAndTypedPreimages() public view {
-        require(Runtime.PROGRAM_ID == 0xffdeeeeb3449936c0291c21100b7e37b248a49ec0aabda321c48168d56925390);
+        require(Runtime.PROGRAM_ID == 0xbbbd2665219018f248fb1c9f4dada14c3af0b44de983362fd56beb883735ed56);
         require(Wire.ACTION_TAG == 0xd754825837949296fc2a810984ff06f931e3b91763e229cf77c7b3bd8b44e0b3);
         require(Wire.CANCEL_TAG == 0x9aaa94110850c6ae194bb71b6cd7e40526b4f06d2250c7697ea0a9ec950830d2);
         require(Wire.ROTATE_TAG == 0xbd75aa47e101fd4e9cdd95144319e40f4e7a79481a9bc3e1727bccbb89dbe522);
@@ -196,14 +196,14 @@ contract QuorumVerifierWireTest is QuorumTestBase {
         new QuorumRecursiveVerifier(helper, helper, helper, helper, helper);
     }
 
-    function testTranscriptReturnsExactly1344Bytes() public {
+    function testTranscriptReturnsExactly1376Bytes() public {
         address transcript = _deploy("QuorumTranscriptAndFri");
         bytes memory out = _staticResult(
             transcript,
             abi.encodeCall(
-                IQuorumTranscriptAndFri.run, (bytes32(0), new bytes(112), 4, new bytes(8984), new bytes(4664))
+                IQuorumTranscriptAndFri.run, (bytes32(0), new bytes(112), 4, new bytes(9032), new bytes(4760))
             ),
-            1344
+            1376
         );
         require(!abi.decode(out, (QuorumTranscript)).ok, "accepted invalid grinding");
     }
@@ -212,25 +212,26 @@ contract QuorumVerifierWireTest is QuorumTestBase {
         address transcript = _deploy("QuorumTranscriptAndFri");
         uint256 weightedPolicy = POLICY | (uint256(1) << 240);
         bytes memory statement = abi.encodePacked(bytes32(0), bytes16(0), bytes32(0), weightedPolicy);
-        bytes memory context = new bytes(8984);
+        bytes memory context = new bytes(9032);
         // The Rust wire fixture has one nonzero quotient limb and a valid L1b nonce.
         assembly ("memory-safe") {
             mstore8(add(add(context, 32), add(add(336, mul(251, 24)), 7)), 1)
-            let last := add(add(context, 32), 8952)
-            mstore(last, 19470178)
+            let last := add(add(context, 32), 9000)
+            mstore(last, 27537598)
         }
         bytes memory input =
-            abi.encodeCall(IQuorumTranscriptAndFri.run, (bytes32(0), statement, 4, context, new bytes(4664)));
-        QuorumTranscript memory result = abi.decode(_staticResult(transcript, input, 1344), (QuorumTranscript));
+            abi.encodeCall(IQuorumTranscriptAndFri.run, (bytes32(0), statement, 4, context, new bytes(4760)));
+        QuorumTranscript memory result = abi.decode(_staticResult(transcript, input, 1376), (QuorumTranscript));
         require(!result.ok, "accepted invalid L2 grinding");
-        require(result.gamma == 0x838008174668172898b42d5223c524e6b9beecd3dba5b64a, "gamma");
-        require(result.beta == 0xea569b65ee79a2e37944f71d238167948665b9ef5932caf4, "beta");
-        require(result.alpha == 0x83d22ae085bbc689bbeaedfb5d97ec5d0e3dc076b03f62d3, "alpha");
-        require(result.derived.z == 0x31be621f5820b93a35c447ac4dd5fa80bf87c33fce431d3b, "OOD point");
-        require(result.derived.rho == 0x1f7ab64ad55b0313927226a5eabb8fc89a75d332d37ab66b, "rho");
-        require(result.derived.beta[2] == 0x0f4d99a589adab3170528fe0923aa34f34c84d1f0ce5e7be, "FRI challenge");
+        require(result.gamma == 0xad39a438d31bcdc8d7c843c65a015bdf89993e92165d635f, "gamma");
+        require(result.beta == 0x1b49b6f59374cee757e7dce2902bf41233eaed1ac3a3ef75, "beta");
+        require(result.alpha == 0x62b3eeaaa829764275283af06d0cdb569a08483710d7f015, "alpha");
+        require(result.derived.z == 0x6f8b7feb10aeddd9f9c5eb566ddb59d50471292462364e2e, "OOD point");
+        require(result.derived.rho == 0xa82a1328f6e93925ece12764871337b4e73280ae97d56586, "rho");
+        require(result.derived.eta == 0xb55e9496d0047f38f70c0f6e188cc737b1c285e88e4091a6, "eta");
+        require(result.derived.beta[2] == 0xe6499d5975f12b9e47a6978d70ff9e843b8c1bbf529b3fc4, "FRI challenge");
         require(result.derived.beta[3] == 0, "unused FRI round");
-        require(result.derived.draws[0] == 1783337 && result.derived.draws[27] == 753020, "query draws");
+        require(result.derived.draws[0] == 1599290 && result.derived.draws[27] == 758247, "query draws");
     }
 
     function testWrapHelpersReturnExactStaticSizes() public {
@@ -240,9 +241,9 @@ contract QuorumVerifierWireTest is QuorumTestBase {
         derived.z = 1;
         derived.rho = 1 << 128;
         bytes memory out =
-            _staticResult(binder, abi.encodeCall(IQuorumWrapBinding.evaluate, (new bytes(8984), 4, 1, derived)), 3712);
-        uint256[116] memory binding = abi.decode(out, (uint256[116]));
-        _staticResult(air, abi.encodeCall(IQuorumWrapAirEval.evaluate, (binding, new bytes(2880), 1, 1 << 128)), 32);
+            _staticResult(binder, abi.encodeCall(IQuorumWrapBinding.evaluate, (new bytes(9032), 4, 1, derived)), 3808);
+        uint256[119] memory binding = abi.decode(out, (uint256[119]));
+        _staticResult(air, abi.encodeCall(IQuorumWrapAirEval.evaluate, (binding, new bytes(2952), 1, 1 << 128)), 32);
     }
 
     function testWrapBindingsAndIdentityMatchRust() public {
@@ -252,22 +253,22 @@ contract QuorumVerifierWireTest is QuorumTestBase {
             binder,
             air,
             4,
-            0xaa029de141e56597bac3498c97f1c7a8ec9e024e580b63d11e2b2d4d5216670a,
-            0x03c0ce40a36832c1959a19934916d376b1db7f05d867b6b8
+            0x5a7b225730164ee0bf376f9760b61014ce0eefe6653a07b51bb6361b9feccb24,
+            0xce00d191cc7ab18673aa78d0bd6d7d8f8181432209daf184
         );
         _checkWrapVector(
             binder,
             air,
             16,
-            0x0d2b4a19253b079253721f7150aa9a4783706b683272e4c7a48bf39f71f561e7,
-            0x54f811af359f5e3be3569b411621d4cba952b694457502fe
+            0x056014a2cab436119fb46ba38950afb7a7cffd651f01588ca4c919b0736d1bf7,
+            0xe60f44eaa0cd2c04f2a54911c6e493ad4249e4a8580d9e03
         );
         _checkWrapVector(
             binder,
             air,
             32,
-            0x8daefe5e25a2f87664ef9b20824474679183ec45dc8b10af3f4444cc8f4906da,
-            0x51ae7bd530dd8c41743da5fae9dde3982553c4e7b7610ea9
+            0x3baf559bcf0fe728d81834f1bc4f54029b43e60b9412cf9360fbb165719aa993,
+            0xc915f18c8d32091cc97cff447cc3880d18d720384db19a91
         );
     }
 
@@ -283,8 +284,8 @@ contract QuorumVerifierWireTest is QuorumTestBase {
         bytes32 expected,
         uint256 quotient
     ) private view {
-        bytes memory ctx = new bytes(8984);
-        for (uint256 i; i < 1122; ++i) {
+        bytes memory ctx = new bytes(9032);
+        for (uint256 i; i < 1128; ++i) {
             uint256 limb = m == 4 && i >= 36 && i < 42 ? 0 : i + 1;
             assembly ("memory-safe") {
                 mstore(add(add(ctx, 32), mul(i, 8)), shl(192, limb))
@@ -294,6 +295,7 @@ contract QuorumVerifierWireTest is QuorumTestBase {
         d.z = _cubic(3, 5, 7);
         d.rho = _cubic(11, 13, 17);
         d.linear = _cubic(19, 23, 29);
+        d.eta = _cubic(71, 73, 79);
         for (uint256 i; i < (m == 4 ? 3 : 4); ++i) {
             d.beta[i] = _cubic(31 + i, 37 + i, 41 + i);
         }
@@ -302,17 +304,17 @@ contract QuorumVerifierWireTest is QuorumTestBase {
             d.draws[i] = ((i + 1) * 1_234_567) & mask;
         }
         bytes memory input = abi.encodeCall(IQuorumWrapBinding.evaluate, (ctx, m, _cubic(43, 47, 53), d));
-        uint256[116] memory binding = abi.decode(_staticResult(address(binder), input, 3712), (uint256[116]));
+        uint256[119] memory binding = abi.decode(_staticResult(address(binder), input, 3808), (uint256[119]));
         require(keccak256(abi.encode(binding)) == expected, "Rust wrap binding mismatch");
         _checkWrapIdentity(air, binding, quotient);
     }
 
-    function _checkWrapIdentity(IQuorumWrapAirEval air, uint256[116] memory binding, uint256 quotient) private view {
-        bytes memory ood = new bytes(2880);
-        for (uint256 i; i < 120; ++i) {
+    function _checkWrapIdentity(IQuorumWrapAirEval air, uint256[119] memory binding, uint256 quotient) private view {
+        bytes memory ood = new bytes(2952);
+        for (uint256 i; i < 123; ++i) {
             uint256 value;
-            if (i < 69 || i >= 76) value = _cubic(3 * i + 1, 3 * i + 2, 3 * i + 3);
-            else if (i == 69) value = quotient;
+            if (i < 70 || i >= 78) value = _cubic(3 * i + 1, 3 * i + 2, 3 * i + 3);
+            else if (i == 70) value = quotient;
             assembly ("memory-safe") {
                 let dst := add(add(ood, 32), mul(i, 24))
                 mstore(sub(dst, 8), or(and(mload(sub(dst, 8)), shl(192, 0xffffffffffffffff)), value))

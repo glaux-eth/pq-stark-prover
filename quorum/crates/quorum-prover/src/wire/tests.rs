@@ -7,7 +7,7 @@ use quorum_air::{
     l1b::{L1_PARAMS, l1b_key},
     roster::Member,
 };
-use stark_core::{Opening, Query, ood_len};
+use quorum_zk::stark::{Opening, Query, ood_len};
 
 fn action(tag: u8, root: quorum_air::DigestBytes, policy: Word) -> ActionPreimage {
     let mut execute = [[0; 32]; EXECUTE_WORDS];
@@ -67,19 +67,19 @@ fn verify_sample(wire: &[u8]) -> Result<()> {
 
 #[test]
 fn exact_wire_round_trip() {
-    assert_eq!(PROGRAM_ID, keccak256(b"glaux.quorum.stark.v2"));
+    assert_eq!(PROGRAM_ID, keccak256(b"glaux.quorum.stark.zk.v1"));
     assert_eq!(ACTION_TAG, keccak256(b"glaux.quorum.action.v1"));
     assert_eq!(CANCEL_TAG, keccak256(b"glaux.quorum.cancel.v1"));
     assert_eq!(ROTATE_TAG, keccak256(b"glaux.quorum.rotate.v1"));
     for (tag, len) in [(EXECUTE, 448), (CANCEL, 288), (ROTATE, 416)] {
         let (statement, preimage, mut wire) = sample(tag);
         let start = PREFIX_BYTES + len;
-        assert_eq!(wire.len(), start + 8984 + 4664);
+        assert_eq!(wire.len(), start + 9032 + 4760);
         assert_eq!(&wire[..112], &statement.to_bytes());
         assert_eq!(wire[112], tag);
         assert_eq!(&wire[113..start], preimage.as_bytes());
         // The codec preserves the raw nonce and unrestricted K384 bytes.
-        wire[start + 8976..start + 8984 + 96].fill(0xff);
+        wire[start + 9024..start + 9032 + 96].fill(0xff);
         let body = Body::parse(
             statement_hash(&statement.to_bytes()),
             statement.policy_word,
@@ -203,11 +203,11 @@ fn field_ranges_unused_root_and_grinding() {
     for offset in [
         ctx,
         ctx + 288,
-        ctx + 8968,
+        ctx + 9016,
         outer + 96,
-        outer + 2968,
-        outer + 3120,
-        outer + 4648,
+        outer + 3040,
+        outer + 3192,
+        outer + 4744,
     ] {
         let mut bad = wire.clone();
         bad[offset..offset + 8].copy_from_slice(&P.to_be_bytes());
@@ -296,8 +296,8 @@ fn rotate_checks_successor_and_inclusive_window() {
     assert_eq!(
         statement.action_digest,
         [
-            27, 33, 164, 51, 55, 146, 15, 140, 3, 52, 6, 186, 189, 212, 52, 74, 103, 153, 46, 171,
-            29, 94, 34, 63, 116, 43, 91, 182, 206, 148, 57, 35
+            88, 188, 202, 11, 105, 48, 84, 175, 113, 248, 20, 99, 173, 35, 192, 207, 116, 253, 180,
+            4, 9, 231, 111, 139, 17, 182, 44, 48, 109, 122, 201, 86
         ]
     );
     let replace = |index: usize, value: Word| {
@@ -479,13 +479,14 @@ fn grind_inner_context(context: &[Fp; CONTEXT], statement: &ParentStatement) -> 
             break;
         }
     }
-    t.absorb_fp3_slice(&cubic(&context[42..930]));
+    t.absorb_fp3_slice(&cubic(&context[42..933]));
     let _ = (t.squeeze_fp3(), t.squeeze_fp3());
+    t.squeeze_fp3();
     for j in 0..3 {
         t.absorb_digest(digest(18 + 6 * j));
         let _ = t.squeeze_fp3();
     }
-    t.absorb_fp3_slice(&cubic(&context[930..]));
+    t.absorb_fp3_slice(&cubic(&context[933..]));
     t.grind(L1_PARAMS.grinding)
 }
 
@@ -514,7 +515,7 @@ fn transcript_multiproof_and_ood_errors() {
         Err(WireError::Multiproof),
     ));
     let mut ood = vec![Fp3::ZERO; ood_len::<QuorumWrapAir<4>>()];
-    ood[69] = Fp3::ONE;
+    ood[77] = Fp3::ONE;
     assert_eq!(
         fixture_transcript().check_identity(&air, &key, inner.public(), &ood),
         Err(WireError::OodL2),
@@ -527,6 +528,7 @@ fn fixture_transcript() -> L2Transcript {
         z: Fp3([Fp::ZERO, Fp::ZERO, Fp::ONE]),
         rho: Fp3::ONE,
         linear: Fp3::ONE,
+        eta: quorum_zk::Eta::new(Fp3::ONE).unwrap(),
         beta: [Fp3::ONE; 3],
         draws: vec![1],
     }
@@ -535,6 +537,7 @@ fn fixture_transcript() -> L2Transcript {
 #[test]
 fn fri_rejects_bad_fold_and_final_value() {
     let opening = |width| Opening {
+        salt: Some([0; 32]),
         row: vec![Fp::ZERO; width],
         path: GenericMerkleProof { siblings: vec![] },
     };
@@ -542,15 +545,15 @@ fn fri_rejects_bad_fold_and_final_value() {
         main: [0; 48],
         aux: None,
         quotient: [0; 48],
-        ood: vec![Fp3::ZERO; 120],
+        ood: vec![Fp3::ZERO; 123],
         fri: vec![[0; 48]; 3],
-        final_poly: vec![Fp3::ZERO; 64],
+        final_poly: vec![Fp3::ZERO; 65],
         nonce: 0,
         queries: vec![Query {
-            main: opening(69),
+            main: opening(70),
             fixed: None,
             aux: None,
-            quotient: opening(21),
+            quotient: opening(27),
             fri: vec![opening(24); 3],
         }],
     };
@@ -560,6 +563,11 @@ fn fri_rejects_bad_fold_and_final_value() {
     proof.queries[0].fri[0].row[0] = Fp::ONE;
     assert_eq!(transcript.check_fri::<4>(&key, &proof), Err(WireError::Fri));
     proof.queries[0].fri[0].row[0] = Fp::ZERO;
-    proof.final_poly[0] = Fp3::ONE;
+    for limb in [21, 24] {
+        proof.queries[0].quotient.row[limb] = Fp::ONE;
+        assert_eq!(transcript.check_fri::<4>(&key, &proof), Err(WireError::Fri));
+        proof.queries[0].quotient.row[limb] = Fp::ZERO;
+    }
+    proof.final_poly[64] = Fp3::ONE;
     assert_eq!(transcript.check_fri::<4>(&key, &proof), Err(WireError::Fri));
 }

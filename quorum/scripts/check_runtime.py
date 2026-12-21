@@ -20,7 +20,7 @@ REMAPPED_LIBS = {
     "K384Multiproof": "lib", "OuterFri": "lib", "RecursiveAir": "lib",
     "P2SpxRecursivePrecomputed": "generated",
 }
-NO_CALL_LIBS = {"QuorumWire", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
+NO_CALL_LIBS = {"QuorumWire", "QuorumSaltedFri", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
 CONTROLLER = "ZeroDkgQuorumController"
 RECURSIVE = "QuorumRecursiveVerifier"
 DISPATCH_TARGETS = {
@@ -369,6 +369,13 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "controller.policyWord(", "controller.rotationNonce(",
             "controller.nonceUsed(", "adapter.verifyQuorum(",
         ))
+    ):
+        return
+    if (
+        site.path.name == "QuorumZkE2E.t.sol"
+        and op == 0xFA
+        and name == "QuorumZkE2ETest"
+        and expression.startswith(("harness.maskOffset(", "this.evaluate("))
     ):
         return
     if not allowed:

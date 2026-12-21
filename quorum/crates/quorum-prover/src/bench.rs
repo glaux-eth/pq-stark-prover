@@ -156,7 +156,7 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         policy_word,
     };
 
-    let (cache, l0_preprocess_ms) = timed("L0 preprocessing", slh_air::preprocess_slh_l0)?;
+    let (cache, l0_preprocess_ms) = timed("L0 preprocessing", quorum_air::l0::preprocess_slh_l0)?;
     let mut approvals = Vec::with_capacity(usize::from(opts.approvals));
     let mut l0_prove_total_ms = 0.0;
     for (member, sk) in members.iter().zip(keys).take(usize::from(opts.approvals)) {
@@ -171,7 +171,7 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         );
         let (l0, ms) = timed(&stage, || {
             let sig = slh_dsa::sign_pure(&sk, &stmt.action_digest, None);
-            slh_air::prove_slh_l0(&cache, &public_key, &stmt.action_digest, &sig)
+            quorum_air::l0::prove_slh_l0(&cache, &public_key, &stmt.action_digest, &sig)
         })?;
         l0_prove_total_ms += ms;
         approvals.push(Approval {
@@ -436,13 +436,13 @@ mod tests {
         );
         opts.skip_l2 = false;
         measurements.l2_wrap_prove_ms = Some(6.5);
-        measurements.wire_bytes = Some(99217);
+        measurements.wire_bytes = Some(103993);
         assert_eq!(
             measurements.report(&opts, Some(1234), Some(8)),
             report
                 .replace("true", "false")
                 .replace("wrap_prove_ms\":null", "wrap_prove_ms\":6.500")
-                .replace("wire_bytes\":null", "wire_bytes\":99217")
+                .replace("wire_bytes\":null", "wire_bytes\":103993")
                 .replace("peak_rss_kib\":null", "peak_rss_kib\":1234")
         );
     }

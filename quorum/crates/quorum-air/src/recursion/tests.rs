@@ -4,8 +4,9 @@ use crate::{
     fold::{FoldError, GroupSummary, Slot, Statement, summarize},
     roster::{Member, Roster},
 };
+use pq_hash::GenericMerkleTree;
 use pq_hash::{GenericMerkleProof, StarkHasher, Transcript};
-use stark_core::{Key, Opening, Proof, Query, ood_len};
+use quorum_zk::stark::{Key, Opening, Proof, Query, ood_len};
 
 #[path = "../../tests/support/mod.rs"]
 pub(super) mod support;
@@ -47,10 +48,7 @@ impl ConstantChild {
 
 impl ChildSpec for ConstantChild {
     type Child = ConstantAir;
-    const PARAMS: Params = Params {
-        grinding: 19,
-        ..slh_air::SLH_L0_PARAMS
-    };
+    const PARAMS: Params = crate::l0::SLH_L0_PARAMS;
 
     fn fixed_root() -> Digest {
         uniform_opening(66, 22).0
@@ -76,63 +74,131 @@ pub(super) fn uniform_opening(len: usize, depth: usize) -> (Digest, Opening<Pose
     (
         root,
         Opening {
+            salt: None,
             row,
             path: GenericMerkleProof { siblings },
         },
     )
 }
 
-fn constant_proof(pair: &([u8; 32], [u8; 32])) -> SlhProof {
-    let [main, fixed, aux, quotient, f0, f1, f2, f3] =
-        slh_air::OPENINGS_SLH_L0.map(|(len, depth)| uniform_opening(len, depth));
-    let fri = [f0, f1, f2, f3];
-    let key = ConstantChild::key();
-    let words = slh_air::slh_public_words(&pair.0, &pair.1);
-    let ood = vec![Fp3::ZERO; ood_len::<ConstantAir>()];
-    let final_poly = vec![Fp3::ZERO; ConstantChild::PARAMS.final_len];
-    let mut t = key.prefix::<ConstantAir>().unwrap();
-    t.absorb_fp_slice(&words);
-    t.absorb_digest(main.0);
-    let _ = (t.squeeze_fp3(), t.squeeze_fp3());
-    t.absorb_digest(aux.0);
-    let _ = t.squeeze_fp3();
-    t.absorb_digest(quotient.0);
-    loop {
-        if t.squeeze_fp3().0[2] != Fp::ZERO {
-            break;
+// Zero polynomials still need distinct hashes at every projected index.
+// These synthetic constant AIRs have no private inputs. Share their public
+// test trees across the semantic mutations, never across prover attempts.
+type ZeroTree = GenericMerkleTree<Poseidon2W12>;
+pub(super) fn zeros<S: ChildSpec>(
+    words: &[Fp],
+    key: Key<Poseidon2W12>,
+    air: &S::Child,
+) -> SlhProof {
+    use std::sync::OnceLock;
+    static L0: OnceLock<Vec<Option<ZeroTree>>> = OnceLock::new();
+    static L1A: OnceLock<Vec<Option<ZeroTree>>> = OnceLock::new();
+    let (layer, cache) = if S::HORNER_PUBLIC {
+        (quorum_zk::Layer::L1a, &L1A)
+    } else {
+        (quorum_zk::Layer::L0, &L0)
+    };
+    let trees = cache.get_or_init(|| {
+        S::OPENINGS
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, depth))| {
+                if i == 1 {
+                    return None;
+                }
+                let domain = crate::leaf_domain(layer, i).unwrap();
+                let row = vec![Fp::ZERO; width];
+                let mut hashes = vec![[Fp::ZERO; 6]; 1 << depth];
+                std::thread::scope(|scope| {
+                    let chunk = hashes.len().div_ceil(8);
+                    for (j, part) in hashes.chunks_mut(chunk).enumerate() {
+                        let row = &row;
+                        scope.spawn(move || {
+                            for (k, digest) in part.iter_mut().enumerate() {
+                                *digest = domain
+                                    .hash::<Poseidon2W12>((j * chunk + k) as u32, [0; 32], row)
+                                    .unwrap();
+                            }
+                        });
+                    }
+                });
+                ZeroTree::from_hashes(hashes)
+            })
+            .collect()
+    });
+    let root = |i: usize| trees[i].as_ref().unwrap().root();
+    let mut proof = Proof {
+        main: root(0),
+        aux: Some(root(2)),
+        quotient: root(3),
+        ood: vec![Fp3::ZERO; ood_len::<S::Child>()],
+        fri: (4..8).map(root).collect(),
+        final_poly: vec![Fp3::ZERO; S::PARAMS.final_len],
+        nonce: 0,
+        queries: vec![],
+    };
+    let mut t = key.prefix::<S::Child>().unwrap();
+    t.absorb_fp_slice(words);
+    for (digest, count) in [(proof.main, 2), (root(2), 1), (proof.quotient, 1)] {
+        t.absorb_digest(digest);
+        for _ in 0..count {
+            t.squeeze_fp3();
         }
     }
-    t.absorb_fp3_slice(&ood);
-    let _ = (t.squeeze_fp3(), t.squeeze_fp3());
-    for f in &fri {
-        t.absorb_digest(f.0);
-        let _ = t.squeeze_fp3();
+    t.absorb_fp3_slice(&proof.ood);
+    for _ in 0..3 {
+        t.squeeze_fp3();
     }
-    t.absorb_fp3_slice(&final_poly);
-    let nonce = t.grind(ConstantChild::PARAMS.grinding);
-    let proof = Proof {
-        main: main.0,
-        aux: Some(aux.0),
-        quotient: quotient.0,
-        ood,
-        fri: fri.each_ref().map(|f| f.0).to_vec(),
-        final_poly,
-        nonce,
-        queries: vec![
-            Query {
-                main: main.1,
-                fixed: Some(fixed.1),
-                aux: Some(aux.1),
-                quotient: quotient.1,
-                fri: fri.map(|f| f.1).to_vec(),
-            };
-            ConstantChild::PARAMS.queries
-        ],
-    };
-    stark_core::verify(&ConstantAir, &key, &words, &proof).unwrap();
+    for &v in &proof.fri {
+        t.absorb_digest(v);
+        t.squeeze_fp3();
+    }
+    t.absorb_fp3_slice(&proof.final_poly);
+    proof.nonce = t.grind(S::PARAMS.grinding);
+    t.absorb_bytes(&proof.nonce.to_be_bytes());
+    for _ in 0..S::PARAMS.queries {
+        let draw = t.squeeze_bits(22);
+        let open = |i: usize| {
+            let (width, depth) = S::OPENINGS[i];
+            let index = crate::prefix(
+                Some([0; 32]),
+                width,
+                u64::from(draw),
+                depth,
+                if i < 4 {
+                    S::PARAMS.blowup.ilog2() as usize
+                } else {
+                    0
+                },
+            )
+            .unwrap()[0]
+                .as_u64() as usize;
+            Opening {
+                row: vec![Fp::ZERO; width],
+                salt: Some([0; 32]),
+                path: trees[i].as_ref().unwrap().open(index).unwrap(),
+            }
+        };
+        let (w, h) = S::OPENINGS[1];
+        proof.queries.push(Query {
+            main: open(0),
+            fixed: Some(uniform_opening(w, h).1),
+            aux: Some(open(2)),
+            quotient: open(3),
+            fri: (4..8).map(open).collect(),
+        });
+    }
+    quorum_zk::verify_blinded(air, &key, words, &proof).unwrap();
     proof
 }
 
+fn constant_proof(pair: &([u8; 32], [u8; 32])) -> SlhProof {
+    zeros::<ConstantChild>(
+        &slh_air::slh_public_words(&pair.0, &pair.1),
+        ConstantChild::key(),
+        &ConstantAir,
+    )
+}
 #[test]
 fn signed_four_slot_group_and_semantic_mutations() {
     let digest = [0x73; 32];
@@ -375,6 +441,7 @@ fn committed_duplicate_rejected_by_l1a_composition() {
     let cache = stark_core::PreprocessedCommit::<Poseidon2W12>::new::<Engine<L1aChild>>(
         ROWS,
         Params {
+            final_len: 64,
             blowup: 8,
             grinding: 0,
             queries: 4,

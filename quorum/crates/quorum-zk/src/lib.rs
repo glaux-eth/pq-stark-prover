@@ -1,7 +1,8 @@
-//! Zero-knowledge trace and Merkle blinding primitives. These do not change the transparent proof format
-//! or establish anonymity for a recursive proof.
+//! Blinded trace commitments and recursive STARK protocol. Public anonymity remains a research goal.
 #![forbid(unsafe_code)]
 
+pub mod stark;
+pub use stark::{BlindedProof, prove_blinded, verify_blinded};
 mod fri;
 mod leaf;
 mod params;

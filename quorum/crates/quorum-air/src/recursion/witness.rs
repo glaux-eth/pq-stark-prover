@@ -14,7 +14,7 @@ impl From<Error> for ReplayError {
     }
 }
 
-fn opening(p: &SlhProof, q: usize, t: usize) -> &stark_core::Opening<Poseidon2W12> {
+fn opening(p: &SlhProof, q: usize, t: usize) -> &quorum_zk::stark::Opening<Poseidon2W12> {
     let query = &p.queries[q];
     match t {
         0 => &query.main,
@@ -28,7 +28,7 @@ fn opening(p: &SlhProof, q: usize, t: usize) -> &stark_core::Opening<Poseidon2W1
 }
 fn check_shape<S: ChildSpec>(p: &SlhProof) -> Result<()> {
     if p.aux.is_none()
-        || p.ood.len() != stark_core::ood_len::<S::Child>()
+        || p.ood.len() != quorum_zk::stark::ood_len::<S::Child>()
         || p.fri.len() != 4
         || p.final_poly.len() != S::PARAMS.final_len
         || p.queries.len() != S::PARAMS.queries
@@ -62,6 +62,7 @@ fn block(data: Block, p: &SlhProof, words: &[Fp]) -> Digest {
         Block::Fri(j) => p.fri[j],
         Block::Ood(j) => ext(&p.ood, j),
         Block::Poly(j) => ext(&p.final_poly, j),
+        Block::Prefix(..) => unreachable!(),
         Block::Leaf(q, t, j) => chunk(&opening(p, q, t).row[j..]),
         Block::Sibling(q, t, h) => opening(p, q, t).path.siblings[h],
     }
@@ -134,10 +135,24 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                 row[175] = inverse(x - Fp::ONE);
                 row[176] = inverse(x - last);
                 x *= g;
-                let mut data = step
-                    .data
-                    .map(|d| block(d, p, &words[slot]))
-                    .unwrap_or_default();
+                let mut data = match step.data {
+                    Some(Block::Prefix(j, t)) => {
+                        let o = opening(p, j, t);
+                        crate::prefix(
+                            o.salt,
+                            o.row.len(),
+                            draws[j],
+                            o.path.siblings.len(),
+                            if t < 4 {
+                                S::PARAMS.blowup.ilog2() as usize
+                            } else {
+                                0
+                            },
+                        )?
+                    }
+                    Some(d) => block(d, p, &words[slot]),
+                    None => Default::default(),
+                };
                 for (flag, pos) in [(PAD0, 0), (PAD2, 2), (PAD3, 3), (PAD5, 5)] {
                     if has(flag) {
                         data[pos] = Fp::ONE;
@@ -195,10 +210,13 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                 if has(LEAF) {
                     state = data;
                     input[..6].copy_from_slice(&data);
-                    input[6] = Fp::ONE;
+                    input[6] = step.constant;
                 }
                 row[137] = idx;
                 row[138] = point;
+                if step.eta && out[..3] == [Fp::ZERO; 3] {
+                    return Err(ReplayError::Sampling);
+                }
                 if has(Z) {
                     check_first_sample(Z, out[2])?;
                     row[173] = inverse(out[2]);
@@ -246,6 +264,9 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                     }
                     row[137] = idx;
                     row[138] = point;
+                    if !has(ZERO_INDEX) {
+                        state[0] -= if has(FIRST) { bit } else { step.offset * bit };
+                    }
                     idx -= step.weight * bit;
                     point *= Fp::ONE + bit * (step.constant - Fp::ONE);
                     let d = p2w12_chip::digest(&row, fp(has(DM) as u64));

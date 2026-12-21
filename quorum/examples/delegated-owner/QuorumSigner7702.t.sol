@@ -98,6 +98,11 @@ contract QuorumSigner7702Test is QuorumTestBase {
         return abi.encodePacked(VALID_AFTER, VALID_UNTIL, _wireFor(owner));
     }
 
+    function testBlindedDomainAndWireLength() public view {
+        require(Runtime.PROGRAM_ID == keccak256("glaux.quorum.stark.zk.v1"));
+        require(_wireFor(eoa).length == 561 + 9032 + 4760);
+    }
+
     function testSelfStopsTheDelegatedEoaAnsweringButNotItsConfiguration() public view {
         require(implementation.isValidSignature(txHash, _envelopeFor(address(implementation))) == MAGIC, "canonical");
         ZeroDkgSafeTxSigner delegated = ZeroDkgSafeTxSigner(eoa);

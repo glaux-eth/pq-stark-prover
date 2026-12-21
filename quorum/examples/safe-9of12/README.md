@@ -80,14 +80,14 @@ The [controller measurements](../../README.md#measured-evm-gas-and-transaction-s
 
 ## Honest limits
 
-- **Unaudited prototype.** Neither the verifier stack nor this signer has been reviewed. Classical Johnson soundness at `C = 16` is 101.82 bits, below the 128-bit target. See the [soundness budget](../../README.md#classical-soundness-budget).
-- **No ZK blinding yet.** The transparent profile gives no signer anonymity. The coordinator sees who signed, and proof openings depend on the witness.
+- **Unaudited prototype.** Neither the verifier stack nor this signer has been reviewed. Classical Johnson soundness at `C = 16` is 101.58 bits, below the 128-bit target. See the [soundness budget](../../README.md#classical-soundness-budget).
+- **Privacy limits.** The coordinator knows who signed. Public signer-subset anonymity under blinding awaits an independent recursive Fiat–Shamir simulator audit.
 - **No on-chain 9-of-12 proof.** The real-STARK test drives the 2-approval weighted fixture through `QuorumErc1271Core` with a direct-digest harness (`FixtureDigestSigner`). The Safe binding is tested with `SafeWireProbe`, which runs `QuorumWire.parse` and skips the STARK. Both use the same `_verify` code, but no test combines a Safe-bound preimage with a real STARK proof.
 - **Safe 1.5.0 only.** [Safe 1.5.0](https://github.com/safe-global/safe-smart-account/blob/v1.5.0/contracts/Safe.sol#L244-L253) calls `isValidSignature(bytes32,bytes)` for `v = 0` owners. [Safe 1.4.1](https://github.com/safe-global/safe-smart-account/blob/v1.4.1/contracts/Safe.sol#L298) calls the legacy overload `isValidSignature(bytes,bytes)` and expects `0x20c13b0b`. This signer does not implement it, and a test pins its absence. A 1.4.1 Safe needs a separate bridge that hashes the legacy `data` argument.
 - **The hash pin is trust on first use.** `QUORUM_VERIFIER_CODE_HASH` records whatever code sits at `verifier` during construction, as the controller does. A proxy verifier could change implementation without changing that hash, so I point the signer at the hub directly.
 - **Any hash is signable.** `isValidSignature` also answers Safe message hashes (for example, through the compatibility fallback handler). Members must check the preimage of `h` before signing, exactly as with classical owners.
 - **Outer ABI malformation reverts.** Bad *proof bytes* return `0xffffffff`. A call whose outer ABI encoding is malformed (bad offset or length for `signature`) reverts in Solidity's calldata decoder before my code runs. Safe always encodes this call correctly.
-- **Gas and size headroom.** At the calculated 4.73M reference from the 2-approval fixture, the transaction would use about 28.2% of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825). The computed 100,708 B `execTransaction` calldata stays under the 128 KiB propagation limit. Safe overhead and the 9-approval proof length still need measurement.
+- **Gas and size.** The [controller proof bound](../../README.md#proof-and-transaction-size) excludes Safe overhead. Measure the complete Safe transaction with the intended target data and proof before submission.
 - **No single-member withdrawal before expiry.** Once a member signs `(h, validAfter, validUntil)`, that member cannot retract their signature individually before `validUntil` expires; cancelling earlier requires the council to approve a competing Safe transaction at that nonce (for Safe transactions only; Safe message hashes signed through a fallback handler have no nonce, leaving expiry or signer rotation) or rotate the signer. Callers caching a positive `0x1626ba7e` result must revalidate after `validUntil`.
 
 ## Reproduce
@@ -113,7 +113,7 @@ cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- \
 
 ## Test & Mutation Matrix
 
-Tests live in `Safe9of12QuorumSigner.t.sol`. "STARK" means the real six-contract verifier checks the committed 99,217 B proof. "Wire" means `SafeWireProbe` (`QuorumWire.parse` only).
+Tests live in `Safe9of12QuorumSigner.t.sol`. "STARK" means the real six-contract verifier checks the committed 103,993 B proof. "Wire" means `SafeWireProbe` (`QuorumWire.parse` only).
 
 | Test | Verifier | What it checks |
 | --- | --- | --- |

@@ -7,8 +7,8 @@ pub mod prove;
 pub mod wire;
 
 use pq_field::Fp;
+use quorum_air::l0::SlhProof;
 use quorum_air::{Word, encoding::TREE_DEPTH, l1b::L1Proof, roster::Roster};
-use slh_air::SlhProof;
 
 pub use prove::{Caches, prove, verify};
 pub use quorum_air::{by_capacity, fold::Statement as ParentStatement, l1b::Capacity};

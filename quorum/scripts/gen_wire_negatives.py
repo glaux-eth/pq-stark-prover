@@ -96,11 +96,11 @@ def self_test():
     for message, digest in known_answers:
         if keccak256(message).hex() != digest:
             raise ValueError(f"Keccak-256 self-test failed for {len(message)} bytes")
-    if keccak256(b"glaux.quorum.stark.v2") != PROGRAM_ID:
+    if keccak256(b"glaux.quorum.stark.zk.v1") != PROGRAM_ID:
         raise ValueError("Keccak-256 self-test failed for the quorum program ID")
 
 
-PROGRAM_ID = bytes.fromhex("ffdeeeeb3449936c0291c21100b7e37b248a49ec0aabda321c48168d56925390")
+PROGRAM_ID = bytes.fromhex("bbbd2665219018f248fb1c9f4dada14c3af0b44de983362fd56beb883735ed56")
 ROTATE_TAG = bytes.fromhex("bd75aa47e101fd4e9cdd95144319e40f4e7a79481a9bc3e1727bccbb89dbe522")
 GOLDILOCKS_MODULUS = bytes.fromhex("ffffffff00000001")
 RUNTIME_NAMES = ("transcriptAndFri", "wrapBinding", "wrapAirEval", "recAirEval", "foldEval")
@@ -124,7 +124,7 @@ KIND_BY_TAG = {tag: kind for kind, (tag, _) in BASE_LAYOUTS.items()}
 
 # Upper bound with all 17 queries opening distinct leaves and full sibling paths.
 MAX_MULTIPROOF_BYTES = 17 * (
-    FIELD_BYTES * (69 + 21 + 3 * 24) + ROOT_BYTES * (24 + 24 + 21 + 18 + 15)
+    5 * 32 + FIELD_BYTES * (70 + 27 + 3 * 24) + ROOT_BYTES * (24 + 24 + 21 + 18 + 15)
 )
 
 
@@ -136,13 +136,13 @@ def section_offsets(kind, proof_length=None):
         ("tag", 1),
         ("preimage", preimage_bytes),
         ("l1b.roots", 7 * ROOT_BYTES),
-        ("l1b.ood", 296 * CUBIC_BYTES),
-        ("l1b.final", 64 * CUBIC_BYTES),
+        ("l1b.ood", 297 * CUBIC_BYTES),
+        ("l1b.final", 65 * CUBIC_BYTES),
         ("l1b.nonce", 8),
         ("l2.roots", 2 * ROOT_BYTES),
-        ("l2.ood", 120 * CUBIC_BYTES),
+        ("l2.ood", 123 * CUBIC_BYTES),
         ("l2.friRoots", 3 * ROOT_BYTES),
-        ("l2.final", 64 * CUBIC_BYTES),
+        ("l2.final", 65 * CUBIC_BYTES),
         ("l2.nonce", 8),
     )
     offsets = {}
@@ -376,6 +376,12 @@ def _cases(kind):
             _set(preimage + 8 * WORD_BYTES, (5).to_bytes(WORD_BYTES, "big")),
             rehash, recompute, cheap=True)
 
+    add("l2.salt", "Multiproof", "l2", _flip(offsets["l2.multiproof"]))
+    for layer, last_chunk in (("l1b", 258), ("l2", 77)):
+        add(layer + ".u7", "Grinding", layer,
+            *_flip_field(offsets[layer + ".ood"] + last_chunk * CUBIC_BYTES))
+        add(layer + ".c64", "Grinding", layer,
+            *_flip_field(offsets[layer + ".final"] + 64 * CUBIC_BYTES))
     add("l1b.root", "Grinding", "l1b", *_flip_field(offsets["l1b.roots"]))
     add("l1b.final", "Grinding", "l1b", *_flip_field(offsets["l1b.final"]))
     add("l1b.grinding", "Grinding", "l1b", _flip(offsets["l1b.nonce"] + 7))

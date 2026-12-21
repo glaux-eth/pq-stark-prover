@@ -4,34 +4,34 @@ pragma solidity =0.8.30;
 library QuorumPrecomputed {
     // forgefmt: disable-start
     bytes internal constant QUORUM_VK_4 =
-        hex"b9f8b4d24a3942cc708186aceffd49dc09a8a7710f15b730a8da2c93cfe0cbcf45c231990fed6491ffdb707fe1d5d403";
+        hex"d14df4ce970daa69236fa1f967e5ea6bef29e0d0ad9a04719e3e519d0d5dde58d90d90314489ad787e8341c0a3f9afbf";
     bytes internal constant QUORUM_L1B_VK_DIGEST_4 =
-        hex"f718f0dc162f3e3097c8f4a2fd93e7772dca898895a2e1da283586f8dc7d5d28a421e5712e9b9320a07d025b17b2bb56";
+        hex"9c80e33188ab6af5a29a4ae131da5c093f70394c49935887984fd53bc52de9773f7d0d1cff194818a7b64fff13a6d30f";
     bytes internal constant QUORUM_VK_16 =
-        hex"b2e8cf27efd8028a615b78e7c0688f8d694b1e297b157a11626266e4ea8d0b0b9d706f350b20e3f8efc02dba7cb13335";
+        hex"5027f6e8666afcc0e0b84e96d35493122d53526fbf97b3b37885f4a4b2a2145d6a3332686489355bddf6bed16e8d322d";
     bytes internal constant QUORUM_L1B_VK_DIGEST_16 =
-        hex"fc84417bf38f6647517fddb3d94a046474ff82a0a676f02e8811a762677fc403b8193a520f63d2bb9b71d76819113c55";
+        hex"e6de4d349f3b94108c9227d42b334dc4ccbd991aaf145ab0d919cee604880a905ede60092b97b010a03717cebb204393";
     bytes internal constant QUORUM_VK_32 =
-        hex"5d7fa32a17c7c6badcb89a45b772d7af2317721f84099056fe22a8c7be2c56510f88589140e9729abd586f1d424a19b4";
+        hex"ef113c3ad8dee815f8943e127562f584d971d43080349e611de9146c83645e1ad90c1a945db3578b6c2f4aa1d2672ddb";
     bytes internal constant QUORUM_L1B_VK_DIGEST_32 =
-        hex"1ef0f67a7854b05d1288897585823d5a4a81c3c924850519b355ed3bfa9dc101ee68890db45eb99a4bef0f21129c5307";
+        hex"bec5658e6ed61f5e37ae990e410c15d953b7ed6ee66405ea8022f294194f5e0a1b561224c2fd053fc69c4fc876cc20f9";
     bytes internal constant L1B_NEXT =
         hex"000102030405060708090a0b898a8b8c8d8e8f909a9b9ca6a7a8aeb1b2b3b4b5b6b7b8f4f9fa";
     bytes internal constant L2_PREFIX =
-        hex"7a38f9d1f4468ba5a751370b58bf024bbc01598a9bc7211302a4002c1696a1d801739fe8a17a8825a7393a81304a3557";
+        hex"e559239c117cbf48189e033da6e7fcb86e029be21736167e95929f86212f28e9624adc51fafdfcb329f25fef4660a3e2";
     bytes internal constant L2_NEXT =
-        hex"000102030405060708090a0b2425262728292a2b2c2d2e2f3031323334363738393a3b3c3d3e3f4041424344";
+        hex"000102030405060708090a0b2425262728292a2b2c2d2e2f3031323334363738393a3b3c3d3e3f404142434445";
     uint256 internal constant L2_ROWS = 32768;
-    uint256 internal constant L2_MAIN = 69;
-    uint256 internal constant L2_OOD = 120;
-    uint256 internal constant L2_RESIDUALS = 114;
+    uint256 internal constant L2_MAIN = 70;
+    uint256 internal constant L2_OOD = 123;
+    uint256 internal constant L2_RESIDUALS = 116;
     uint256 internal constant L2_BLOWUP = 512;
     uint256 internal constant L2_QUERIES = 17;
     uint256 internal constant L2_GRINDING = 29;
     uint256 internal constant L2_ARITY = 8;
-    uint256 internal constant L2_FINAL_LEN = 64;
-    uint256 internal constant L1B_CONTEXT_BYTES = 8984;
-    bytes32 internal constant PROGRAM_ID = 0xffdeeeeb3449936c0291c21100b7e37b248a49ec0aabda321c48168d56925390;
+    uint256 internal constant L2_FINAL_LEN = 65;
+    uint256 internal constant L1B_CONTEXT_BYTES = 9032;
+    bytes32 internal constant PROGRAM_ID = 0xbbbd2665219018f248fb1c9f4dada14c3af0b44de983362fd56beb883735ed56;
 
     bytes internal constant ROUNDS =
         hex"13dcf33aba214f4630b3b654a1da6d831fc634ada6159b56937459964dc03466edd2ef2ca7949924ede9affde0e22f68"
@@ -64,7 +64,7 @@ library QuorumPrecomputed {
     }
 
     function openings(bytes calldata context) internal pure returns (bytes calldata) {
-        return context[336:7440];
+        return context[336:7464];
     }
 
     function traceBits(uint256 m) internal pure returns (uint256) {
@@ -81,12 +81,12 @@ library QuorumPrecomputed {
         uint256 publicEval
     ) internal pure {
         loadWide(r, openings(context));
-        r[296] = wide(z);
-        r[297] = wide(gamma);
-        r[298] = wide(beta);
-        r[299] = wide(publicEval);
-        r[300] = m << 170;
-        r[301] = uint256(m == 4 ? 0x158ee068c8241329 : m == 16 ? 0xcc9e5a57b8343b3f : 0x22e1fbf03f8b95d6) << 170;
+        r[297] = wide(z);
+        r[298] = wide(gamma);
+        r[299] = wide(beta);
+        r[300] = wide(publicEval);
+        r[301] = m << 170;
+        r[302] = uint256(m == 4 ? 0x158ee068c8241329 : m == 16 ? 0xcc9e5a57b8343b3f : 0x22e1fbf03f8b95d6) << 170;
     }
 
     function squareN(uint256 x, uint256 bits) internal pure returns (uint256) {
@@ -119,17 +119,23 @@ library QuorumPrecomputed {
                 u := or(shl(170, shr(192, v)), or(shl(85, and(shr(128, v), MASK)), and(shr(64, v), MASK)))
             }
             let d := add(r, 32)
-            for { let src := ood.offset } lt(src, add(ood.offset, ood.length)) { src := add(src, 96) } {
+            let src := ood.offset
+            let end := add(src, ood.length)
+            for {} iszero(gt(add(src, 96), end)) { src := add(src, 96) } {
                 mstore(d, open(src))
                 mstore(add(d, 32), open(add(src, 24)))
                 mstore(add(d, 64), open(add(src, 48)))
                 mstore(add(d, 96), open(add(src, 72)))
                 d := add(d, 128)
             }
+            for {} lt(src, end) { src := add(src, 24) } {
+                mstore(d, open(src))
+                d := add(d, 32)
+            }
         }
     }
 
-    function quotient(bytes calldata ood, uint256 start, uint256 zn) internal pure returns (uint256 value) {
+    function quotient8(bytes calldata ood, uint256 start, uint256 zn) internal pure returns (uint256 value) {
         assembly ("memory-safe") {
             function step(q, x, y, z, k) -> v {
                 let a := shr(128, q)
@@ -144,8 +150,8 @@ library QuorumPrecomputed {
             let x := shr(128, zn)
             let y := and(shr(64, zn), MASK)
             let z := and(zn, MASK)
-            value := shr(64, calldataload(add(begin, 144)))
-            for { let d := add(begin, 144) } gt(d, begin) {} {
+            value := shr(64, calldataload(add(begin, 168)))
+            for { let d := add(begin, 168) } gt(d, begin) {} {
                 d := sub(d, 24)
                 value := step(value, x, y, z, shr(64, calldataload(d)))
             }
@@ -179,7 +185,7 @@ library QuorumPrecomputed {
             }
             let power := shl(170, 1)
             alpha := expand(alpha)
-            for { let e := 247 } e { e := shr(1, e) } {
+            for { let e := 249 } e { e := shr(1, e) } {
                 if and(e, 1) { power := times(power, alpha) }
                 alpha := times(alpha, alpha)
             }

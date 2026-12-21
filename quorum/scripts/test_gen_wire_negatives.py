@@ -21,7 +21,7 @@ REQUIRED_CLASSES = {
     "preimage.policy", "preimage.digest", "preimage.field-rehashed-stale",
     "preimage.modexp-target", "l1b.root", "l1b.final", "l1b.grinding", "ood.l1b-base",
     "ood.l1b-quorum", "ood.l2", "l2.root", "l2.fri-root", "l2.final", "l2.grinding",
-    "l2.statement-binding",
+    "l2.statement-binding", "l2.salt", "l1b.c64", "l2.c64", "l1b.u7", "l2.u7",
 }
 WIRE_ERRORS = {
     "Shape", "Tag", "Statement", "Policy", "Preimage", "ModexpTarget",
@@ -59,7 +59,7 @@ def synthetic_base(kind):
     preimage = b"".join(words)
     return (
         root + gen.keccak256(preimage) + POLICY + bytes([gen.BASE_LAYOUTS[kind][0]])
-        + preimage + bytes(8_984 + 4_664) + b"\x91\x82\x73\x64"
+        + preimage + bytes(9_032 + 4_760) + b"\x91\x82\x73\x64"
     )
 
 
@@ -88,9 +88,9 @@ class CorpusTests(unittest.TestCase):
             "l2.multiproof", "end",
         )
         for kind, starts in (
-            ("execute", (0, 112, 113, 561, 897, 8001, 9537, 9545, 9641, 12521, 12665, 14201, 14209)),
-            ("cancel", (0, 112, 113, 401, 737, 7841, 9377, 9385, 9481, 12361, 12505, 14041, 14049)),
-            ("rotate", (0, 112, 113, 529, 865, 7969, 9505, 9513, 9609, 12489, 12633, 14169, 14177)),
+            ("execute", (0, 112, 113, 561, 897, 8025, 9585, 9593, 9689, 12641, 12785, 14345, 14353)),
+            ("cancel", (0, 112, 113, 401, 737, 7865, 9425, 9433, 9529, 12481, 12625, 14185, 14193)),
+            ("rotate", (0, 112, 113, 529, 865, 7993, 9553, 9561, 9657, 12609, 12753, 14313, 14321)),
         ):
             with self.subTest(kind=kind):
                 length = len(synthetic_base(kind))
@@ -104,7 +104,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(set(corpus), {"version", "programId", "runtimeHashes", "bases", "cases"})
         self.assertEqual(corpus["version"], 2)
         self.assertEqual(corpus["programId"],
-                         "0xffdeeeeb3449936c0291c21100b7e37b248a49ec0aabda321c48168d56925390")
+                         "0xbbbd2665219018f248fb1c9f4dada14c3af0b44de983362fd56beb883735ed56")
         self.assertEqual(corpus["runtimeHashes"], dict.fromkeys(
             ("transcriptAndFri", "wrapBinding", "wrapAirEval", "recAirEval", "foldEval")
         ))
@@ -117,7 +117,7 @@ class CorpusTests(unittest.TestCase):
             })
 
         cases = corpus["cases"]
-        self.assertEqual(len(REQUIRED_CLASSES), 42)
+        self.assertEqual(len(REQUIRED_CLASSES), 47)
         self.assertEqual({case["class"] for case in cases}, REQUIRED_CLASSES)
         self.assertEqual(len(cases), len({case["id"] for case in cases}))
         self.assertEqual({op["op"] for case in cases for op in case["ops"]}, OPS)
@@ -197,9 +197,9 @@ class CorpusTests(unittest.TestCase):
             {"op": "rehashPreimage"}, {"op": "argStatementHash", "value": "recompute"},
         ])
         self.assertEqual(proof[48:80].hex(),
-                         "1b21a43337920f8c033406babdd4344a67992eab1d5e223f742b5bb6ce943923")
+                         "58bcca0b693054af71f81463ad23c0cf74fdb40409e76f8b11b62c306d7ac956")
         self.assertEqual(digest.hex(),
-                         "2157d149331352c234d54732e277ba71fd3b6bc1741128587a64dde38c99201c")
+                         "28743215ab1bc95e7446eccf854c813e11e8b1d19938c4c58070c130c954b5a4")
 
     def test_coherent_rebindings_keep_stark_bytes(self):
         rebound = {
@@ -239,7 +239,7 @@ class CorpusTests(unittest.TestCase):
         cases = {case["id"]: case for case in gen.build_corpus()["cases"]}
         for category, offset in (
             ("l1b.root", 561), ("ood.l1b-base", 897), ("ood.l1b-quorum", 5145),
-            ("l1b.final", 8001), ("ood.l2", 9641), ("l2.final", 12665),
+            ("l1b.final", 8025), ("ood.l2", 9689), ("l2.final", 12785),
         ):
             with self.subTest(category=category):
                 base = bytearray(synthetic_base("execute"))

@@ -53,7 +53,7 @@ fn degree_guards_include_strict_alias_bound() {
 fn rows_and_slots_charge_every_salted_tree_and_the_wider_quotient() {
     for (budget, free, prefixes, extra, remaining) in [
         (Budget::l1a(), 972, 48 * 7, 48, 588),
-        (Budget::l1b(), 413, 30 * 7, 30, 173),
+        (Budget::l1b(), 409, 30 * 7, 30, 169),
         (Budget::l2(C16), 57, 6, 1, 50),
         (Budget::l2(C64), 29, 7, 1, 21),
         (Budget::l2(C128), 21, 7, 1, 13),

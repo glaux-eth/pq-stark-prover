@@ -87,14 +87,14 @@ class ModelTests(unittest.TestCase):
         )
         # Selector, nine head words, two lengths, one target word and padded proof.
         calldata = 4 + 12 * 32 + ((fixture.stat().st_size + 31) // 32) * 32
-        self.assertEqual(calldata, 99_620)
+        self.assertEqual(calldata, 104_388)
         for row in report["profiles"]:
             tx = row["modeled_transactions"]["quorum_execute"]
             self.assertEqual(tx["calldata_bytes"], calldata)
-            self.assertEqual(tx["rlp_tx_bytes"], 99_736)
-            self.assertEqual(tx["execution_gas"], 3_103_691)
-            self.assertEqual(tx["eip7623_floor_gas"], 4_005_800)
-            self.assertEqual(tx["total_gas"], 4_718_611)
+            self.assertEqual(tx["rlp_tx_bytes"], 104_504)
+            self.assertEqual(tx["execution_gas"], 3_799_068)
+            self.assertEqual(tx["eip7623_floor_gas"], 4_196_520)
+            self.assertEqual(tx["total_gas"], 5_490_276)
             self.assertIs(tx["fits_128kib"], True)
             self.assertIs(tx["fits_eip7825"], True)
 

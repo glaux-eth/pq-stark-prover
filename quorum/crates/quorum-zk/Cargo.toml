@@ -9,6 +9,7 @@ license = "MIT"
 fixtures = []
 
 [dependencies]
+air = { path = "../../../crates/air" }
 pq-field = { path = "../../../crates/pq-field" }
 pq-hash = { path = "../../../crates/pq-hash" }
 stark-core = { path = "../../../crates/stark-core" }
