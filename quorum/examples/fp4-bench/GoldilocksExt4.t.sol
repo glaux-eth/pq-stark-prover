@@ -3,6 +3,14 @@ pragma solidity 0.8.30;
 
 import {GoldilocksExt4 as F, GoldilocksExt4Bench} from "./GoldilocksExt4.sol";
 
+contract Fp4SliceHarness {
+    function absorb(uint256[] memory values) external pure returns (bytes32, uint128) {
+        F.K384State memory t = F.K384State(0, 0);
+        F.k384AbsorbFp4Slice(t, values);
+        return (t.hi, t.lo);
+    }
+}
+
 /// Bit-for-bit parity with the golden vectors in fp4/src/lib.rs, plus isolated gas probes through
 /// GoldilocksExt4Bench. Run with -vv to print the gas and runtime-size logs.
 contract GoldilocksExt4Test {
@@ -76,7 +84,11 @@ contract GoldilocksExt4Test {
     }
 
     function _expectRevert(bytes memory callData, bytes4 selector) private view {
-        (bool ok, bytes memory ret) = address(bench).staticcall(callData);
+        _expectRevert(address(bench), callData, selector);
+    }
+
+    function _expectRevert(address target, bytes memory callData, bytes4 selector) private view {
+        (bool ok, bytes memory ret) = target.staticcall(callData);
         require(!ok, "call should revert");
         require(keccak256(ret) == keccak256(abi.encodePacked(selector)), "revert selector");
     }
@@ -179,6 +191,41 @@ contract GoldilocksExt4Test {
         require(F.isCanonical(x) && F.isCanonical(inverse), "canonical outputs");
     }
 
+    function testArithmeticReducesNoncanonicalLimbs() public pure {
+        uint256[3] memory edges = [P, P + 1, MAX64];
+        uint256 y = F.pack(uint64(MAX64), uint64(P), 7, uint64(P + 1));
+        uint256 reducedY = F.pack(uint64(MAX64 - P), 0, 7, 1);
+        for (uint256 i; i < edges.length; ++i) {
+            uint256 x = _splat(edges[i]);
+            uint256 reducedX = _splat(edges[i] % P);
+            _checkReducedArithmetic(x, reducedX, y, reducedY);
+            _checkReducedArithmetic(y, reducedY, x, reducedX);
+        }
+        (bool ok, uint256 inverse) = F.inv(_splat(P));
+        require(!ok && inverse == 0, "inverse of unreduced zero");
+    }
+
+    function _checkReducedArithmetic(uint256 x, uint256 rx, uint256 y, uint256 ry) private pure {
+        _expectCanonical(F.add(x, y), F.add(rx, ry));
+        _expectCanonical(F.sub(x, y), F.sub(rx, ry));
+        _expectCanonical(F.neg(x), F.neg(rx));
+        _expectCanonical(F.mul(x, y), F.mul(rx, ry));
+        _expectCanonical(F.square(x), F.square(rx));
+        _expectCanonical(F.scale(x, type(uint256).max), F.scale(rx, type(uint256).max % P));
+        _expectCanonical(F.frobenius(x), F.frobenius(rx));
+        uint256 n = F.norm(x);
+        require(n < P && n == F.norm(rx), "reduced norm");
+        (bool ok, uint256 inverse) = F.inv(x);
+        (bool expectedOk, uint256 expected) = F.inv(rx);
+        require(ok == expectedOk && ok == (rx != 0), "reduced inverse status");
+        _expectCanonical(inverse, expected);
+        _expectCanonical(F.pow(x, 13), F.pow(rx, 13));
+    }
+
+    function _expectCanonical(uint256 actual, uint256 expected) private pure {
+        require(_naiveCanonical(actual) && actual == expected, "canonical arithmetic result");
+    }
+
     // Encoding
 
     function testBigEndianEvmWordGoldenVector() public pure {
@@ -223,6 +270,17 @@ contract GoldilocksExt4Test {
     }
 
     // K384
+
+    function testK384AbsorbFp4SliceRejectsNoncanonicalLimbs() public {
+        Fp4SliceHarness harness = new Fp4SliceHarness();
+        uint256[] memory values = new uint256[](3);
+        for (uint256 i; i < values.length; ++i) {
+            values[i] = P << (64 * i);
+            bytes memory data = abi.encodeCall(Fp4SliceHarness.absorb, (values));
+            _expectRevert(address(harness), data, F.NoncanonicalFp4.selector);
+            values[i] = F.ONE;
+        }
+    }
 
     function testK384SolidityHashVectorsAndRateBoundaries() public pure {
         bytes memory input = new bytes(192);
@@ -314,6 +372,17 @@ contract GoldilocksExt4Test {
         require(F.k384SqueezeBits(t, 0) == 0, "squeeze_bits(0)");
         d = hex"2ef5c76320eb30a57dc74a4ee76ad09137f583858e1a53bf66c060551268cabcb547122b742242c44b674a37cb742776";
         _expectState(t, d, "final state");
+    }
+
+    function testK384DrawQueryIndexBoundaryDomains() public pure {
+        F.K384State memory t = F.k384Init("bounds");
+        F.K384State memory referenceState = F.K384State(t.hi, t.lo);
+        require(F.k384DrawQueryIndex(t, 1) == 0, "singleton domain");
+        require(F.k384SqueezeBits(referenceState, 0) == 0, "zero bits");
+        require(t.hi == referenceState.hi && t.lo == referenceState.lo, "singleton advances state");
+        require(F.k384DrawQueryIndex(t, 1 << 32) == 0x4a6e3491, "largest domain");
+        require(F.k384SqueezeBits(referenceState, 32) == 0x4a6e3491, "32 bits");
+        require(t.hi == referenceState.hi && t.lo == referenceState.lo, "largest domain state");
     }
 
     function testK384RejectsBadWidthsAndDomainsWithoutAdvancing() public view {
@@ -467,7 +536,8 @@ contract GoldilocksExt4Test {
         }
         uint256 x = _fp() | 1;
         uint256 beta = _fp4();
-        (, uint256 xInv) = F.fpInv(x);
+        (bool ok, uint256 xInv) = F.fpInv(x);
+        require(ok, "x invertible");
         (uint256 r, uint256 gasUsed) = bench.friFold8(evals, xInv, beta);
         require(r == F.friFold8Fp4(evals, xInv, beta), "bench friFold8");
         emit log_named_uint("GoldilocksExt4.friFold8Fp4 gas", gasUsed);

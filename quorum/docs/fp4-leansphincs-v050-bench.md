@@ -23,7 +23,7 @@ code lives in [`quorum/examples/fp4-bench`](../examples/fp4-bench/README.md). Th
 | Function | Approach |
 | --- | --- |
 | `add`, `sub`, `neg` | Per-limb `ADDMOD`. Subtraction adds `2p - b`, which is positive for every 64-bit limb |
-| `mul` | Direct unpacked schoolbook with lazy reduction: 16 `MUL`, one `MOD` per coefficient. Every unreduced coefficient stays below `2^133`. Karatsuba over `Fp2` trades a 5-gas `MUL` for an `ADD` plus a `SUB` with a `2p` offset, so it saves nothing on the EVM |
+| `mul` | Schoolbook multiplication uses 16 limb products and one `MOD` per coefficient. The largest unreduced coefficient is at most `22 × (2^64 - 1)^2 < 2^133` |
 | `square` | 10 limb products |
 | `frobenius` | `(a, 2^48 b, -c, -2^48 d)`, as in `Fp4::frobenius` |
 | `norm` | Tower norm through `Fp2 = Fp[v] / (v² - 7)`, `v = w²`. It equals the product of the four Frobenius conjugates that `Fp4::norm` computes |
@@ -37,13 +37,15 @@ K384 follows [`fp4/src/k384.rs`](../../fp4/src/k384.rs). `k384Hash` concatenates
 when it is empty. `k384SqueezeFp4` makes four tag-`0x05` draws, and each rejects and redraws a word
 `≥ p`. `k384SqueezeOod` redraws the whole value while `d = 0`. `k384SqueezeOodFirstTry` leaves the state
 unchanged on any rejection. Grinding (`0x07`), nonce absorption (`0x04`) and query draws (`0x06`) mirror
-the Rust widths. Invalid widths revert with `K384WidthTooLarge()` and invalid domains with
-`K384InvalidDomain()`.
+the Rust widths. Above 32 bits, `k384ValidNonce` and `k384AbsorbNonce` return false without advancing
+the state. `k384Grind` and `k384SqueezeBits` revert with `K384WidthTooLarge()`. `k384DrawQueryIndex`
+reverts with `K384InvalidDomain()` for zero or a non-power of two and `K384WidthTooLarge()` for a
+power of two above `2^32`.
 
 ## Golden parity
 
-Every golden vector in [`fp4/src/lib.rs`](../../fp4/src/lib.rs) is checked in
-[`GoldilocksExt4.t.sol`](../examples/fp4-bench/GoldilocksExt4.t.sol):
+The following tests in [`GoldilocksExt4.t.sol`](../examples/fp4-bench/GoldilocksExt4.t.sol) cover
+field and transcript vectors from [`fp4/src/lib.rs`](../../fp4/src/lib.rs).
 
 | Rust vector | Solidity test |
 | --- | --- |
@@ -51,13 +53,17 @@ Every golden vector in [`fp4/src/lib.rs`](../../fp4/src/lib.rs) is checked in
 | `7^((p - 1) / 4) = 2^48`, Euler's criterion for `7` and `-7` | `testConstantsAndEulerCriterion` |
 | `Fp::new` edges, base inverses, `x^p = x` | `testBaseFieldEdgesAndInverses` |
 | `W.frobenius() == Fp4([0, 1 << 48, 0, 0])`, `W.norm() == -7`, `ZERO.inv() == None`, `ONE.inv() == ONE` | `testFrobeniusNormInverseGolden` |
-| Field axioms, `x^p`, four-step Frobenius cycle, conjugate product, multiplicative norm, inverses | `testQuarticFieldAxiomsFrobeniusNormAndInverses` (32 xorshift draws from the Rust seed) |
+| Field axioms, `x^p`, four-step Frobenius cycle, conjugate product, multiplicative norm, inverses | `testQuarticFieldAxiomsFrobeniusNormAndInverses` (32 triples of `Fp4` values from the Rust seed) |
 | Big-endian word `0x0102…3738` | `testBigEndianEvmWordGoldenVector` |
 | `P`, `P + 1` and `u64::MAX` at byte offsets `0, 8, 16, 24` | `testBigEndianEncodingRejectsEachNoncanonicalLimb`, `testIsCanonicalMatchesLimbwiseCheck` |
 | K384 Leaf, PublicInputs rate boundaries (133, 134, 135, 192 B) and Inner digests | `testK384SolidityHashVectorsAndRateBoundaries` |
 | `init`, `absorb_bytes`, `squeeze_fp4`, `squeeze_ood`, `squeeze_ood_first_try`: `d75717e4… → Fp4(5f157be3…)` and state `3fdfc33a…` | `testK384TranscriptUsesFourSuccessiveBigEndianSqueezes` |
 | `absorb_fp4`, `absorb_fp4_slice`, `grind(8) == 45`, `absorb_nonce`, `draw_query_index(2^24) == 0xe174c4`, `draw_query_index(2^22) == 0x089990`, `squeeze_bits(32) == 0x334a31e7` | `testK384QuarticTranscriptAndPowVectors` |
 | Bad widths and domains leave the state unchanged. An empty slice still transitions | `testK384RejectsBadWidthsAndDomainsWithoutAdvancing` |
+
+`testArithmeticReducesNoncanonicalLimbs` compares arithmetic on unreduced and reduced inputs.
+`testK384AbsorbFp4SliceRejectsNoncanonicalLimbs` checks the first, middle and last slice positions.
+`testK384DrawQueryIndexBoundaryDomains` checks the index and transcript state for sizes `1` and `2^32`.
 
 `horner65` and `friFold8Fp4` have no Rust counterpart. `testHorner65MatchesPowerSum` compares `horner65`
 with an explicit power sum. `testFriFold8MatchesSplitPolynomial` evaluates a random degree-15 polynomial on

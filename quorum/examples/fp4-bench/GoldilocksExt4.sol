@@ -103,8 +103,7 @@ library GoldilocksExt4 {
     }
 
     /// Schoolbook product with w^4 = 7. Each limb product is below 2^128 and each unreduced coefficient
-    /// below 2^133, so one MOD per coefficient suffices. On the EVM, MUL and MOD cost the same as ADD plus
-    /// SUB, so Karatsuba over Fp2 saves no gas here.
+    /// below 2^133, so one MOD per coefficient suffices. The largest coefficient has weight 1 + 3 * 7 = 22.
     function mul(uint256 x, uint256 y) internal pure returns (uint256 r) {
         assembly ("memory-safe") {
             let a0 := shr(192, x)

@@ -44,7 +44,7 @@ diff <(jq -r .deployedBytecode.object quorum/target/fp4-bench-out/GoldilocksExt4
 ## Measurements
 
 Measured with Solidity 0.8.30 (`via_ir = false`, 10,000 optimizer runs, no metadata) on both Prague and
-Osaka profiles (`22/22` tests passing, byte-identical `GoldilocksExt4Bench` runtime bytecode):
+Osaka profiles with byte-identical `GoldilocksExt4Bench` runtime bytecode.
 
 | Probe | Prague gas | Osaka gas |
 | --- | ---: | ---: |
