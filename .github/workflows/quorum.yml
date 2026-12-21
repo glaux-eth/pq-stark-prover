@@ -102,3 +102,11 @@ jobs:
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/safe-9of12 \
             forge test --offline --out quorum/target/safe-9of12-out-osaka --cache-path quorum/target/safe-9of12-cache-osaka \
             --match-path 'quorum/examples/safe-9of12/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/fp4-bench \
+            forge test --offline --out quorum/target/fp4-bench-out --cache-path quorum/target/fp4-bench-cache \
+            --match-path 'quorum/examples/fp4-bench/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/fp4-bench \
+            forge test --offline --out quorum/target/fp4-bench-out-osaka --cache-path quorum/target/fp4-bench-cache-osaka \
+            --match-path 'quorum/examples/fp4-bench/*.t.sol' -vv
