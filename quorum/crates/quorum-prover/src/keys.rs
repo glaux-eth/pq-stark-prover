@@ -17,3 +17,24 @@ pub fn dummy_signature() -> slh_dsa::Signature {
     let (_, sk) = slh_dsa::keygen_internal([0x51; 16], [0x52; 16], [0x53; 16]);
     slh_dsa::sign_pure(&sk, &DUMMY_MSG, None)
 }
+
+/// Big-endian commitments for the three layers used by the checkpointed fold.
+pub(crate) fn checkpoint_pins(capacity: crate::Capacity) -> Vec<u8> {
+    use quorum_air::{encoding::encode_hash, l0};
+    let index = crate::Capacity::ALL
+        .iter()
+        .position(|&c| c == capacity)
+        .unwrap();
+    let mut pins = Vec::new();
+    pins.extend(encode_hash(l0::vk_digest_slh_l0()));
+    pins.extend(encode_hash(l0::slh_l0_key().root.unwrap()));
+    for limbs in [
+        QUORUM_L1A_VK_DIGEST,
+        QUORUM_L1A_PREP_ROOT,
+        QUORUM_L1B_PREP_ROOTS[index],
+    ] {
+        pins.extend(limbs.into_iter().flat_map(u64::to_be_bytes));
+    }
+    pins.extend(QUORUM_L1B_VK_DIGESTS[index]);
+    pins
+}

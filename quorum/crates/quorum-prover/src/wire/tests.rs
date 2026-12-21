@@ -30,7 +30,7 @@ fn action(tag: u8, root: quorum_air::DigestBytes, policy: Word) -> ActionPreimag
         rotate[10] = Policy::new(Mode::Weighted, 64, 3, 2).unwrap().to_bytes();
         rotate[11][31] = 1;
         rotate[12][24..].fill(0xff);
-        ActionPreimage::Rotate(rotate)
+        ActionPreimage::Rotate(RotatePreimage(rotate))
     } else {
         let mut cancel: [Word; CANCEL_WORDS] = execute[..CANCEL_WORDS].try_into().unwrap();
         cancel[0] = CANCEL_TAG;
@@ -90,7 +90,7 @@ fn exact_wire_round_trip() {
         let words = wire[113..start].as_chunks::<32>().0;
         let action = match tag {
             EXECUTE => ActionPreimage::Execute(words.try_into().unwrap()),
-            ROTATE => ActionPreimage::Rotate(words.try_into().unwrap()),
+            ROTATE => ActionPreimage::Rotate(RotatePreimage(words.try_into().unwrap())),
             _ => ActionPreimage::Cancel(words.try_into().unwrap()),
         };
         assert_eq!(
@@ -364,6 +364,7 @@ fn rotate_builder_binds_successor_and_rejects_lockout() {
     let ActionPreimage::Rotate(words) = &preimage else {
         panic!()
     };
+    let words = words.words();
     assert_eq!(words[1], context.chain_id);
     assert_eq!(words[2][12..], context.controller);
     assert_eq!(words[7][24..], context.rotation_nonce.to_be_bytes());

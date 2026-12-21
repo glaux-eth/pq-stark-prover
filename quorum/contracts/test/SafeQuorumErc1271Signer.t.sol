@@ -30,7 +30,7 @@ contract SafeTxWireProbe is IQuorumProofVerifier {
 abstract contract SignerTestBase is QuorumTestBase {
     function _probeAdapter() internal returns (ZeroDkgQuorumVerifierAdapter) {
         address probe = _deployArtifact("SafeQuorumErc1271Signer.t.sol:SafeTxWireProbe", "");
-        return new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(probe));
+        return ZeroDkgQuorumVerifierAdapter(_deploy("ZeroDkgQuorumVerifierAdapter", abi.encode(probe)));
     }
 }
 
@@ -164,12 +164,14 @@ contract SafeQuorumErc1271SignerTest is SignerTestBase {
         ZeroDkgQuorumVerifierAdapter broken = new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
         require(!broken.verifyQuorum(commitment, digest, policy, vm.readFileBinary(FIXTURE)), "invalid hub response");
         SafeQuorumErc1271Signer other = new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, lo, policy);
-        require(other.isValidSignature(digest, "") == INVALID, "invalid adapter response");
+        require(other.isValidSignature(digest, new bytes(Wire.PREFIX_BYTES)) == INVALID, "invalid adapter response");
     }
 
     function testSafeTxWireBinding() public {
         ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
-        ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(wireOnly, root, lo, policy);
+        ZeroDkgSafeTxSigner owner = ZeroDkgSafeTxSigner(
+            _deployArtifact("SafeQuorumErc1271Signer.sol:ZeroDkgSafeTxSigner", abi.encode(wireOnly, root, lo, policy))
+        );
         bytes32 txHash = keccak256("example Safe transaction");
         uint64 validAfter = 100;
         uint64 validUntil = 200;
@@ -190,7 +192,9 @@ contract SafeQuorumErc1271SignerTest is SignerTestBase {
                 == INVALID,
             "direct digest fallback"
         );
-        ZeroDkgSafeTxSigner other = new ZeroDkgSafeTxSigner(wireOnly, root, lo, policy);
+        ZeroDkgSafeTxSigner other = ZeroDkgSafeTxSigner(
+            _deployArtifact("SafeQuorumErc1271Signer.sol:ZeroDkgSafeTxSigner", abi.encode(wireOnly, root, lo, policy))
+        );
         require(other.isValidSignature(txHash, envelope) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
         require(owner.isValidSignature(txHash, envelope) == INVALID, "chain binding");
@@ -418,7 +422,59 @@ contract ZeroDkgErc1271DigestSignerTest is SignerTestBase {
     }
 }
 
+contract QuorumSignerPolicyTest is SignerTestBase {
+    function testRejectRotationAcceptedByWireParser() public {
+        ZeroDkgQuorumVerifierAdapter adapter = _probeAdapter();
+        SafeQuorumErc1271Signer signer = new SafeQuorumErc1271Signer(adapter, ROOT, LO, POLICY);
+        bytes memory domain =
+            abi.encode(Wire.ROTATE_TAG, block.chainid, address(signer), Runtime.PROGRAM_ID, ROOT, LO, POLICY);
+        bytes memory rotation = abi.encode(uint64(0), ROOT, LO, POLICY + (1 << 96), uint64(0), type(uint64).max);
+        bytes32 digest = keccak256(bytes.concat(domain, rotation));
+        bytes memory proof = abi.encodePacked(
+            ROOT,
+            LO,
+            digest,
+            POLICY,
+            Wire.TAG_ROTATE,
+            domain,
+            rotation,
+            new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+        );
+        require(adapter.verifyQuorum(COMMITMENT, digest, POLICY, proof), "rotation wire");
+        require(signer.isValidSignature(digest, proof) == 0xffffffff, "rotation accepted");
+    }
+
+    function testRejectInvalidPolicy() public {
+        address target = address(0x2000);
+        vm.etch(target, hex"600160005260206000f3");
+        vm.expectRevert(SafeQuorumErc1271Signer.InvalidPolicy.selector);
+        new SafeQuorumErc1271Signer(IQuorumVerifier(target), ROOT, LO, POLICY | 1);
+    }
+
+    function testRejectRotateAndUnknownTagEvenWithAcceptingVerifier() public {
+        address target = address(0x2000);
+        vm.etch(target, hex"600160005260206000f3");
+        SafeQuorumErc1271Signer signer = new SafeQuorumErc1271Signer(IQuorumVerifier(target), ROOT, LO, POLICY);
+        bytes memory proof = abi.encodePacked(ROOT, LO, bytes32(0), POLICY, Wire.TAG_CANCEL);
+        require(signer.isValidSignature(bytes32(0), proof) == IERC1271.isValidSignature.selector);
+        proof[Wire.STATEMENT_BYTES] = bytes1(Wire.TAG_ROTATE);
+        require(signer.isValidSignature(bytes32(0), proof) == 0xffffffff, "rotate");
+        proof[Wire.STATEMENT_BYTES] = 0x03;
+        require(signer.isValidSignature(bytes32(0), proof) == 0xffffffff, "unknown discriminant 3");
+    }
+}
+
 contract QuorumAdapterRootTest is QuorumTestBase {
+    function testRejectNoncanonicalRootWithMatchingCommitment() public {
+        address target = address(0x2000);
+        vm.etch(target, hex"600160005260206000f3");
+        IQuorumVerifier adapter = new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
+        bytes16 lo = bytes16(uint128(0xffffffff00000001));
+        bytes memory proof = abi.encodePacked(ROOT, lo, bytes32(0), POLICY);
+        bytes32 commitment = keccak256(abi.encodePacked(ROOT, lo));
+        require(!adapter.verifyQuorum(commitment, bytes32(0), POLICY, proof));
+    }
+
     // The verifier accepts every statement, isolating the adapter's own checks.
     function testAdapterBindsAllRootBytesBeforeDispatch() public {
         address target = address(0x2000);

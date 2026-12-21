@@ -71,9 +71,9 @@ class TransactionTests(unittest.TestCase):
                 self.assertEqual(busy["total_gas"], 22_000 + standard)
 
     def test_gas_cap_includes_base_and_standard_calldata(self):
-        available = 16_777_216 - 21_000 - 16 * 100_177
+        available = 16_777_216 - 21_000 - 16 * 104_388
         for offset in (-1, 0, 1):
-            tx = bench.transaction(100_177, available + offset)
+            tx = bench.transaction(104_388, available + offset)
             self.assertEqual(tx["total_gas"], 16_777_216 + offset)
             self.assertIs(tx["fits_eip7825"], offset <= 0)
 
@@ -101,9 +101,9 @@ class TransactionTests(unittest.TestCase):
 class BreakEvenTests(unittest.TestCase):
     def test_pending_slh_gas_preserves_size_thresholds(self):
         slh = bench.Regime("raw", 7856, None)
-        proof = bench.Regime("proof", 98_929, 1, False)
+        proof = bench.Regime("proof", 103_993, 1, False)
         result = bench.break_even(slh, {"proof": proof})
-        self.assertEqual(result["proof"], {"calldata_t": 13, "total_gas_t": None})
+        self.assertEqual(result["proof"], {"calldata_t": 14, "total_gas_t": None})
         self.assertEqual(result["slh_first_over_128kib"], 17)
         self.assertIsNone(result["slh_first_over_eip7825"])
         self.assertIsNone(result["slh_first_over_either"])
@@ -161,9 +161,13 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(report["schema_version"], 1)
         self.assertEqual(report["assumptions"]["gossip_limit_bytes"], 131_072)
         self.assertEqual(report["assumptions"]["eip7825_gas_cap"], 16_777_216)
+        self.assertEqual(report["assumptions"]["quorum_profile"], "blinded")
+        lean = report["assumptions"]["lean_sphincs"]
+        self.assertEqual(lean["scheme_id"], "0x02")
+        self.assertEqual((lean["public_key_bytes"], lean["signing_hash_bytes"]), (40, 40))
         profiles = [(3, 5), (8, 11), (9, 12), (10, 13), (16, 21), (20, 32), (64, 128), (100, 100)]
-        raw = {"slh": (7856, 856_821), "lean0": (5646, 21_200), "lean1": (6772, 91_330)}
-        quorum = {"quorum_verify": 98_929, "quorum_execute": 100_177}
+        raw = {"slh": (7856, 856_821), "lean1": (6772, 91_330)}
+        quorum = {"quorum_verify": 103_993, "quorum_execute": 104_388}
         self.assertEqual(
             [(r["t"], r["n"], r["regime"]) for r in report["rows"]],
             [(t, n, key) for t, n in profiles for key in (*raw, *quorum)],
@@ -197,35 +201,35 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(row["calldata_bytes"], quorum[name])
                 self.assertEqual(row["eip7623_floor_gas"], 21_000 + 40 * quorum[name])
                 self.assertTrue(row["fits_128kib"])
-                for key in ("execution_gas", "total_gas", "fits_eip7825"):
-                    self.assertIsNone(row[key])
+                gas, total = (3_685_169, 5_370_057) if name == "quorum_verify" else (3_799_068, 5_490_276)
+                self.assertEqual(row["execution_gas"], gas)
+                self.assertEqual(row["total_gas"], total)
+                self.assertTrue(row["fits_eip7825"])
         self.assertEqual(
             report["break_even"],
             {
                 "slh_first_over_128kib": 17,
                 "slh_first_over_eip7825": 18,
                 "slh_first_over_either": 17,
-                "quorum_verify": {"calldata_t": 13, "total_gas_t": None},
-                "quorum_execute": {"calldata_t": 13, "total_gas_t": None},
+                "quorum_verify": {"calldata_t": 14, "total_gas_t": 6},
+                "quorum_execute": {"calldata_t": 14, "total_gas_t": 6},
             },
         )
 
     def test_measured_gas_inputs_are_independent(self):
         report = self.report("--quorum-verify-gas", 1, "--quorum-execute-gas", 5_000_000)
         verify, execute = report["rows"][-2:]
-        self.assertEqual(verify["total_gas"], 3_978_160)
-        self.assertEqual(execute["total_gas"], 6_623_832)
+        self.assertEqual(verify["total_gas"], 4_180_720)
+        self.assertEqual(execute["total_gas"], 6_691_208)
         self.assertIs(execute["fits_eip7825"], True)
         self.assertEqual(report["break_even"]["quorum_verify"]["total_gas_t"], 5)
         self.assertEqual(report["break_even"]["quorum_execute"]["total_gas_t"], 7)
-        for option, pending in (
+        for option, unchanged in (
             ("--quorum-verify-gas", "quorum_execute"),
             ("--quorum-execute-gas", "quorum_verify"),
         ):
             partial = self.report(option, 123)
-            self.assertIsNone(partial["break_even"][pending]["total_gas_t"])
-            for row in partial["rows"]:
-                self.assertEqual(row["total_gas"] is None, row["regime"] == pending)
+            self.assertEqual(partial["regimes"][unchanged], self.report()["regimes"][unchanged])
 
     def test_profiles_and_all_size_and_raw_gas_overrides(self):
         self.profiles.write_text('[{"t": 2, "n": 7}, {"t": 1, "n": 1}]', encoding="utf-8")
@@ -236,10 +240,6 @@ class CommandTests(unittest.TestCase):
             10,
             "--slh-gas",
             11,
-            "--lean0-sig-bytes",
-            20,
-            "--lean0-gas",
-            21,
             "--lean1-sig-bytes",
             30,
             "--lean1-gas",
@@ -249,10 +249,10 @@ class CommandTests(unittest.TestCase):
             "--quorum-calldata-bytes",
             50,
         )
-        self.assertEqual(len(report["rows"]), 10)
+        self.assertEqual(len(report["rows"]), 8)
         self.assertEqual(
-            [(row["calldata_bytes"], row["execution_gas"]) for row in report["rows"][:5]],
-            [(20, 22), (40, 42), (60, 62), (40, None), (50, None)],
+            [(row["calldata_bytes"], row["execution_gas"]) for row in report["rows"][:4]],
+            [(20, 22), (60, 62), (40, 3_685_169), (50, 3_799_068)],
         )
         self.assertEqual(report["break_even"]["quorum_execute"]["calldata_t"], 6)
         self.assertIn("2-of-7", bench.markdown(report))
@@ -268,15 +268,16 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(md.count("### "), 8)
         for phrase in (
             "draft, non-NIST",
-            "hegota-devnet-0",
-            "hegota-devnet-1",
-            "PR #90",
+            "SCHEME_ID = 0x02",
+            "EIPs#12932",
+            "40 B public key and 40 B signing hash",
+            "5,490,276",
             "16 gas per nonzero byte",
             "40 per nonzero byte",
             "EIP-7623",
             "EIP-7825",
             "128 KiB",
-            "controller.execute | 13 | pending",
+            "controller.execute | 14 | 6",
             "100-of-100",
             "125,696",
         ):
@@ -301,7 +302,7 @@ class CommandTests(unittest.TestCase):
             "--quorum-proof-bytes",
             "--quorum-calldata-bytes",
             "--slh-gas",
-            "--lean0-sig-bytes",
+            "--lean1-sig-bytes",
             "--lean1-gas",
         ):
             for value in invalid:

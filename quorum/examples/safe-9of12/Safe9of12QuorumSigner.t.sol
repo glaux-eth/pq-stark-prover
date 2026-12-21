@@ -172,12 +172,12 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         require(fixtureSigner.isValidSignature(digest, truncated) == INVALID, "truncated");
 
         bytes memory badTag = new bytes(Wire.PREFIX_BYTES);
-        badTag[Wire.STATEMENT_BYTES] = 0x02;
+        badTag[Wire.STATEMENT_BYTES] = 0x03;
         bytes[] memory junk = new bytes[](5);
         junk[0] = "";
         junk[1] = hex"ff";
         junk[2] = new bytes(Wire.STATEMENT_BYTES); // missing discriminant
-        junk[3] = badTag; // unknown discriminant 2
+        junk[3] = badTag; // unknown discriminant 3
         junk[4] = new bytes(proof.length); // full length, zero statement
         for (uint256 i; i < junk.length; ++i) {
             require(fixtureSigner.isValidSignature(digest, junk[i]) == INVALID, "malformed (harness)");
@@ -235,13 +235,23 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         require(fixtureSigner.isValidSignature(digest, proof) == MAGIC, "restored code");
     }
 
+    function testRejectRotateEvenWithAcceptingVerifier() public {
+        address target = address(0x3001);
+        vm.etch(target, ALWAYS_TRUE);
+        Safe9of12QuorumSigner owner = new Safe9of12QuorumSigner(target, root, lo, EPOCH);
+        bytes memory wire = new bytes(Wire.PREFIX_BYTES);
+        wire[Wire.STATEMENT_BYTES] = bytes1(Wire.TAG_ROTATE);
+        require(owner.isValidSignature(digest, abi.encodePacked(uint64(0), type(uint64).max, wire)) == INVALID);
+    }
+
     function testVerifierFailureModesReturnInvalid() public {
         address okTarget = address(0x3001);
         vm.etch(okTarget, ALWAYS_TRUE);
         Safe9of12QuorumSigner alwaysTrue = new Safe9of12QuorumSigner(okTarget, root, lo, EPOCH);
         require(
-            alwaysTrue.isValidSignature{gas: 5_000_000}(bytes32(0), abi.encodePacked(uint64(0), type(uint64).max))
-                == MAGIC,
+            alwaysTrue.isValidSignature{gas: 5_000_000}(
+                bytes32(0), abi.encodePacked(uint64(0), type(uint64).max, new bytes(Wire.PREFIX_BYTES))
+            ) == MAGIC,
             "positive control reaches verifier"
         );
         _checkFailure(hex"60006000fd"); // revert
@@ -257,8 +267,9 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         vm.etch(target, code);
         Safe9of12QuorumSigner broken = new Safe9of12QuorumSigner(target, root, lo, EPOCH);
         require(
-            broken.isValidSignature{gas: 5_000_000}(bytes32(0), abi.encodePacked(uint64(0), type(uint64).max))
-                == INVALID,
+            broken.isValidSignature{gas: 5_000_000}(
+                bytes32(0), abi.encodePacked(uint64(0), type(uint64).max, new bytes(Wire.PREFIX_BYTES))
+            ) == INVALID,
             "verifier failure"
         );
     }

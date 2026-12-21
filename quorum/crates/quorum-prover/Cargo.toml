@@ -1,9 +1,10 @@
 [package]
 name = "quorum-prover"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.100.1"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 quorum-zk = { path = "../quorum-zk" }

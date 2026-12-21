@@ -193,6 +193,7 @@ class RuntimeChecks(unittest.TestCase):
 
     def controller_source(
         self, modifier: str = "nonReentrant", extra_function: str = "", *,
+        cancel: str = "nonReentrant", rotate: str = "nonReentrant",
         outside: bool = False, target_visibility: str = "private",
         lock: str = LOCK, binding: str = "address verifier = VERIFIER;",
         static: str = CTRL_STATIC, verifier_type: str = "address",
@@ -213,6 +214,8 @@ class RuntimeChecks(unittest.TestCase):
                     {before_call}
                     return _callTarget /* target */ (data);
                 }}
+                function cancelNonce() external {cancel} {{ /* cancel */ }}
+                function rotateRoster() external {rotate} {{ /* rotate */ }}
                 function verify() private {{
                     {binding}
                     assembly ("memory-safe") {{ let result := {static} }}
@@ -576,6 +579,14 @@ class RuntimeChecks(unittest.TestCase):
                 self.write_ast(RECURSIVE, edited)
                 self.assert_rejected("AST")
 
+    def test_cancel_and_rotate_require_the_controller_lock(self) -> None:
+        for option, name in (("cancel", "cancelNonce"), ("rotate", "rotateRoster")):
+            for modifier in ("", "/* nonReentrant */", "other(nonReentrant)", "Other.nonReentrant"):
+                with self.subTest(name=name, modifier=modifier):
+                    self.controller_source(**{option: modifier})
+                    self.controller_artifact()
+                    self.assert_rejected(f"{name} requires nonReentrant")
+
     def test_build_info_ast_controller_bindings(self) -> None:
         self.controller_source(file_scope="interface IQuorumVerifier {}", verifier_type="IQuorumVerifier",
                                binding="address verifier = address(VERIFIER);")
@@ -591,6 +602,10 @@ class RuntimeChecks(unittest.TestCase):
             self.ast_node(CONTROLLER, "IdentifierPath", "nonReentrant returns",
                           name="nonReentrant", referencedDeclaration=12),
             self.ast_node(CONTROLLER, "RevertStatement", "revert Reentrant()"),
+            self.ast_node(CONTROLLER, "IdentifierPath", "nonReentrant { /* cancel */ }",
+                          name="nonReentrant", referencedDeclaration=12),
+            self.ast_node(CONTROLLER, "IdentifierPath", "nonReentrant { /* rotate */ }",
+                          name="nonReentrant", referencedDeclaration=12),
         ]
         self.write_ast(CONTROLLER, nodes, build_out=self.osaka)
         self.assert_accepted()
@@ -598,6 +613,7 @@ class RuntimeChecks(unittest.TestCase):
             (1, {"referencedDeclaration": 11}), (2, {"mutability": "mutable"}),
             (3, {"referencedDeclaration": 12}), (4, {"nodeType": "FunctionDefinition"}),
             (5, {"referencedDeclaration": 99}), (6, {"nodeType": "FunctionCall"}),
+            (7, {"referencedDeclaration": 99}), (8, {"referencedDeclaration": 99}),
         ):
             with self.subTest(change=change):
                 edited = nodes.copy()

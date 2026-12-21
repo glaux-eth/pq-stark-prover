@@ -21,9 +21,7 @@ COUNCILS = (
     ("Large Committee Stress", 100, 100, 128),
 )
 
-# README.md, Measured EVM gas and transaction size. The benchmark CLI defaults
-# differ from this controller fixture. Its execute measurement includes verification.
-EXECUTE = bench.Regime("Quorum execute", 104_388, 3_799_068, per_signer=False)
+EXECUTE = bench.Regime("Quorum execute", bench.EXECUTE_BYTES, bench.EXECUTE_GAS, per_signer=False)
 DRAFT = "https://github.com/ethereum/EIPs/pull/12945/files"
 RAW = {
     "slh": bench.RAW["slh"],
@@ -33,7 +31,7 @@ RAW = {
 LABELS = {
     "quorum_execute": EXECUTE.label,
     "slh": "SLH-DSA-SHA2-128s",
-    "lean1": "leanSPHINCS 160-bit",
+    "lean1": "leanSPHINCS 0x02",
     "eip8562": "EIP-8562 SLH-DSA-SHAKE-256s",
 }
 MODEL = (
@@ -95,6 +93,8 @@ def build_report() -> dict:
             "eip7825_gas_cap": bench.GAS_CAP,
             "envelope": bench.ENVELOPE,
             "raw_signatures_only": True,
+            "wire_bytes": bench.WIRE_BYTES,
+            "lean_sphincs": bench.LEAN_SPHINCS,
             "eip8562_draft": DRAFT,
         },
         "raw_per_signature": {
@@ -158,14 +158,16 @@ can hold up to 128 members.
 
 **{assumptions["model"]}**
 
-The [controller measurement](../README.md#measured-evm-gas-and-transaction-size)
-supplies {EXECUTE.calldata_bytes:,} B of ABI calldata and {EXECUTE.execution_gas:,} execution gas,
-including verification and the target call. The model holds both fixed.
+The v0.5.0 blinded [controller measurement](../README.md#measured-evm-gas-and-transaction-size)
+supplies {bench.WIRE_BYTES:,} B on the wire, {EXECUTE.calldata_bytes:,} B of ABI calldata and {EXECUTE.execution_gas:,} execution gas,
+including verification and the target call. The estimates hold these values fixed.
 Proof length, capacity and target execution can change actual costs.
 
 Raw calls carry exactly the threshold number of signatures. They exclude keys,
 ABI overhead and application logic. The [benchmark](../scripts/bench_quorum_comparison.py)
-supplies the SHA2 and draft leanSPHINCS inputs. The [EIP-8562 draft]({assumptions["eip8562_draft"]})
+supplies the SHA2 and leanSPHINCS inputs. The [leanSPHINCS draft, EIPs#12932]({bench.LEAN_SPHINCS["draft"]})
+uses `SCHEME_ID = 0x02`, a 40 B public key, a 40 B signing hash and a 6,772 B
+signature. Only the signature contributes to raw calldata. The [EIP-8562 draft]({assumptions["eip8562_draft"]})
 supplies the SHAKE signature size and proposed verifier price. The comparison
 omits proof framing and uses the same Type 2 envelope for every row.
 

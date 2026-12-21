@@ -1,6 +1,7 @@
 //! Native validation and recursive proof construction for quorum certificates.
 #![forbid(unsafe_code)]
 
+pub mod checkpoint;
 pub mod codegen;
 pub mod keys;
 pub mod prove;
@@ -10,11 +11,11 @@ use pq_field::Fp;
 use quorum_air::l0::SlhProof;
 use quorum_air::{Word, encoding::TREE_DEPTH, l1b::L1Proof, roster::Roster};
 
-pub use prove::{Caches, prove, verify};
+pub use prove::{Caches, FoldTimes, prove, prove_streaming, verify};
 pub use quorum_air::{by_capacity, fold::Statement as ParentStatement, l1b::Capacity};
 pub use wire::{
-    ActionPreimage, RotationContext, WireError, build_rotate_preimage, encode_quorum_proof,
-    verify_quorum_proof,
+    ActionPreimage, RotatePreimage, RotationContext, WireError, build_rotate_preimage,
+    encode_quorum_proof, verify_quorum_proof,
 };
 
 pub struct Approval {
@@ -48,6 +49,7 @@ pub enum ProveError {
     BadSignature,
     DummyKeyEnrolled,
     Sampling,
+    Checkpoint(String),
     Proof(stark_core::Error),
 }
 

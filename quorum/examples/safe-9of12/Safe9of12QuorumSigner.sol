@@ -63,7 +63,9 @@ abstract contract QuorumErc1271Core is IERC1271 {
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
         if (address(this) != SELF) return INVALID_SIGNATURE;
         (bool ok, bytes32 digest, bytes calldata proof) = _prepare(hash, signature);
-        if (!ok) return INVALID_SIGNATURE;
+        if (!ok || proof.length < Wire.PREFIX_BYTES || uint8(proof[Wire.STATEMENT_BYTES]) != Wire.TAG_EXECUTE) {
+            return INVALID_SIGNATURE;
+        }
         return _verify(digest, proof) ? MAGIC_VALUE : INVALID_SIGNATURE;
     }
 

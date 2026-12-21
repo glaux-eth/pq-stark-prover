@@ -85,6 +85,8 @@ class ModelTests(unittest.TestCase):
         fixture = (
             gen.SCRIPT.parents[1] / "vectors" / "quorum" / "controller-execute.bin"
         )
+        self.assertEqual(fixture.stat().st_size, 103_993)
+        self.assertEqual(report["assumptions"]["wire_bytes"], fixture.stat().st_size)
         # Selector, nine head words, two lengths, one target word and padded proof.
         calldata = 4 + 12 * 32 + ((fixture.stat().st_size + 31) // 32) * 32
         self.assertEqual(calldata, 104_388)
@@ -99,6 +101,11 @@ class ModelTests(unittest.TestCase):
             self.assertIs(tx["fits_eip7825"], True)
 
     def test_raw_costs_and_limits_for_all_profiles(self):
+        lean = gen.build_report()["assumptions"]["lean_sphincs"]
+        self.assertEqual(lean["scheme_id"], "0x02")
+        self.assertEqual(lean["public_key_bytes"], 40)
+        self.assertEqual(lean["signing_hash_bytes"], 40)
+        self.assertTrue(lean["draft"].endswith("/12932"))
         units = {
             "slh": (7856, 856_821),
             "lean1": (6772, 91_330),

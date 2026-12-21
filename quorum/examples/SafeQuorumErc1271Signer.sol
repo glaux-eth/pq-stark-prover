@@ -15,6 +15,7 @@ interface IERC1271 {
 /// @dev Use ZeroDkgSafeTxSigner for Safe transactions or ZeroDkgErc1271DigestSigner for application hashes.
 contract SafeQuorumErc1271Signer is IERC1271 {
     error InvalidRoster();
+    error InvalidPolicy();
     address public immutable SELF;
     IQuorumVerifier public immutable verifier;
     bytes32 public immutable verifierCodeHash;
@@ -28,6 +29,7 @@ contract SafeQuorumErc1271Signer is IERC1271 {
         verifierCodeHash = VerifierCall.pin(address(verifier_));
         verifier = verifier_;
         if (!Wire.isCanonicalDigest48(rosterRootHi_, rosterRootLo_)) revert InvalidRoster();
+        if (Wire.capacity(policy_) == 0) revert InvalidPolicy();
         rosterRootHi = rosterRootHi_;
         rosterRootLo = rosterRootLo_;
         ROSTER_ROOT = keccak256(abi.encodePacked(rosterRootHi_, rosterRootLo_));
@@ -50,7 +52,9 @@ contract SafeQuorumErc1271Signer is IERC1271 {
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
         if (address(this) != SELF) return 0xffffffff;
         (bool ok, bytes32 digest, bytes calldata proof) = _prepare(hash, signature);
-        if (!ok) return 0xffffffff;
+        if (!ok || proof.length < Wire.PREFIX_BYTES || uint8(proof[Wire.STATEMENT_BYTES]) > Wire.TAG_CANCEL) {
+            return 0xffffffff;
+        }
         bytes memory input = abi.encodeCall(IQuorumVerifier.verifyQuorum, (ROSTER_ROOT, digest, policy, proof));
         if (!VerifierCall.check(address(verifier), verifierCodeHash, input)) return 0xffffffff;
         return IERC1271.isValidSignature.selector;
