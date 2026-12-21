@@ -2,7 +2,8 @@
 use air::Field;
 use pq_field::{Fp, Fp3};
 use pq_hash::poseidon2_w12::Digest;
-use stark_core::{Air, Columns, Error, Frame, Key, Params, PreprocessedCommit, Result};
+use quorum_zk::stark::{Key, PreprocessedCommit};
+use stark_core::{Air, Columns, Error, Frame, Params, Result};
 
 use crate::{
     QuorumFoldAir,
@@ -14,7 +15,13 @@ use crate::{
         parent::{Carry, ParentValues},
     },
 };
-pub use ::recursion::{L1_PARAMS, L1Cache, L1Key, L1Proof};
+pub const L1_PARAMS: Params = Params {
+    final_len: 65,
+    ..::recursion::L1_PARAMS
+};
+pub type L1Cache = PreprocessedCommit<pq_hash::Poseidon2K384>;
+pub type L1Key = Key<pq_hash::Poseidon2K384>;
+pub type L1Proof = quorum_zk::BlindedProof<pq_hash::Poseidon2K384>;
 
 pub const L1B_PERIOD: usize = 8_192;
 pub const L1B_MAIN: usize = 185;
@@ -22,9 +29,9 @@ pub const L1B_FIXED: usize = 59;
 pub const L1B_AUX: usize = 7;
 pub const L1B_AUX_START: usize = L1B_MAIN + L1B_FIXED;
 pub const L1B_SHIFTED: usize = 38;
-pub const L1B_OOD: usize = 296;
-pub const L1B_RESIDUALS: usize = 290;
-pub const L1B_BASE_RESIDUALS: usize = 247;
+pub const L1B_OOD: usize = 297;
+pub const L1B_RESIDUALS: usize = 292;
+pub const L1B_BASE_RESIDUALS: usize = 249;
 pub const L1B_PUBLIC: usize = 18;
 pub const L1A_PUBLIC: usize = QuorumFoldAir::PUBLIC_INPUTS_LEN;
 pub const L1B_QUORUM_ROWS: core::ops::Range<usize> = 7_168..L1B_PERIOD;
@@ -39,7 +46,7 @@ pub const OPENINGS_QUORUM_L1A: [(usize, usize); 8] = [
     (185, 22),
     (62, 20),
     (21, 22),
-    (21, 22),
+    (27, 22),
     (24, 19),
     (24, 16),
     (24, 13),
@@ -47,62 +54,62 @@ pub const OPENINGS_QUORUM_L1A: [(usize, usize); 8] = [
 ];
 
 pub const QUORUM_L1A_PREP_ROOT: [u64; 6] = [
-    3553043805349835345,
-    6111301726226390658,
-    3595755397856880583,
-    6527386647807951273,
-    5345210489541011760,
-    7427711026449092939,
+    1998187034219828701,
+    15313655629616508068,
+    11300470349625723244,
+    2189852143663942410,
+    15595667689588420232,
+    13506771764947796471,
 ];
 pub const QUORUM_L1A_VK_DIGEST: [u64; 6] = [
-    4805241736331196350,
-    5436317610646689767,
-    10979060403166021120,
-    631971849029848371,
-    6112445929635330711,
-    6442571442842848918,
+    15501800691148755512,
+    16820521023915571060,
+    14910279029462464170,
+    460684230863784996,
+    16195842525253138002,
+    12474937907889651772,
 ];
 pub const QUORUM_L1B_PREP_ROOTS: [[u64; 6]; 3] = [
     [
-        13400659506522309324,
-        8106908881562454492,
-        695990246454966064,
-        12167086356654246863,
-        5026634667565868177,
-        18436453194123301891,
+        15081979895268354665,
+        2553437606304410219,
+        17233552635980285041,
+        11402641041524645464,
+        15640315622205271416,
+        9116202366368591807,
     ],
     [
-        12891781703782630026,
-        7015333781320535949,
-        7587191160743229969,
-        7089341896808270603,
-        11344689734956934136,
-        17275858449572377397,
+        5775856525137083584,
+        16192778869908214546,
+        3266044794682979251,
+        8684616444662649949,
+        7652515615777305947,
+        15994180933365084717,
     ],
     [
-        6737282968752473786,
-        15904631708280084399,
-        2528615195476594774,
-        18312384610684393041,
-        1119241888284111514,
-        13643777242575804852,
+        17226616273113114645,
+        17912009866959058308,
+        15668537883373117025,
+        2155276352966909466,
+        15639904830480406411,
+        7795531538881785307,
     ],
 ];
 pub const QUORUM_L1B_VK_DIGESTS: [[u8; 48]; 3] = [
     [
-        247, 24, 240, 220, 22, 47, 62, 48, 151, 200, 244, 162, 253, 147, 231, 119, 45, 202, 137,
-        136, 149, 162, 225, 218, 40, 53, 134, 248, 220, 125, 93, 40, 164, 33, 229, 113, 46, 155,
-        147, 32, 160, 125, 2, 91, 23, 178, 187, 86,
+        156, 128, 227, 49, 136, 171, 106, 245, 162, 154, 74, 225, 49, 218, 92, 9, 63, 112, 57, 76,
+        73, 147, 88, 135, 152, 79, 213, 59, 197, 45, 233, 119, 63, 125, 13, 28, 255, 25, 72, 24,
+        167, 182, 79, 255, 19, 166, 211, 15,
     ],
     [
-        252, 132, 65, 123, 243, 143, 102, 71, 81, 127, 221, 179, 217, 74, 4, 100, 116, 255, 130,
-        160, 166, 118, 240, 46, 136, 17, 167, 98, 103, 127, 196, 3, 184, 25, 58, 82, 15, 99, 210,
-        187, 155, 113, 215, 104, 25, 17, 60, 85,
+        230, 222, 77, 52, 159, 59, 148, 16, 140, 146, 39, 212, 43, 51, 77, 196, 204, 189, 153, 26,
+        175, 20, 90, 176, 217, 25, 206, 230, 4, 136, 10, 144, 94, 222, 96, 9, 43, 151, 176, 16,
+        160, 55, 23, 206, 187, 32, 67, 147,
     ],
     [
-        30, 240, 246, 122, 120, 84, 176, 93, 18, 136, 137, 117, 133, 130, 61, 90, 74, 129, 195,
-        201, 36, 133, 5, 25, 179, 85, 237, 59, 250, 157, 193, 1, 238, 104, 137, 13, 180, 94, 185,
-        154, 75, 239, 15, 33, 18, 156, 83, 7,
+        190, 197, 101, 142, 110, 214, 31, 94, 55, 174, 153, 14, 65, 12, 21, 217, 83, 183, 237, 110,
+        230, 100, 5, 234, 128, 34, 242, 148, 25, 79, 94, 10, 27, 86, 18, 36, 194, 253, 5, 63, 198,
+        156, 79, 200, 118, 204, 32, 249,
     ],
 ];
 
@@ -319,7 +326,7 @@ impl<const M: usize> QuorumL1bAir<M> {
         let mut words = [[Fp::ZERO; L1A_PUBLIC]; M];
         for (i, (&proof, group)) in children.iter().zip(groups).enumerate() {
             words[i] = group.public_words(statement)?;
-            stark_core::verify(&child, &key, &words[i], proof)?;
+            quorum_zk::verify_blinded(&child, &key, &words[i], proof)?;
         }
         self.build_trace(statement, children, groups, &words)
     }
@@ -424,7 +431,7 @@ pub fn prove_l1b<const M: usize>(
     check_l1b_key::<M>(&cache.key())?;
     let air = QuorumL1bAir::<M>::new()?;
     let main = air.witness(statement, children, groups)?;
-    Ok(stark_core::prove(
+    Ok(quorum_zk::prove_blinded(
         &air,
         cache,
         &statement.checked_words()?,
@@ -442,7 +449,7 @@ pub fn verify_l1b<const M: usize>(
     if Capacity::from_policy(policy).m() != M {
         return Err(Error::Parameters);
     }
-    stark_core::verify(
+    quorum_zk::verify_blinded(
         &QuorumL1bAir::<M>::new()?,
         key,
         &statement.checked_words()?,

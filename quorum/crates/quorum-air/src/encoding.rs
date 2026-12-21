@@ -1,4 +1,4 @@
-//! Canonical wire encodings for the transparent profile.
+//! Canonical wire encodings for the quorum statement and policy.
 use pq_field::Fp;
 
 pub type Word = [u8; 32];

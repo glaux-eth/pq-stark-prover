@@ -1,10 +1,7 @@
 use pq_field::{Fp, Fp3};
 use stark_core::{Air, Columns, Frame, root};
 
-#[path = "../../../../../vectors/slh/fixture.rs"]
-mod pinned_fixture;
-
-pub fn real_child() -> (([u8; 32], [u8; 32]), slh_air::SlhProof) {
+pub fn real_child() -> (([u8; 32], [u8; 32]), quorum_air::l0::SlhProof) {
     // The pinned n16 fixture uses the single approval from seeds [1], [2], [3].
     let (pk, _) = slh_dsa::keygen_internal([1; 16], [2; 16], [3; 16]);
     let pk = pk.to_bytes();
@@ -19,11 +16,10 @@ pub fn real_child() -> (([u8; 32], [u8; 32]), slh_air::SlhProof) {
         0xbc, 0xd1,
     ];
     let digest = pq_hash::keccak256([tag, [0; 32], set].as_flattened());
-    let proof = pinned_fixture::read::<slh_air::SlhAir, _>(
-        include_bytes!("../../../../../vectors/slh/n16.l0"),
-        slh_air::SLH_L0_PARAMS,
-        &slh_air::OPENINGS_SLH_L0,
-    );
+    let proof = quorum_air::l0::decode_l0(include_bytes!(
+        "../../../quorum-prover/tests/fixtures/approval-first.bin"
+    ))
+    .unwrap();
     ((pk, digest), proof)
 }
 

@@ -23,8 +23,9 @@ fn check_roots<H: LeafHasher>(layer: Layer, tree: Tree) {
     assert_eq!(commit(1).1.root(), t.root());
     assert_eq!(GenericMerkleTree::<H>::new(&rows).unwrap().root(), fixed);
     let path = t.open(3).unwrap();
-    let verify =
-        |index, blinding, payload: &[Fp]| domain.verify(t.root(), 8, index, blinding, payload, &path);
+    let verify = |index, blinding, payload: &[Fp]| {
+        domain.verify(t.root(), 8, index, blinding, payload, &path)
+    };
     assert_eq!(verify(3, a.blinding(3), &row), Ok(()));
     assert_eq!(verify(3, b.blinding(3), &row), Err(Error::Authentication));
     assert!(verify(2, a.blinding(3), &row).is_err());
@@ -78,7 +79,10 @@ fn poseidon_six_word_prefix_and_standard_padding() {
     );
     for (layer, tree) in [(Layer::L0, Tree::Fri(1)), (Layer::L1a, Tree::Fri(0))] {
         let other = LeafDomain::new(layer, tree).unwrap();
-        assert_ne!(other.hash::<Poseidon2W12>(7, blinding, &row).unwrap(), expected);
+        assert_ne!(
+            other.hash::<Poseidon2W12>(7, blinding, &row).unwrap(),
+            expected
+        );
     }
 }
 

@@ -103,7 +103,10 @@ pub(crate) struct Stream {
 impl Stream {
     pub fn block(&mut self) -> [u8; 32] {
         self.input[36..].copy_from_slice(&self.counter.to_be_bytes());
-        self.counter = self.counter.checked_add(1).expect("exhausted blinding counter");
+        self.counter = self
+            .counter
+            .checked_add(1)
+            .expect("exhausted blinding counter");
         keccak256(&self.input)
     }
 

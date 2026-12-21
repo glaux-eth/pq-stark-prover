@@ -4,8 +4,8 @@ use std::fmt::Write;
 
 use pq_field::{Fp, Fp3, P};
 use pq_hash::keccak256;
+use quorum_air::l0::{self, SlhProof};
 use quorum_air::{
-    QuorumFoldAir,
     encoding::{Mode, Policy, encode_hash},
     fold::{FoldError, GroupSummary, Slot, summarize},
     l1b::summarize_parent,
@@ -15,14 +15,10 @@ use quorum_air::{
 use quorum_prover::{
     ActionPreimage, Approval, Caches, Capacity, ParentStatement, ProveError, ProveRequest,
     QuorumCertificate, WireError, encode_quorum_proof,
-    keys::{DUMMY_KEY_ID, DUMMY_L0_BYTES, DUMMY_L0_KECCAK, DUMMY_MSG, DUMMY_PK, load_dummy_l0},
+    keys::{DUMMY_KEY_ID, DUMMY_MSG, DUMMY_PK},
     prove, verify, verify_quorum_proof,
     wire::{ACTION_TAG, PROGRAM_ID, statement_hash},
 };
-use slh_air::{OPENINGS_SLH_L0, SLH_L0_PARAMS, SlhAir, SlhProof};
-
-#[path = "../../../../vectors/slh/fixture.rs"]
-mod fixture;
 
 const DIGEST: [u8; 32] = [
     39, 7, 144, 41, 197, 125, 215, 64, 69, 160, 135, 162, 125, 213, 148, 105, 251, 145, 206, 138,
@@ -35,7 +31,7 @@ fn request(capacity: Capacity) -> ProveRequest {
 
 fn request_with(capacity: Capacity, weight: u32, threshold: u32) -> ProveRequest {
     let vectors = [
-        include_bytes!("../../../../vectors/slh/n16.l0").as_slice(),
+        include_bytes!("fixtures/approval-first.bin").as_slice(),
         include_bytes!("fixtures/approval-l0.bin").as_slice(),
     ];
     make_request(capacity, weight, threshold, vectors, |_, _| DIGEST)
@@ -50,7 +46,7 @@ fn make_request(
 ) -> ProveRequest {
     let mut proofs = proofs.into_iter();
     build_request(capacity, weight, threshold, digest, |_, _, _| {
-        fixture::read::<SlhAir, _>(proofs.next().unwrap(), SLH_L0_PARAMS, &OPENINGS_SLH_L0)
+        l0::decode_l0(proofs.next().unwrap()).unwrap()
     })
 }
 
@@ -111,8 +107,8 @@ fn dummy() {
     assert_eq!(pk.to_bytes(), DUMMY_PK);
     assert_eq!(key_id(&DUMMY_PK), DUMMY_KEY_ID);
     assert_eq!(keccak256(b"glaux.quorum.dummy.l0.v1"), DUMMY_MSG);
-    assert_eq!(keccak256(DUMMY_L0_BYTES), DUMMY_L0_KECCAK);
-    let proof = load_dummy_l0().unwrap();
+
+    let proof = l0::decode_l0(include_bytes!("fixtures/dummy.bin")).unwrap();
     let member = Member {
         public_key: DUMMY_PK,
         weight: 1,
@@ -130,10 +126,8 @@ fn dummy() {
     };
     let pairs = [(DUMMY_PK, DUMMY_MSG); 4];
     let empty = [Slot::default(); 4];
-    let air = QuorumFoldAir::new().unwrap();
-    let (summary, _) = air
-        .witness(&statement, [&proof; 4], &pairs, &empty)
-        .unwrap();
+    l0::verify_slh_l0(&l0::slh_l0_key(), &DUMMY_PK, &DUMMY_MSG, &proof).unwrap();
+    let summary = summarize(&statement, &pairs, &empty).unwrap();
     assert_eq!(summary, GroupSummary::default());
     let mut active = empty;
     active[0] = Slot::active(1, Default::default());
@@ -236,6 +230,20 @@ fn reject_tampering(mut certificate: QuorumCertificate) {
     assert!(verify(&certificate).is_err(), "main commitment");
     certificate.l1b.main[0] -= Fp::ONE;
 
+    for limb in [21, 24] {
+        certificate.l1b.queries[0].quotient.row[limb] += Fp::ONE;
+        assert!(verify(&certificate).is_err(), "quotient or mask");
+        certificate.l1b.queries[0].quotient.row[limb] -= Fp::ONE;
+    }
+    certificate.l1b.queries[0].main.salt.as_mut().unwrap()[31] ^= 1;
+    assert!(verify(&certificate).is_err(), "salt");
+    certificate.l1b.queries[0].main.salt.as_mut().unwrap()[31] ^= 1;
+    certificate.l1b.final_poly[64] += Fp3::ONE;
+    assert!(verify(&certificate).is_err(), "highest coefficient");
+    certificate.l1b.final_poly[64] -= Fp3::ONE;
+    certificate.l1b.ood[258] += Fp3::ONE;
+    assert!(verify(&certificate).is_err(), "U7");
+    certificate.l1b.ood[258] -= Fp3::ONE;
     certificate.l1b.ood[0] += Fp3::ONE;
     assert!(verify(&certificate).is_err(), "out-of-domain value");
     certificate.l1b.ood[0] -= Fp3::ONE;
@@ -269,7 +277,7 @@ fn e2e<const M: usize>(mut req: ProveRequest, capacity: Capacity) -> QuorumCerti
     verify(&certificate).unwrap();
 
     req.approvals[0].public_key = DUMMY_PK;
-    req.approvals[0].l0 = load_dummy_l0().unwrap();
+    req.approvals[0].l0 = l0::decode_l0(include_bytes!("fixtures/dummy.bin")).unwrap();
     assert!(matches!(
         prove(&req, &caches),
         Err(ProveError::DummyKeyEnrolled)
@@ -295,7 +303,7 @@ fn execute_preimage(root: [u8; 48], policy: [u8; 32]) -> ActionPreimage {
 #[test]
 #[ignore = "regenerates the execute approval proofs"]
 fn export_wire_approvals() {
-    let cache = slh_air::preprocess_slh_l0().unwrap();
+    let cache = l0::preprocess_slh_l0().unwrap();
     let mut i = 0;
     build_request(
         Capacity::C16,
@@ -304,7 +312,7 @@ fn export_wire_approvals() {
         |root, policy| keccak256(execute_preimage(root, policy).as_bytes()),
         |public, secret, digest| {
             let signature = slh_dsa::sign_pure(secret, digest, None);
-            let proof = slh_air::prove_slh_l0(&cache, public, digest, &signature).unwrap();
+            let proof = l0::prove_slh_l0(&cache, public, digest, &signature).unwrap();
             i += 1;
             let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/fixtures/wire-approval-{i}.bin"));
@@ -315,7 +323,7 @@ fn export_wire_approvals() {
 }
 
 const CONTROLLER_CALLDATA: &[u8] = b"quorum";
-const CONTROLLER_WIRE_BYTES: usize = 99_217;
+const CONTROLLER_WIRE_BYTES: usize = 103_993;
 
 fn controller_fixture_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/quorum")
@@ -406,7 +414,7 @@ fn verify_committed_controller_fixture() {
 
     // The final eight bytes of the L2 header carry the grinding witness, pinned by wireKeccak256.
     let outer = 113 + 448 + quorum_air::wrap::CONTEXT_BYTES;
-    assert_ne!(&wire[outer + 4656..outer + 4664], &[0u8; 8]);
+    assert_ne!(&wire[outer + 4752..outer + 4760], &[0u8; 8]);
 
     let hash = statement_hash(statement);
     verify_quorum_proof(hash, policy_word, &wire).unwrap();
@@ -421,7 +429,7 @@ fn verify_committed_controller_fixture() {
 #[ignore = "regenerates the Solidity integration fixture"]
 fn export_controller_fixture() {
     let capacity = Capacity::C16;
-    let l0_cache = slh_air::preprocess_slh_l0().unwrap();
+    let l0_cache = l0::preprocess_slh_l0().unwrap();
     let request = build_request(
         capacity,
         u32::MAX,
@@ -429,7 +437,7 @@ fn export_controller_fixture() {
         |root, policy| keccak256(controller_preimage(root, policy).as_bytes()),
         |public, secret, digest| {
             let signature = slh_dsa::sign_pure(secret, digest, None);
-            let proof = slh_air::prove_slh_l0(&l0_cache, public, digest, &signature).unwrap();
+            let proof = l0::prove_slh_l0(&l0_cache, public, digest, &signature).unwrap();
             eprintln!("Proved one L0 approval");
             proof
         },
@@ -438,19 +446,7 @@ fn export_controller_fixture() {
     let certificate = prove(&request, &Caches::new(capacity).unwrap()).unwrap();
     eprintln!("Proved the L1a and L1b folds");
     let hash = statement_hash(&certificate.statement);
-    let wrapped = match std::env::var("QUORUM_L2_GRIND_WITNESS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-    {
-        Some(witness) => quorum_air::wrap::prove_wrap_with_nonce::<4>(
-            &request.stmt,
-            hash,
-            &certificate.l1b,
-            witness,
-        )
-        .unwrap(),
-        None => quorum_air::wrap::prove_wrap::<4>(&request.stmt, hash, &certificate.l1b).unwrap(),
-    };
+    let wrapped = prove_wrap::<4>(&request.stmt, hash, &certificate.l1b).unwrap();
     let action = controller_preimage(request.stmt.roster_root, request.stmt.policy_word);
     let wire = encode_quorum_proof(&certificate.statement, &action, &wrapped);
     verify_quorum_proof(hash, request.stmt.policy_word, &wire).unwrap();
@@ -473,7 +469,7 @@ fn reject_wire_tampering(hash: [u8; 32], policy: [u8; 32], wire: &[u8]) {
     const PREIMAGE: usize = 113;
     const CONTEXT: usize = PREIMAGE + 448;
     const OUTER: usize = CONTEXT + quorum_air::wrap::CONTEXT_BYTES;
-    const MULTIPROOF: usize = OUTER + 4664;
+    const MULTIPROOF: usize = OUTER + 4760;
     let check = |bad: &[u8]| verify_quorum_proof(hash, policy, bad);
     let set = |at: usize, bytes: &[u8]| {
         let mut bad = wire.to_vec();
@@ -504,16 +500,16 @@ fn reject_wire_tampering(hash: [u8; 32], policy: [u8; 32], wire: &[u8]) {
     assert_eq!(flip(PREIMAGE + 63), Err(WireError::Preimage));
 
     let modulus = P.to_be_bytes();
-    for at in [CONTEXT, CONTEXT + 8968, OUTER + 96, OUTER + 4648] {
+    for at in [CONTEXT, CONTEXT + 9016, OUTER + 96, OUTER + 4744] {
         assert_eq!(set(at, &modulus), Err(WireError::Canonical), "word {at}");
     }
     assert_eq!(flip(CONTEXT + 335), Err(WireError::UnusedRoot));
 
     // Roots, the first and last bytes of each field section, and both nonces.
-    for at in [0, 48, 96, 144, 336, 7439, 7440, 8975, 8976, 8983] {
+    for at in [0, 48, 96, 144, 336, 7463, 7464, 9023, 9024, 9031] {
         assert!(flip(CONTEXT + at).is_err(), "context byte {at}");
     }
-    for at in [0, 48, 96, 2975, 2976, 3120, 4655, 4656, 4663] {
+    for at in [0, 48, 96, 3047, 3048, 3192, 4751, 4752, 4759] {
         assert!(flip(OUTER + at).is_err(), "outer byte {at}");
     }
 
@@ -572,4 +568,93 @@ fn e2e_m16() {
 #[ignore = "full proving at capacity 128"]
 fn e2e_m32() {
     reject_tampering(e2e::<32>(request(Capacity::C128), Capacity::C128));
+}
+
+/// A structural regression test only. Sampling two proofs cannot establish ZK.
+#[test]
+#[ignore = "two fresh four-layer proofs over disjoint subsets"]
+fn disjoint_signer_subsets() {
+    let keys = [(1, 3), (4, 1), (7, 1)].map(|(i, weight)| {
+        let (pk, sk) = slh_dsa::keygen_internal([i; 16], [i + 1; 16], [i + 2; 16]);
+        (
+            Member {
+                public_key: pk.to_bytes(),
+                weight,
+            },
+            sk,
+        )
+    });
+    let members = keys.each_ref().map(|(m, _)| *m);
+    let roster = Roster::new(&members).unwrap();
+    let roster_root = encode_hash(roster.root());
+    let policy_word = Policy::new(Mode::Weighted, 16, 2, 1).unwrap().to_bytes();
+    let action = execute_preimage(roster_root, policy_word);
+    let action_digest = keccak256(action.as_bytes());
+    let stmt = ParentStatement {
+        roster_root,
+        action_digest,
+        policy_word,
+    };
+    let hash = statement_hash(&stmt.to_bytes());
+    let caches = Caches::new(Capacity::C16).unwrap();
+    let run = |subset: std::ops::Range<usize>| {
+        let l0 = l0::preprocess_slh_l0().unwrap();
+        let approvals = keys[subset]
+            .iter()
+            .map(|(m, sk)| {
+                let path = roster.path(&encode_hash(key_id(&m.public_key))).unwrap();
+                let sig = slh_dsa::sign_pure(sk, &action_digest, None);
+                Approval {
+                    public_key: m.public_key,
+                    weight: m.weight,
+                    index: path.index,
+                    path: path.siblings,
+                    l0: l0::prove_slh_l0(&l0, &m.public_key, &action_digest, &sig).unwrap(),
+                }
+            })
+            .collect();
+        drop(l0);
+        let req = ProveRequest {
+            stmt,
+            roster: Roster::new(&members).unwrap(),
+            approvals,
+        };
+        let cert = prove(&req, &caches).unwrap();
+        let wrapped = prove_wrap::<4>(&stmt, hash, &cert.l1b).unwrap();
+        let wire = encode_quorum_proof(&cert.statement, &action, &wrapped);
+        verify_quorum_proof(hash, policy_word, &wire).unwrap();
+        (wire, cert.l1b)
+    };
+    // One signer of weight three versus two signers of total weight two.
+    let (a, left) = run(0..1);
+    let (b, right) = run(1..3);
+    assert_eq!(&a[..561], &b[..561]);
+    // Multiproof lengths depend on query collisions, so compare fixed sections.
+    let outer = 561 + quorum_air::wrap::CONTEXT_BYTES;
+    for (offset, sections) in [
+        (561, &[0, 48, 96, 144, 192, 240, 288, 336, 7464, 9024][..]),
+        (outer, &[0, 48, 96, 3048, 3096, 3144, 3192, 4752][..]),
+    ] {
+        for w in sections.windows(2) {
+            let range = offset + w[0]..offset + w[1];
+            if offset == 561 && w[0] == 288 {
+                assert_eq!(a[range.clone()], [0; 48]);
+                assert_eq!(b[range], [0; 48]);
+            } else {
+                assert_ne!(a[range.clone()], b[range]);
+            }
+        }
+    }
+    for i in 0..17 {
+        let start = outer + 4760 + i * 592;
+        assert_ne!(a[start..start + 32], b[start..start + 32]);
+    }
+    for (l, r) in left.queries.iter().zip(&right.queries) {
+        assert_ne!(l.main.salt, r.main.salt);
+        assert_ne!(l.quotient.salt, r.quotient.salt);
+        assert_ne!(l.aux.as_ref().unwrap().salt, r.aux.as_ref().unwrap().salt);
+        for (x, y) in l.fri.iter().zip(&r.fri) {
+            assert_ne!(x.salt, y.salt);
+        }
+    }
 }

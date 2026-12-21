@@ -1,6 +1,6 @@
 use crate::{
-    CHUNKS, ChunkValues, Degree, Error, Layer, LeafDomain, LeafHasher, LeafKey, MaskedQuotient,
-    ProofRng, Tree, LeafBlinding,
+    CHUNKS, ChunkValues, Degree, Error, Layer, LeafBlinding, LeafDomain, LeafHasher, LeafKey,
+    MaskedQuotient, ProofRng, Tree,
 };
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{GenericMerkleProof, GenericMerkleTree, Transcript};
@@ -218,9 +218,9 @@ impl<'a, T: Transcript> Ood<'a, T> {
     ) -> Result<DeepChallenges, Error> {
         let widths = match self.layer {
             Layer::L0 => (216 + 66 + 12, 99),
-            Layer::L1a => (183 + 62 + 7, 36),
-            Layer::L1b(_) => (183 + 59 + 7, 36),
-            Layer::L2 => (69, 44),
+            Layer::L1a => (185 + 62 + 7, 38),
+            Layer::L1b(_) => (185 + 59 + 7, 38),
+            Layer::L2 => (70, 45),
         };
         if (current.len(), next.len()) != widths {
             return Err(Error::Shape);

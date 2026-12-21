@@ -7,12 +7,14 @@ impl Table {
         let k = &table.constants;
         let mut input = [Fp::ZERO; 12];
         let mut regs = [Fp::ZERO; 11];
+        let mut proj = Fp::ZERO;
         let mut extra = [Fp::ZERO; 15];
         for j in 0..8192 {
             let block = &mut rows[j * 4..j * 4 + 4];
             for row in block.iter_mut() {
                 row[42..53].copy_from_slice(&regs);
-                row[54..].copy_from_slice(&extra);
+                row[54..69].copy_from_slice(&extra);
+                row[69] = proj;
             }
             let out = p2w12_4row::fill(input, block);
             let s = &table.s[j];
@@ -36,7 +38,8 @@ impl Table {
                     .enumerate()
                 {
                     let d = o.path.siblings.len();
-                    let leaves = o.row.len() / 6 + 1;
+                    let prefix = usize::from(tree != 1);
+                    let leaves = o.row.len() / 6 + 1 + prefix;
                     let r = j % 256;
                     if r > at + leaves + d {
                         at += leaves + d + 1;
@@ -50,11 +53,27 @@ impl Table {
                         }
                         extra[14] = root(arity).pow(lane) * extra[1].inv().ok_or(Error::Witness)?;
                         for row in block.iter_mut() {
-                            row[54..].copy_from_slice(&extra);
+                            row[54..69].copy_from_slice(&extra);
+                            row[69] = proj;
                         }
                     }
+                    if r == at && tree != 1 {
+                        let data = crate::prefix(
+                            o.salt,
+                            o.row.len(),
+                            extra[0].as_u64(),
+                            d,
+                            if tree < 4 { 6 } else { 0 },
+                        )?;
+                        input[..6].copy_from_slice(&data);
+                        input[6] = Fp::ONE + q[5];
+                        proj = data[0];
+                        break;
+                    }
+                    let at = at + prefix;
+                    let leaves = leaves - prefix;
                     if r < at + leaves {
-                        if r == at {
+                        if tree == 1 && r == at {
                             input[6] = Fp::ONE;
                         } else {
                             input = out;
@@ -64,6 +83,9 @@ impl Table {
                         });
                         for i in 0..6 {
                             input[i] += data[i];
+                        }
+                        if tree == 3 && r == at + 4 {
+                            extra[8..11].copy_from_slice(&data[..3]);
                         }
                         let [a, b] = contributions(data, q);
                         for i in 0..3 {
@@ -76,6 +98,7 @@ impl Table {
                         let id = extra[0].as_u64();
                         let side = ((id >> bit) & 1) as usize;
                         block[3][53] = fp(side as u64);
+                        proj -= q[77] * fp(side as u64);
                         regs[1] += q[5] * fp(side as u64);
                         for i in 0..6 {
                             input[side * 6 + i] = out[i] + (Fp::ONE - q[4]) * block[3][36 + i];
@@ -91,11 +114,13 @@ impl Table {
                         if tree >= 3 {
                             let e = if tree == 3 {
                                 let x = Fp3::from_base(extra[1]);
-                                (x + ext(k, 6))
-                                    * ((a - ext(k, 9))
-                                        * (x - ext(k, 0)).inv().ok_or(Error::Witness)?
-                                        + (b - ext(k, 12))
-                                            * (x - ext(k, 3)).inv().ok_or(Error::Witness)?)
+                                ext(&extra, 8)
+                                    + ext(k, 27)
+                                        * (x + ext(k, 6))
+                                        * ((a - ext(k, 9))
+                                            * (x - ext(k, 0)).inv().ok_or(Error::Witness)?
+                                            + (b - ext(k, 12))
+                                                * (x - ext(k, 3)).inv().ok_or(Error::Witness)?)
                             } else {
                                 a
                             };

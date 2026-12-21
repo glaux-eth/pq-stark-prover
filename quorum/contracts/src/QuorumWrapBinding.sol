@@ -5,11 +5,12 @@ import {GoldilocksExt2 as G} from "stark-lib/GoldilocksExt2.sol";
 import {Cubic as U} from "stark-lib/Cubic.sol";
 import {RecursiveAir as A} from "stark-lib/RecursiveAir.sol";
 import {IQuorumWrapBinding, L1Derived} from "./IQuorumEvaluator.sol";
+import {QuorumSaltedFri as Fri} from "./QuorumSaltedFri.sol";
 import {QuorumWire as Wire} from "./QuorumWire.sol";
 import {QuorumPrecomputed as C} from "./generated/QuorumPrecomputed.sol";
 
 /// Public columns on phase three. Registers 0..3 select a phase, 4..82
-/// repeat on the query period, 83..88 are sparse, 89..115 are constants.
+/// repeat on the query period, 83..88 are sparse, 89..118 are constants.
 contract QuorumWrapBinding is IQuorumWrapBinding {
     uint256 private constant P = 0xffffffff00000001;
     uint256 private constant MASK = 0xffffffffffffffff;
@@ -22,7 +23,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
     }
 
     struct State {
-        uint256[116] r;
+        uint256[119] r;
         uint256[] periodic;
         uint256[] sparse;
         uint256 generator;
@@ -42,13 +43,14 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
             t.trees = new Tree[](t.m == 4 ? 7 : 8);
             uint256 pos = 1;
             for (uint256 i; i < t.trees.length; ++i) {
-                uint256 width = i == 0 ? 185 : i == 1 ? 59 : i < 4 ? 21 : i == 7 && t.m == 16 ? 12 : 24;
+                uint256 width = i == 0 ? 185 : i == 1 ? 59 : i == 2 ? 21 : i == 3 ? 27 : i == 7 && t.m == 16 ? 12 : 24;
                 uint256 depth = i == 1 ? 19 : i < 4 ? d : i == 7 ? 12 : d - 3 * (i - 3);
+                if (i != 1) ++pos;
                 uint256 end = pos + width / 6 + 1 + depth;
                 t.trees[i] = Tree(pos, end, width, depth);
                 pos = end + 1;
             }
-            t.slots = t.m == 4 ? 199 : t.m == 16 ? 227 : 235;
+            t.slots = t.m == 4 ? 206 : t.m == 16 ? 235 : 243;
             assert(pos == t.slots);
         }
     }
@@ -175,7 +177,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
     // The factored leaves add at most 5 * 40 triple products per lane (< 2^200).
     function _reduce(State memory t) private pure {
         uint256[267] memory sums = t.sums;
-        uint256[116] memory r = t.r;
+        uint256[119] memory r = t.r;
         assembly ("memory-safe") {
             for { let i := 160 } lt(i, 2848) { i := add(i, 32) } {
                 let d := add(sums, mul(i, 3))
@@ -187,7 +189,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
         }
     }
 
-    function _constant(uint256[116] memory r, uint256 i, uint256 v) private pure {
+    function _constant(uint256[119] memory r, uint256 i, uint256 v) private pure {
         assembly ("memory-safe") {
             let d := add(r, shl(5, i))
             mstore(d, shl(170, shr(128, v)))
@@ -198,7 +200,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
 
     function _constants(State memory t, bytes calldata p, L1Derived calldata d) private pure {
         unchecked {
-            t.w = new uint256[](296);
+            t.w = new uint256[](297);
 
             uint256 sumA;
             uint256 sumB;
@@ -233,9 +235,16 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                     let a := 0
                     let b := 0
                     let c := 0
-                    // Both opening counts are even. Two cubic Horner
-                    // steps fit below 2^198 before reducing each lane.
-                    for { let i := add(src, mul(n, 24)) } gt(i, src) {} {
+                    // Peel the highest coefficient before processing pairs.
+                    let i := add(src, mul(n, 24))
+                    if and(n, 1) {
+                        i := sub(i, 24)
+                        let k := calldataload(i)
+                        a := shr(192, k)
+                        b := and(shr(128, k), MASK)
+                        c := and(shr(64, k), MASK)
+                    }
+                    for {} gt(i, src) {} {
                         i := sub(i, 48)
                         {
                             let k := calldataload(add(i, 24))
@@ -264,14 +273,15 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                 powers(dst, 192, mul(180, 32), 192, step)
                 powers(dst, mul(180, 32), mul(185, 32), 32, rho)
                 powers(dst, mul(185, 32), mul(239, 32), 192, step)
-                powers(dst, mul(239, 32), mul(295, 32), 32, rho)
-                sumA := horner(add(p.offset, 336), 258, rho)
-                sumB := times(horner(add(p.offset, add(336, mul(258, 24))), 38, rho), mload(add(dst, mul(258, 32))))
+                powers(dst, mul(239, 32), mul(296, 32), 32, rho)
+                sumA := horner(add(p.offset, 336), 259, rho)
+                sumB := times(horner(add(p.offset, add(336, mul(259, 24))), 38, rho), mload(add(dst, mul(259, 32))))
             }
             uint256 z = d.z;
             _constant(t.r, 89, z);
             _constant(t.r, 92, U.mulBase(z, t.shift));
             _constant(t.r, 95, d.linear);
+            _constant(t.r, 116, d.eta);
             _constant(t.r, 98, sumA);
             _constant(t.r, 101, sumB);
             for (uint256 i; i < 4; ++i) {
@@ -329,7 +339,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                 let w := add(weights, shl(5, col))
                 // Both base trees have at least one full block. Accumulate
                 // the head and continuation selectors on this same pass.
-                let h := mload(l)
+                let h := mul(mload(l), iszero(iszero(col)))
                 mstore(add(r, 480), add(mload(add(r, 480)), shr(128, h)))
                 mstore(add(r, 512), add(mload(add(r, 512)), and(shr(64, h), MASK)))
                 mstore(add(r, 544), add(mload(add(r, 544)), and(h, MASK)))
@@ -374,7 +384,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
             for {} iszero(gt(j, width)) { j := add(j, 6) } {
                 let w := mload(l)
                 {
-                    let dstPtr := add(r, add(480, mul(96, iszero(iszero(j)))))
+                    let dstPtr := add(r, add(480, mul(96, iszero(and(eq(i, 1), iszero(j))))))
                     mstore(dstPtr, add(mload(dstPtr), shr(128, w)))
                     mstore(add(dstPtr, 32), add(mload(add(dstPtr, 32)), and(shr(64, w), MASK)))
                     mstore(add(dstPtr, 64), add(mload(add(dstPtr, 64)), and(w, MASK)))
@@ -387,7 +397,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                         mstore(add(dstPtr, 64), add(mload(add(dstPtr, 64)), and(w, MASK)))
                     }
                 }
-                if and(lt(i, 4), or(gt(i, 1), eq(j, n))) {
+                if and(and(lt(i, 4), iszero(and(eq(i, 3), eq(j, 24)))), or(gt(i, 1), eq(j, n))) {
                     for { let k := 0 } lt(k, 6) { k := add(k, add(1, mul(2, gt(i, 1)))) } {
                         if iszero(lt(add(j, k), width)) { break }
                         let pos := add(j, k)
@@ -477,10 +487,10 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
             let r := mload(add(t, 352))
             let q := add(mload(add(t, 32)), 32)
             let trees := mload(add(t, 192))
-            let weights := add(add(mload(add(t, 128)), 32), mul(258, 32))
+            let weights := add(add(mload(add(t, 128)), 32), mul(259, 32))
             for { let j := 0 } lt(j, mload(indices)) { j := add(j, 1) } {
                 let col := byte(0, mload(add(add(indices, 32), j)))
-                let start := 1
+                let start := 2
                 if iszero(lt(col, 244)) {
                     col := mul(sub(col, 244), 3)
                     start := mload(mload(add(trees, 96)))
@@ -541,6 +551,39 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
         }
         for (uint256 i; i < t.trees.length; ++i) {
             _leaf(t, i, t.trees[i]);
+            if (i != 1) _saltControls(t, i, t.trees[i]);
+        }
+    }
+
+    function _saltControls(State memory t, uint256 i, Tree memory tree) private pure {
+        uint256 layer = t.m == 4 ? 3 : t.m == 16 ? 4 : 5;
+        uint256 oracle = i < 4 ? (i == 0 ? 1 : i) << 8 : 0x400 + i - 4;
+        uint256 tag = 0x51000000 + (layer << 16) + oracle;
+        assembly ("memory-safe") {
+            function accumulate(r, j, w, k) {
+                let dst := add(r, mul(add(4, j), 96))
+                mstore(dst, add(mload(dst), mul(k, shr(128, w))))
+                mstore(add(dst, 32), add(mload(add(dst, 32)), mul(k, and(shr(64, w), MASK))))
+                mstore(add(dst, 64), add(mload(add(dst, 64)), mul(k, and(w, MASK))))
+            }
+            let r := mload(add(t, 352))
+            let base := add(mload(add(t, 32)), 32)
+            let prefix := add(base, shl(5, sub(mload(tree), 1)))
+            let w := mload(prefix)
+            accumulate(r, 1, w, 1)
+            accumulate(r, 4, w, 1)
+            accumulate(r, 5, w, sub(tag, 1))
+            accumulate(r, 14, w, 1)
+            accumulate(r, 20, w, mload(add(tree, 64)))
+            if eq(i, 3) { accumulate(r, 4, mload(add(prefix, 160)), 1) }
+            let end := add(base, shl(5, mload(add(tree, 32))))
+            let ptr := sub(end, shl(5, mload(add(tree, 96))))
+            for { let k := 1 } lt(ptr, end) {
+                ptr := add(ptr, 32)
+                k := shl(1, k)
+            } {
+                accumulate(r, 77, mload(ptr), k)
+            }
         }
     }
 
@@ -626,11 +669,11 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
 
     function _draws(State memory t, bytes calldata p, L1Derived calldata derived) private pure {
         _controls(t);
-        A.unpackPoly(p, Wire.L1_FINAL_START);
-        _applyDraws(t, derived);
+
+        _applyDraws(t, derived, p);
     }
 
-    function _applyDraws(State memory t, L1Derived calldata derived) private pure {
+    function _applyDraws(State memory t, L1Derived calldata derived, bytes calldata p) private pure {
         uint256[96] memory powers = A.powers(t.generator);
         uint256 rounds = t.bits - 12;
         unchecked {
@@ -686,7 +729,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                         if eq(rounds, 12) { x := mulmod(x, x, P) }
                     }
                 }
-                uint256 value = A.horner(x);
+                uint256 value = Fri.finalValue(p, Wire.L1_FINAL_START, x);
                 assembly ("memory-safe") {
                     function triple(d, w, v) {
                         let wx := shr(128, w)
@@ -722,7 +765,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
     function _binding(bytes calldata data, uint256 m, uint256 z, L1Derived calldata derived)
         private
         pure
-        returns (uint256[116] memory)
+        returns (uint256[119] memory)
     {
         require(
             (m == 4 || m == 16 || m == 32) && data.length == Wire.CONTEXT_BYTES && F.isCanonical(z) && (z & MASK) != 0
@@ -760,15 +803,11 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
     }
 
     /// The caller validates context limbs and recomputes the L1 transcript.
-    function evaluate(bytes calldata ctx8984, uint256 m, uint256 z2, L1Derived calldata derived)
+    function evaluate(bytes calldata ctx9032, uint256 m, uint256 z2, L1Derived calldata derived)
         external
         pure
-        returns (uint256[116] memory)
+        returns (uint256[119] memory)
     {
-        // Reserve the final polynomial scratch before constructing the binding.
-        assembly ("memory-safe") {
-            mstore(0x40, 6304)
-        }
-        return _binding(ctx8984, m, z2, derived);
+        return _binding(ctx9032, m, z2, derived);
     }
 }

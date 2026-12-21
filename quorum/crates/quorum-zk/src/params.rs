@@ -138,7 +138,7 @@ impl Budget {
         Self::child(12288 - 11316, Layer::L0)
     }
     pub fn l1b() -> Self {
-        Self::child(7168 - 6755, Layer::L1a)
+        Self::child(7168 - 6759, Layer::L1a)
     }
 
     fn child(free_before: usize, layer: Layer) -> Self {

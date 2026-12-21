@@ -9,7 +9,8 @@ use quorum_air::{
     l1a::{PARAMS, PERIOD, QUORUM_START, ROWS},
     roster::{Member, Roster, key_id},
 };
-use stark_core::{Air, Frame, ood_len};
+use quorum_zk::stark::ood_len;
+use stark_core::{Air, Frame};
 use support::{Evaluation, real_child};
 
 #[derive(Clone, Copy, Default)]
@@ -49,7 +50,7 @@ fn geometry_and_symbolic_degree() {
     assert_eq!((A::MAIN_COLS, A::PREP_COLS, A::AUX_COLS), (185, 62, 7));
     assert_eq!(
         (A::NEXT_COLS.len(), ood_len::<A>(), A::PUBLIC_INPUTS_LEN),
-        (38, 299, 36)
+        (38, 300, 36)
     );
     assert_eq!(
         &A::NEXT_COLS[27..],
@@ -65,10 +66,10 @@ fn geometry_and_symbolic_degree() {
             PARAMS.final_len,
             PARAMS.dedup_queries
         ),
-        (64, 30, 24, 8, 64, false)
+        (64, 30, 24, 8, 65, false)
     );
     let g = air.geometry();
-    assert_eq!(g.verifier_end, 11_316);
+    assert_eq!(g.verifier_end, 11_702);
     assert!(g.verifier_end <= QUORUM_START && g.quorum_end < PERIOD);
     assert!(g.alu_lanes.into_iter().all(|len| len < PERIOD));
     let fixed = air.fixed_columns();
@@ -107,7 +108,7 @@ fn geometry_and_symbolic_degree() {
         },
         |d| degrees.push(d.0),
     );
-    assert_eq!(degrees.len(), 308);
+    assert_eq!(degrees.len(), 310);
     assert_eq!(degrees.len(), A::NUM_CONSTRAINTS);
     assert_eq!(degrees.into_iter().max(), Some(A::MAX_DEGREE));
     assert_eq!(A::MAX_DEGREE, 8);
@@ -157,12 +158,12 @@ fn pinned_l0_proof_and_padding_wrap_to_row_zero() {
         // the final END tuple and returns both the carry and outer accumulator to zero.
         let mut main = main;
         main[177][0] = Fp::ONE;
-        assert_ne!(evaluation.row(&main, &fixed, ROWS - 1)[249], Fp3::ZERO);
+        assert_ne!(evaluation.row(&main, &fixed, ROWS - 1)[251], Fp3::ZERO);
         main[177][0] = Fp::ZERO;
         for i in 0..2 {
             main[183 + i][PERIOD - 1] += Fp::ONE;
             assert_ne!(
-                evaluation.row(&main, &fixed, PERIOD - 2)[261 + 2 * i],
+                evaluation.row(&main, &fixed, PERIOD - 2)[263 + 2 * i],
                 Fp3::ZERO
             );
             main[183 + i][PERIOD - 1] -= Fp::ONE;
@@ -170,7 +171,7 @@ fn pinned_l0_proof_and_padding_wrap_to_row_zero() {
         for slot in 1..=4 {
             let end = slot * PERIOD - 1;
             evaluation.aux[6][end] += Fp3::ONE;
-            assert_ne!(evaluation.row(&main, &fixed, end)[247], Fp3::ZERO);
+            assert_ne!(evaluation.row(&main, &fixed, end)[249], Fp3::ZERO);
             evaluation.aux[6][end] -= Fp3::ONE;
         }
         evaluation.aux[6][0] = Fp3::ONE;
@@ -196,17 +197,6 @@ fn pinned_l0_proof_and_padding_wrap_to_row_zero() {
 
 #[test]
 fn l1a_johnson_profile_estimate() {
-    use stark_core::security::{ChallengeField::Cubic, SoundnessReport};
-
-    type A = QuorumFoldAir;
-    let report = SoundnessReport::calculate(
-        PARAMS,
-        ROWS,
-        A::MAX_DEGREE,
-        Cubic,
-        ood_len::<A>().max(A::NUM_CONSTRAINTS),
-        A::NUM_CONSTRAINTS,
-    );
-    assert!(report.proven_johnson_bits >= 100.0);
-    assert!((report.proven_johnson_bits - 108.897418).abs() < 0.000001);
+    let report = quorum_air::security::l1a();
+    assert!(report.proven_johnson_bits >= 102.0);
 }

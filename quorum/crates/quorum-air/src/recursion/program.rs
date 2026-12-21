@@ -122,7 +122,7 @@ impl Program {
             0
         };
         let split = t.ood.len() - S::Child::NEXT_COLS.len();
-        let width = split - 7;
+        let width = split - 8;
         let mut residuals = Vec::new();
         {
             let cell = RefCell::new(&mut *self);
@@ -198,11 +198,12 @@ impl Program {
     pub fn compile<S: ChildSpec>(t: &Inputs) -> Self {
         let mut p = Self::default();
         p.child_identity::<S>(t);
+        p.binary(Inv, t.eta, 0);
         let r = t.rho;
         let fixed_start = S::Child::MAIN_COLS;
         let aux_start = fixed_start + S::Child::PREP_COLS;
         let width = aux_start + S::Child::AUX_COLS;
-        let split = width + 7;
+        let split = width + 8;
         let mut powers = vec![p.literal(Fp::ONE)];
         for i in 1..=split {
             powers.push(p.binary(Mul, powers[i - 1], r));
@@ -214,7 +215,7 @@ impl Program {
             let main = p.packed(r, &q.main, fixed_start);
             let fixed = p.packed(r, &q.fixed, S::Child::PREP_COLS);
             let aux = p.horner(r, &q.aux);
-            let quotient = p.horner(r, &q.quotient);
+            let quotient = p.horner(r, &q.quotient[..8]);
             let l = p.lane();
             p.begin(l, main);
             p.push(l, Mac, fixed, powers[fixed_start], Fp::ZERO);
@@ -233,7 +234,9 @@ impl Program {
             p.begin(l, a);
             let sum = p.push(l, Mac, h, powers[split], Fp::ZERO);
             let linear = p.binary(Add, q.x, t.linear);
-            let mut expected = p.binary(Mul, sum, linear);
+            let deep = p.binary(Mul, sum, linear);
+            let scaled = p.binary(Mul, t.eta, deep);
+            let mut expected = p.binary(Add, q.quotient[8], scaled);
             for (j, f) in q.fri.iter().enumerate() {
                 let selected = p.select(
                     f.group.clone(),
@@ -243,7 +246,7 @@ impl Program {
                 let ratio = p.binary(Mul, t.betas[j], f.inverse);
                 expected = p.fold(f.group.clone(), ratio);
             }
-            let point = p.pow2(q.x, (S::ROWS / S::PARAMS.final_len).ilog2() as usize);
+            let point = p.pow2(q.x, (S::ROWS / (S::PARAMS.final_len - 1)).ilog2() as usize);
             let final_value = p.horner(point, &t.poly);
             p.binary(Equal, expected, final_value);
         }

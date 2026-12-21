@@ -10,15 +10,12 @@ use crate::{
 use air::Field;
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{K384, Transcript};
-use stark_core::{Air, Columns, Error, Fft, Frame, Key, Params, PreprocessedCommit, Result, root};
+use quorum_zk::stark::{Key, PreprocessedCommit};
+use stark_core::{Air, Columns, Error, Fft, Frame, Params, Result, root};
 
-#[cfg(feature = "fixture-proving")]
-mod fixture;
 mod p2w12_4row;
 mod schedule;
 mod witness;
-#[cfg(feature = "fixture-proving")]
-pub use fixture::prove_wrap_with_nonce;
 use schedule::{L1Derived, RESIDUALS, T, Table, evaluate, ext};
 
 pub const ROWS: usize = 32_768;
@@ -27,18 +24,18 @@ pub const L2_PARAMS: Params = Params {
     queries: 17,
     grinding: 29,
     arity: 8,
-    final_len: 64,
+    final_len: 65,
     dedup_queries: true,
 };
 pub const CONTEXT: usize = FINAL_START + 3 * L1_PARAMS.final_len;
 pub const CONTEXT_BYTES: usize = 8 * (CONTEXT + 1);
 const OOD_START: usize = 42;
 const FINAL_START: usize = OOD_START + 3 * L1B_OOD;
-const CURRENT_OPENINGS: usize = L1B_MAIN + L1B_FIXED + L1B_AUX + 7;
-const WIDTH: usize = 69;
+const CURRENT_OPENINGS: usize = L1B_MAIN + L1B_FIXED + L1B_AUX + 8;
+const WIDTH: usize = 70;
 const NEXT: &[usize] = &[
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
-    50, 51, 52, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+    50, 51, 52, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
 ];
 
 fn fp(v: u64) -> Fp {
@@ -94,16 +91,16 @@ impl<'a, const M: usize> L1Transcript<'a, M> {
         t.absorb_digest(digest(6));
         let alpha = t.squeeze_fp3();
         t.absorb_digest(digest(12));
-        let z = loop {
-            let z = t.squeeze_fp3();
-            if z.0[2] != Fp::ZERO {
-                break z;
-            }
-        };
+        let z = t.squeeze_fp3();
+        if z.0[2] == Fp::ZERO {
+            return Err(Error::Shape);
+        }
         let ood = cubic_words(&p[OOD_START..FINAL_START]);
         t.absorb_fp3_slice(&ood);
         let rho = t.squeeze_fp3();
         let linear = t.squeeze_fp3();
+        let eta = t.squeeze_fp3();
+        quorum_zk::Eta::new(eta).map_err(|_| Error::Shape)?;
         let mut beta = [Fp3::ZERO; 4];
         let rounds = if M == 4 { 3 } else { 4 };
         for (j, b) in beta[..rounds].iter_mut().enumerate() {
@@ -130,6 +127,7 @@ impl<'a, const M: usize> L1Transcript<'a, M> {
                 z,
                 rho,
                 linear,
+                eta,
                 beta,
                 draws,
             },
@@ -141,7 +139,7 @@ impl<'a, const M: usize> L1Transcript<'a, M> {
     }
 
     pub fn check_identity(&self) -> Result<()> {
-        stark_core::check_identity(
+        quorum_zk::stark::check_identity(
             &QuorumL1bAir::<M>::new()?,
             M * L1B_PERIOD,
             &self.statement,
@@ -167,6 +165,19 @@ pub struct QuorumWrapAir<const M: usize> {
     table: Table,
 }
 
+impl<const M: usize> QuorumWrapAir<M> {
+    /// Symbolic entry point shared with Solidity code generation.
+    pub fn eval_bound<F: Field>(f: &Frame<'_, F>, binding: &[F; 119], emit: impl FnMut(F)) {
+        evaluate(
+            f,
+            binding[..4].try_into().unwrap(),
+            &binding[4..83],
+            &binding[83..89],
+            &binding[89..],
+            emit,
+        );
+    }
+}
 impl<const M: usize> Air for QuorumWrapAir<M> {
     const DOMAIN: &'static [u8] = b"glaux.quorum.wrap.l2.v2";
     const MAIN_COLS: usize = WIDTH;
@@ -183,7 +194,12 @@ impl<const M: usize> Air for QuorumWrapAir<M> {
 
     fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, emit: impl FnMut(F)) {
         let (phase, q, s) = self.table.eval(f.x);
-        evaluate(&f, phase, &q, &s, &self.table.constants.map(F::lift), emit);
+        let mut binding = [F::lift(Fp::ZERO); 119];
+        binding[..4].copy_from_slice(&phase);
+        binding[4..83].copy_from_slice(&q);
+        binding[83..89].copy_from_slice(&s);
+        binding[89..].copy_from_slice(&self.table.constants.map(F::lift));
+        Self::eval_bound(&f, &binding, emit);
     }
 }
 
@@ -202,18 +218,6 @@ pub fn prove_wrap<const M: usize>(
     statement_hash: [u8; 32],
     l1b: &L1Proof,
 ) -> Result<Vec<u8>> {
-    prove_wrap_using::<M>(statement, statement_hash, l1b, |air, public, main| {
-        let cache = PreprocessedCommit::<K384>::new::<QuorumWrapAir<M>>(ROWS, L2_PARAMS, vec![])?;
-        stark_core::prove(air, &cache, public, main)
-    })
-}
-
-fn prove_wrap_using<const M: usize>(
-    statement: &Statement,
-    statement_hash: [u8; 32],
-    l1b: &L1Proof,
-    prove: impl FnOnce(&QuorumWrapAir<M>, &[Fp], Columns<Fp>) -> Result<stark_core::Proof<K384>>,
-) -> Result<Vec<u8>> {
     verify_l1b::<M>(&l1b_key::<M>()?, statement, l1b)?;
     let context = context(l1b);
     let transcript = L1Transcript::<M>::replay(&context, l1b.nonce, statement)?;
@@ -221,7 +225,8 @@ fn prove_wrap_using<const M: usize>(
     let main = air.table.witness(l1b)?;
     check_rows(&air.table, &main, transcript.public())?;
     air.table.cache();
-    let proof = prove(&air, transcript.public(), main)?;
+    let cache = PreprocessedCommit::<K384>::new::<QuorumWrapAir<M>>(ROWS, L2_PARAMS, vec![])?;
+    let proof = quorum_zk::prove_blinded(&air, &cache, transcript.public(), main)?;
     let mut bytes: Vec<_> = context.iter().flat_map(|x| x.to_be_bytes()).collect();
     bytes.extend(l1b.nonce.to_be_bytes());
     bytes.extend(proof.to_multiproof_bytes(&air, &l2_key(), transcript.public())?);
@@ -269,16 +274,15 @@ mod tests {
         let layout = schedule::layout::<M>();
         assert_eq!(
             layout[..4],
-            [(185, depth), (59, 19), (21, depth), (21, depth)]
+            [(185, depth), (59, 19), (21, depth), (27, depth)]
         );
         let table = Table::new::<M>(&[Fp::ZERO; CONTEXT], &L1Derived::default()).unwrap();
         assert_eq!(table.slots, slots);
-        assert_eq!(stark_core::ood_len::<QuorumL1bAir<M>>(), L1B_OOD);
-        assert_eq!(stark_core::ood_len::<QuorumWrapAir<M>>(), 120);
+        assert_eq!(quorum_zk::stark::ood_len::<QuorumL1bAir<M>>(), L1B_OOD);
+        assert_eq!(quorum_zk::stark::ood_len::<QuorumWrapAir<M>>(), 123);
         assert_ne!(QuorumWrapAir::<M>::DOMAIN, wrap::WrapSlhAir::<M>::DOMAIN);
         assert_ne!(QuorumWrapAir::<M>::DOMAIN, wrap::WrapAir::<M>::DOMAIN);
-        // The outer key matches both baseline wraps in every other absorbed
-        // parameter, so the domain alone separates the transcript prefixes.
+        // Blinded keys bind the masking profile as well as the AIR domain.
         let prefix = l2_key().prefix::<QuorumWrapAir<M>>().unwrap().state();
         let baseline = wrap::l2_key().prefix::<wrap::WrapAir<M>>().unwrap();
         assert_ne!(prefix, wrap::SLH_L2_PREFIX);
@@ -287,14 +291,149 @@ mod tests {
 
     #[test]
     fn outer_geometry() {
-        assert_eq!(L2_PARAMS, wrap::L2_PARAMS);
-        assert_eq!(QuorumWrapAir::<4>::NUM_CONSTRAINTS, 114);
-        assert_eq!(CURRENT_OPENINGS, 258);
+        assert_eq!(L2_PARAMS.final_len, 65);
+        assert_eq!(QuorumWrapAir::<4>::NUM_CONSTRAINTS, 116);
+        assert_eq!(CURRENT_OPENINGS, 259);
         assert_eq!(FINAL_START - OOD_START, L1B_OOD * 3);
         assert_eq!(CONTEXT - FINAL_START, L1_PARAMS.final_len * 3);
         assert_eq!(CONTEXT_BYTES, 8 * (CONTEXT + 1));
-        geometry::<4>(199, 21);
-        geometry::<16>(227, 23);
-        geometry::<32>(235, 24);
+        geometry::<4>(206, 21);
+        geometry::<16>(235, 23);
+        geometry::<32>(243, 24);
+    }
+
+    /// Reproduce the Solidity binding and quotient fixtures without an EVM.
+    #[test]
+    #[ignore = "prints Solidity test vectors"]
+    fn export_wrap_vectors() {
+        fn vector<const M: usize>() {
+            let triple = |a, b, c| Fp3([fp(a), fp(b), fp(c)]);
+            let p = core::array::from_fn(|i| {
+                if M == 4 && (36..42).contains(&i) {
+                    Fp::ZERO
+                } else {
+                    fp(i as u64 + 1)
+                }
+            });
+            let mask = (1u32 << Capacity::from_m(M).unwrap().query_bits()) - 1;
+            let d = L1Derived {
+                z: triple(3, 5, 7),
+                rho: triple(11, 13, 17),
+                linear: triple(19, 23, 29),
+                eta: triple(71, 73, 79),
+                beta: core::array::from_fn(|i| {
+                    let i = i as u64;
+                    if i == 3 && M == 4 {
+                        Fp3::ZERO
+                    } else {
+                        triple(31 + i, 37 + i, 41 + i)
+                    }
+                }),
+                draws: core::array::from_fn(|i| ((i as u32 + 1) * 1_234_567) & mask),
+            };
+            let table = Table::new::<M>(&p, &d).unwrap();
+            let x = triple(43, 47, 53);
+            let (phase, q, s) = table.eval(x);
+            let mut binding = [Fp3::ZERO; 119];
+            binding[..4].copy_from_slice(&phase);
+            binding[4..83].copy_from_slice(&q);
+            binding[83..89].copy_from_slice(&s);
+            binding[89..].copy_from_slice(&table.constants.map(Fp3::lift));
+            let mut bytes = Vec::new();
+            for v in binding {
+                let mut buf = [0u8; 32];
+                for (field, shift) in v.0.into_iter().zip([170, 85, 0]) {
+                    for j in 0..64 {
+                        buf[31 - (shift + j) / 8] |=
+                            (((field.as_u64() >> j) & 1) as u8) << ((shift + j) % 8)
+                    }
+                }
+                bytes.extend(buf);
+            }
+            let ood: Vec<_> = (0..123)
+                .map(|i| triple(3 * i + 1, 3 * i + 2, 3 * i + 3))
+                .collect();
+            let frame = Frame {
+                x,
+                current: &ood[..70],
+                next: &ood[78..],
+                public: &[],
+                public_eval: Fp3::ZERO,
+                challenges: [Fp3::ZERO; 2],
+            };
+            let mut sum = Fp3::ZERO;
+            let mut power = Fp3::ONE;
+            QuorumWrapAir::<M> {
+                statement_hash: [0; 32],
+                table,
+            }
+            .eval_constraints(frame, |v| {
+                sum += power * v;
+                power *= triple(59, 61, 67)
+            });
+            let xn = (0..15).fold(x, |v, _| v * v);
+            let quotient = sum * (xn - Fp3::ONE).inv().unwrap();
+            print!("M={M} 0x");
+            for b in pq_hash::keccak256(&bytes) {
+                print!("{b:02x}")
+            }
+            print!(" 0x");
+            for f in quotient.0 {
+                print!("{:016x}", f.as_u64())
+            }
+            println!();
+        }
+        vector::<4>();
+        vector::<16>();
+        vector::<32>();
+    }
+
+    #[test]
+    #[ignore = "prints Solidity transcript vector"]
+    fn export_transcript_vector() {
+        use crate::encoding::{Mode, Policy};
+        let mut p = [Fp::ZERO; CONTEXT];
+        p[42 + 3 * 251] = Fp::ONE;
+        let statement = Statement {
+            roster_root: [0; 48],
+            action_digest: [0; 32],
+            policy_word: Policy::new(Mode::Weighted, 16, 1, 1).unwrap().to_bytes(),
+        };
+        let mut t = l1b_key::<4>().unwrap().prefix::<QuorumL1bAir<4>>().unwrap();
+        t.absorb_fp_slice(&statement.words());
+        for i in [2, 1, 1] {
+            t.absorb_digest([Fp::ZERO; 6]);
+            for _ in 0..i {
+                t.squeeze_fp3();
+            }
+        }
+        t.absorb_fp3_slice(&cubic_words(&p[OOD_START..FINAL_START]));
+        for _ in 0..3 {
+            t.squeeze_fp3();
+        }
+        for _ in 0..3 {
+            t.absorb_digest([Fp::ZERO; 6]);
+            t.squeeze_fp3();
+        }
+        t.absorb_fp3_slice(&cubic_words(&p[FINAL_START..]));
+        let nonce = t.grind(L1_PARAMS.grinding);
+        let replay = L1Transcript::<4>::replay(&p, nonce, &statement).unwrap();
+        let d = replay.derived;
+        println!("nonce {nonce} draws {} {}", d.draws[0], d.draws[27]);
+        for v in [
+            replay.challenges[0],
+            replay.challenges[1],
+            replay.alpha,
+            d.z,
+            d.rho,
+            d.eta,
+            d.beta[2],
+        ] {
+            print!("0x");
+            for f in v.0 {
+                print!("{:016x}", f.as_u64())
+            }
+            println!();
+        }
     }
 }

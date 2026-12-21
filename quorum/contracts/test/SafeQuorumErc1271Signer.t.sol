@@ -49,7 +49,7 @@ contract SafeQuorumErc1271SignerTest is SignerTestBase {
 
     function setUp() public {
         bytes memory proof = vm.readFileBinary(FIXTURE);
-        require(proof.length == 99_217, "fixture length");
+        require(proof.length == 103_993, "fixture length");
         (root, lo, digest, policy) = _statement(proof);
         commitment = keccak256(abi.encodePacked(root, lo));
 

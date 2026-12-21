@@ -221,7 +221,7 @@ fn addr(index: usize) -> usize {
     160 + 32 * index
 }
 
-fn poseidon_taps(out: &mut String) {
+fn poseidon_taps(out: &mut String, wrap: bool) {
     let total = (0..12)
         .map(|i| format!("mload(add(p,{}))", 32 * i))
         .reduce(|a, b| format!("add({a},{b})"))
@@ -254,6 +254,59 @@ fn poseidon_taps(out: &mut String) {
             .replace("@SUM@", &total)
             .replace("@DIAG@", diagonal.trim_end()),
     );
+    if wrap {
+        out.push_str("            function save(d,v,g) { mstore(d,add(mload(d),times(g,v))) }\n");
+        writeln!(
+            out,
+            "            {{
+                let base := 160
+                let p := {}
+                let dst := {}
+                let rc := add(rounds,32)
+                mcopy(p,base,384)
+                mix(p)",
+            addr(INPUTS + QuorumWrapAir::<4>::NUM_CONSTRAINTS),
+            addr(INPUTS)
+        )
+        .unwrap();
+        let next = 32 * (QuorumWrapAir::<4>::MAIN_COLS + 8);
+        let phase = next + 32 * QuorumWrapAir::<4>::NEXT_COLS.len();
+        writeln!(
+            out,
+            "                let taps := add(base,384)
+                let shifted := add(base,{next})
+                let phases := add(base,{phase})
+                let g := mload(phases)
+                full(p,rc)
+                capture(p,taps,dst,g)
+                full(p,add(rc,96))
+                capture(p,add(taps,384),add(dst,384),g)
+                full(p,add(rc,192))
+                capture(p,shifted,add(dst,768),g)
+                g := mload(add(phases,32))
+                mcopy(p,base,384)
+                full(p,add(rc,288))
+                capture(p,taps,dst,g)
+                partial(p,add(rc,384),add(taps,384),add(dst,384),12,g)
+                capture(p,shifted,add(dst,768),g)
+                g := mload(add(phases,64))
+                mcopy(p,base,384)
+                partial(p,add(rc,480),taps,dst,10,g)
+                full(p,add(rc,560))
+                capture(p,add(taps,320),add(dst,320),g)
+                full(p,add(rc,656))
+                capture(p,shifted,add(dst,768),g)
+                g := mload(add(phases,96))
+                mcopy(p,base,384)
+                full(p,add(rc,752))
+                capture(p,taps,dst,g)
+                full(p,add(rc,848))
+                capture(p,add(taps,384),add(dst,384),g)"
+        )
+        .unwrap();
+        out.push_str("            }\n");
+        return;
+    }
     out.push_str("            function save(d,v,unused) { mstore(d,v) }\n");
     writeln!(
         out,
@@ -416,7 +469,7 @@ fn evaluator(trace: &Trace, base: bool) -> String {
         );
         writeln!(
             out,
-            "        {{\n            uint256 zn = A.squareN(z, A.traceBits(m));\n            bytes calldata ood = A.openings(context);\n            rhs = A.quotient(ood, {QUOTIENT_START}, zn);\n        }}"
+            "        {{\n            uint256 zn = A.squareN(z, A.traceBits(m));\n            bytes calldata ood = A.openings(context);\n            rhs = A.quotient8(ood, {QUOTIENT_START}, zn);\n        }}"
         )
         .unwrap();
     } else {
@@ -460,7 +513,7 @@ fn evaluator(trace: &Trace, base: bool) -> String {
     out.push_str(CUBIC);
     out.push_str("            if iszero(eq(registers,128)) { revert(0,0) }\n");
     if base {
-        poseidon_taps(&mut out);
+        poseidon_taps(&mut out, false);
     } else {
         let (_, arithmetic) = POSEIDON.split_once("            function square").unwrap();
         let (arithmetic, _) = arithmetic.split_once("            function quad").unwrap();
@@ -473,6 +526,82 @@ fn evaluator(trace: &Trace, base: bool) -> String {
         out,
         "            {{ let ptr := {}",
         addr(INPUTS + residual_count)
+    )
+    .unwrap();
+    out.push_str(&HORNER.replace("10784", &addr(INPUTS).to_string()));
+    out.push_str("            }\n        }\n    }\n    // forgefmt: disable-end\n}\n");
+    out
+}
+
+fn wrap_evaluator() -> String {
+    type Wrap = QuorumWrapAir<4>;
+    let ood = quorum_zk::stark::ood_len::<Wrap>();
+    let shift = Wrap::MAIN_COLS + quorum_zk::CHUNKS;
+    let count = Wrap::NUM_CONSTRAINTS;
+    assert!(ood + 119 <= INPUTS);
+    TRACE.set(Trace::default());
+    let current: Vec<_> = (0..Wrap::MAIN_COLS).map(Reg).collect();
+    let next: Vec<_> = (shift..ood).map(Reg).collect();
+    let binding = core::array::from_fn(|i| Reg(ood + i));
+    Wrap::eval_bound(
+        &Frame {
+            x: Reg(0),
+            current: &current,
+            next: &next,
+            public: &[],
+            challenges: [Reg(0); 2],
+            public_eval: Reg(0),
+        },
+        &binding,
+        |r| TRACE.with_borrow_mut(|t| t.residuals.push(r)),
+    );
+    let trace = TRACE.take();
+    assert_eq!(trace.residuals.len(), count);
+    // The first 36 residuals are the phase-gated Poseidon chip. Lower those
+    // with the same native round kernels as L1b, then schedule the live DAG.
+    let (code, words) = schedule(
+        &trace,
+        &trace.residuals[36..],
+        INPUTS + 36,
+        INPUTS + count + 12,
+    );
+    let mut out = format!(
+        r#"{HEADER}import {{QuorumPrecomputed as A}} from "./QuorumPrecomputed.sol";
+import {{GoldilocksExt3 as F}} from "stark-lib/GoldilocksExt3.sol";
+
+contract QuorumWrapAirEval {{
+    // forgefmt: disable-start
+    uint256 private constant P = 0xffffffff00000001;
+    uint256 private constant MASK = 0xffffffffffffffff;
+    uint256 private constant WIDE = 0x1fffffffffffffffffffff;
+    uint256 private constant BIAS_32P = 0x7fffffff80000000800003fffffffc0000000400001fffffffe000000020;
+    function evaluate(uint256[119] calldata binding, bytes calldata ood, uint256 z, uint256 alpha)
+        external pure returns (bool)
+    {{
+        if (ood.length != {} || uint64(z) == 0 || !F.isCanonical(z) || !F.isCanonical(alpha)) return false;
+        uint256[] memory registers = new uint256[]({words});
+        A.loadWide(registers, ood);
+        assembly ("memory-safe") {{
+            if iszero(eq(registers,128)) {{ revert(0,0) }}
+            calldatacopy(add(registers,{}), binding, 3808)
+        }}
+        return _evaluate(registers,alpha) == A.quotient8(ood,{},A.squareN(z,15));
+    }}
+    function _evaluate(uint256[] memory registers, uint256 alpha) private pure returns (uint256 sum) {{
+        bytes memory rounds = A.ROUNDS;
+        assembly ("memory-safe") {{
+{CUBIC}            if iszero(eq(registers,128)) {{ revert(0,0) }}
+"#,
+        24 * ood,
+        32 * (ood + 1),
+        Wrap::MAIN_COLS
+    );
+    poseidon_taps(&mut out, true);
+    out.push_str(&code);
+    writeln!(
+        out,
+        "            alpha := expand(alpha)\n            {{ let ptr := {}",
+        addr(INPUTS + count)
     )
     .unwrap();
     out.push_str(&HORNER.replace("10784", &addr(INPUTS).to_string()));
@@ -535,7 +664,7 @@ fn precomputed() -> String {
     for (name, value) in [
         ("L2_ROWS", wrap::ROWS),
         ("L2_MAIN", QuorumWrapAir::<4>::MAIN_COLS),
-        ("L2_OOD", stark_core::ood_len::<QuorumWrapAir<4>>()),
+        ("L2_OOD", quorum_zk::stark::ood_len::<QuorumWrapAir<4>>()),
         ("L2_RESIDUALS", QuorumWrapAir::<4>::NUM_CONSTRAINTS),
         ("L2_BLOWUP", l2.blowup),
         ("L2_QUERIES", l2.queries),
@@ -609,7 +738,11 @@ fn precomputed() -> String {
         let start = RECURSIVE_AIR.find(&signature).unwrap();
         let body = &RECURSIVE_AIR[start..];
         let end = body.find("\n    }\n").unwrap() + "\n    }\n".len();
-        out.push_str(&body[..end]);
+        let helper=body[..end].replace("function quotient(","function quotient8(")
+ .replace("add(begin, 144)","add(begin, 168)")
+ .replace("for { let src := ood.offset } lt(src, add(ood.offset, ood.length))", "let src := ood.offset\n            let end := add(src, ood.length)\n            for {} iszero(gt(add(src, 96), end))")
+ .replace("d := add(d, 128)\n            }","d := add(d, 128)\n            }\n            for {} lt(src, end) { src := add(src, 24) } {\n                mstore(d, open(src))\n                d := add(d, 32)\n            }");
+        out.push_str(&helper);
         out.push('\n');
     }
     writeln!(
@@ -635,16 +768,17 @@ fn precomputed() -> String {
 type Sources = Vec<(&'static str, String)>;
 
 fn sources() -> Sources {
-    assert_eq!(stark_core::ood_len::<QuorumL1bAir<4>>(), L1B_OOD);
-    assert_eq!(NEXT_START - QUOTIENT_START, 7);
-    assert_eq!(L1B_OOD % 4, 0);
-    assert_eq!(NEXT_START, 258);
+    assert_eq!(quorum_zk::stark::ood_len::<QuorumL1bAir<4>>(), L1B_OOD);
+    assert_eq!(NEXT_START - QUOTIENT_START, 8);
+    assert_eq!(L1B_OOD % 4, 1);
+    assert_eq!(NEXT_START, 259);
     assert_eq!(FOLD_RESIDUALS, 43);
     let trace = circuit();
     vec![
         ("QuorumRecAirEval.sol", evaluator(&trace, true)),
         ("QuorumFoldEval.sol", evaluator(&trace, false)),
         (PRECOMPUTED, precomputed()),
+        ("QuorumWrapAirEval.sol", wrap_evaluator()),
     ]
 }
 
@@ -753,7 +887,7 @@ fn runtime(sources: &Sources) -> io::Result<String> {
         "QuorumWire.sol",
         "QuorumTranscriptAndFri.sol",
         "QuorumWrapBinding.sol",
-        "QuorumWrapAirEval.sol",
+        "QuorumSaltedFri.sol",
     ] {
         fs::copy(quorum.join("contracts/src").join(source), src.join(source))?;
     }
@@ -849,7 +983,7 @@ mod tests {
         let first = scratch.0.join("first");
         let second = scratch.0.join("second");
         let expected = sources();
-        assert_eq!(expected.len(), 3);
+        assert_eq!(expected.len(), 4);
         assert!(output(&first, &expected, true).is_err());
         assert!(!first.exists());
         output(&first, &expected, false).unwrap();
@@ -878,17 +1012,17 @@ mod tests {
     #[test]
     fn codegen_constants_and_evaluator_shape() {
         let generated = sources();
-        let [(_, rec), (_, fold), (_, constants)] = generated.as_slice() else {
-            panic!("expected two evaluators and the constants library");
+        let [(_, rec), (_, fold), (_, constants), (_, outer)] = generated.as_slice() else {
+            panic!("expected three evaluators and the constants library");
         };
         assert_eq!(
             (L1B_BASE_RESIDUALS, FOLD_RESIDUALS, L1B_RESIDUALS),
-            (247, 43, 290)
+            (249, 43, 292)
         );
-        assert!(rec.contains("Residuals [0, 247)"));
-        assert!(fold.contains("Residuals [247, 290)"));
-        assert!(rec.contains("A.quotient(ood, 251,"));
-        for source in [rec, fold, constants] {
+        assert!(rec.contains("Residuals [0, 249)"));
+        assert!(fold.contains("Residuals [249, 292)"));
+        assert!(rec.contains("A.quotient8(ood, 251,"));
+        for source in [rec, fold, constants, outer] {
             for word in source.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
                 assert!(!matches!(
                     word,
@@ -984,7 +1118,7 @@ mod tests {
             .iter()
             .enumerate()
             .fold(Fp3::ZERO, |sum, (i, &v)| sum + v * alpha.pow(i as u64));
-        assert_eq!(horner(base) + alpha.pow(247) * horner(fold), weighted);
+        assert_eq!(horner(base) + alpha.pow(249) * horner(fold), weighted);
     }
 
     #[test]

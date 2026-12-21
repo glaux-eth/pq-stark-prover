@@ -21,8 +21,9 @@ use schedule::*;
 pub(crate) use witness::ReplayError;
 
 use crate::fold::{Carry, SlotValues};
+use crate::l0::SlhProof;
 use crate::l1a::{PERIOD, SLOT_COUNT};
-use slh_air::{SlhAir, SlhProof};
+use slh_air::SlhAir;
 
 const BASE_MAIN: usize = 177;
 const MAIN_WIDTH: usize = BASE_MAIN + 8;
@@ -60,7 +61,7 @@ pub(crate) trait ChildSpec: Sync {
     const PERIOD: usize = PERIOD;
     const ROWS: usize = slh_air::SLH_L0_ROWS;
     const QUORUM_START: usize = crate::l1a::QUORUM_START;
-    const OPENINGS: &'static [(usize, usize)] = &slh_air::OPENINGS_SLH_L0;
+    const OPENINGS: &'static [(usize, usize)] = &crate::l0::OPENINGS_SLH_L0;
     const HORNER_PUBLIC: bool = false;
     fn fixed_root() -> Digest;
     fn vk() -> Digest;
@@ -71,12 +72,12 @@ pub(crate) struct L1aChild;
 
 impl ChildSpec for L1aChild {
     type Child = SlhAir;
-    const PARAMS: Params = slh_air::SLH_L0_PARAMS;
+    const PARAMS: Params = crate::l0::SLH_L0_PARAMS;
     fn fixed_root() -> Digest {
         slh_air::SLH_PREP_ROOT.map(fp)
     }
     fn vk() -> Digest {
-        slh_air::VK_DIGEST_SLH_L0
+        crate::l0::vk_digest_slh_l0()
     }
 
     fn eval<F: Field>(frame: Frame<'_, F>, public: &[F], emit: impl FnMut(F)) {

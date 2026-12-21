@@ -97,8 +97,8 @@ fn hybrid_and_outer_transcripts_have_no_mask_claim() {
             Err(Error::Shape)
         ));
     }
-    check::<K384P2Transcript>(Layer::L1b(Capacity::C64), [Fp::ONE; 6], 249, 36);
-    check::<K384Transcript>(Layer::L2, [1; 48], 69, 44);
+    check::<K384P2Transcript>(Layer::L1b(Capacity::C64), [Fp::ONE; 6], 251, 38);
+    check::<K384Transcript>(Layer::L2, [1; 48], 70, 45);
 }
 
 #[test]

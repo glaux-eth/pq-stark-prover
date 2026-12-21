@@ -15,8 +15,8 @@
 use super::*;
 pub const Q: usize = 79;
 pub const S: usize = 6;
-pub const K: usize = 27;
-pub const RESIDUALS: usize = recursion::WRAP_CONSTRAINTS;
+pub const K: usize = 30;
+pub const RESIDUALS: usize = 116;
 pub const T: usize = 7168;
 pub fn ext(p: &[Fp], i: usize) -> Fp3 {
     Fp3(p[i..i + 3].try_into().unwrap())
@@ -29,10 +29,10 @@ pub(super) fn layout<const M: usize>() -> Vec<(usize, usize)> {
         (L1B_MAIN, d),
         (L1B_FIXED, (L1B_PERIOD * blowup).ilog2() as usize),
         (3 * L1B_AUX, d),
-        (3 * (QuorumL1bAir::<M>::MAX_DEGREE - 1), d),
+        (27, d),
     ];
-    while n > L1_PARAMS.final_len {
-        let k = L1_PARAMS.arity.min(n / L1_PARAMS.final_len);
+    while n > 64 {
+        let k = L1_PARAMS.arity.min(n / 64);
         n /= k;
         trees.push((3 * k, (n * blowup).ilog2() as usize));
     }
@@ -56,6 +56,7 @@ pub struct L1Derived {
     pub z: Fp3,
     pub rho: Fp3,
     pub linear: Fp3,
+    pub eta: Fp3,
     pub beta: [Fp3; 4],
     pub draws: [u32; 28],
 }
@@ -75,6 +76,7 @@ impl Table {
         cubic(&mut constants, 0, z);
         cubic(&mut constants, 3, z.mul_base(root(key.n)));
         cubic(&mut constants, 6, d.linear);
+        cubic(&mut constants, 27, d.eta);
         let openings = cubic_words(&p[OOD_START..FINAL_START]);
         let (current, shifted) = openings.split_at(CURRENT_OPENINGS);
         let horner = |values: &[Fp3]| values.iter().rev().fold(Fp3::ZERO, |a, &v| a * rho + v);
@@ -94,14 +96,32 @@ impl Table {
         let mut r = 1;
         q[0][0] = Fp::ONE;
         for (tree, &(len, depth)) in layout.iter().enumerate() {
+            // q4 marks a prefix on head rows and M on continuation rows.
+            // q5 carries tag - 1 on heads. q77 is free on path rows.
+            if tree != 1 {
+                let cap = match M {
+                    4 => quorum_zk::Capacity::C16,
+                    16 => quorum_zk::Capacity::C64,
+                    _ => quorum_zk::Capacity::C128,
+                };
+                let tag = crate::leaf_domain(quorum_zk::Layer::L1b(cap), tree)?.tag();
+                q[r][1] = Fp::ONE;
+                q[r][4] = Fp::ONE;
+                q[r][5] = Fp::from(tag - 1);
+                q[r][14] = Fp::ONE;
+                q[r][20] = fp(len as u64);
+                r += 1;
+            }
             let start = r;
             for j in (0..=len).step_by(6) {
                 let a = &mut q[r];
-                a[if j == 0 { 1 } else { 2 }] = Fp::ONE;
+                a[if j == 0 && tree == 1 { 1 } else { 2 }] = Fp::ONE;
                 for k in 0..6 {
                     if j + k >= len {
                         a[13 + k] = Fp::ONE;
                         a[19 + k] = fp((j + k == len) as u64);
+                    } else if tree == 3 && j == 24 {
+                        a[4] = Fp::ONE;
                     } else if tree < 4 {
                         let l = [0, L1B_MAIN, L1B_AUX_START, L1B_AUX_START + L1B_AUX][tree];
                         if tree < 2 || k % 3 == 0 {
@@ -118,6 +138,9 @@ impl Table {
             }
             for h in 0..depth {
                 q[r][3] = Fp::ONE;
+                if tree != 1 {
+                    q[r][77] = fp(1 << h);
+                }
                 q[r][4] = fp((h == 0) as u64);
                 q[r][5] = fp(1 << if tree < 4 { (h + 6) % depth } else { h });
                 r += 1;
@@ -168,7 +191,7 @@ impl Table {
                 let id = u64::from(draw);
                 if tree == 0 {
                     let x = W * root(key.n * L1_PARAMS.blowup).pow(id);
-                    let point = x.pow((key.n / L1_PARAMS.final_len) as u64);
+                    let point = x.pow((key.n / 64) as u64);
                     let last = (0..L1_PARAMS.final_len).rev().fold(Fp3::ZERO, |a, i| {
                         a.mul_base(point) + ext(p, FINAL_START + 3 * i)
                     });
@@ -212,7 +235,7 @@ fn coefficients<const N: usize>(table: &[[Fp; N]]) -> Vec<Vec<Fp>> {
         .collect()
 }
 fn expand<const N: usize>(table: &[[Fp; N]]) -> Vec<[Fp; N]> {
-    let size = table.len() * 32;
+    let size = table.len() * 64;
     let fft = Fft::new(size, false);
     let mut out = vec![[Fp::ZERO; N]; size];
     let shift = (W * root(ROWS).inv().unwrap().pow(3)).pow((8192 / table.len()) as u64);
@@ -243,9 +266,9 @@ impl Table {
     pub fn cache(&mut self) {
         self.cache = expand(&self.q);
         self.sparse = expand(&self.s);
-        let g = root(ROWS * 8);
+        let g = root(ROWS * 16);
         let mut x = W;
-        for i in 0..ROWS * 8 {
+        for i in 0..ROWS * 16 {
             self.index.push((x.as_u64(), i));
             x *= g;
         }
@@ -263,7 +286,7 @@ impl Table {
             let j = self.index[i].1;
             return (
                 phase,
-                self.cache[j % 8192].map(F::lift),
+                self.cache[j % 16384].map(F::lift),
                 self.sparse[j].map(F::lift),
             );
         }
@@ -335,7 +358,13 @@ pub fn evaluate<F: Field>(
     let data = core::array::from_fn(|i| n[i] - q[2] * out[i]);
     emit(n[18] - active - t * (s[0] - q[0] * active));
     emit(bit * (one - bit));
-    emit(n[19] - c[43] - gate * (q[5] * bit - q[6] * c[43]) + t * q[0] * c[43]);
+    emit(n[19] - c[43] - gate * (q[3] * q[5] * bit - q[6] * c[43]) + t * q[0] * c[43]);
+    let proj = c[69];
+    emit(
+        n[44] - proj + t * q[0] * proj
+            - gate * (q[1] * q[4] * (data[0] - proj) - q[3] * q[77] * bit),
+    );
+    emit(gate * q[6] * proj);
     // Path bits already range-check the low index. The checked lane
     // bits supply the high part removed by this round.
     let id = c[54];
@@ -343,7 +372,7 @@ pub fn evaluate<F: Field>(
     let [b0, b1, b2] = triple(c, 59);
     let two = one + one;
     let lane = b0 + two * (b1 + two * b2);
-    emit(gate * (q[6] * c[43] - (q[6] - q[65]) * id + q[77] * lane - q[65] * s[1]));
+    emit(gate * (q[6] * c[43] - (q[6] - q[65]) * id + q[6] * q[77] * lane - q[65] * s[1]));
     emit(n[29] - id - t * (q[0] * (s[1] - id) + q[63] * (c[43] - id)));
     emit(n[30] - x - t * (s[2] - q[0] * x + q[78] * (x * x - x)));
     for i in 0..3 {
@@ -369,7 +398,7 @@ pub fn evaluate<F: Field>(
     for i in 0..6 {
         emit(gate * (q[13 + i] * data[i] - q[19 + i]));
         emit(
-            gate * (q[1] * (n[6 + i] - if i == 0 { one } else { F::default() })
+            gate * (q[1] * (n[6 + i] - if i == 0 { one + q[5] } else { F::default() })
                 + q[2] * (n[6 + i] - out[6 + i])),
         );
         let digest = out[i] + (one - q[4]) * c[36 + i];
@@ -387,9 +416,9 @@ pub fn evaluate<F: Field>(
     // Cross multiply the two DEEP denominators. The point is in the
     // base field and z has a nonzero quadratic coefficient.
     let deep = sub(
-        mul(mul(u, v), en),
+        mul(mul(u, v), sub(en, triple(c, 62))),
         mul(
-            add(x, triple(k, 6)),
+            mul(triple(k, 27), add(x, triple(k, 6))),
             add(mul(sub(a, triple(k, 9)), v), mul(sub(b, triple(k, 12)), u)),
         ),
     );
@@ -446,7 +475,7 @@ pub fn evaluate<F: Field>(
         emit(
             n[37 + i] - first[i] + gate * q[64] * first[i]
                 - gate
-                    * (q[66] * (lo[i] - first[i])
+                    * ((q[66] + q[2] * q[4]) * (lo[i] - first[i])
                         + q[68] * (f0[i] - first[i])
                         + q[70] * (square[i] - first[i])),
         );

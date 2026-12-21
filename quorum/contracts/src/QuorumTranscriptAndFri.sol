@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {K384} from "stark-lib/K384.sol";
 import {K384Multiproof as Merkle} from "stark-lib/K384Multiproof.sol";
-import {OuterFri as Fri} from "stark-lib/OuterFri.sol";
+import {QuorumSaltedFri as Fri} from "./QuorumSaltedFri.sol";
 import {Cubic as U} from "stark-lib/Cubic.sol";
 import {GoldilocksExt3 as F} from "stark-lib/GoldilocksExt3.sol";
 import {IQuorumTranscriptAndFri, L1Derived, QuorumTranscript} from "./IQuorumEvaluator.sol";
@@ -12,19 +12,19 @@ import {QuorumPrecomputed as C} from "./generated/QuorumPrecomputed.sol";
 
 contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
     uint256 private constant L1_NONCE = Wire.CONTEXT * 8;
-    uint256 private constant L2_FINAL = 3120;
-    uint256 private constant L2_NONCE = 4656;
+    uint256 private constant L2_FINAL = 3192;
+    uint256 private constant L2_NONCE = 4752;
 
-    function run(bytes32 sh, bytes calldata stmt112, uint256 m, bytes calldata ctx8984, bytes calldata l2)
+    function run(bytes32 sh, bytes calldata stmt112, uint256 m, bytes calldata ctx9032, bytes calldata l2)
         external
         pure
         returns (QuorumTranscript memory)
     {
         // Reserve the fixed polynomial and DEEP scratch before allocating the result.
         assembly ("memory-safe") {
-            mstore(0x40, 13600)
+            mstore(0x40, 11968)
         }
-        return _run(sh, stmt112, m, ctx8984, l2);
+        return _run(sh, stmt112, m, ctx9032, l2);
     }
 
     function _run(bytes32 sh, bytes calldata statement, uint256 m, bytes calldata ctx, bytes calldata l2)
@@ -56,7 +56,7 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
     }
 
     /// Copy six canonical root limbs, then W32-encode the action digest and policy.
-    function _statementWords(bytes calldata statement) private pure returns (bytes memory words) {
+    function _statementWords(bytes calldata statement) internal pure returns (bytes memory words) {
         words = new bytes(144);
         assembly ("memory-safe") {
             let dst := add(words, 32)
@@ -93,7 +93,7 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
         bytes memory words,
         K384.State memory state,
         QuorumTranscript memory result
-    ) private pure returns (bool) {
+    ) internal pure returns (bool) {
         K384.absorbFpSlice(state, words);
         K384.absorbCalldata(state, K384.ABSORB, ctx[:48]);
         result.gamma = K384.squeezeFp3(state);
@@ -102,12 +102,13 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
         result.alpha = K384.squeezeFp3(state);
         K384.absorbCalldata(state, K384.ABSORB, ctx[96:144]);
         L1Derived memory d = result.derived;
-        do {
-            d.z = K384.squeezeFp3(state);
-        } while (uint64(d.z) == 0);
+        d.z = K384.squeezeFp3(state);
+        if (uint64(d.z) == 0) return false;
         K384.absorbCalldata(state, K384.ABSORB_FP3_SLICE, ctx[Wire.L1_OOD_START:Wire.L1_FINAL_START]);
         d.rho = K384.squeezeFp3(state);
         d.linear = K384.squeezeFp3(state);
+        d.eta = K384.squeezeFp3(state);
+        if (d.eta == 0) return false;
         uint256 rounds = m == 4 ? 3 : 4;
         for (uint256 i; i < rounds; ++i) {
             K384.absorbCalldata(state, K384.ABSORB, ctx[144 + 48 * i:192 + 48 * i]);
@@ -121,7 +122,7 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
     }
 
     function _l2Transcript(bytes calldata p, bytes32 sh, K384.State memory l1, Fri.Challenges memory c)
-        private
+        internal
         pure
         returns (bool)
     {
@@ -131,12 +132,13 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
         K384.absorbCalldata(state, K384.ABSORB, p[:48]);
         c.alpha = K384.squeezeFp3(state);
         K384.absorbCalldata(state, K384.ABSORB, p[48:96]);
-        do {
-            c.z = K384.squeezeFp3(state);
-        } while (uint64(c.z) == 0);
+        c.z = K384.squeezeFp3(state);
+        if (uint64(c.z) == 0) return false;
         K384.absorbCalldata(state, K384.ABSORB_FP3_SLICE, p[Wire.L2_OOD_START:Wire.L2_OOD_END]);
         c.rho = K384.squeezeFp3(state);
         c.linear = K384.squeezeFp3(state);
+        c.eta = K384.squeezeFp3(state);
+        if (c.eta == 0) return false;
         for (uint256 i; i < 3; ++i) {
             K384.absorbCalldata(state, K384.ABSORB, p[Wire.L2_OOD_END + 48 * i:Wire.L2_OOD_END + 48 * (i + 1)]);
             c.beta[i] = K384.squeezeFp3(state);

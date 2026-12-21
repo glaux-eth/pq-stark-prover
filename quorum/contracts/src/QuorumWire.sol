@@ -16,13 +16,13 @@ library QuorumWire {
     uint8 internal constant TAG_EXECUTE = 0;
     uint8 internal constant TAG_CANCEL = 1;
     uint8 internal constant TAG_ROTATE = 2;
-    uint256 internal constant CONTEXT = 1122;
+    uint256 internal constant CONTEXT = 1128;
     uint256 internal constant CONTEXT_BYTES = (CONTEXT + 1) * 8;
     uint256 internal constant L1_OOD_START = 336;
-    uint256 internal constant L1_FINAL_START = 7440;
-    uint256 internal constant L2_HEADER_BYTES = 4664;
+    uint256 internal constant L1_FINAL_START = 7464;
+    uint256 internal constant L2_HEADER_BYTES = 4760;
     uint256 internal constant L2_OOD_START = 96;
-    uint256 internal constant L2_OOD_END = 2976;
+    uint256 internal constant L2_OOD_END = 3048;
 
     function parse(bytes32 statementHash, uint256 policy, bytes calldata proof)
         internal

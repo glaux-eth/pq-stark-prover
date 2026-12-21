@@ -173,7 +173,7 @@ impl<S: ChildSpec> Air for Engine<S> {
         AUX_START, AUX_START + 5, AUX_START + 6,
     ];
     const MAX_DEGREE: usize = 8;
-    const NUM_CONSTRAINTS: usize = 308;
+    const NUM_CONSTRAINTS: usize = 310;
     const PUBLIC_INPUTS_LEN: usize = 36;
 
     fn public_eval(&self, public: &[Fp], challenges: [Fp3; 2]) -> Fp3 {

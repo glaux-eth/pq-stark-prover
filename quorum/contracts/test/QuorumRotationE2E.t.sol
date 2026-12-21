@@ -214,7 +214,7 @@ contract QuorumRotationE2ETest is QuorumTestBase {
             Controller.Rotation(1, bytes32(uint256(5)), bytes16(0), weighted, 1, type(uint64).max);
         bytes memory preimage =
             abi.encode(Wire.ROTATE_TAG, uint256(1), address(0x11), Runtime.PROGRAM_ID, root, LO, POLICY, r);
-        bytes32 digest = 0x1b21a43337920f8c033406babdd4344a67992eab1d5e223f742b5bb6ce943923;
+        bytes32 digest = 0x58bcca0b693054af71f81463ad23c0cf74fdb40409e76f8b11b62c306d7ac956;
         require(keccak256(preimage) == digest, "Rust rotation digest");
         (uint256 m, uint256 end) =
             this.parse(_statementHash(root, LO, digest, POLICY), POLICY, _wire(root, POLICY, 2, preimage));

@@ -43,8 +43,8 @@ impl LeafDomain {
         let width = match tree {
             Tree::Main => match layer {
                 Layer::L0 => 216,
-                Layer::L1a | Layer::L1b(_) => 183,
-                Layer::L2 => 69,
+                Layer::L1a | Layer::L1b(_) => 185,
+                Layer::L2 => 70,
             },
             Tree::Auxiliary => match layer {
                 Layer::L0 => 36,

@@ -6,7 +6,8 @@ use quorum_air::{
     QuorumFoldAir, QuorumL1bAir,
     l1b::{self, Capacity, L1B_AUX_START, L1B_BASE_RESIDUALS, L1B_NEXT, L1B_PERIOD},
 };
-use stark_core::{Air, Error, Frame, ood_len, root};
+use quorum_zk::stark::ood_len;
+use stark_core::{Air, Error, Frame, root};
 
 type Parent = QuorumL1bAir<4>;
 
@@ -18,11 +19,11 @@ fn geometry() {
     );
     assert_eq!(
         (Parent::NUM_CONSTRAINTS, Parent::PUBLIC_INPUTS_LEN),
-        (290, 18)
+        (292, 18)
     );
     assert_eq!(Parent::NEXT_COLS.len(), 38);
     assert_eq!(Parent::NEXT_COLS, L1B_NEXT);
-    assert_eq!((L1B_AUX_START, ood_len::<Parent>()), (244, 296));
+    assert_eq!((L1B_AUX_START, ood_len::<Parent>()), (244, 297));
     assert!(matches!(QuorumL1bAir::<2>::new(), Err(Error::Parameters)));
     assert_eq!(
         Capacity::ALL.map(|c| (c.m(), c.query_bits())),
@@ -66,7 +67,7 @@ impl core::ops::Mul for Degree {
 fn check_fit<const M: usize>() {
     let air = QuorumL1bAir::<M>::new().unwrap();
     let geometry = air.geometry();
-    assert_eq!(geometry.verifier_end, 6_759);
+    assert_eq!(geometry.verifier_end, 7_002);
     assert!(geometry.verifier_end <= l1b::L1B_QUORUM_ROWS.start);
     assert!(geometry.quorum_end < L1B_PERIOD);
     assert!(geometry.alu_lanes.into_iter().all(|n| n < L1B_PERIOD));
@@ -225,17 +226,17 @@ fn mutations() {
         let (x, mut c) = row(L1B_PERIOD - 2);
         let mut next = [Fp3::ZERO; 38];
         c[130 + i] = field(97);
-        assert_ne!(check(x, &c, &next)[261 + 2 * i], Fp3::ZERO);
+        assert_ne!(check(x, &c, &next)[263 + 2 * i], Fp3::ZERO);
         next[33 + i] = field(97);
-        assert_eq!(check(x, &c, &next)[261 + 2 * i], Fp3::ZERO);
+        assert_eq!(check(x, &c, &next)[263 + 2 * i], Fp3::ZERO);
         let high = (0..L1B_PERIOD)
             .find(|&r| fixed[56][r] == Fp::ONE && fixed[8][r] == Fp::ONE)
             .unwrap();
         let (x, mut c) = row(L1B_PERIOD + high);
         c[183 + i] = field(97);
-        assert_ne!(check(x, &c, &next)[264 + i], Fp3::ZERO);
+        assert_ne!(check(x, &c, &next)[266 + i], Fp3::ZERO);
         c[130 + i] = field(97);
-        assert_eq!(check(x, &c, &next)[264 + i], Fp3::ZERO);
+        assert_eq!(check(x, &c, &next)[266 + i], Fp3::ZERO);
     }
     for end in [L1B_PERIOD - 1, 2 * L1B_PERIOD - 1, n - 1] {
         let (x, mut c) = row(end);
@@ -247,23 +248,23 @@ fn mutations() {
             next[27] = c[130];
             next[28] = c[131];
         }
-        assert!(check(x, &c, &next)[247..].iter().all(|&x| x == Fp3::ZERO));
-        for (col, residual, change) in [(27, 249, field(256)), (28, 251, Fp3::ONE)] {
+        assert!(check(x, &c, &next)[249..].iter().all(|&x| x == Fp3::ZERO));
+        for (col, residual, change) in [(27, 251, field(256)), (28, 253, Fp3::ONE)] {
             next[col] += change;
             assert_ne!(check(x, &c, &next)[residual], Fp3::ZERO, "row {end}");
             next[col] -= change;
         }
         c[250] += Fp3::ONE;
-        assert_ne!(check(x, &c, &next)[247], Fp3::ZERO, "row {end}");
+        assert_ne!(check(x, &c, &next)[249], Fp3::ZERO, "row {end}");
     }
     let (x, mut c) = row(L1B_PERIOD);
     let mut next = [Fp3::ZERO; 38];
     c[177] = field(258);
     next[27] = c[177];
-    assert_eq!(check(x, &c, &next)[249], Fp3::ZERO);
+    assert_eq!(check(x, &c, &next)[251], Fp3::ZERO);
     next[27] -= field(256);
-    assert_ne!(check(x, &c, &next)[249], Fp3::ZERO);
-    for (column, residual) in [(56, 264), (57, 270), (58, 284)] {
+    assert_ne!(check(x, &c, &next)[251], Fp3::ZERO);
+    for (column, residual) in [(56, 266), (57, 272), (58, 286)] {
         let r = fixed[column].iter().position(|&x| x == Fp::ONE).unwrap() + L1B_PERIOD;
         let (x, mut c) = row(r);
         let mut next = [Fp3::ZERO; 38];
@@ -293,5 +294,5 @@ fn mutations() {
     let original = check(x, &c, &next);
     c[130] += Fp3::ONE;
     let changed = check(x, &c, &next);
-    assert!((0..247).any(|i| original[i] == Fp3::ZERO && changed[i] != Fp3::ZERO));
+    assert!((0..249).any(|i| original[i] == Fp3::ZERO && changed[i] != Fp3::ZERO));
 }

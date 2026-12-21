@@ -51,7 +51,7 @@ contract QuorumRecursiveVerifier {
         QuorumTranscript memory t =
             IQuorumTranscriptAndFri(TRANSCRIPT).run(statementHash, proof[:Wire.STATEMENT_BYTES], m, ctx, l2);
         if (!t.ok || !_l1Identity(ctx, m, t)) return false;
-        uint256[116] memory binding = IQuorumWrapBinding(WRAP_BINDING).evaluate(ctx, m, t.z2, t.derived);
+        uint256[119] memory binding = IQuorumWrapBinding(WRAP_BINDING).evaluate(ctx, m, t.z2, t.derived);
         return IQuorumWrapAirEval(WRAP_AIR).evaluate(binding, l2[Wire.L2_OOD_START:Wire.L2_OOD_END], t.z2, t.alpha2);
     }
 

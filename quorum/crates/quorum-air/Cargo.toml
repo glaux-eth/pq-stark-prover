@@ -5,10 +5,8 @@ edition = "2024"
 rust-version = "1.100.1"
 license = "MIT"
 
-[features]
-fixture-proving = []
-
 [dependencies]
+quorum-zk = { path = "../quorum-zk" }
 pq-field = { path = "../../../crates/pq-field" }
 pq-hash = { path = "../../../crates/pq-hash" }
 stark-core = { path = "../../../crates/stark-core" }
@@ -16,7 +14,7 @@ air = { path = "../../../crates/air" }
 slh-air = { path = "../../../crates/slh-air" }
 recursion = { path = "../../../crates/recursion" }
 
-[dev-dependencies]
 slh-dsa = { path = "../../../crates/slh-dsa" }
+[dev-dependencies]
 stark-core = { path = "../../../crates/stark-core", features = ["negative-tests", "std"] }
 wrap = { path = "../../../crates/wrap" }

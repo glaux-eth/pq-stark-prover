@@ -1,9 +1,10 @@
 //! Four physically verified SLH children with an ordered, prefix-padded fold.
+use crate::l0::SlhProof;
 use air::Field;
 use pq_field::{Fp, Fp3};
 use pq_hash::Poseidon2W12;
-use slh_air::SlhProof;
-use stark_core::{Air, Columns, Error, Frame, Key, Params, PreprocessedCommit, Result};
+use quorum_zk::stark::{Key, PreprocessedCommit};
+use stark_core::{Air, Columns, Error, Frame, Params, Result};
 
 use crate::{
     encoding::Word,
@@ -15,9 +16,12 @@ pub const SLOT_COUNT: usize = 4;
 pub const PERIOD: usize = ::recursion::SLH_L1A_PERIOD;
 pub const ROWS: usize = SLOT_COUNT * PERIOD;
 pub const QUORUM_START: usize = 12_288;
-pub const PARAMS: Params = ::recursion::SLH_L1A_PARAMS;
+pub const PARAMS: Params = Params {
+    final_len: 65,
+    ..::recursion::SLH_L1A_PARAMS
+};
 
-pub type L1aProof = stark_core::Proof<Poseidon2W12>;
+pub type L1aProof = quorum_zk::BlindedProof<Poseidon2W12>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum L1aError {
@@ -71,9 +75,6 @@ pub struct QuorumFoldAir(Engine<L1aChild>);
 
 impl QuorumFoldAir {
     pub fn new() -> Result<Self> {
-        if slh_air::vk_digest_slh_l0() != slh_air::VK_DIGEST_SLH_L0 {
-            return Err(Error::Parameters);
-        }
         Ok(Self(Engine::new()?))
     }
 
@@ -115,9 +116,9 @@ impl QuorumFoldAir {
         slots: &[Slot; SLOT_COUNT],
     ) -> core::result::Result<(GroupSummary, Columns<Fp>), L1aError> {
         let summary = summarize(statement, pairs, slots).map_err(|_| Error::Witness)?;
-        let key = slh_air::slh_l0_key();
+        let key = crate::l0::slh_l0_key();
         for (proof, (pk, msg)) in children.into_iter().zip(pairs) {
-            slh_air::verify_slh_l0(&key, pk, msg, proof)?;
+            crate::l0::verify_slh_l0(&key, pk, msg, proof)?;
         }
         let public = summary.public_words(statement)?;
         let main = self
@@ -147,8 +148,25 @@ impl QuorumFoldAir {
         pairs: &[(Word, Word); SLOT_COUNT],
         slots: &[Slot; SLOT_COUNT],
     ) -> core::result::Result<(GroupSummary, L1aProof), L1aError> {
+        self.prove_group(cache, statement, children, pairs, slots, 0)
+    }
+    pub fn prove_group(
+        &self,
+        cache: &L1aPreprocessing,
+        statement: &Statement,
+        children: [&SlhProof; SLOT_COUNT],
+        pairs: &[(Word, Word); SLOT_COUNT],
+        slots: &[Slot; SLOT_COUNT],
+        group: u32,
+    ) -> core::result::Result<(GroupSummary, L1aProof), L1aError> {
         let (summary, main) = self.witness_checked(statement, children, pairs, slots)?;
-        let proof = stark_core::prove(self, &cache.0, &summary.public_words(statement)?, main)?;
+        let proof = quorum_zk::stark::prove_slot(
+            self,
+            &cache.0,
+            &summary.public_words(statement)?,
+            main,
+            group,
+        )?;
         Ok((summary, proof))
     }
 
@@ -159,7 +177,7 @@ impl QuorumFoldAir {
         summary: GroupSummary,
         proof: &L1aProof,
     ) -> Result<()> {
-        stark_core::verify(self, &cache.key(), &summary.public_words(statement)?, proof)
+        quorum_zk::verify_blinded(self, &cache.key(), &summary.public_words(statement)?, proof)
     }
 }
 
