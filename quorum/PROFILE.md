@@ -96,8 +96,22 @@ The program ID is Keccak-256 of `glaux.quorum.stark.v1`. The external statement 
 |---|---:|---|
 | 0 | 416 | Action tag, chain, controller, program, roster root, policy, nonce, target, value, gas, calldata hash, valid after, valid until |
 | 1 | 256 | Cancel tag, chain, controller, program, roster root, policy, nonce, valid until |
+| 2 | 352 | Rotate tag, chain, controller, program, old root, old policy, rotation nonce, new root, new policy, valid after, valid until |
 
-The ABI tags are Keccak-256 of `glaux.quorum.action.v1` and `glaux.quorum.cancel.v1`. The rotation tag hashes `glaux.quorum.rotate.v1` and is refused. The verifier checks the declared shape, statement hash, policy and ABI preimage in that order. Address and uint64 words use zero high bytes. The target at address 5 is refused. The preimage hash must match the statement's action digest.
+The ABI tags are Keccak-256 of `glaux.quorum.action.v1`, `glaux.quorum.cancel.v1` and `glaux.quorum.rotate.v1`, respectively. Each discriminant requires its own tag. The verifier checks the declared shape, statement hash, policy and ABI preimage in that order. Address and uint64 words use zero high bytes. Execute rejects target address 5. The preimage hash must match the statement's action digest.
+
+For rotation, the current roster proves approval under the old policy and capacity. The 96-byte statement therefore retains the old root and policy. The signed digest commits to both configurations.
+
+```solidity
+bytes32 digest = keccak256(abi.encode(
+    Wire.ROTATE_TAG, block.chainid, controller, Runtime.PROGRAM_ID,
+    oldRoot, oldPolicy, rotationNonce, newRoot, newPolicy, validAfter, validUntil
+));
+```
+
+The [wire parser](contracts/src/QuorumWire.sol) and [controller](contracts/src/ZeroDkgQuorumController.sol) require a nonzero successor root with four canonical Goldilocks limbs, a valid successor policy with a strictly greater epoch, and an ordered uint64 window. The constructor enforces the same root format. Before signing, the coordinator must check key availability and use [`build_rotate_preimage`](crates/quorum-prover/src/wire.rs) to derive the successor root from its roster and check threshold reachability. For a weighted policy, the sum of the largest `capacity` weights bounds the weight achievable in one proof. The on-chain checks cannot establish successor key availability or threshold reachability from the root alone.
+
+The controller also checks the current time against both inclusive bounds and requires the next sequential `rotationNonce`, starting at zero. Successful rotation increments this counter and installs the new root and policy. Execute and cancel share a separate nonce map that persists across rotations. Returning to a previous root requires a later epoch. The [ERC-8569 adapter](examples/ZeroDkgQuorumVerifierAdapter.sol) verifies the statement through `IQuorumVerifier` (`0xcf61b5e4`). Its caller must derive the expected digest and enforce time and replay checks.
 
 All field elements use canonical eight-byte big-endian encodings. The L1b context occupies 8,888 bytes with offsets relative to the start of that context.
 

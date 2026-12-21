@@ -1,10 +1,11 @@
-//! Canonical execute and cancel proofs for the quorum verifier.
+//! Canonical execute, cancel and rotate proofs for the quorum verifier.
 use crate::{Capacity, ParentStatement, by_capacity};
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{K384, Transcript, keccak256};
 use quorum_air::{
     Word,
-    encoding::{Policy, TREE_DEPTH, VERSION},
+    encoding::{Policy, TREE_DEPTH, VERSION, decode_hash, encode_hash},
+    roster::Roster,
     wrap::{CONTEXT, CONTEXT_BYTES, L1Transcript, QuorumWrapAir, l2_key},
 };
 use stark_core::{Air, Error, Fft, Key, Proof, root};
@@ -32,10 +33,12 @@ pub const ROTATE_TAG: Word = [
 
 const EXECUTE: u8 = 0;
 const CANCEL: u8 = 1;
+const ROTATE: u8 = 2;
 const STATEMENT_BYTES: usize = 96;
 const PREFIX_BYTES: usize = STATEMENT_BYTES + 1;
 const EXECUTE_WORDS: usize = 13;
 const CANCEL_WORDS: usize = 8;
+const ROTATE_WORDS: usize = 11;
 const L2_HEADER_BYTES: usize = 4664;
 const L2_OOD: core::ops::Range<usize> = 96..2976;
 const L2_FINAL: core::ops::Range<usize> = 3120..4656;
@@ -44,6 +47,7 @@ const L2_FINAL: core::ops::Range<usize> = 3120..4656;
 pub enum ActionPreimage {
     Execute([Word; EXECUTE_WORDS]),
     Cancel([Word; CANCEL_WORDS]),
+    Rotate([Word; ROTATE_WORDS]),
 }
 
 impl ActionPreimage {
@@ -51,6 +55,7 @@ impl ActionPreimage {
         match self {
             Self::Execute(words) => words.as_flattened(),
             Self::Cancel(words) => words.as_flattened(),
+            Self::Rotate(words) => words.as_flattened(),
         }
     }
 
@@ -58,6 +63,7 @@ impl ActionPreimage {
         match self {
             Self::Execute(_) => EXECUTE,
             Self::Cancel(_) => CANCEL,
+            Self::Rotate(_) => ROTATE,
         }
     }
 }
@@ -69,7 +75,7 @@ pub enum WireError {
     Statement,
     Policy,
     Preimage,
-    RotationRefused,
+    UnreachableThreshold,
     ModexpTarget,
     Canonical,
     UnusedRoot,
@@ -83,6 +89,43 @@ pub enum WireError {
 }
 
 type Result<T> = core::result::Result<T, WireError>;
+
+/// Controller state and validity window for an approval by the current roster.
+#[derive(Clone, Copy, Debug)]
+pub struct RotationContext {
+    pub chain_id: Word,
+    pub controller: [u8; 20],
+    pub old_root: Word,
+    pub old_policy: Policy,
+    pub rotation_nonce: u64,
+    pub valid_after: u64,
+    pub valid_until: u64,
+}
+
+/// Build the signed ABI preimage from an enrolled successor, before gathering approvals.
+pub fn build_rotate_preimage(
+    context: RotationContext,
+    successor: &Roster,
+    new_policy: Policy,
+) -> Result<ActionPreimage> {
+    if !successor.meets_policy(new_policy) {
+        return Err(WireError::UnreachableThreshold);
+    }
+    let mut words = [[0; 32]; ROTATE_WORDS];
+    words[0] = ROTATE_TAG;
+    words[1] = context.chain_id;
+    words[2][12..].copy_from_slice(&context.controller);
+    words[3] = PROGRAM_ID;
+    words[4] = context.old_root;
+    words[5] = context.old_policy.to_bytes();
+    words[6][24..].copy_from_slice(&context.rotation_nonce.to_be_bytes());
+    words[7] = encode_hash(successor.root());
+    words[8] = new_policy.to_bytes();
+    words[9][24..].copy_from_slice(&context.valid_after.to_be_bytes());
+    words[10][24..].copy_from_slice(&context.valid_until.to_be_bytes());
+    check_rotation(&words, context.old_policy)?;
+    Ok(ActionPreimage::Rotate(words))
+}
 
 pub fn statement_hash(statement: &[u8; STATEMENT_BYTES]) -> Word {
     let mut preimage = [0; 32 + STATEMENT_BYTES];
@@ -125,6 +168,7 @@ impl<'a> Body<'a> {
         let words = match tag {
             EXECUTE => EXECUTE_WORDS,
             CANCEL => CANCEL_WORDS,
+            ROTATE => ROTATE_WORDS,
             _ => return Err(WireError::Tag),
         };
         let preimage_end = PREFIX_BYTES + words * 32;
@@ -146,8 +190,8 @@ impl<'a> Body<'a> {
             .into_iter()
             .find(|&capacity| capacity as u8 == policy_word[3])
             .ok_or(WireError::Capacity)?;
-        Policy::from_bytes(&policy_word).map_err(|_| WireError::Policy)?;
-        check_preimage(tag, &statement, &proof[PREFIX_BYTES..preimage_end])?;
+        let policy = Policy::from_bytes(&policy_word).map_err(|_| WireError::Policy)?;
+        check_preimage(tag, &statement, policy, &proof[PREFIX_BYTES..preimage_end])?;
         let (context, outer) = proof[preimage_end..].split_first_chunk().unwrap();
         Ok(Self {
             capacity,
@@ -158,13 +202,33 @@ impl<'a> Body<'a> {
     }
 }
 
-fn check_preimage(tag: u8, statement: &ParentStatement, preimage: &[u8]) -> Result<()> {
-    let words = preimage.as_chunks::<32>().0;
-    if words[0] == ROTATE_TAG {
-        return Err(WireError::RotationRefused);
+fn check_rotation(words: &[Word], current: Policy) -> Result<()> {
+    let next = Policy::from_bytes(&words[8]).map_err(|_| WireError::Preimage)?;
+    if words[7] == [0; 32]
+        || decode_hash(&words[7]).is_err()
+        || next.epoch() <= current.epoch()
+        || words[9][..24] != [0; 24]
+        || words[9] > words[10]
+    {
+        return Err(WireError::Preimage);
     }
-    let execute = tag == EXECUTE;
-    if words[0] != if execute { ACTION_TAG } else { CANCEL_TAG }
+    Ok(())
+}
+
+fn check_preimage(
+    tag: u8,
+    statement: &ParentStatement,
+    policy: Policy,
+    preimage: &[u8],
+) -> Result<()> {
+    let words = preimage.as_chunks::<32>().0;
+    let expected = match tag {
+        EXECUTE => ACTION_TAG,
+        CANCEL => CANCEL_TAG,
+        ROTATE => ROTATE_TAG,
+        _ => return Err(WireError::Tag),
+    };
+    if words[0] != expected
         || words[2][..12] != [0; 12]
         || words[6][..24] != [0; 24]
         || words.last().unwrap()[..24] != [0; 24]
@@ -174,7 +238,9 @@ fn check_preimage(tag: u8, statement: &ParentStatement, preimage: &[u8]) -> Resu
     {
         return Err(WireError::Preimage);
     }
-    if execute {
+    if tag == ROTATE {
+        check_rotation(words, policy)?;
+    } else if tag == EXECUTE {
         if words[7][..12] != [0; 12] || words[9][..24] != [0; 24] || words[11][..24] != [0; 24] {
             return Err(WireError::Preimage);
         }

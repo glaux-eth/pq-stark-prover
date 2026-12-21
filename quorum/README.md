@@ -10,7 +10,7 @@ At commit `7ba2aea`, Zero-DKG STARK Quorum supports approval capacities `C = 16 
 
 All six Solidity verifier contracts and `ZeroDkgQuorumController` are wired together. [QuorumRuntime.sol](contracts/src/generated/QuorumRuntime.sol) pins the compiled runtime code hashes of the five helpers. The controller pins the verifier's runtime code hash at deployment.
 
-Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. The Foundry suite has **41 tests per fork** (Prague and Osaka), with 17 in `QuorumVerifierWire.t.sol`, 15 in `SafeQuorumErc1271Signer.t.sol` and 9 in `QuorumFullE2E.t.sol`. Gas measurements were identical across both forks.
+Rust and Foundry verified the same **100,177 B** four-layer [controller proof](vectors/quorum/controller-execute.bin). The Rust test [`verify_committed_controller_fixture`](crates/quorum-prover/tests/quorum_e2e.rs) also checks the [fixture metadata](vectors/quorum/controller-execute.json). [Foundry](contracts/test/QuorumFullE2E.t.sol) executed the action, rejected replay and checked rollback on target failure. The [rotation suite](contracts/test/QuorumRotationE2E.t.sol) uses a wire-only verifier for successful transitions and the recursive verifier to check rejection of a repackaged execute proof.
 
 The [quorum GitHub Actions workflow](../.github/workflows/quorum.yml) checks the isolated [Rust workspace](Cargo.toml), Python scripts and Solidity builds for Prague and Osaka. CI verifies the committed proof. The [off-chain proving benchmark](#off-chain-proving-benchmark) generates a fresh proof separately.
 
@@ -24,12 +24,12 @@ The [end-to-end test](contracts/test/QuorumFullE2E.t.sol) uses two active approv
 
 | Operation | Gas on Prague and Osaka |
 | --- | ---: |
-| `verifyQuorumProof` execution | 2,966,675 |
-| `ZeroDkgQuorumController.execute` execution, including verification and the target call | 3,095,101 |
-| `execute` transaction, actual byte mix after refund | **4,692,557** |
-| `execute` transaction, worst-case all-nonzero calldata with no refund | **4,725,381** |
+| `verifyQuorumProof` execution | 2,966,670 |
+| `ZeroDkgQuorumController.execute` execution, including verification and the target call | 3,095,137 |
+| `execute` transaction, actual byte mix after refund | **4,692,593** |
+| `execute` transaction, worst-case all-nonzero calldata with no refund | **4,725,417** |
 
-The 100,580 B of calldata contain 1,077 zero bytes and 99,503 nonzero bytes. Intrinsic gas is 1,617,356, so the total is `3,095,101 + 1,617,356 - 19,900 = 4,692,557` gas. This exceeds the calldata floor of 4,011,890 gas. The conservative estimate uses `3,095,101 + 21,000 + 16 × 100,580`. The two totals use **28.0%** and **28.2%**, respectively, of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825).
+The 100,580 B of calldata contain 1,077 zero bytes and 99,503 nonzero bytes. Intrinsic gas is 1,617,356, so the total is `3,095,137 + 1,617,356 - 19,900 = 4,692,593` gas. This exceeds the calldata floor of 4,011,890 gas. The conservative estimate uses `3,095,137 + 21,000 + 16 × 100,580`. The two totals use **28.0%** and **28.2%**, respectively, of [EIP-7825's 16,777,216 gas cap](https://eips.ethereum.org/EIPS/eip-7825).
 
 | Encoding | Size | Contents |
 | --- | ---: | --- |
@@ -47,7 +47,7 @@ For `t` signers, the raw transaction carries only the signatures, with all bytes
 
 | Comparison | First signer count | Boundary |
 | --- | ---: | --- |
-| Total gas | **`t* = 5`** | Four signatures cost 3,951,068 gas. Five cost 4,933,585 gas versus 4,725,381 for the quorum. |
+| Total gas | **`t* = 5`** | Four signatures cost 3,951,068 gas. Five cost 4,933,585 gas versus 4,725,417 for the quorum. |
 | Calldata | **`t* = 13`** | 12 signatures take 94,272 B. 13 take 102,128 B versus 100,580 B for `execute`. |
 | 128 KiB propagation limit | **17** | 16 signatures take 125,696 B. 17 take 133,552 B before the transaction envelope, exceeding 131,072 B. |
 | EIP-7825 gas cap | **18** | 17 signatures cost 16,723,789 gas. 18 cost 17,706,306 gas. |
@@ -134,14 +134,14 @@ Both [Solidity 0.8.30 build profiles](foundry.toml) produce the same runtime siz
 
 | Verifier contract | Runtime size | Role |
 | --- | ---: | --- |
-| `QuorumRecursiveVerifier` | 5,153 B | Wire validation and helper dispatch |
+| `QuorumRecursiveVerifier` | 5,454 B | Wire validation and helper dispatch |
 | `QuorumTranscriptAndFri` | 19,907 B | Transcript replay and outer FRI checks |
 | `QuorumWrapBinding` | 12,997 B | Bind the statement and L1b context to the wrap AIR |
 | `QuorumWrapAirEval` | 11,942 B | Check the L2 AIR identity |
 | `QuorumRecAirEval` | 21,522 B | Evaluate the recursive portion of the L1b AIR |
 | `QuorumFoldEval` | 4,148 B | Complete the L1b AIR identity with the quorum fold constraints |
 
-[`ZeroDkgQuorumController`](contracts/src/ZeroDkgQuorumController.sol) pins the verifier address and runtime code hash, rejects an [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) delegation indicator (`0xef0100`) at construction, and rechecks the code hash before authorization. The controller binds execution and cancellation to the chain, controller, program, active roster and policy. Both paths consume the same nonce space to prevent replay.
+[`ZeroDkgQuorumController(verifier, initialRoot, initialPolicy)`](contracts/src/ZeroDkgQuorumController.sol) pins the verifier address and runtime code hash. It rejects empty or `0xef01`-prefixed code at construction and rechecks the code hash before authorization. Execution, cancellation and rotation bind the chain, controller, program, active roster and policy. Execution and cancellation share a nonce map that persists across rotations.
 
 ## Classical soundness budget
 
@@ -155,13 +155,15 @@ Layer and union figures are proven finite classical Johnson soundness bounds in 
 
 ## Scope and limitations
 
-### Roster administration
+### Roster rotation
 
-**`ROSTER_ADMIN` is a root of trust.** This single privileged address can call [`rotateRoster`](contracts/src/ZeroDkgQuorumController.sol) to replace `rosterRoot` and `policyWord`, including the threshold, **without a quorum proof**. The new policy must be valid and advance the epoch. This profile's [wire parser](contracts/src/QuorumWire.sol) rejects the rotation tag, so the quorum cannot rotate itself. The controller's post-quantum security is bounded by the post-quantum custody of `ROSTER_ADMIN`.
+**The current quorum authorizes its successor.** Anyone can submit `rotateRoster(rotation, proof)` with a STARK proof of the current quorum's approval of the [11-word rotation preimage](PROFILE.md#outer-proof-and-canonical-wire). Its wire discriminant is `2`. The controller requires a valid successor policy with a strictly greater epoch, checks the inclusive validity window and consumes a separate sequential `rotationNonce` starting at zero. Old approvals expire on rotation, even if a later rotation restores the original root.
+
+Initial and successor roots must be nonzero and contain four canonical big-endian Goldilocks limbs. **A canonical root alone cannot establish that the successor can sign.** Before requesting signatures, the coordinator must confirm key availability and use [`build_rotate_preimage`](crates/quorum-prover/src/wire.rs) to derive the root from the successor roster. [`Roster::meets_policy`](crates/quorum-air/src/roster.rs) checks unit weights in unweighted mode and threshold reachability within the new approval capacity. Skipping these off-chain checks can permanently lock the controller.
 
 ### Signer privacy
 
-The controller receives the proof, the public statement (`rosterRoot`, `actionDigest`, `policyWord`) and the ABI action or cancellation preimage. Calldata omits explicit signer identities, raw signatures and roster paths. A coordinator collecting signatures sees who signed. Proof commitments and openings depend on the signer witness, so the transparent profile offers no formal guarantee of public signer anonymity.
+The controller receives the proof, the public statement (`rosterRoot`, `actionDigest`, `policyWord`) and the ABI action, cancellation or rotation preimage. Calldata omits explicit signer identities, raw signatures and roster paths. A coordinator collecting signatures sees who signed. Proof commitments and openings depend on the signer witness, so the transparent profile offers no formal guarantee of public signer anonymity.
 
 ### Cryptographic assumptions
 

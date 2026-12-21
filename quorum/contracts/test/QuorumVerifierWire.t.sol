@@ -42,7 +42,11 @@ abstract contract QuorumTestBase {
     }
 
     function _deploy(string memory name, bytes memory args) internal returns (address deployed) {
-        bytes memory init = bytes.concat(vm.getCode(string.concat(name, ".sol:", name)), args);
+        return _deployArtifact(string.concat(name, ".sol:", name), args);
+    }
+
+    function _deployArtifact(string memory artifact, bytes memory args) internal returns (address deployed) {
+        bytes memory init = bytes.concat(vm.getCode(artifact), args);
         assembly ("memory-safe") {
             deployed := create(0, add(init, 32), mload(init))
         }
@@ -125,7 +129,7 @@ contract QuorumVerifierWireTest is QuorumTestBase {
         (bytes32 hash, bytes memory proof) = _wire(0, _executePreimage(Wire.ACTION_TAG, address(0x22)));
         (uint256 m, uint256 start) = this.parse(hash, POLICY, proof);
         require(m == 4 && start == 513, "execute layout");
-        proof[96] = bytes1(uint8(2));
+        proof[96] = bytes1(uint8(3));
         (m,) = this.parse(hash, POLICY, proof);
         require(m == 0, "unknown discriminant");
         bytes memory cancel = abi.encode(
@@ -138,12 +142,9 @@ contract QuorumVerifierWireTest is QuorumTestBase {
         require(m == 0, "policy mismatch");
     }
 
-    function testRejectRotateTagAndModexpTarget() public view {
-        (bytes32 hash, bytes memory proof) = _wire(0, _executePreimage(Wire.ROTATE_TAG, address(0x22)));
+    function testRejectModexpTarget() public view {
+        (bytes32 hash, bytes memory proof) = _wire(0, _executePreimage(Wire.ACTION_TAG, address(5)));
         (uint256 m,) = this.parse(hash, POLICY, proof);
-        require(m == 0, "rotation tag accepted");
-        (hash, proof) = _wire(0, _executePreimage(Wire.ACTION_TAG, address(5)));
-        (m,) = this.parse(hash, POLICY, proof);
         require(m == 0, "modexp accepted");
     }
 
@@ -385,7 +386,7 @@ contract QuorumControllerTest is QuorumTestBase {
         vm.etch(delegated, abi.encodePacked(hex"ef0100", delegate));
         require(delegated.code.length == 23, "delegation length");
         vm.expectRevert(Controller.InvalidVerifier.selector);
-        new Controller(delegated, ROOT, POLICY, address(this));
+        new Controller(delegated, ROOT, POLICY);
     }
 
     function testVerifierReturnMustBeExactlyOneWordWithValueOne() public {
@@ -393,20 +394,20 @@ contract QuorumControllerTest is QuorumTestBase {
         _rejectReturn(33, 1);
         _rejectReturn(32, 0);
         _rejectReturn(32, 2);
-        Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, POLICY, address(this));
+        Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, POLICY);
         controller.cancelNonce(1, type(uint64).max, "");
         require(_nonceUsed(controller, 1), "nonce not consumed");
     }
 
     function _rejectReturn(uint256 size, uint256 word) private {
-        Controller controller = new Controller(address(new ReturnWordVerifier(size, word)), ROOT, POLICY, address(this));
+        Controller controller = new Controller(address(new ReturnWordVerifier(size, word)), ROOT, POLICY);
         vm.expectRevert(Controller.InvalidProof.selector);
         controller.cancelNonce(1, type(uint64).max, "");
         require(!_nonceUsed(controller, 1), "nonce consumed on rejection");
     }
 
     function testExecuteRejectsModexpAndSelf() public {
-        Controller controller = new Controller(address(new StatementVerifier()), ROOT, POLICY, address(this));
+        Controller controller = new Controller(address(new StatementVerifier()), ROOT, POLICY);
         Controller.Action memory a;
         a.target = address(5);
         vm.expectRevert(Controller.InvalidTarget.selector);
@@ -417,7 +418,7 @@ contract QuorumControllerTest is QuorumTestBase {
     }
 
     function testExecuteBindsTypedPreimageAndConsumesNonce() public {
-        Controller controller = new Controller(address(new StatementVerifier()), ROOT, POLICY, address(this));
+        Controller controller = new Controller(address(new StatementVerifier()), ROOT, POLICY);
         Controller.Action memory a =
             Controller.Action(2, address(0x123456), 0, 100_000, keccak256(""), 0, type(uint64).max);
         bytes32 digest = keccak256(
@@ -443,23 +444,16 @@ contract QuorumControllerTest is QuorumTestBase {
         controller.cancelNonce(a.nonce, type(uint64).max, "");
     }
 
-    function testVerifierCodeHashAndRotationEpoch() public {
+    function testVerifierCodeHash() public {
         address verifier = address(new StatementVerifier());
-        Controller controller = new Controller(verifier, ROOT, POLICY, address(this));
-        vm.expectRevert(Controller.InvalidEpoch.selector);
-        controller.rotateRoster(bytes32(uint256(1)), POLICY);
-        uint256 newPolicy = POLICY + (1 << 96);
-        controller.rotateRoster(bytes32(uint256(1)), newPolicy);
-        bytes memory root = _staticResult(address(controller), abi.encodeWithSignature("rosterRoot()"), 32);
-        bytes memory policy = _staticResult(address(controller), abi.encodeWithSignature("policyWord()"), 32);
-        require(abi.decode(root, (bytes32)) == bytes32(uint256(1)) && abi.decode(policy, (uint256)) == newPolicy);
+        Controller controller = new Controller(verifier, ROOT, POLICY);
         vm.etch(verifier, hex"00");
         vm.expectRevert(Controller.InvalidVerifier.selector);
         controller.cancelNonce(1, type(uint64).max, "");
     }
 
     function testGasGuardPreservesNonceOnFailure() public {
-        Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, POLICY, address(this));
+        Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, POLICY);
         Controller.Action memory a =
             Controller.Action(2, address(0x123456), 0, type(uint64).max, keccak256(""), 0, type(uint64).max);
         vm.expectRevert(Controller.InsufficientGas.selector);

@@ -53,6 +53,11 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         signer = new SafeQuorumErc1271Signer(adapter, root, policy);
     }
 
+    function _probeAdapter() private returns (ZeroDkgQuorumVerifierAdapter) {
+        address probe = _deployArtifact("SafeQuorumErc1271Signer.t.sol:SafeTxWireProbe", "");
+        return new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(probe));
+    }
+
     function testRealControllerProof() public view {
         bytes memory proof = vm.readFileBinary(FIXTURE);
         require(signer.isValidSignature(digest, proof) == 0x1626ba7e, "controller proof rejected");
@@ -75,7 +80,7 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         require(!adapter.verifyQuorum(root, cancel, policy, proof), "execute accepted as cancel");
 
         // There is no committed cancellation STARK. Check the reverse binding at the wire boundary.
-        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
         bytes memory cancellation = abi.encodePacked(
             root, cancel, policy, uint8(1), preimage, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
@@ -158,7 +163,7 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
     }
 
     function testSafeTxWireBinding() public {
-        ZeroDkgQuorumVerifierAdapter wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
+        ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
         ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(wireOnly, root, policy);
         bytes32 txHash = keccak256("example Safe transaction");
         uint64 validAfter = 100;
