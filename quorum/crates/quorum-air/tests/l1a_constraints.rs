@@ -46,14 +46,14 @@ impl core::ops::Mul for Degree {
 fn geometry_and_symbolic_degree() {
     type A = QuorumFoldAir;
     let air = A::new().unwrap();
-    assert_eq!((A::MAIN_COLS, A::PREP_COLS, A::AUX_COLS), (183, 62, 7));
+    assert_eq!((A::MAIN_COLS, A::PREP_COLS, A::AUX_COLS), (185, 62, 7));
     assert_eq!(
         (A::NEXT_COLS.len(), ood_len::<A>(), A::PUBLIC_INPUTS_LEN),
-        (36, 295, 30)
+        (38, 299, 36)
     );
     assert_eq!(
         &A::NEXT_COLS[27..],
-        &[177, 178, 179, 180, 181, 182, 245, 250, 251]
+        &[177, 178, 179, 180, 181, 182, 183, 184, 247, 252, 253]
     );
     assert_eq!((ROWS, PERIOD), (65_536, 16_384));
     assert_eq!(
@@ -76,7 +76,7 @@ fn geometry_and_symbolic_degree() {
         assert_eq!(fixed[13][r].as_u64(), r as u64);
         assert_eq!(fixed[55][r].as_u64(), (r % 8192) as u64);
     }
-    for (col, count) in [(56, 5), (57, 1), (58, 1), (60, 9), (61, 9)] {
+    for (col, count) in [(56, 6), (57, 2), (58, 2), (60, 9), (61, 9)] {
         assert_eq!(fixed[col].iter().filter(|&&x| x == Fp::ONE).count(), count);
     }
     assert_eq!(
@@ -86,26 +86,28 @@ fn geometry_and_symbolic_degree() {
 
     let mut hash_rows = 0;
     for (job, row) in (0..PERIOD).filter(|&r| fixed[60][r] == Fp::ONE).enumerate() {
-        let permutations = if job == 1 { 1 } else { 2 };
+        let permutations = if job < 2 { 2 } else { 3 };
         assert_eq!(fixed[61][row + permutations], Fp::ONE);
-        assert_eq!(fixed[19][row + 1], Fp::from(u32::from(permutations == 2)));
+        for i in 1..permutations {
+            assert_eq!(fixed[19][row + i], Fp::ONE);
+        }
         hash_rows += 1 + permutations;
     }
-    assert_eq!(hash_rows, 26);
+    assert_eq!(hash_rows, 34);
 
     let mut degrees = Vec::new();
     air.eval_constraints(
         Frame {
             x: Degree(1),
-            current: &[Degree(1); 252],
-            next: &[Degree(1); 36],
-            public: &[Fp::ZERO; 30],
+            current: &[Degree(1); 254],
+            next: &[Degree(1); 38],
+            public: &[Fp::ZERO; 36],
             challenges: [Degree(0); 2],
             public_eval: Degree(0),
         },
         |d| degrees.push(d.0),
     );
-    assert_eq!(degrees.len(), 304);
+    assert_eq!(degrees.len(), 308);
     assert_eq!(degrees.len(), A::NUM_CONSTRAINTS);
     assert_eq!(degrees.into_iter().max(), Some(A::MAX_DEGREE));
     assert_eq!(A::MAX_DEGREE, 8);
@@ -157,6 +159,14 @@ fn pinned_l0_proof_and_padding_wrap_to_row_zero() {
         main[177][0] = Fp::ONE;
         assert_ne!(evaluation.row(&main, &fixed, ROWS - 1)[249], Fp3::ZERO);
         main[177][0] = Fp::ZERO;
+        for i in 0..2 {
+            main[183 + i][PERIOD - 1] += Fp::ONE;
+            assert_ne!(
+                evaluation.row(&main, &fixed, PERIOD - 2)[261 + 2 * i],
+                Fp3::ZERO
+            );
+            main[183 + i][PERIOD - 1] -= Fp::ONE;
+        }
         for slot in 1..=4 {
             let end = slot * PERIOD - 1;
             evaluation.aux[6][end] += Fp3::ONE;
@@ -198,5 +208,5 @@ fn l1a_johnson_profile_estimate() {
         A::NUM_CONSTRAINTS,
     );
     assert!(report.proven_johnson_bits >= 100.0);
-    assert!((report.proven_johnson_bits - 108.897480).abs() < 0.000001);
+    assert!((report.proven_johnson_bits - 108.897418).abs() < 0.000001);
 }

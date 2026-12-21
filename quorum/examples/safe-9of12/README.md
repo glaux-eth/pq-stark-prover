@@ -15,13 +15,13 @@ I wrote this example for L2 Security Council teams (Arbitrum-, Optimism- and Saf
 
 1. It decodes the 16-byte big-endian `(validAfter, validUntil)` prefix from `signature`, verifies `signature.length >= 16` and `validUntil != 0 && validAfter <= block.timestamp <= validUntil`, and maps `(h, validAfter, validUntil)` to the signed action digest `d = actionDigest(h, validAfter, validUntil)` with `proof = signature[16:]`. Set `validUntil = type(uint64).max` for explicit non-expiring approvals.
 2. It rechecks that `QUORUM_VERIFIER.codehash == QUORUM_VERIFIER_CODE_HASH`. A mismatch returns `0xffffffff`.
-3. It computes `statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, ROSTER_ROOT, d, POLICY_WORD))`, the same hash as `ZeroDkgQuorumController._authorize`.
-4. It `STATICCALL`s [`QuorumRecursiveVerifier.verifyQuorumProof(bytes32 statementHash, uint256 policyWord, bytes calldata proof)`](../../contracts/src/QuorumRecursiveVerifier.sol) with `proof` (`signature[16:]`).
+3. It calls `IQuorumVerifier.verifyQuorum(ROSTER_ROOT, d, POLICY_WORD, proof)` on the pinned ERC-8569 adapter. `ROSTER_ROOT` is the Keccak-256 hash of the packed 48-byte root.
+4. The [adapter](../ZeroDkgQuorumVerifierAdapter.sol) checks the commitment against the proof prefix and calls the pinned recursive verifier with `keccak256(abi.encodePacked(Runtime.PROGRAM_ID, proof[:48], d, POLICY_WORD))`.
 5. It returns `0x1626ba7e` only for a successful call inside the valid window that returns exactly 32 bytes equal to ABI `true`. Every other completed validation returns `0xffffffff` instead of reverting: an expired, not-yet-valid, zero-`validUntil`, inverted or short envelope, a revert, empty or noncanonical return data, out-of-gas in the verifier, or a malformed, truncated, padded or corrupted proof.
 
 This return guarantee assumes the caller supplies enough gas for the signer to ABI-encode the proof and execute the `STATICCALL`. If gas runs out inside the signer before the `STATICCALL` (for example, while copying the ~100 KB proof into memory), the call reverts with out-of-gas as usual and returns nothing. Only out-of-gas *inside the verifier* becomes `0xffffffff`: the `STATICCALL` forwards `gas()`, [EIP-150](https://eips.ethereum.org/EIPS/eip-150) keeps 1/64 of it in the signer, and that remainder has to cover the few return-data checks and the return itself.
 
-The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRoot, uint64 epoch)` follows `ZeroDkgQuorumController` on root and policy validation and widens the verifier delegation check to any delegation indicator beginning with `0xef01` (including 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) `0xef0100 || address` indicators). It reverts with `InvalidVerifier()` for an account without code or a `0xef01`-prefixed indicator. It reverts with `InvalidRoster()` for a zero root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable, and `isValidSignature` refuses delegated execution (`address(this) != SELF`) as defense in depth (which disallows EIP-1167 clones). To rotate the roster, I deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
+The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint64 epoch)` follows `ZeroDkgQuorumController` on root and policy validation and widens the verifier delegation check to any delegation indicator beginning with `0xef01` (including 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) `0xef0100 || address` indicators). It reverts with `InvalidVerifier()` for an account without code or a `0xef01`-prefixed indicator. It reverts with `InvalidRoster()` for a zero or noncanonical root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable, and `isValidSignature` refuses delegated execution (`address(this) != SELF`) as defense in depth (which disallows EIP-1167 clones). To rotate the roster, I deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
 
 ### Policy word
 
@@ -41,11 +41,11 @@ For epoch 1: `0x0100071000000000000000090000000000000001000000000000000000000000
 
 ### Safe transaction binding
 
-A raw Safe hash can never be a valid action digest. [`QuorumWire`](../../contracts/src/QuorumWire.sol) requires the digest to be the Keccak-256 hash of a typed 416-byte execute preimage (wire discriminant `0`). `actionPreimage(h, validAfter, validUntil)` builds that preimage, and its hash is `actionDigest(h, validAfter, validUntil)`:
+A raw Safe hash can never be a valid action digest. [`QuorumWire`](../../contracts/src/QuorumWire.sol) requires the digest to be the Keccak-256 hash of a typed 448-byte execute preimage (wire discriminant `0`). `actionPreimage(h, validAfter, validUntil)` builds that preimage, and its hash is `actionDigest(h, validAfter, validUntil)`:
 
 ```solidity
 abi.encode(
-    Wire.ACTION_TAG, block.chainid, address(signer), Runtime.PROGRAM_ID, ROSTER_ROOT, POLICY_WORD,
+    Wire.ACTION_TAG, block.chainid, address(signer), Runtime.PROGRAM_ID, ROSTER_ROOT_HI, ROSTER_ROOT_LO, POLICY_WORD,
     uint64(0), address(signer), uint256(0), uint64(0), h, validAfter, validUntil
 )
 ```
@@ -55,7 +55,7 @@ The signer fills both address fields, `h` fills `calldataHash`, and `(validAfter
 ## Integration steps
 
 1. **Deploy and check the verifier.** I deploy the [six-contract star verifier](../../README.md#six-contract-star-verifier-and-controller). The hub's constructor reverts unless all five helper code hashes match [`QuorumRuntime.sol`](../../contracts/src/generated/QuorumRuntime.sol). The hub embeds the helper addresses as immutables, so its own code hash is deployment-specific. I read `TRANSCRIPT()`, `WRAP_BINDING()`, `WRAP_AIR()`, `REC()` and `FOLD()` back and check each helper's code hash myself.
-2. **Deploy and verify the signer.** I call `new Safe9of12QuorumSigner(hub, rosterRoot, epoch)` and check that `SELF() == address(signer)`, `signer.code` is non-empty and does not start with `0xef01`, `signer.code` matches the expected immutable runtime bytecode for that deployment address and constructor arguments (immutables, including `SELF`, are embedded in the bytecode, excluding upgradeable proxies and EIP-7702 delegated EOAs), and `QUORUM_VERIFIER()`, `QUORUM_VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match my expected values. `address(this) == SELF` blocks accidental delegation to a canonical signer, but cannot stop an EOA delegated to custom code or signing ECDSA/`v = 1` directly if added as an owner without checking its bytecode.
+2. **Deploy and verify the signer.** I deploy the ERC-8569 adapter with the hub address, call `new Safe9of12QuorumSigner(adapter, rosterRootHi, rosterRootLo, epoch)` and check that `SELF() == address(signer)`, `signer.code` is non-empty and does not start with `0xef01`, `signer.code` matches the expected immutable runtime bytecode for that deployment address and constructor arguments (immutables, including `SELF`, are embedded in the bytecode, excluding upgradeable proxies and EIP-7702 delegated EOAs), and `QUORUM_VERIFIER()`, `QUORUM_VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match my expected values. `address(this) == SELF` blocks accidental delegation to a canonical signer, but cannot stop an EOA delegated to custom code or signing ECDSA/`v = 1` directly if added as an owner without checking its bytecode.
 3. **Configure the Safe.** I use a Safe **1.5.0** with owners `[signer]`, threshold `1` and **no enabled modules**. Adding classical EOAs as extra owners would bring back the quantum-vulnerable keys this design removes. Council-only authorization through this sole ERC-1271 owner also requires that no module is enabled (`getModulesPaginated` returns an empty list). In Safe 1.5.0, `ModuleManager.execTransactionFromModule` lets any enabled module execute transactions without owner signatures, so it bypasses `checkSignatures` and this signer entirely. For an already-initialized Safe that has no modules, enabling one is itself a Safe transaction, so the council has to approve it, and I treat any such proposal as handing authority to that module. That scope matters: in Safe 1.5.0, `setupModules` can install modules during initialization, with no owner signature involved. So I check `getModulesPaginated` on the freshly deployed Safe before I trust it, and I do not assume that council approval gated the modules it already has.
 4. **Approve a transaction.**
    - The coordinator computes `h = safe.getTransactionHash(...)`, chooses `(validAfter, validUntil)`, and publishes `actionPreimage(h, validAfter, validUntil)`.
@@ -76,38 +76,7 @@ Signature validation does not execute anything. Safe does the execution and nonc
 
 None of the numbers in this section comes from a 9-approval Safe transaction. I have not executed one.
 
-**Measured** numbers come from the committed [controller fixture](../../vectors/quorum/controller-execute.bin), using [`QuorumFullE2E.t.sol`](../../contracts/test/QuorumFullE2E.t.sol) as reported in the [quorum README](../../README.md#measured-evm-gas-and-transaction-size). That fixture has **2 approvals at `C = 16` under a weighted policy** (`0x0101071000000000ffffffff0000000000000001…`). It is not a 9-of-12 proof, and it does not go through Safe.
-
-| Measured on Prague and Osaka (2-approval weighted fixture, C = 16) | Value |
-| --- | ---: |
-| Wire proof | **100,177 B** |
-| `verifyQuorumProof` execution | 2,966,675 gas |
-| `ZeroDkgQuorumController.execute` execution | 3,095,101 gas |
-
-**Calculated** transaction totals and sizes are not measured transaction receipts. The gas totals add intrinsic gas to the measured `execute` execution of the same 2-approval weighted fixture, as the quorum README derives them. The signed transaction size adds a modeled RLP envelope to the measured calldata.
-
-| Calculated from the 2-approval weighted fixture (C = 16) | Value |
-| --- | ---: |
-| Signed Type 2 `execute` transaction size: 100,580 B calldata + modeled 116 B RLP envelope | `100,580 + 116` = **100,696 B** |
-| Full `execute` transaction: measured execution + intrinsic gas for the actual calldata byte mix (1,077 zero, 99,503 nonzero bytes) − refund | `3,095,101 + 1,617,356 − 19,900` = **4,692,557 gas** |
-| Full `execute` transaction, all calldata priced as nonzero, no refund | `3,095,101 + 21,000 + 16 × 100,580` = 4,725,381 gas |
-
-**Projected** numbers are fixture-based arithmetic, not executions. They compare the calculated 2-approval controller totals above against a raw-signature cost model and estimate Safe encoding sizes. They assume that a 9-approval proof costs and weighs the same as the 2-approval fixture, and they ignore Safe overhead. Each raw signature costs 856,821 gas (from the quorum README's break-even model) plus 7,856 B of calldata priced as nonzero, so `t` signatures cost `21,000 + 982,517 × t` gas.
-
-| Fixture-based projection for 9-of-12 (not a measured 9-approval Safe transaction) | Value |
-| --- | ---: |
-| Raw SLH-DSA, 9 signatures (cost model) | `21,000 + 982,517 × 9` = 8,863,653 ≈ **8.86M gas** |
-| Quorum reference (calculated all-nonzero 2-approval total above) | 4,725,381 ≈ **4.73M gas** |
-| Projected gas ratio | 8,863,653 / 4,725,381 = **1.88x** (1.89x against the calculated 4,692,557) |
-| Raw signature bytes | 9 × 7,856 = 70,704 B (70,820 B signed transaction) |
-| Estimated Safe `signatures` field, assuming the 100,177 B fixture proof + 16 B window prefix | 65 + 32 + 16 + 100,177 = 100,290 B |
-| Estimated `execTransaction` calldata, empty `data`, same assumption | 4 + 10 × 32 + 32 + 32 + 100,320 = 100,708 B |
-
-How I read these numbers:
-
-- **Gas wins in projection, calldata does not.** By this fixture-based projection, the proof would save about 47% of gas against raw SLH-DSA at 9 signers. That figure is not measured on a 9-approval Safe transaction. The 100,177 B fixture proof is still larger than nine raw signatures (70,704 B). Calldata breaks even at 13 signers.
-- **The Safe path is unmeasured.** Safe and this signer each copy the ~100 KB proof into memory. That adds memory-expansion and dispatch gas on top of the measured 2,966,675 gas verifier cost. `testRealStarkProofAcceptedThroughCore` prints the signer's own `isValidSignature` gas with `-vv`. I have not recorded that number here.
-- **The 9-approval wire length is unmeasured on-chain.** The statement, preimage and context sizes are fixed. The final proof length can still change with the proof contents, and I have not committed a 9-approval fixture. `bench` reports `wire_bytes` for a Rust-verified 9-of-12 proof (see [Reproduce](#reproduce)).
+The [v2 controller measurements](../../README.md#measured-evm-gas-and-transaction-size) cover two approvals under a weighted policy at capacity 16. The Safe signature field adds 65 bytes for the owner entry, 32 for the length and 16 for the window. A 9-of-12 transaction also incurs Safe and adapter execution costs.
 
 ## Honest limits
 
@@ -156,7 +125,7 @@ Tests live in `Safe9of12QuorumSigner.t.sol`. "STARK" means the real six-contract
 | `testWrongDigestRosterAndPolicyReturnInvalid` | STARK | Wrong digest, roster, epoch, weighted vs count mode and windowed Safe-bound fixture digest return `0xffffffff` |
 | `testCodehashDriftReturnsInvalid` | STARK | Always-true or erased code at the pinned address returns `0xffffffff` (with a valid window envelope on council). Identical code restores acceptance |
 | `testVerifierFailureModesReturnInvalid` | Etched | Positive control with always-true code returns `0x1626ba7e`; revert, revert carrying `true`, empty return, noncanonical bool, extra word and out-of-gas loop return `0xffffffff` |
-| `testSafeActionPreimageMatchesIndependentEncoding` | Wire | 416 B preimage (including `validAfter` and `validUntil`) and digest match an independent encoding |
+| `testSafeActionPreimageMatchesIndependentEncoding` | Wire | 448 B preimage (including `validAfter` and `validUntil`) and digest match an independent encoding |
 | `testSafeIsValidSignatureAcceptsBoundWire` | Wire | Safe hash accepted with 16 B window prefix. README packing passes a mimic of the Safe 1.5.0 `v = 0` branch (not Safe code) |
 | `testSafeBindingRejectsOtherHashSignerAndChain` | Wire | Other hash, other signer instance and other chain ID return `0xffffffff` |
 | `testSafeValidityWindowEnforcement` | Wire | Inclusive `validAfter`/`validUntil` boundaries accepted; out-of-window, tampered header, short/unprefixed envelope, zero `validUntil`, and inverted window return `0xffffffff`; `type(uint64).max` accepted |

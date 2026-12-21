@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or replay the version-one quorum wire negative corpus.
+"""Generate or replay the version-two quorum wire negative corpus.
 
 Run with --out FILE to write the corpus, --check FILE to compare its bytes,
 or --apply-case CASE_ID --base-bin FILE to print a JSON object with hex
@@ -96,11 +96,11 @@ def self_test():
     for message, digest in known_answers:
         if keccak256(message).hex() != digest:
             raise ValueError(f"Keccak-256 self-test failed for {len(message)} bytes")
-    if keccak256(b"glaux.quorum.stark.v1") != PROGRAM_ID:
+    if keccak256(b"glaux.quorum.stark.v2") != PROGRAM_ID:
         raise ValueError("Keccak-256 self-test failed for the quorum program ID")
 
 
-PROGRAM_ID = bytes.fromhex("b885ee0bba72d586f189e922bfd765e93d262d20153fedc8f7be30ea3ba0ba7a")
+PROGRAM_ID = bytes.fromhex("ffdeeeeb3449936c0291c21100b7e37b248a49ec0aabda321c48168d56925390")
 ROTATE_TAG = bytes.fromhex("bd75aa47e101fd4e9cdd95144319e40f4e7a79481a9bc3e1727bccbb89dbe522")
 GOLDILOCKS_MODULUS = bytes.fromhex("ffffffff00000001")
 RUNTIME_NAMES = ("transcriptAndFri", "wrapBinding", "wrapAirEval", "recAirEval", "foldEval")
@@ -109,16 +109,16 @@ WORD_BYTES = 32
 FIELD_BYTES = 8
 CUBIC_BYTES = 3 * FIELD_BYTES
 ROOT_BYTES = 48
-DIGEST_OFFSET = WORD_BYTES
-POLICY_OFFSET = 2 * WORD_BYTES
-STATEMENT_BYTES = 3 * WORD_BYTES
+DIGEST_OFFSET = ROOT_BYTES
+POLICY_OFFSET = ROOT_BYTES + WORD_BYTES
+STATEMENT_BYTES = POLICY_OFFSET + WORD_BYTES
 TAG_OFFSET = STATEMENT_BYTES
 PREIMAGE_OFFSET = TAG_OFFSET + 1
 BASE_CAPACITY = 16
 BASE_LAYOUTS = {
-    "execute": (0, 13 * WORD_BYTES),
-    "cancel": (1, 8 * WORD_BYTES),
-    "rotate": (2, 11 * WORD_BYTES),
+    "execute": (0, 14 * WORD_BYTES),
+    "cancel": (1, 9 * WORD_BYTES),
+    "rotate": (2, 13 * WORD_BYTES),
 }
 KIND_BY_TAG = {tag: kind for kind, (tag, _) in BASE_LAYOUTS.items()}
 
@@ -136,7 +136,7 @@ def section_offsets(kind, proof_length=None):
         ("tag", 1),
         ("preimage", preimage_bytes),
         ("l1b.roots", 7 * ROOT_BYTES),
-        ("l1b.ood", 292 * CUBIC_BYTES),
+        ("l1b.ood", 296 * CUBIC_BYTES),
         ("l1b.final", 64 * CUBIC_BYTES),
         ("l1b.nonce", 8),
         ("l2.roots", 2 * ROOT_BYTES),
@@ -267,8 +267,8 @@ def _change_epoch(policy_offset):
 def _cases(kind):
     offsets = section_offsets(kind)
     preimage, l1_ood = offsets["preimage"], offsets["l1b.ood"]
-    preimage_policy = preimage + 5 * WORD_BYTES
-    new_policy = preimage + 8 * WORD_BYTES
+    preimage_policy = preimage + 6 * WORD_BYTES
+    new_policy = preimage + 10 * WORD_BYTES
     rehash = {"op": "rehashPreimage"}
     recompute = {"op": "argStatementHash", "value": "recompute"}
     policy_from_prefix = {"op": "argPolicyWord", "value": "fromPrefix"}
@@ -334,9 +334,10 @@ def _cases(kind):
         for domain in ("action", "cancel"):
             tag = keccak256(f"glaux.quorum.{domain}.v1".encode())
             reject("preimage.cross-tag", _set(preimage, tag), suffix=f"-{domain}")
-        root = preimage + 7 * WORD_BYTES
-        reject("rotate.zero-root", _set(root, bytes(WORD_BYTES)))
-        for limb in range(4):
+        root = preimage + 8 * WORD_BYTES
+        reject("rotate.zero-root", _set(root, bytes(ROOT_BYTES)))
+        reject("rotate.dirty-width", _set(root + ROOT_BYTES, b"\x01"), suffix="-root")
+        for limb in range(6):
             reject("rotate.noncanonical-root", _set(root + limb * FIELD_BYTES, GOLDILOCKS_MODULUS),
                    suffix=f"-{limb}")
         reject("rotate.invalid-policy", _set(new_policy + 20, b"\x01"))
@@ -344,9 +345,9 @@ def _cases(kind):
             "op": "splice", "offset": new_policy + 12, "delete": 8,
             "source": POLICY_OFFSET + 12, "length": 8,
         })
-        reject("rotate.reversed-window", _set(preimage + 9 * WORD_BYTES, (1).to_bytes(32, "big")),
-               _set(preimage + 10 * WORD_BYTES, bytes(WORD_BYTES)))
-        for index, field in ((6, "nonce"), (9, "valid-after"), (10, "valid-until")):
+        reject("rotate.reversed-window", _set(preimage + 11 * WORD_BYTES, (1).to_bytes(32, "big")),
+               _set(preimage + 12 * WORD_BYTES, bytes(WORD_BYTES)))
+        for index, field in ((7, "nonce"), (11, "valid-after"), (12, "valid-until")):
             reject("rotate.dirty-width", _set(preimage + index * WORD_BYTES + 23, b"\x01"),
                    suffix=f"-{field}")
     else:
@@ -358,14 +359,21 @@ def _cases(kind):
         _flip(preimage + 3 * WORD_BYTES), rehash, recompute, cheap=True)
     add("preimage.root", "Preimage", "preimage",
         _flip(preimage + 4 * WORD_BYTES), rehash, recompute, cheap=True)
+    add("preimage.dirty-width", "Preimage", "preimage",
+        _set(preimage + 4 * WORD_BYTES + ROOT_BYTES, b"\x01"), rehash, recompute, cheap=True, suffix="-root")
+    for limb in range(6):
+        offset = limb * FIELD_BYTES
+        add("preimage.root", "Preimage", "preimage", _set(offset, GOLDILOCKS_MODULUS),
+            _set(preimage + 4 * WORD_BYTES + offset, GOLDILOCKS_MODULUS),
+            rehash, recompute, cheap=True, suffix=f"-noncanonical-{limb}")
     add("preimage.policy", "Preimage", "preimage",
         _flip(preimage_policy), rehash, recompute, cheap=True)
     add("preimage.digest", "Preimage", "preimage", _flip(DIGEST_OFFSET), recompute, cheap=True)
     add("preimage.field-rehashed-stale", "Grinding", "l1b",
-        _flip(preimage + 6 * WORD_BYTES + 31), rehash, recompute)
+        _flip(preimage + 7 * WORD_BYTES + 31), rehash, recompute)
     if kind == "execute":
         add("preimage.modexp-target", "ModexpTarget", "preimage",
-            _set(preimage + 7 * WORD_BYTES, (5).to_bytes(WORD_BYTES, "big")),
+            _set(preimage + 8 * WORD_BYTES, (5).to_bytes(WORD_BYTES, "big")),
             rehash, recompute, cheap=True)
 
     add("l1b.root", "Grinding", "l1b", *_flip_field(offsets["l1b.roots"]))
@@ -386,7 +394,7 @@ def _cases(kind):
 
 def build_corpus():
     return {
-        "version": 1,
+        "version": 2,
         "programId": _hex(PROGRAM_ID),
         "runtimeHashes": dict.fromkeys(RUNTIME_NAMES),
         "bases": {

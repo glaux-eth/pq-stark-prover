@@ -79,18 +79,18 @@ contract QuorumSigner7702Test is QuorumTestBase {
 
     function setUp() public {
         wireOnly = new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
-        implementation = new ZeroDkgSafeTxSigner(wireOnly, ROOT, POLICY);
+        implementation = new ZeroDkgSafeTxSigner(wireOnly, ROOT, LO, POLICY);
         eoa = cheats.addr(EOA_KEY);
         cheats.etch(eoa, abi.encodePacked(hex"ef0100", address(implementation)));
         cheats.warp(150);
     }
 
     function _wireFor(address owner) private view returns (bytes memory) {
-        bytes memory domain = abi.encode(Wire.ACTION_TAG, block.chainid, owner, Runtime.PROGRAM_ID, ROOT, POLICY);
+        bytes memory domain = abi.encode(Wire.ACTION_TAG, block.chainid, owner, Runtime.PROGRAM_ID, ROOT, LO, POLICY);
         bytes memory action = abi.encode(uint64(0), owner, 0, uint64(0), txHash, VALID_AFTER, VALID_UNTIL);
         bytes32 digest = keccak256(bytes.concat(domain, action));
         return abi.encodePacked(
-            ROOT, digest, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+            ROOT, LO, digest, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
     }
 
@@ -103,13 +103,13 @@ contract QuorumSigner7702Test is QuorumTestBase {
         ZeroDkgSafeTxSigner delegated = ZeroDkgSafeTxSigner(eoa);
         require(
             wireOnly.verifyQuorum(
-                ROOT, delegated.actionDigest(txHash, VALID_AFTER, VALID_UNTIL), POLICY, _wireFor(eoa)
+                COMMITMENT, delegated.actionDigest(txHash, VALID_AFTER, VALID_UNTIL), POLICY, _wireFor(eoa)
             ),
             "wire valid for delegated digest"
         );
         require(delegated.isValidSignature(txHash, _envelopeFor(eoa)) == INVALID, "SELF refuses delegated execution");
-        // A setup check reading rosterRoot()/policy() is still fooled unless it checks SELF() == owner (and custom code can spoof SELF()).
-        require(delegated.rosterRoot() == ROOT && delegated.policy() == POLICY, "council configuration");
+        // A setup check reading ROSTER_ROOT()/policy() is still fooled unless it checks SELF() == owner (and custom code can spoof SELF()).
+        require(delegated.ROSTER_ROOT() == COMMITMENT && delegated.policy() == POLICY, "council configuration");
         require(delegated.SELF() == address(implementation), "SELF reveals canonical implementation address");
     }
 
@@ -161,7 +161,7 @@ contract QuorumSigner7702Test is QuorumTestBase {
             "funded empty account rejected even for empty codehash"
         );
 
-        ZeroDkgSafeTxSigner otherCanonical = new ZeroDkgSafeTxSigner(wireOnly, ROOT, POLICY);
+        ZeroDkgSafeTxSigner otherCanonical = new ZeroDkgSafeTxSigner(wireOnly, ROOT, LO, POLICY);
         require(
             !OwnerConfigCheck.accepts(address(otherCanonical), expected),
             "different canonical deployment rejected for wrong hash"

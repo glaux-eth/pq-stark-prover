@@ -11,7 +11,7 @@ use quorum_air::{
 fn reference(tag: u32, parts: &[Fp]) -> Hash {
     let mut sponge = Poseidon2W12Sponge::new(tag);
     sponge.absorb(parts);
-    sponge.finish()[..4].try_into().unwrap()
+    sponge.finish()
 }
 
 #[test]
@@ -39,13 +39,13 @@ fn w32_limb_width_and_hash_word_canonicality() {
             65535
         ]
     );
-    for i in 0..4 {
+    for i in 0..6 {
         for invalid in [P, P + 1, u64::MAX] {
-            let mut word = [0; 32];
+            let mut word = [0; 48];
             word[8 * i..8 * i + 8].copy_from_slice(&invalid.to_be_bytes());
             assert!(decode_hash(&word).is_err());
         }
-        let mut word = [0; 32];
+        let mut word = [0; 48];
         word[8 * i..8 * i + 8].copy_from_slice(&(P - 1).to_be_bytes());
         assert_eq!(encode_hash(decode_hash(&word).unwrap()), word);
     }
@@ -55,20 +55,23 @@ fn w32_limb_width_and_hash_word_canonicality() {
 fn poseidon_domains_and_stable_vectors() {
     assert_eq!(
         [KEY_ID_TAG, OCCUPIED_LEAF_TAG, NODE_TAG, EMPTY_LEAF_TAG],
-        [0x514b0101, 0x514b0102, 0x514b0103, 0x514b0104]
+        [0x514b0201, 0x514b0202, 0x514b0203, 0x514b0204]
     );
     let key = core::array::from_fn(|i| i as u8);
     let id = key_id(&key);
-    assert_eq!(id, reference(0x514b0101, &w32(&key)));
+    assert_eq!(id, reference(0x514b0201, &w32(&key)));
     let leaf = occupied_leaf(id, 17);
     assert_eq!(
         leaf,
-        reference(0x514b0102, &[id[0], id[1], id[2], id[3], Fp::from(17u32)])
+        reference(
+            0x514b0202,
+            &[id[0], id[1], id[2], id[3], id[4], id[5], Fp::from(17u32)]
+        )
     );
     let empty = empty_leaf();
-    assert_eq!(empty, reference(0x514b0104, &[]));
+    assert_eq!(empty, reference(0x514b0204, &[]));
     let branch = node(leaf, empty);
-    assert_eq!(branch, reference(0x514b0103, [leaf, empty].as_flattened()));
+    assert_eq!(branch, reference(0x514b0203, [leaf, empty].as_flattened()));
     assert_ne!(branch, node(empty, leaf));
 
     let roster = Roster::new(&[
@@ -90,35 +93,45 @@ fn poseidon_domains_and_stable_vectors() {
         [id, leaf, empty, branch, roster.root()].map(|h| h.map(Fp::as_u64)),
         [
             [
-                1951237727673533908,
-                18232367907674268864,
-                16827183891361510397,
-                5361636318125938004
+                1377149053511844918,
+                7338117869181718871,
+                17792973004123346872,
+                7844616051055541085,
+                1052279337317452749,
+                15565149101159388867
             ],
             [
-                4132307661316169820,
-                14718955834408853654,
-                3428317996522771153,
-                11979801801267046088
+                8926914225866868314,
+                11834557715751303100,
+                16842141142010388506,
+                6634019510126890393,
+                3148521440782660572,
+                6535195530314277546
             ],
             [
-                6413022294889353929,
-                1591133417824324936,
-                10507245837753954724,
-                14921633490770449379
+                7150106324805434476,
+                9133228894268543127,
+                12909372111501401540,
+                1088362347800011613,
+                12818815248953571535,
+                9760961243021037562
             ],
             [
-                10802619698095068113,
-                447189464057845190,
-                270568850538584894,
-                3051776462053655577
+                3863110691008722190,
+                7358646059083225044,
+                3952635509968010377,
+                17460845124210874595,
+                11919318364458005402,
+                6667690745634849139
             ],
             [
-                7983503608143097412,
-                15825438108156983470,
-                3704567634048992053,
-                924487931733224612
-            ],
+                13165520353970707754,
+                7683577369840517295,
+                13561284535554002592,
+                16209953726787782073,
+                2822843032440398425,
+                10762730487664038792
+            ]
         ]
     );
 }
@@ -157,7 +170,7 @@ fn sorted_depth_seven_roster_and_membership_paths() {
             assert_eq!(path.siblings.len(), 7);
             let id = decode_hash(id).unwrap();
             assert!(path.verify(roster.root(), id, member.weight));
-            assert!(!path.verify(roster.root(), [Fp::ZERO; 4], member.weight));
+            assert!(!path.verify(roster.root(), [Fp::ZERO; 6], member.weight));
             assert!(!path.verify(roster.root(), id, member.weight + 1));
             let mut wrong_index = path;
             wrong_index.index ^= 1;

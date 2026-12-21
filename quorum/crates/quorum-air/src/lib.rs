@@ -11,6 +11,6 @@ pub mod wrap;
 
 mod recursion;
 
-pub use encoding::Word;
+pub use encoding::{DigestBytes, Word};
 pub use l1a::QuorumFoldAir;
 pub use l1b::QuorumL1bAir;

@@ -1,8 +1,8 @@
 //! L1b fold compiled into the slot-scoped arithmetic lanes.
 use super::program::{Program, Reg, Relation, big_endian, constant, little_endian};
-use super::{ABS, CONTROL, END, Inputs, Step, boundaries, fp, port};
+use super::{ABS, Inputs, Step, fp};
 use crate::{
-    encoding::{Hash, Word, encode_hash},
+    encoding::{DigestBytes, Hash, Word, encode_hash},
     fold::{GroupSummary, Port, Statement},
     l1b::{L1B_AUX_START, L1B_MAIN, L1B_PERIOD, L1B_QUORUM_ROWS, L1bSpec},
 };
@@ -14,22 +14,8 @@ use stark_core::{Error, Frame, Result};
 pub(crate) fn evaluate_parent<const M: usize, F: Field>(f: &Frame<'_, F>, mut emit: impl FnMut(F)) {
     let c = f.current;
     let fixed = &c[L1B_MAIN..L1B_AUX_START];
-    let end = fixed[CONTROL + END];
-    let [first, last] = boundaries::<M, L1bSpec, _>(f);
     let v = &c[130..136];
-    emit(end * (c[L1B_AUX_START + 6] - f.public_eval));
-    for (i, &word) in v.iter().enumerate() {
-        let carry = c[177 + i];
-        emit(first * carry);
-        emit(f.next[27 + i] - carry - end * (word - carry) + last * word);
-    }
-    for (i, &word) in v.iter().enumerate() {
-        emit(fixed[56] * (word - c[177 + i]));
-    }
-    for (i, &word) in v.iter().enumerate() {
-        let index = if i == 0 { c[174] } else { F::default() };
-        emit(fixed[57] * (word - index));
-    }
+    super::engine::evaluate_carry::<M, L1bSpec, _>(f, fixed, &mut emit);
     let range = fixed[58];
     let mut byte = F::default();
     for (i, &bit) in c[..8].iter().enumerate() {
@@ -54,7 +40,7 @@ pub(crate) enum Bytes {
 #[derive(Clone, Copy)]
 pub(crate) enum ParentPort {
     Outer(usize),
-    Carry,
+    Carry(bool),
     Index,
     Flags,
     Inverses,
@@ -63,15 +49,15 @@ pub(crate) enum ParentPort {
     CapacitySlack,
     CanonicalInverses(Bytes),
     Borrows(bool),
-    End,
+    End(bool),
 }
 
 impl ParentPort {
     pub fn selector(self) -> Option<usize> {
         match self {
             Self::Outer(_) => Some(0),
-            Self::Carry => Some(1),
-            Self::Index => Some(2),
+            Self::Carry(_) => Some(1),
+            Self::Index | Self::End(true) => Some(2),
             Self::Byte(..) | Self::Count | Self::CapacitySlack => Some(3),
             _ => None,
         }
@@ -97,14 +83,16 @@ pub(super) fn compile<const M: usize>(
     compile_fold::<M>(&mut relation, &input.public);
     let end_row = L1B_PERIOD - 1;
     let end = relation.start + relation.ports.len();
-    if end > end_row {
+    if end >= end_row {
         return Err(Error::Parameters);
     }
     for (step, source) in steps[relation.start..end].iter_mut().zip(relation.ports) {
         step.quorum = Some(source);
         step.set(ABS);
     }
-    steps[end_row].quorum = Some(Port::Parent(ParentPort::End));
+    steps[end_row - 1].quorum = Some(Port::Parent(ParentPort::End(true)));
+    steps[end_row - 1].set(ABS);
+    steps[end_row].quorum = Some(Port::Parent(ParentPort::End(false)));
     steps[end_row].set(ABS);
     Ok(end)
 }
@@ -120,8 +108,9 @@ fn compile_fold<'a, const M: usize>(r: &mut Relation<'a>, child: &[usize]) {
     r.bind_w32(blocks[2], &policy);
     r.eq(policy[3], constant((4 * M) as u64));
     compile_carry::<M>(r, child, policy[1], big_endian(&policy[8..12]));
-    r.eq(r.word(child, 28), constant(0));
-    r.eq(r.word(child, 29), constant(0));
+    for i in 32..36 {
+        r.eq(r.word(child, i), constant(0));
+    }
 }
 
 fn compile_carry<'a, const M: usize>(
@@ -133,8 +122,9 @@ fn compile_carry<'a, const M: usize>(
     use ParentPort::*;
     let zero = constant(0);
     let one = constant(1);
-    let [packed, weight, a, b, c, d] = r.read(Port::Parent(Carry));
-    let previous = [a, b, c, d];
+    let [packed, weight, a, b, c, d] = r.read(Port::Parent(Carry(false)));
+    let [e, f] = r.read(Port::Parent(Carry(true)));
+    let previous = [a, b, c, d, e, f];
     let [index] = r.read(Port::Parent(Index));
     let [count] = r.read(Port::Parent(Count));
     let [closed, nonempty, full, has_previous, final_slot] = r.read(Port::Parent(Flags));
@@ -142,8 +132,8 @@ fn compile_carry<'a, const M: usize>(
         r.read(Port::Parent(Inverses));
     let group_count = r.word(child, 18);
     let group_weight = r.word(child, 19);
-    let minimum: [Reg<'a>; 4] = core::array::from_fn(|i| r.word(child, 20 + i));
-    let maximum: [Reg<'a>; 4] = core::array::from_fn(|i| r.word(child, 24 + i));
+    let minimum: [Reg<'a>; 6] = core::array::from_fn(|i| r.word(child, 20 + i));
+    let maximum: [Reg<'a>; 6] = core::array::from_fn(|i| r.word(child, 26 + i));
     let group_slack = group_count - constant(4);
     r.eq(
         group_count
@@ -169,9 +159,9 @@ fn compile_carry<'a, const M: usize>(
 
     let a = checked_id(r, Bytes::Previous, previous);
     let b = checked_id(r, Bytes::Minimum, minimum);
-    let difference = bytes::<32>(r, Bytes::Difference);
+    let difference = bytes::<48>(r, Bytes::Difference);
     let low: [Reg<'a>; 6] = r.read(Port::Parent(Borrows(false)));
-    let high: [Reg<'a>; 2] = r.read(Port::Parent(Borrows(true)));
+    let high: [Reg<'a>; 6] = r.read(Port::Parent(Borrows(true)));
     r.compare_limbs(
         has_previous * nonempty,
         a,
@@ -183,13 +173,10 @@ fn compile_carry<'a, const M: usize>(
     let next_count = count + group_count;
     let next_weight = weight + group_weight;
     let next_closed = one - full + closed * full;
-    let end = r.words::<6>(&[
-        port(L1B_PERIOD, L1B_PERIOD - 1, 0),
-        port(L1B_PERIOD, L1B_PERIOD - 1, 1),
-    ]);
+    let end = r.end_words();
     r.eq(end[0], next_count + constant(256) * next_closed);
     r.eq(end[1], next_weight);
-    for i in 0..4 {
+    for i in 0..6 {
         r.eq(
             end[2 + i],
             previous[i] + nonempty * (maximum[i] - previous[i]),
@@ -208,9 +195,9 @@ fn bytes<'a, const N: usize>(r: &mut Relation<'a>, source: Bytes) -> [Reg<'a>; N
     core::array::from_fn(|i| r.read::<1>(Port::Parent(ParentPort::Byte(source, i)))[0])
 }
 
-fn checked_id<'a>(r: &mut Relation<'a>, source: Bytes, expected: [Reg<'a>; 4]) -> [Reg<'a>; 8] {
-    let bytes = bytes::<32>(r, source);
-    let limbs = core::array::from_fn(|i| big_endian(&bytes[(7 - i) * 4..(8 - i) * 4]));
+fn checked_id<'a>(r: &mut Relation<'a>, source: Bytes, expected: [Reg<'a>; 6]) -> [Reg<'a>; 12] {
+    let bytes = bytes::<48>(r, source);
+    let limbs = core::array::from_fn(|i| big_endian(&bytes[(11 - i) * 4..(12 - i) * 4]));
     let inverses = r.read(Port::Parent(ParentPort::CanonicalInverses(source)));
     let (id, limbs) = r.canonical_limbs(limbs, inverses);
     r.same(id, expected);
@@ -226,8 +213,8 @@ pub(crate) struct Carry {
 }
 
 impl Carry {
-    pub fn words(self) -> [Fp; 6] {
-        let [a, b, c, d] = self.last;
+    pub fn words(self) -> [Fp; 8] {
+        let [a, b, c, d, e, f] = self.last;
         [
             fp(u64::from(self.count) + 256 * u64::from(self.closed)),
             self.weight,
@@ -235,6 +222,8 @@ impl Carry {
             b,
             c,
             d,
+            e,
+            f,
         ]
     }
 }
@@ -248,8 +237,8 @@ pub(crate) struct ParentValues {
     next: Carry,
     capacity_slack: u16,
     final_slot: bool,
-    difference: [u8; 32],
-    borrows: [Fp; 8],
+    difference: DigestBytes,
+    borrows: [Fp; 12],
     slack: u64,
 }
 
@@ -260,12 +249,12 @@ impl ParentValues {
         summary: GroupSummary,
         carry: Carry,
     ) -> Result<Self> {
-        let mut difference = [0; 32];
+        let mut difference = [0; 48];
         let mut borrow = 1;
         let previous = encode_hash(carry.last);
         let minimum = encode_hash(summary.min);
         let borrows = core::array::from_fn(|i| {
-            let j = (7 - i) * 4;
+            let j = (11 - i) * 4;
             let a = u32::from_be_bytes(previous[j..j + 4].try_into().unwrap());
             let b = u32::from_be_bytes(minimum[j..j + 4].try_into().unwrap());
             let d = i64::from(b) - i64::from(a) - borrow;
@@ -293,7 +282,7 @@ impl ParentValues {
         };
         let threshold = u32::from_be_bytes(policy[8..12].try_into().unwrap());
         Ok(Self {
-            public: statement.words(),
+            public: statement.checked_words()?,
             policy,
             index,
             summary,
@@ -323,7 +312,7 @@ impl ParentValues {
         let index = fp(self.index as u64);
         match port {
             Outer(i) => self.public[i * 6..i * 6 + 6].try_into().unwrap(),
-            Carry => self.carry.words(),
+            Carry(high) => crate::fold::carry_port(self.carry.words(), high),
             Index => pad([index]),
             Count => pad([count]),
             CapacitySlack => pad([fp(u64::from(self.capacity_slack as u8))]),
@@ -353,18 +342,18 @@ impl ParentValues {
             }
             CanonicalInverses(source) => {
                 let bytes = self.id_bytes(source);
-                pad(core::array::from_fn::<_, 4, _>(|i| {
+                pad(core::array::from_fn::<_, 6, _>(|i| {
                     let hi = u32::from_be_bytes(bytes[8 * i..8 * i + 4].try_into().unwrap());
                     inv(Fp::from(u32::MAX - hi))
                 }))
             }
             Borrows(false) => self.borrows[..6].try_into().unwrap(),
-            Borrows(true) => pad([self.borrows[6], self.borrows[7]]),
-            End => self.next.words(),
+            Borrows(true) => self.borrows[6..].try_into().unwrap(),
+            End(high) => crate::fold::carry_port(self.next.words(), high),
         }
     }
 
-    fn id_bytes(&self, source: Bytes) -> Word {
+    fn id_bytes(&self, source: Bytes) -> DigestBytes {
         encode_hash(match source {
             Bytes::Previous => self.carry.last,
             Bytes::Minimum => self.summary.min,

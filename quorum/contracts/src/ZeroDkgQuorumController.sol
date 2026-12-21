@@ -30,14 +30,17 @@ contract ZeroDkgQuorumController {
     event NonceCancelled(uint64 indexed nonce, bytes32 indexed digest);
     event RosterRotated(
         uint64 indexed rotationNonce,
-        bytes32 indexed oldRosterRoot,
-        bytes32 indexed newRosterRoot,
+        bytes32 indexed oldRosterRootHi,
+        bytes32 indexed newRosterRootHi,
+        bytes16 oldRosterRootLo,
+        bytes16 newRosterRootLo,
         uint256 newPolicyWord
     );
 
     struct Rotation {
         uint64 rotationNonce;
-        bytes32 newRosterRoot;
+        bytes32 newRosterRootHi;
+        bytes16 newRosterRootLo;
         uint256 newPolicyWord;
         uint64 validAfter;
         uint64 validUntil;
@@ -60,20 +63,22 @@ contract ZeroDkgQuorumController {
     address public immutable VERIFIER;
     bytes32 public immutable VERIFIER_CODE_HASH;
 
-    bytes32 public rosterRoot;
-    uint256 public policyWord;
-    mapping(uint64 nonce => bool used) public nonceUsed;
+    bytes32 public rosterRootHi;
+    bytes16 public rosterRootLo;
     uint64 public rotationNonce;
     bool private locked;
+    uint256 public policyWord;
+    mapping(uint64 nonce => bool used) public nonceUsed;
 
-    constructor(address verifier, bytes32 initialRoot, uint256 initialPolicy) {
+    constructor(address verifier, bytes32 initialRootHi, bytes16 initialRootLo, uint256 initialPolicy) {
         uint256 size = verifier.code.length;
         if (size == 0 || (size >= 2 && bytes2(verifier.code) == hex"ef01")) revert InvalidVerifier();
-        if (!Wire.isCanonicalDigest32(initialRoot)) revert InvalidRoster();
+        if (!Wire.isCanonicalDigest48(initialRootHi, initialRootLo)) revert InvalidRoster();
         if (Wire.capacity(initialPolicy) == 0) revert InvalidPolicy();
         VERIFIER = verifier;
         VERIFIER_CODE_HASH = verifier.codehash;
-        rosterRoot = initialRoot;
+        rosterRootHi = initialRootHi;
+        rosterRootLo = initialRootLo;
         policyWord = initialPolicy;
     }
 
@@ -92,7 +97,14 @@ contract ZeroDkgQuorumController {
         if (keccak256(data) != action.calldataHash) revert InvalidCalldata();
         bytes32 digest = keccak256(
             abi.encode(
-                Wire.ACTION_TAG, block.chainid, address(this), Runtime.PROGRAM_ID, rosterRoot, policyWord, action
+                Wire.ACTION_TAG,
+                block.chainid,
+                address(this),
+                Runtime.PROGRAM_ID,
+                rosterRootHi,
+                rosterRootLo,
+                policyWord,
+                action
             )
         );
         _authorize(action.nonce, digest, proof);
@@ -108,7 +120,8 @@ contract ZeroDkgQuorumController {
                 block.chainid,
                 address(this),
                 Runtime.PROGRAM_ID,
-                rosterRoot,
+                rosterRootHi,
+                rosterRootLo,
                 policyWord,
                 nonce,
                 validUntil
@@ -123,46 +136,51 @@ contract ZeroDkgQuorumController {
             revert OutsideValidityWindow();
         }
         if (rotation.rotationNonce != rotationNonce) revert InvalidRotationNonce();
-        if (!Wire.isCanonicalDigest32(rotation.newRosterRoot)) revert InvalidRoster();
+        if (!Wire.isCanonicalDigest48(rotation.newRosterRootHi, rotation.newRosterRootLo)) revert InvalidRoster();
         if (Wire.capacity(rotation.newPolicyWord) == 0) revert InvalidPolicy();
         uint256 currentPolicy = policyWord;
         if (Wire.epoch(rotation.newPolicyWord) <= Wire.epoch(currentPolicy)) revert InvalidEpoch();
-        bytes32 currentRoot = rosterRoot;
         bytes32 digest = keccak256(
             abi.encode(
                 Wire.ROTATE_TAG,
                 block.chainid,
                 address(this),
                 Runtime.PROGRAM_ID,
-                currentRoot,
+                rosterRootHi,
+                rosterRootLo,
                 currentPolicy,
-                rotation.rotationNonce,
-                rotation.newRosterRoot,
-                rotation.newPolicyWord,
-                rotation.validAfter,
-                rotation.validUntil
+                rotation
             )
         );
-        _verifyProof(currentRoot, currentPolicy, digest, proof);
+        _verifyProof(currentPolicy, digest, proof);
+        emit RosterRotated(
+            rotation.rotationNonce,
+            rosterRootHi,
+            rotation.newRosterRootHi,
+            rosterRootLo,
+            rotation.newRosterRootLo,
+            rotation.newPolicyWord
+        );
         // A nonzero, strictly increasing uint64 epoch bounds the number of rotations.
         unchecked {
             ++rotationNonce;
         }
-        rosterRoot = rotation.newRosterRoot;
+        rosterRootHi = rotation.newRosterRootHi;
+        rosterRootLo = rotation.newRosterRootLo;
         policyWord = rotation.newPolicyWord;
-        emit RosterRotated(rotation.rotationNonce, currentRoot, rotation.newRosterRoot, rotation.newPolicyWord);
     }
 
     function _authorize(uint64 nonce, bytes32 digest, bytes calldata proof) private {
         if (nonceUsed[nonce]) revert NonceUsed();
-        _verifyProof(rosterRoot, policyWord, digest, proof);
+        _verifyProof(policyWord, digest, proof);
         nonceUsed[nonce] = true;
     }
 
-    function _verifyProof(bytes32 root, uint256 policy, bytes32 digest, bytes calldata proof) private view {
+    function _verifyProof(uint256 policy, bytes32 digest, bytes calldata proof) private view {
         address verifier = VERIFIER;
         if (verifier.codehash != VERIFIER_CODE_HASH) revert InvalidVerifier();
-        bytes32 statementHash = keccak256(abi.encodePacked(Runtime.PROGRAM_ID, root, digest, policy));
+        bytes32 statementHash =
+            keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRootHi, rosterRootLo, digest, policy));
         bytes memory input = abi.encodeCall(IQuorumProofVerifier.verifyQuorumProof, (statementHash, policy, proof));
         bool valid;
         assembly ("memory-safe") {

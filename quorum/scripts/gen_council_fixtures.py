@@ -23,7 +23,7 @@ COUNCILS = (
 
 # README.md, Measured EVM gas and transaction size. The benchmark CLI defaults
 # differ from this controller fixture. Its execute measurement includes verification.
-EXECUTE = bench.Regime("Quorum execute", 100_580, 3_095_101, per_signer=False)
+EXECUTE = bench.Regime("Quorum execute", 99_620, 3_103_691, per_signer=False)
 DRAFT = "https://github.com/ethereum/EIPs/pull/12945/files"
 RAW = {
     "slh": bench.RAW["slh"],

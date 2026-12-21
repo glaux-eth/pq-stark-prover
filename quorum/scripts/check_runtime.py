@@ -20,7 +20,7 @@ REMAPPED_LIBS = {
     "K384Multiproof": "lib", "OuterFri": "lib", "RecursiveAir": "lib",
     "P2SpxRecursivePrecomputed": "generated",
 }
-NO_CALL_LIBS = {"QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
+NO_CALL_LIBS = {"QuorumWire", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
 CONTROLLER = "ZeroDkgQuorumController"
 RECURSIVE = "QuorumRecursiveVerifier"
 DISPATCH_TARGETS = {
@@ -358,6 +358,19 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "wireOnly.verifyQuorum(",
         )):
             return
+        if name == "QuorumAdapterRootTest" and expression.startswith(("adapter.verifyQuorum(",)):
+            return
+    if (
+        site.path.name == "QuorumRotationE2E.t.sol"
+        and op == 0xFA
+        and name == "QuorumRotationE2ETest"
+        and expression.startswith((
+            "controller.rosterRootHi(", "controller.rosterRootLo(",
+            "controller.policyWord(", "controller.rotationNonce(",
+            "controller.nonceUsed(", "adapter.verifyQuorum(",
+        ))
+    ):
+        return
     if not allowed:
         raise ValueError(f"{name}: disallowed harness call 0x{op:02x} at {pc}: {expression}")
 

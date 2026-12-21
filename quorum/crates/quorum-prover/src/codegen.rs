@@ -638,7 +638,8 @@ fn sources() -> Sources {
     assert_eq!(stark_core::ood_len::<QuorumL1bAir<4>>(), L1B_OOD);
     assert_eq!(NEXT_START - QUOTIENT_START, 7);
     assert_eq!(L1B_OOD % 4, 0);
-    assert_eq!(FOLD_RESIDUALS, 39);
+    assert_eq!(NEXT_START, 258);
+    assert_eq!(FOLD_RESIDUALS, 43);
     let trace = circuit();
     vec![
         ("QuorumRecAirEval.sol", evaluator(&trace, true)),
@@ -882,11 +883,11 @@ mod tests {
         };
         assert_eq!(
             (L1B_BASE_RESIDUALS, FOLD_RESIDUALS, L1B_RESIDUALS),
-            (247, 39, 286)
+            (247, 43, 290)
         );
         assert!(rec.contains("Residuals [0, 247)"));
-        assert!(fold.contains("Residuals [247, 286)"));
-        assert!(rec.contains("A.quotient(ood, 249,"));
+        assert!(fold.contains("Residuals [247, 290)"));
+        assert!(rec.contains("A.quotient(ood, 251,"));
         for source in [rec, fold, constants] {
             for word in source.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
                 assert!(!matches!(

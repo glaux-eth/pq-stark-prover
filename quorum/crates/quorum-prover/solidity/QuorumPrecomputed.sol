@@ -4,21 +4,21 @@ pragma solidity =0.8.30;
 library QuorumPrecomputed {
     // forgefmt: disable-start
     bytes internal constant QUORUM_VK_4 =
-        hex"11c3971f4e70ea0571e78b0cc71f1f722f1c24ee4fe0043a0a35ff980264df09032c55e2725f3789d989b55359257829";
+        hex"b9f8b4d24a3942cc708186aceffd49dc09a8a7710f15b730a8da2c93cfe0cbcf45c231990fed6491ffdb707fe1d5d403";
     bytes internal constant QUORUM_L1B_VK_DIGEST_4 =
-        hex"33be2f8885d0ad95b0e0b9e5ebb5f2b2f4a88fe7e90c337e759ac2a0351bd5debc4e893b1a913656b8651f5ceb46772d";
+        hex"f718f0dc162f3e3097c8f4a2fd93e7772dca898895a2e1da283586f8dc7d5d28a421e5712e9b9320a07d025b17b2bb56";
     bytes internal constant QUORUM_VK_16 =
-        hex"8d6697bc2ac8d820db7323d17eb57e4efadc1bd848f6cb9897276ca0f8c313383ea16c9dbbb0b6d388e6c2866f1b8509";
+        hex"b2e8cf27efd8028a615b78e7c0688f8d694b1e297b157a11626266e4ea8d0b0b9d706f350b20e3f8efc02dba7cb13335";
     bytes internal constant QUORUM_L1B_VK_DIGEST_16 =
-        hex"232789ab26c438b05defbd96af08d7548aacaf7b1ee3f09a1a15062f895a2dd9f78ad4b7aaaf230a22a84a5bc71255ce";
+        hex"fc84417bf38f6647517fddb3d94a046474ff82a0a676f02e8811a762677fc403b8193a520f63d2bb9b71d76819113c55";
     bytes internal constant QUORUM_VK_32 =
-        hex"1d1516fdda438d41e3e3298f468ddb9681c404f1a28a5a7fbac4124d36eeb1a45ea3b2e70461e36a0f2a77f79f916ec0";
+        hex"5d7fa32a17c7c6badcb89a45b772d7af2317721f84099056fe22a8c7be2c56510f88589140e9729abd586f1d424a19b4";
     bytes internal constant QUORUM_L1B_VK_DIGEST_32 =
-        hex"2def31e76e9bf8baf14bb53b1d856cf4959880af5c243556627c254529376fad9a62c09afa62e07ecc1c9dbbaa5f33e2";
+        hex"1ef0f67a7854b05d1288897585823d5a4a81c3c924850519b355ed3bfa9dc101ee68890db45eb99a4bef0f21129c5307";
     bytes internal constant L1B_NEXT =
-        hex"000102030405060708090a0b898a8b8c8d8e8f909a9b9ca6a7a8aeb1b2b3b4b5b6f2f7f8";
+        hex"000102030405060708090a0b898a8b8c8d8e8f909a9b9ca6a7a8aeb1b2b3b4b5b6b7b8f4f9fa";
     bytes internal constant L2_PREFIX =
-        hex"a3947754347a54c199196dde1cf9ba2b25bce538a701e01890351d5bac099004b3beb38f4c93efbdfb083fc8fe562302";
+        hex"7a38f9d1f4468ba5a751370b58bf024bbc01598a9bc7211302a4002c1696a1d801739fe8a17a8825a7393a81304a3557";
     bytes internal constant L2_NEXT =
         hex"000102030405060708090a0b2425262728292a2b2c2d2e2f3031323334363738393a3b3c3d3e3f4041424344";
     uint256 internal constant L2_ROWS = 32768;
@@ -30,8 +30,8 @@ library QuorumPrecomputed {
     uint256 internal constant L2_GRINDING = 29;
     uint256 internal constant L2_ARITY = 8;
     uint256 internal constant L2_FINAL_LEN = 64;
-    uint256 internal constant L1B_CONTEXT_BYTES = 8888;
-    bytes32 internal constant PROGRAM_ID = 0xb885ee0bba72d586f189e922bfd765e93d262d20153fedc8f7be30ea3ba0ba7a;
+    uint256 internal constant L1B_CONTEXT_BYTES = 8984;
+    bytes32 internal constant PROGRAM_ID = 0xffdeeeeb3449936c0291c21100b7e37b248a49ec0aabda321c48168d56925390;
 
     bytes internal constant ROUNDS =
         hex"13dcf33aba214f4630b3b654a1da6d831fc634ada6159b56937459964dc03466edd2ef2ca7949924ede9affde0e22f68"
@@ -64,7 +64,7 @@ library QuorumPrecomputed {
     }
 
     function openings(bytes calldata context) internal pure returns (bytes calldata) {
-        return context[336:7344];
+        return context[336:7440];
     }
 
     function traceBits(uint256 m) internal pure returns (uint256) {
@@ -81,12 +81,12 @@ library QuorumPrecomputed {
         uint256 publicEval
     ) internal pure {
         loadWide(r, openings(context));
-        r[292] = wide(z);
-        r[293] = wide(gamma);
-        r[294] = wide(beta);
-        r[295] = wide(publicEval);
-        r[296] = m << 170;
-        r[297] = uint256(m == 4 ? 0x158ee068c8241329 : m == 16 ? 0xcc9e5a57b8343b3f : 0x22e1fbf03f8b95d6) << 170;
+        r[296] = wide(z);
+        r[297] = wide(gamma);
+        r[298] = wide(beta);
+        r[299] = wide(publicEval);
+        r[300] = m << 170;
+        r[301] = uint256(m == 4 ? 0x158ee068c8241329 : m == 16 ? 0xcc9e5a57b8343b3f : 0x22e1fbf03f8b95d6) << 170;
     }
 
     function squareN(uint256 x, uint256 bits) internal pure returns (uint256) {

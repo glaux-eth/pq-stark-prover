@@ -22,7 +22,7 @@ via EIP-7702 retains ECDSA and sender authority on Safe (`v = 27/28`, `v > 30`,
 alone does not secure an unverified owner address. [`delegated-owner/`](delegated-owner/README.md)
 tests each of these paths and the configuration check.
 
-All three signers take `(adapter, rosterRoot, policy)` as immutable configuration.
+All three signers take `(adapter, rosterRootHi, rosterRootLo, policy)` as immutable configuration.
 Use the full [policy word](../PROFILE.md#statement-and-policy), including the epoch. Rotate by
 replacing the signer in the consuming account. A successful [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271)
 check returns `0x1626ba7e`. Invalid proofs, failed verifier calls and expired or invalid validity
@@ -46,7 +46,7 @@ uses the legacy bytes overload and needs a separate bridge.
 
    ```solidity
    abi.encode(
-       Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, rosterRoot, policy,
+       Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, rosterRootHi, rosterRootLo, policy,
        uint64(0), address(owner), uint256(0), uint64(0), h, validAfter, validUntil
    )
    ```
@@ -78,8 +78,8 @@ The application enforces replay protection.
 Use **`SafeQuorumErc1271Signer`** when an executor or module already computes
 the canonical action digest (including its own validity window and nonce) and
 forwards the raw wire proof as `signature`. Pass the digest directly as `hash`.
-The adapter verifies
-`keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRoot, hash, policy))`.
+The adapter checks that the first 48 proof bytes hash to the configured ERC-8569 commitment and verifies
+`keccak256(abi.encodePacked(Runtime.PROGRAM_ID, rosterRootHi, rosterRootLo, hash, policy))`.
 [QuorumWire](../contracts/src/QuorumWire.sol) requires the matching execute
 or cancel preimage. For a native transaction hash use the Safe binding above.
 
@@ -91,11 +91,11 @@ chain, controller, roster, policy and nonce, use these distinct encodings.
 ```solidity
 // Execute (wire discriminant 0). action is the full Controller.Action struct.
 bytes32 executeDigest = keccak256(abi.encode(
-    Wire.ACTION_TAG, block.chainid, controller, Runtime.PROGRAM_ID, rosterRoot, policy, action
+    Wire.ACTION_TAG, block.chainid, controller, Runtime.PROGRAM_ID, rosterRootHi, rosterRootLo, policy, action
 ));
 // Cancel (wire discriminant 1).
 bytes32 cancelDigest = keccak256(abi.encode(
-    Wire.CANCEL_TAG, block.chainid, controller, Runtime.PROGRAM_ID, rosterRoot, policy,
+    Wire.CANCEL_TAG, block.chainid, controller, Runtime.PROGRAM_ID, rosterRootHi, rosterRootLo, policy,
     action.nonce, action.validUntil
 ));
 ```

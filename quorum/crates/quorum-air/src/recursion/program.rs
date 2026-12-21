@@ -315,20 +315,22 @@ pub fn compile_quorum(program: &mut Program, steps: &mut [Step], t: &Inputs) -> 
     };
     relation.compile(&t.public);
     let end = QUORUM_START + relation.ports.len();
-    if end > PERIOD - 1 {
+    if end > PERIOD - 2 {
         return Err(Error::Parameters);
     }
     for (step, port) in steps[QUORUM_START..end].iter_mut().zip(relation.ports) {
         step.quorum = Some(port);
         step.set(ABS);
-        if matches!(port, Port::HashTail(_)) {
+        if matches!(port, Port::HashTail(_) | Port::Padding) {
             step.set(CONT);
         }
         if let Port::HashIn(_, tag) = port {
             step.constant = Fp::from(tag);
         }
     }
-    steps[PERIOD - 1].quorum = Some(Port::End);
+    steps[PERIOD - 2].quorum = Some(Port::End(true));
+    steps[PERIOD - 2].set(ABS);
+    steps[PERIOD - 1].quorum = Some(Port::End(false));
     steps[PERIOD - 1].set(ABS);
     Ok(end)
 }
@@ -357,6 +359,13 @@ impl<'a> Relation<'a> {
             self.arena.borrow_mut().word(addrs, i),
             Fp::ZERO,
         )
+    }
+
+    pub(super) fn end_words(&self) -> [Reg<'a>; 8] {
+        let p = self.period;
+        let [a, b, c, d, e, f] = self.words(&[port(p, p - 1, 0), port(p, p - 1, 1)]);
+        let [g, h] = self.words(&[port(p, p - 2, 0), port(p, p - 2, 1)]);
+        [a, b, c, d, e, f, g, h]
     }
 
     pub(super) fn read<const N: usize>(&mut self, source: Port) -> [Reg<'a>; N] {
@@ -400,22 +409,22 @@ impl<'a> Relation<'a> {
     pub(super) fn canonical_hash(
         &mut self,
         source: Bytes,
-        bytes: &[Reg<'a>; 32],
-    ) -> ([Reg<'a>; 4], [Reg<'a>; 8]) {
-        let limbs: [Reg<'a>; 8] =
-            core::array::from_fn(|i| big_endian(&bytes[(7 - i) * 4..(8 - i) * 4]));
+        bytes: &[Reg<'a>; 48],
+    ) -> ([Reg<'a>; 6], [Reg<'a>; 12]) {
+        let limbs: [Reg<'a>; 12] =
+            core::array::from_fn(|i| big_endian(&bytes[(11 - i) * 4..(12 - i) * 4]));
         let inverses = self.read(Port::CanonicalInverses(source));
         self.canonical_limbs(limbs, inverses)
     }
 
     pub(super) fn canonical_limbs(
         &self,
-        limbs: [Reg<'a>; 8],
-        inverses: [Reg<'a>; 4],
-    ) -> ([Reg<'a>; 4], [Reg<'a>; 8]) {
+        limbs: [Reg<'a>; 12],
+        inverses: [Reg<'a>; 6],
+    ) -> ([Reg<'a>; 6], [Reg<'a>; 12]) {
         let hash = core::array::from_fn(|i| {
-            let lo = limbs[6 - 2 * i];
-            let hi = limbs[7 - 2 * i];
+            let lo = limbs[10 - 2 * i];
+            let hi = limbs[11 - 2 * i];
             self.eq(
                 lo * ((constant(u64::from(u32::MAX)) - hi) * inverses[i] - constant(1)),
                 constant(0),
@@ -425,19 +434,19 @@ impl<'a> Relation<'a> {
         (hash, limbs)
     }
 
-    pub(super) fn strict_order(&mut self, active: Reg<'a>, a: [Reg<'a>; 8], b: [Reg<'a>; 8]) {
-        let bytes = self.bytes::<32>(Bytes::Difference);
+    pub(super) fn strict_order(&mut self, active: Reg<'a>, a: [Reg<'a>; 12], b: [Reg<'a>; 12]) {
+        let bytes = self.bytes::<48>(Bytes::Difference);
         let low: [Reg<'a>; 6] = self.read(Port::Borrows(false));
-        let high: [Reg<'a>; 2] = self.read(Port::Borrows(true));
+        let high: [Reg<'a>; 6] = self.read(Port::Borrows(true));
         self.compare_limbs(active, a, b, &bytes, low.into_iter().chain(high));
     }
 
     pub(super) fn compare_limbs(
         &self,
         active: Reg<'a>,
-        a: [Reg<'a>; 8],
-        b: [Reg<'a>; 8],
-        bytes: &[Reg<'a>; 32],
+        a: [Reg<'a>; 12],
+        b: [Reg<'a>; 12],
+        bytes: &[Reg<'a>; 48],
         borrows: impl Iterator<Item = Reg<'a>>,
     ) {
         let mut borrow = constant(1);
@@ -485,22 +494,39 @@ impl<'a> Relation<'a> {
         job: usize,
         tag: u32,
         input: [Reg<'a>; 6],
-        tail: Option<[Reg<'a>; 6]>,
-    ) -> [Reg<'a>; 4] {
+        tail: [Reg<'a>; 6],
+    ) -> [Reg<'a>; 6] {
         let initial = self.read(Port::HashIn(job, tag));
         self.same(initial, input);
-        if let Some(tail) = tail {
-            let continuation = self.read(Port::HashTail(job));
-            self.same(continuation, tail);
+        let continuation = self.read(Port::HashTail(job));
+        self.same(continuation, tail);
+        if tag == NODE_TAG {
+            let padding = self.read(Port::Padding);
+            self.same(
+                padding,
+                [
+                    constant(1),
+                    constant(0),
+                    constant(0),
+                    constant(0),
+                    constant(0),
+                    constant(0),
+                ],
+            );
         }
         self.read(Port::HashOut(job))
     }
 
     fn compile(&mut self, child: &[usize]) {
-        let [root, digest, policy, minimum, maximum]: [[Reg<'a>; 6]; 5] =
+        let [root_hash, digest, policy, summary, middle, tail]: [[Reg<'a>; 6]; 6] =
             core::array::from_fn(|i| self.read(Port::Outer(i)));
-        let [packed, total_weight, last0, last1, last2, last3] = self.read(Port::Carry);
-        let last = [last0, last1, last2, last3];
+        let minimum = [
+            summary[2], summary[3], summary[4], summary[5], middle[0], middle[1],
+        ];
+        let maximum = [middle[2], middle[3], middle[4], middle[5], tail[0], tail[1]];
+        let [packed, total_weight, a, b, c, d] = self.read(Port::Carry(false));
+        let [e, f] = self.read(Port::Carry(true));
+        let last = [a, b, c, d, e, f];
         let [slot_index] = self.read(Port::Index);
         let [active, weight, path_index, closed] = self.read(Port::Approval);
         let [count] = self.bytes(Bytes::Count);
@@ -523,12 +549,12 @@ impl<'a> Relation<'a> {
             self.eq(active * (self.word(child, 6 + i) - word), zero);
         }
         let pk = core::array::from_fn(|i| self.word(child, i));
-        let id = self.hash(0, KEY_ID_TAG, pk, Some([one, zero, zero, zero, zero, zero]));
+        let id = self.hash(0, KEY_ID_TAG, pk, [one, zero, zero, zero, zero, zero]);
         let leaf = self.hash(
             1,
             OCCUPIED_LEAF_TAG,
-            [id[0], id[1], id[2], id[3], weight, one],
-            None,
+            id,
+            [weight, one, zero, zero, zero, zero],
         );
 
         let low: [Reg<'a>; 6] = self.read(Port::Directions(false));
@@ -538,64 +564,51 @@ impl<'a> Relation<'a> {
         for (i, direction) in low.into_iter().chain([high]).enumerate() {
             self.boolean(direction);
             index = index + constant(1 << i) * direction;
-            let sibling: [Reg<'a>; 4] = self.read(Port::Sibling(i));
-            let left: [Reg<'a>; 4] =
+            let sibling: [Reg<'a>; 6] = self.read(Port::Sibling(i));
+            let left: [Reg<'a>; 6] =
                 core::array::from_fn(|j| current[j] + direction * (sibling[j] - current[j]));
-            let right: [Reg<'a>; 4] = core::array::from_fn(|j| current[j] + sibling[j] - left[j]);
-            current = self.hash(
-                2 + i,
-                NODE_TAG,
-                [left[0], left[1], left[2], left[3], right[0], right[1]],
-                Some([right[2], right[3], one, zero, zero, zero]),
-            );
+            let right: [Reg<'a>; 6] = core::array::from_fn(|j| current[j] + sibling[j] - left[j]);
+            current = self.hash(2 + i, NODE_TAG, left, right);
         }
         self.eq(index, path_index);
-        let bytes = self.bytes::<32>(Bytes::Root);
-        self.bind_w32(root, &bytes);
-        let (root_hash, _) = self.canonical_hash(Bytes::Root, &bytes);
         self.same(
             core::array::from_fn(|i| active * (current[i] - root_hash[i])),
-            [zero; 4],
+            [zero; 6],
         );
 
         let logical_id = id.map(|word| active * word);
-        let id_bytes = self.bytes::<32>(Bytes::Id);
+        let id_bytes = self.bytes::<48>(Bytes::Id);
         let (encoded_id, b) = self.canonical_hash(Bytes::Id, &id_bytes);
         self.same(logical_id, encoded_id);
-        let last_bytes = self.bytes::<32>(Bytes::Previous);
+        let last_bytes = self.bytes::<48>(Bytes::Previous);
         let (encoded_last, a) = self.canonical_hash(Bytes::Previous, &last_bytes);
         self.same(last, encoded_last);
         self.strict_order(active, a, b);
 
         let next_count = count + active;
         let next_weight = total_weight + weight;
-        let next_id: [Reg<'a>; 4] =
+        let next_id: [Reg<'a>; 6] =
             core::array::from_fn(|i| logical_id[i] + (one - active) * last[i]);
         let next_closed = one - active + active * closed;
-        let end = self.words(&[port(PERIOD, PERIOD - 1, 0), port(PERIOD, PERIOD - 1, 1)]);
-        self.same(
-            end,
-            [
-                next_count + constant(256) * next_closed,
-                next_weight,
-                next_id[0],
-                next_id[1],
-                next_id[2],
-                next_id[3],
-            ],
-        );
+        let end = self.end_words();
+        self.eq(end[0], next_count + constant(256) * next_closed);
+        self.eq(end[1], next_weight);
+        for i in 0..6 {
+            self.eq(end[i + 2], next_id[i]);
+        }
 
         // These polynomials vanish on every other slot index.
         let first = (slot_index - one) * (slot_index - constant(2)) * (slot_index - constant(3));
         let final_slot = slot_index * (slot_index - one) * (slot_index - constant(2));
-        for i in 0..4 {
-            self.eq(first * (minimum[2 + i] - logical_id[i]), zero);
+        for i in 0..6 {
+            self.eq(first * (minimum[i] - logical_id[i]), zero);
             self.eq(final_slot * (maximum[i] - next_id[i]), zero);
         }
-        self.eq(final_slot * (minimum[0] - next_count), zero);
-        self.eq(final_slot * (minimum[1] - next_weight), zero);
-        self.eq(maximum[4], zero);
-        self.eq(maximum[5], zero);
+        self.eq(final_slot * (summary[0] - next_count), zero);
+        self.eq(final_slot * (summary[1] - next_weight), zero);
+        for word in &tail[2..] {
+            self.eq(*word, zero);
+        }
     }
 }
 
@@ -646,8 +659,8 @@ mod tests {
 
     #[test]
     pub(super) fn strict_order_borrow_across_equal_high_limbs() {
-        let a = [u32::MAX, 0, 9, 7, 0, 0, 0, 0];
-        let b = [0, 1, 9, 7, 0, 0, 0, 0];
+        let a = [u32::MAX, 0, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0];
+        let b = [0, 1, 9, 7, 0, 0, 0, 0, 0, 0, 0, 0];
         for (a, b, expected) in [(a, b, true), (b, a, false), (b, b, false)] {
             let mut program = Program::default();
             let ports = {
@@ -666,8 +679,8 @@ mod tests {
                 relation.ports
             };
             let mut borrow = 1;
-            let mut differences = [0; 32];
-            let borrows: [Fp; 8] = core::array::from_fn(|i| {
+            let mut differences = [0; 48];
+            let borrows: [Fp; 12] = core::array::from_fn(|i| {
                 let difference = i64::from(b[i]) - i64::from(a[i]) - borrow;
                 borrow = i64::from(difference < 0);
                 differences[4 * i..4 * i + 4].copy_from_slice(&(difference as u32).to_le_bytes());
@@ -684,14 +697,7 @@ mod tests {
                         Fp::ZERO
                     ],
                     Port::Borrows(false) => borrows[..6].try_into().unwrap(),
-                    Port::Borrows(true) => [
-                        borrows[6],
-                        borrows[7],
-                        Fp::ZERO,
-                        Fp::ZERO,
-                        Fp::ZERO,
-                        Fp::ZERO
-                    ],
+                    Port::Borrows(true) => borrows[6..].try_into().unwrap(),
                     _ => unreachable!(),
                 }),
                 expected
@@ -717,16 +723,23 @@ mod tests {
                     period: PERIOD,
                     start: QUORUM_START,
                 };
-                let bytes = relation.bytes::<32>(Bytes::Id);
+                let bytes = relation.bytes::<48>(Bytes::Id);
                 let (hash, _) = relation.canonical_hash(Bytes::Id, &bytes);
                 let reduced = Fp::from_u128_reduced(u128::from(x));
                 relation.same(
                     hash,
-                    [Reg::lift(reduced), constant(0), constant(0), constant(0)],
+                    [
+                        Reg::lift(reduced),
+                        constant(0),
+                        constant(0),
+                        constant(0),
+                        constant(0),
+                        constant(0),
+                    ],
                 );
                 relation.ports
             };
-            let mut bytes = [0; 32];
+            let mut bytes = [0; 48];
             bytes[..8].copy_from_slice(&x.to_be_bytes());
             let high_inverse = fp(u64::from(u32::MAX) - (x >> 32))
                 .inv()

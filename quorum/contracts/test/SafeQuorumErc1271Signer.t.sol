@@ -27,11 +27,20 @@ contract SafeTxWireProbe is IQuorumProofVerifier {
     }
 }
 
-contract SafeQuorumErc1271SignerTest is QuorumTestBase {
+abstract contract SignerTestBase is QuorumTestBase {
+    function _probeAdapter() internal returns (ZeroDkgQuorumVerifierAdapter) {
+        address probe = _deployArtifact("SafeQuorumErc1271Signer.t.sol:SafeTxWireProbe", "");
+        return new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(probe));
+    }
+}
+
+contract SafeQuorumErc1271SignerTest is SignerTestBase {
     string private constant FIXTURE = "quorum/vectors/quorum/controller-execute.bin";
     bytes4 private constant INVALID = 0xffffffff;
 
     bytes32 private root;
+    bytes16 private lo;
+    bytes32 private commitment;
     bytes32 private digest;
     uint256 private policy;
     address private hub;
@@ -40,8 +49,9 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
 
     function setUp() public {
         bytes memory proof = vm.readFileBinary(FIXTURE);
-        require(proof.length == 100_177, "fixture length");
-        (root, digest, policy) = abi.decode(proof, (bytes32, bytes32, uint256));
+        require(proof.length == 99_217, "fixture length");
+        (root, lo, digest, policy) = _statement(proof);
+        commitment = keccak256(abi.encodePacked(root, lo));
 
         address transcript = _deploy("QuorumTranscriptAndFri");
         address binder = _deploy("QuorumWrapBinding");
@@ -50,12 +60,7 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         address fold = _deploy("QuorumFoldEval");
         hub = _deploy("QuorumRecursiveVerifier", abi.encode(transcript, binder, wrap, rec, fold));
         adapter = new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(hub));
-        signer = new SafeQuorumErc1271Signer(adapter, root, policy);
-    }
-
-    function _probeAdapter() private returns (ZeroDkgQuorumVerifierAdapter) {
-        address probe = _deployArtifact("SafeQuorumErc1271Signer.t.sol:SafeTxWireProbe", "");
-        return new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(probe));
+        signer = new SafeQuorumErc1271Signer(adapter, root, lo, policy);
     }
 
     function testRealControllerProof() public view {
@@ -69,33 +74,33 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         Controller.Action memory action =
             Controller.Action(1, address(0x1000), 1, 100_000, keccak256("quorum"), 0, 3600);
         bytes32 execute =
-            keccak256(abi.encode(Wire.ACTION_TAG, 1, controller, Runtime.PROGRAM_ID, root, policy, action));
+            keccak256(abi.encode(Wire.ACTION_TAG, 1, controller, Runtime.PROGRAM_ID, root, lo, policy, action));
         bytes memory preimage = abi.encode(
-            Wire.CANCEL_TAG, 1, controller, Runtime.PROGRAM_ID, root, policy, action.nonce, action.validUntil
+            Wire.CANCEL_TAG, 1, controller, Runtime.PROGRAM_ID, root, lo, policy, action.nonce, action.validUntil
         );
         bytes32 cancel = keccak256(preimage);
         require(execute == digest && execute != cancel, "typed digests");
         bytes memory proof = vm.readFileBinary(FIXTURE);
-        require(adapter.verifyQuorum(root, execute, policy, proof), "execute proof");
-        require(!adapter.verifyQuorum(root, cancel, policy, proof), "execute accepted as cancel");
+        require(adapter.verifyQuorum(commitment, execute, policy, proof), "execute proof");
+        require(!adapter.verifyQuorum(commitment, cancel, policy, proof), "execute accepted as cancel");
 
         // There is no committed cancellation STARK. Check the reverse binding at the wire boundary.
         ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
         bytes memory cancellation = abi.encodePacked(
-            root, cancel, policy, uint8(1), preimage, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+            root, lo, cancel, policy, uint8(1), preimage, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
-        require(wireOnly.verifyQuorum(root, cancel, policy, cancellation), "cancel preimage");
-        require(!wireOnly.verifyQuorum(root, execute, policy, cancellation), "cancel accepted as execute");
+        require(wireOnly.verifyQuorum(commitment, cancel, policy, cancellation), "cancel preimage");
+        require(!wireOnly.verifyQuorum(commitment, execute, policy, cancellation), "cancel accepted as execute");
     }
 
     function testRejectChangedDigestAndConfiguration() public {
         bytes memory proof = vm.readFileBinary(FIXTURE);
         require(signer.isValidSignature(digest ^ bytes32(uint256(1)), proof) == INVALID, "digest");
-        SafeQuorumErc1271Signer other = new SafeQuorumErc1271Signer(adapter, root ^ bytes32(uint256(1)), policy);
+        SafeQuorumErc1271Signer other = new SafeQuorumErc1271Signer(adapter, root, lo ^ bytes16(uint128(1)), policy);
         require(other.isValidSignature(digest, proof) == INVALID, "roster");
         uint256 otherPolicy = policy ^ (uint256(1) << 97);
         require(Wire.capacity(otherPolicy) != 0, "expected valid alternate epoch");
-        other = new SafeQuorumErc1271Signer(adapter, root, otherPolicy);
+        other = new SafeQuorumErc1271Signer(adapter, root, lo, otherPolicy);
         require(other.isValidSignature(digest, proof) == INVALID, "policy");
     }
 
@@ -125,7 +130,7 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         bytes memory proof = vm.readFileBinary(FIXTURE);
         bytes memory alwaysTrue = hex"600160005260206000f3";
         vm.etch(hub, alwaysTrue);
-        require(!adapter.verifyQuorum(root, digest, policy, proof), "hub pin");
+        require(!adapter.verifyQuorum(commitment, digest, policy, proof), "hub pin");
         require(signer.isValidSignature(digest, proof) == INVALID, "hub changed");
         vm.etch(address(adapter), alwaysTrue);
         require(signer.isValidSignature(digest, proof) == INVALID, "adapter changed");
@@ -139,11 +144,11 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         vm.expectRevert(VerifierCall.InvalidVerifier.selector);
         new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
         vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, policy);
+        new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, lo, policy);
         // Non-delegation 23-byte code is accepted on Prague and Osaka (revm rejects non-0x00 0xef01 versions).
         vm.etch(target, abi.encodePacked(hex"00ef01", hub));
         new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
-        new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, policy);
+        new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, lo, policy);
     }
 
     function testVerifierFailureReturnsInvalid() public {
@@ -157,24 +162,24 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         address target = address(0x2000);
         vm.etch(target, code);
         ZeroDkgQuorumVerifierAdapter broken = new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
-        require(!broken.verifyQuorum(root, digest, policy, ""), "invalid hub response");
-        SafeQuorumErc1271Signer other = new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, policy);
+        require(!broken.verifyQuorum(commitment, digest, policy, vm.readFileBinary(FIXTURE)), "invalid hub response");
+        SafeQuorumErc1271Signer other = new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, lo, policy);
         require(other.isValidSignature(digest, "") == INVALID, "invalid adapter response");
     }
 
     function testSafeTxWireBinding() public {
         ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
-        ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(wireOnly, root, policy);
+        ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(wireOnly, root, lo, policy);
         bytes32 txHash = keccak256("example Safe transaction");
         uint64 validAfter = 100;
         uint64 validUntil = 200;
         vm.warp(150);
         bytes memory domain =
-            abi.encode(Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, policy);
+            abi.encode(Wire.ACTION_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, root, lo, policy);
         bytes memory action = abi.encode(uint64(0), address(owner), 0, uint64(0), txHash, validAfter, validUntil);
         bytes32 expected = keccak256(bytes.concat(domain, action));
         bytes memory wire = abi.encodePacked(
-            root, expected, policy, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+            root, lo, expected, policy, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
         bytes memory envelope = abi.encodePacked(validAfter, validUntil, wire);
         require(owner.isValidSignature(txHash, envelope) == 0x1626ba7e, "execute preimage");
@@ -185,7 +190,7 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
                 == INVALID,
             "direct digest fallback"
         );
-        ZeroDkgSafeTxSigner other = new ZeroDkgSafeTxSigner(wireOnly, root, policy);
+        ZeroDkgSafeTxSigner other = new ZeroDkgSafeTxSigner(wireOnly, root, lo, policy);
         require(other.isValidSignature(txHash, envelope) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
         require(owner.isValidSignature(txHash, envelope) == INVALID, "chain binding");
@@ -196,8 +201,8 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
         address eoa = address(0x4001);
         vm.etch(eoa, abi.encodePacked(hex"ef0100", address(adapter)));
         ZeroDkgQuorumVerifierAdapter broken = ZeroDkgQuorumVerifierAdapter(eoa);
-        require(adapter.verifyQuorum(root, digest, policy, proof), "canonical adapter");
-        require(!broken.verifyQuorum(root, digest, policy, proof), "delegated adapter");
+        require(adapter.verifyQuorum(commitment, digest, policy, proof), "canonical adapter");
+        require(!broken.verifyQuorum(commitment, digest, policy, proof), "delegated adapter");
 
         address eoa2 = address(0x4002);
         vm.etch(eoa2, abi.encodePacked(hex"ef0100", address(signer)));
@@ -207,23 +212,20 @@ contract SafeQuorumErc1271SignerTest is QuorumTestBase {
     }
 }
 
-contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
+contract ZeroDkgErc1271DigestSignerTest is SignerTestBase {
     bytes4 private constant INVALID = 0xffffffff;
-
-    function _probeAdapter() private returns (ZeroDkgQuorumVerifierAdapter) {
-        return new ZeroDkgQuorumVerifierAdapter(new SafeTxWireProbe());
-    }
 
     function _wireProof(address signerAddr, bytes32 innerHash, uint64 validAfter, uint64 validUntil)
         private
         view
         returns (bytes32 expected, bytes memory wire)
     {
-        bytes memory domain = abi.encode(Wire.ACTION_TAG, block.chainid, signerAddr, Runtime.PROGRAM_ID, ROOT, POLICY);
+        bytes memory domain =
+            abi.encode(Wire.ACTION_TAG, block.chainid, signerAddr, Runtime.PROGRAM_ID, ROOT, LO, POLICY);
         bytes memory action = abi.encode(uint64(0), signerAddr, 0, uint64(0), innerHash, validAfter, validUntil);
         expected = keccak256(bytes.concat(domain, action));
         wire = abi.encodePacked(
-            ROOT, expected, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+            ROOT, LO, expected, POLICY, uint8(0), domain, action, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
     }
 
@@ -261,7 +263,7 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
 
     function testErc1271DigestDomain() public {
         ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
-        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
+        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, LO, POLICY);
         bytes32 hash = keccak256("example application message");
         bytes32 tagged = keccak256(abi.encode(keccak256("glaux.quorum.erc1271.digest.v1"), hash));
         uint64 validAfter = 100;
@@ -280,14 +282,14 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         );
         _checkSafeDomainRejected(wireOnly, owner, hash, validAfter, validUntil);
         _checkCancelTagRejected(wireOnly, owner, hash, validAfter, validUntil);
-        ZeroDkgErc1271DigestSigner other = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
+        ZeroDkgErc1271DigestSigner other = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, LO, POLICY);
         require(other.isValidSignature(hash, envelope) == INVALID, "signer binding");
         vm.chainId(block.chainid + 1);
         require(owner.isValidSignature(hash, envelope) == INVALID, "chain binding");
     }
 
     function testSafeTxValidityWindows() public {
-        ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(_probeAdapter(), ROOT, POLICY);
+        ZeroDkgSafeTxSigner owner = new ZeroDkgSafeTxSigner(_probeAdapter(), ROOT, LO, POLICY);
         bytes32 txHash = keccak256("windowed Safe transaction");
         vm.expectRevert(ZeroDkgSafeTxSigner.WindowRequired.selector);
         owner.actionDigest(txHash);
@@ -325,7 +327,7 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
     }
 
     function testDigestSignerValidityWindows() public {
-        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(_probeAdapter(), ROOT, POLICY);
+        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(_probeAdapter(), ROOT, LO, POLICY);
         bytes32 hash = keccak256("windowed application message");
         bytes32 tagged = keccak256(abi.encode(keccak256("glaux.quorum.erc1271.digest.v1"), hash));
         vm.expectRevert(ZeroDkgSafeTxSigner.WindowRequired.selector);
@@ -340,7 +342,7 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
 
     function testSafeTxSignerRejectsDelegatedExecution() public {
         ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
-        ZeroDkgSafeTxSigner safeOwner = new ZeroDkgSafeTxSigner(wireOnly, ROOT, POLICY);
+        ZeroDkgSafeTxSigner safeOwner = new ZeroDkgSafeTxSigner(wireOnly, ROOT, LO, POLICY);
         address safeEoa = address(0x4003);
         vm.etch(safeEoa, abi.encodePacked(hex"ef0100", address(safeOwner)));
         bytes32 txHash = keccak256("example Safe transaction");
@@ -351,14 +353,14 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         bytes memory safeEnvelope = abi.encodePacked(validAfter, validUntil, safeWire);
         ZeroDkgSafeTxSigner owner = ZeroDkgSafeTxSigner(safeEoa);
         require(owner.actionDigest(txHash, validAfter, validUntil) == safeDigest, "delegated safe digest");
-        require(wireOnly.verifyQuorum(ROOT, safeDigest, POLICY, safeWire), "valid safe eoa wire");
+        require(wireOnly.verifyQuorum(COMMITMENT, safeDigest, POLICY, safeWire), "valid safe eoa wire");
         SafeQuorumErc1271Signer other = SafeQuorumErc1271Signer(safeEoa);
         require(other.isValidSignature(txHash, safeEnvelope) == INVALID, "delegated safe signer");
     }
 
     function testDigestSignerRejectsDelegatedExecution() public {
         ZeroDkgQuorumVerifierAdapter wireOnly = _probeAdapter();
-        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, POLICY);
+        ZeroDkgErc1271DigestSigner owner = new ZeroDkgErc1271DigestSigner(wireOnly, ROOT, LO, POLICY);
         address eoa = address(0x4004);
         vm.etch(eoa, abi.encodePacked(hex"ef0100", address(owner)));
         bytes32 hash = keccak256("example application message");
@@ -370,7 +372,7 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         bytes memory envelopeForEoa = abi.encodePacked(validAfter, validUntil, wireForEoa);
         owner = ZeroDkgErc1271DigestSigner(eoa);
         require(owner.actionDigest(hash, validAfter, validUntil) == eoaDigest, "delegated digest");
-        require(wireOnly.verifyQuorum(ROOT, eoaDigest, POLICY, wireForEoa), "valid eoa-bound wire");
+        require(wireOnly.verifyQuorum(COMMITMENT, eoaDigest, POLICY, wireForEoa), "valid eoa-bound wire");
         SafeQuorumErc1271Signer other = SafeQuorumErc1271Signer(eoa);
         require(other.isValidSignature(hash, envelopeForEoa) == INVALID, "delegated digest signer");
     }
@@ -386,7 +388,7 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         bytes32 tag = keccak256("glaux.quorum.erc1271.digest.v1");
         require(tag != Wire.ACTION_TAG && tag != Wire.CANCEL_TAG && tag != Wire.ROTATE_TAG, "tag collision");
         (bytes32 safeDigest, bytes memory safeWire) = _wireProof(address(owner), hash, validAfter, validUntil);
-        require(wireOnly.verifyQuorum(ROOT, safeDigest, POLICY, safeWire), "Safe preimage");
+        require(wireOnly.verifyQuorum(COMMITMENT, safeDigest, POLICY, safeWire), "Safe preimage");
         require(
             owner.isValidSignature(hash, abi.encodePacked(validAfter, validUntil, safeWire)) == INVALID,
             "Safe domain accepted"
@@ -402,16 +404,34 @@ contract ZeroDkgErc1271DigestSignerTest is QuorumTestBase {
         uint64 validUntil
     ) private view {
         bytes memory preimage = abi.encode(
-            Wire.CANCEL_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, ROOT, POLICY, uint64(0), validUntil
+            Wire.CANCEL_TAG, block.chainid, address(owner), Runtime.PROGRAM_ID, ROOT, LO, POLICY, uint64(0), validUntil
         );
         bytes32 cancel = keccak256(preimage);
         bytes memory cancelWire = abi.encodePacked(
-            ROOT, cancel, POLICY, uint8(1), preimage, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
+            ROOT, LO, cancel, POLICY, uint8(1), preimage, new bytes(Wire.CONTEXT_BYTES + Wire.L2_HEADER_BYTES)
         );
-        require(wireOnly.verifyQuorum(ROOT, cancel, POLICY, cancelWire), "cancel preimage");
+        require(wireOnly.verifyQuorum(COMMITMENT, cancel, POLICY, cancelWire), "cancel preimage");
         require(
             owner.isValidSignature(hash, abi.encodePacked(validAfter, validUntil, cancelWire)) == INVALID,
             "cancel accepted"
         );
+    }
+}
+
+contract QuorumAdapterRootTest is QuorumTestBase {
+    // The verifier accepts every statement, isolating the adapter's own checks.
+    function testAdapterBindsAllRootBytesBeforeDispatch() public {
+        address target = address(0x2000);
+        vm.etch(target, hex"600160005260206000f3");
+        IQuorumVerifier adapter = new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
+        bytes memory proof = abi.encodePacked(ROOT, LO, bytes32(0), POLICY);
+        require(adapter.verifyQuorum(COMMITMENT, bytes32(0), POLICY, proof));
+        for (uint256 i; i < 48; i += 8) {
+            proof[i + 7] ^= 0x01;
+            require(!adapter.verifyQuorum(COMMITMENT, bytes32(0), POLICY, proof));
+            proof[i + 7] ^= 0x01;
+        }
+        assembly ("memory-safe") { mstore(proof, 111) }
+        require(!adapter.verifyQuorum(COMMITMENT, bytes32(0), POLICY, proof));
     }
 }

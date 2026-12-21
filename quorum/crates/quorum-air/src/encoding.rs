@@ -2,7 +2,8 @@
 use pq_field::Fp;
 
 pub type Word = [u8; 32];
-pub type Hash = [Fp; 4];
+pub type DigestBytes = [u8; 48];
+pub type Hash = [Fp; 6];
 
 /// The same five big-endian 48-bit limbs and one 16-bit limb used by L0.
 pub fn w32(bytes: &Word) -> [Fp; 6] {
@@ -11,15 +12,15 @@ pub fn w32(bytes: &Word) -> [Fp; 6] {
         .unwrap()
 }
 
-pub fn encode_hash(hash: Hash) -> Word {
+pub fn encode_hash(hash: Hash) -> DigestBytes {
     core::array::from_fn(|i| hash[i / 8].to_be_bytes()[i % 8])
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoncanonicalHash;
 
-pub fn decode_hash(bytes: &Word) -> Result<Hash, NoncanonicalHash> {
-    let mut hash = [Fp::ZERO; 4];
+pub fn decode_hash(bytes: &DigestBytes) -> Result<Hash, NoncanonicalHash> {
+    let mut hash = [Fp::ZERO; 6];
     for (word, limb) in hash.iter_mut().zip(bytes.as_chunks::<8>().0) {
         *word = Fp::from_be_bytes_checked(*limb).ok_or(NoncanonicalHash)?;
     }

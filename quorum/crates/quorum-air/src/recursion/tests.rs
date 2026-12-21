@@ -186,6 +186,10 @@ fn signed_four_slot_group_and_semantic_mutations() {
             Err(failure),
             "{label}"
         );
+        if failure == FoldError::RootEncoding {
+            assert_eq!(summary.public_words(&statement), Err(Error::Shape));
+            return;
+        }
         let public = summary.public_words(&statement).unwrap();
         let main = air
             .build_trace(children, &pairs, &slots, &statement, &public)

@@ -79,7 +79,7 @@ impl<S: ChildSpec> Engine<S> {
         pairs: &[(Word, Word); SLOT_COUNT],
         slots: &[Slot; SLOT_COUNT],
         statement: &Statement,
-        public: &[Fp; 30],
+        public: &[Fp; 36],
     ) -> core::result::Result<Columns<Fp>, ReplayError> {
         let words = pairs.map(|(pk, msg)| slh_air::slh_public_words(&pk, &msg));
         let mut carry = Carry::default();
@@ -100,7 +100,7 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
         &self,
         children: [&SlhProof; M],
         words: &[[Fp; N]; M],
-        carries: &[[Fp; 6]; M],
+        carries: &[[Fp; 8]; M],
         values: impl Fn(usize, Port) -> [Fp; 6],
     ) -> core::result::Result<Columns<Fp>, ReplayError> {
         let shift = 32 - S::PARAMS.grinding;
@@ -125,6 +125,9 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                 let has = |k| step.has(k);
                 let mut row = [Fp::ZERO; MAIN_WIDTH];
                 row[BASE_MAIN..].copy_from_slice(&carries[slot]);
+                if r == S::PERIOD - 1 {
+                    row[183..185].copy_from_slice(&rows[r - 1][130..132]);
+                }
                 row[139..145].copy_from_slice(&state);
 
                 row[174] = fp(slot as u64);
@@ -135,7 +138,7 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                     .data
                     .map(|d| block(d, p, &words[slot]))
                     .unwrap_or_default();
-                for (flag, pos) in [(PAD0, 0), (PAD2, 2), (PAD3, 3)] {
+                for (flag, pos) in [(PAD0, 0), (PAD2, 2), (PAD3, 3), (PAD5, 5)] {
                     if has(flag) {
                         data[pos] = Fp::ONE;
                     }

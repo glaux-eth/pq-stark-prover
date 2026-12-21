@@ -2,45 +2,44 @@
 use pq_field::Fp;
 
 use crate::{
-    encoding::{Hash, Policy, TREE_DEPTH, Word, decode_hash, encode_hash, w32},
+    encoding::{DigestBytes, Hash, Policy, TREE_DEPTH, Word, decode_hash, encode_hash, w32},
     l1a::SLOT_COUNT,
     roster::{self, MembershipPath},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Statement {
-    pub roster_root: Word,
+    pub roster_root: DigestBytes,
     pub action_digest: Word,
     pub policy_word: Word,
 }
 
 impl Statement {
     pub fn words(&self) -> [Fp; 18] {
-        [
-            w32(&self.roster_root),
-            w32(&self.action_digest),
-            w32(&self.policy_word),
-        ]
-        .as_flattened()
-        .try_into()
-        .unwrap()
+        self.checked_words().expect("canonical roster root")
     }
 
-    pub fn to_bytes(self) -> [u8; 96] {
-        [self.roster_root, self.action_digest, self.policy_word]
+    pub(crate) fn checked_words(&self) -> stark_core::Result<[Fp; 18]> {
+        let root = decode_hash(&self.roster_root).map_err(|_| stark_core::Error::Shape)?;
+        Ok([root, w32(&self.action_digest), w32(&self.policy_word)]
             .as_flattened()
             .try_into()
-            .unwrap()
+            .unwrap())
     }
 
-    pub fn from_bytes(bytes: [u8; 96]) -> Self {
-        let [roster_root, action_digest, policy_word] = *bytes.as_chunks::<32>().0 else {
-            unreachable!()
-        };
+    pub fn to_bytes(self) -> [u8; 112] {
+        let mut bytes = [0; 112];
+        bytes[..48].copy_from_slice(&self.roster_root);
+        bytes[48..80].copy_from_slice(&self.action_digest);
+        bytes[80..].copy_from_slice(&self.policy_word);
+        bytes
+    }
+
+    pub fn from_bytes(bytes: [u8; 112]) -> Self {
         Self {
-            roster_root,
-            action_digest,
-            policy_word,
+            roster_root: bytes[..48].try_into().unwrap(),
+            action_digest: bytes[48..80].try_into().unwrap(),
+            policy_word: bytes[80..].try_into().unwrap(),
         }
     }
 }
@@ -71,13 +70,13 @@ pub struct GroupSummary {
 }
 
 impl GroupSummary {
-    pub fn public_words(self, statement: &Statement) -> stark_core::Result<[Fp; 30]> {
-        let mut words = [Fp::ZERO; 30];
-        words[..18].copy_from_slice(&statement.words());
+    pub fn public_words(self, statement: &Statement) -> stark_core::Result<[Fp; 36]> {
+        let mut words = [Fp::ZERO; 36];
+        words[..18].copy_from_slice(&statement.checked_words()?);
         words[18] = Fp::from(u32::from(self.count));
         words[19] = Fp::from_canonical_checked(self.weight).ok_or(stark_core::Error::Shape)?;
-        words[20..24].copy_from_slice(&self.min);
-        words[24..28].copy_from_slice(&self.max);
+        words[20..26].copy_from_slice(&self.min);
+        words[26..32].copy_from_slice(&self.max);
         Ok(words)
     }
 }
@@ -153,20 +152,31 @@ pub(crate) struct Carry {
 }
 
 impl Carry {
-    pub fn words(self) -> [Fp; 6] {
-        tuple(
-            [
-                Fp::from(u32::from(self.count) + 256 * u32::from(self.closed)),
-                self.weight,
-            ],
-            self.id,
-        )
+    pub fn words(self) -> [Fp; 8] {
+        let [a, b, c, d, e, f] = self.id;
+        [
+            Fp::from(u32::from(self.count) + 256 * u32::from(self.closed)),
+            self.weight,
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+        ]
+    }
+}
+
+pub(crate) fn carry_port(words: [Fp; 8], high: bool) -> [Fp; 6] {
+    if high {
+        pad([words[6], words[7]])
+    } else {
+        words[..6].try_into().unwrap()
     }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Bytes {
-    Root,
     Digest,
     Policy,
     Id,
@@ -180,7 +190,7 @@ pub(crate) enum Bytes {
 #[derive(Clone, Copy)]
 pub(crate) enum Port {
     Outer(usize),
-    Carry,
+    Carry(bool),
     Index,
     Approval,
     Directions(bool),
@@ -191,8 +201,9 @@ pub(crate) enum Port {
     Borrows(bool),
     HashIn(usize, u32),
     HashTail(usize),
+    Padding,
     HashOut(usize),
-    End,
+    End(bool),
     Parent(crate::recursion::parent::ParentPort),
 }
 
@@ -205,21 +216,21 @@ struct HashJob {
 
 pub(crate) struct SlotValues<'a> {
     statement: &'a Statement,
-    public: &'a [Fp; 30],
+    public: &'a [Fp; 36],
     index: usize,
     slot: Slot,
     carry: Carry,
     logical_id: Hash,
     jobs: [HashJob; 2 + TREE_DEPTH],
     directions: [Fp; TREE_DEPTH],
-    differences: [u8; 32],
-    borrows: [Fp; 8],
+    differences: DigestBytes,
+    borrows: [Fp; 12],
 }
 
 impl<'a> SlotValues<'a> {
     pub fn new(
         statement: &'a Statement,
-        public: &'a [Fp; 30],
+        public: &'a [Fp; 36],
         index: usize,
         public_key: &Word,
         slot: Slot,
@@ -227,7 +238,7 @@ impl<'a> SlotValues<'a> {
     ) -> stark_core::Result<Self> {
         let mut jobs = [HashJob::default(); 2 + TREE_DEPTH];
         let id = roster::key_id(public_key);
-        let logical_id = if slot.active { id } else { [Fp::ZERO; 4] };
+        let logical_id = if slot.active { id } else { [Fp::ZERO; 6] };
         let weight = Fp::from_canonical_checked(slot.weight).ok_or(stark_core::Error::Shape)?;
         jobs[0] = HashJob {
             input: w32(public_key),
@@ -236,9 +247,9 @@ impl<'a> SlotValues<'a> {
         };
         let mut digest = roster::leaf(id, weight);
         jobs[1] = HashJob {
-            input: [id[0], id[1], id[2], id[3], weight, Fp::ONE],
+            input: id,
+            tail: [weight, Fp::ONE, Fp::ZERO, Fp::ZERO, Fp::ZERO, Fp::ZERO],
             output: digest,
-            ..HashJob::default()
         };
         let mut directions = [Fp::ZERO; TREE_DEPTH];
         for (i, &sibling) in slot.path.siblings.iter().enumerate() {
@@ -251,13 +262,13 @@ impl<'a> SlotValues<'a> {
             };
             digest = roster::node(left, right);
             jobs[2 + i] = HashJob {
-                input: [left[0], left[1], left[2], left[3], right[0], right[1]],
-                tail: [right[2], right[3], Fp::ONE, Fp::ZERO, Fp::ZERO, Fp::ZERO],
+                input: left,
+                tail: right,
                 output: digest,
             };
         }
-        let mut differences = [0; 32];
-        let mut borrows = [Fp::ZERO; 8];
+        let mut differences = [0; 48];
+        let mut borrows = [Fp::ZERO; 12];
         let mut borrow = 1;
         let a = encode_hash(carry.id);
         let b = encode_hash(logical_id);
@@ -304,7 +315,6 @@ impl<'a> SlotValues<'a> {
 
     fn byte(&self, source: Bytes, i: usize) -> u8 {
         match source {
-            Bytes::Root => self.statement.roster_root[i],
             Bytes::Digest => self.statement.action_digest[i],
             Bytes::Policy => self.statement.policy_word[i],
             Bytes::Id => encode_hash(self.logical_id)[i],
@@ -328,7 +338,7 @@ impl<'a> SlotValues<'a> {
     pub fn port(&self, port: Port) -> [Fp; 6] {
         match port {
             Port::Outer(i) => self.public[i * 6..i * 6 + 6].try_into().unwrap(),
-            Port::Carry => self.carry.words(),
+            Port::Carry(high) => carry_port(self.carry.words(), high),
             Port::Index => pad([Fp::from(self.index as u32)]),
             Port::Approval => pad([
                 Fp::from(u32::from(self.slot.active)),
@@ -341,7 +351,7 @@ impl<'a> SlotValues<'a> {
             Port::Sibling(i) => pad(self.slot.path.siblings[i]),
             Port::Byte(source, i) => pad([Fp::from(u32::from(self.byte(source, i)))]),
             Port::CanonicalInverses(source) => {
-                let inverses: [Fp; 4] = core::array::from_fn(|i| {
+                let inverses: [Fp; 6] = core::array::from_fn(|i| {
                     let hi =
                         u32::from_be_bytes(core::array::from_fn(|j| self.byte(source, 8 * i + j)));
                     Fp::from(u32::MAX - hi).inv().unwrap_or_default()
@@ -359,18 +369,15 @@ impl<'a> SlotValues<'a> {
                 }
             }
             Port::Borrows(false) => self.borrows[..6].try_into().unwrap(),
-            Port::Borrows(true) => pad([self.borrows[6], self.borrows[7]]),
+            Port::Borrows(true) => self.borrows[6..].try_into().unwrap(),
             Port::HashIn(i, _) => self.jobs[i].input,
             Port::HashTail(i) => self.jobs[i].tail,
-            Port::HashOut(i) => pad(self.jobs[i].output),
-            Port::End => self.end().words(),
+            Port::Padding => pad([Fp::ONE]),
+            Port::HashOut(i) => self.jobs[i].output,
+            Port::End(high) => carry_port(self.end().words(), high),
             Port::Parent(_) => unreachable!(),
         }
     }
-}
-
-fn tuple([a, b]: [Fp; 2], [c, d, e, f]: Hash) -> [Fp; 6] {
-    [a, b, c, d, e, f]
 }
 
 fn pad<const N: usize>(words: [Fp; N]) -> [Fp; 6] {

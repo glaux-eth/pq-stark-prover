@@ -39,14 +39,14 @@ POLICY = bytes.fromhex("0100071000000000000000010000000000000001" + "00" * 12)
 
 def synthetic_base(kind):
     execute = kind == "execute"
-    root = bytes(range(32))
+    root = bytes(range(48))
     domain = f"glaux.quorum.{'action' if execute else kind}.v1".encode()
     words = [
         gen.keccak256(domain),
         (1).to_bytes(32, "big"),
         (0x11).to_bytes(32, "big"),
         gen.PROGRAM_ID,
-        root,
+        root + bytes(16),
         POLICY,
         (1).to_bytes(32, "big"),
     ]
@@ -54,17 +54,17 @@ def synthetic_base(kind):
         words.extend([(0x22).to_bytes(32, "big"), *([bytes(32)] * 4)])
     elif kind == "rotate":
         successor = POLICY[:12] + (2).to_bytes(8, "big") + POLICY[20:]
-        words.extend([bytes([7]) * 32, successor, (1).to_bytes(32, "big")])
+        words.extend([bytes([7]) * 32, bytes(32), successor, (1).to_bytes(32, "big")])
     words.append((2).to_bytes(32, "big"))
     preimage = b"".join(words)
     return (
         root + gen.keccak256(preimage) + POLICY + bytes([gen.BASE_LAYOUTS[kind][0]])
-        + preimage + bytes(8_888 + 4_664) + b"\x91\x82\x73\x64"
+        + preimage + bytes(8_984 + 4_664) + b"\x91\x82\x73\x64"
     )
 
 
 def statement_hash(proof):
-    return gen.keccak256(gen.PROGRAM_ID + proof[:96])
+    return gen.keccak256(gen.PROGRAM_ID + proof[:112])
 
 
 class KeccakTests(unittest.TestCase):
@@ -88,12 +88,9 @@ class CorpusTests(unittest.TestCase):
             "l2.multiproof", "end",
         )
         for kind, starts in (
-            ("execute", (0, 96, 97, 513, 849, 7857, 9393, 9401, 9497, 12377,
-                         12521, 14057, 14065)),
-            ("cancel", (0, 96, 97, 353, 689, 7697, 9233, 9241, 9337, 12217,
-                        12361, 13897, 13905)),
-            ("rotate", (0, 96, 97, 449, 785, 7793, 9329, 9337, 9433, 12313,
-                        12457, 13993, 14001)),
+            ("execute", (0, 112, 113, 561, 897, 8001, 9537, 9545, 9641, 12521, 12665, 14201, 14209)),
+            ("cancel", (0, 112, 113, 401, 737, 7841, 9377, 9385, 9481, 12361, 12505, 14041, 14049)),
+            ("rotate", (0, 112, 113, 529, 865, 7969, 9505, 9513, 9609, 12489, 12633, 14169, 14177)),
         ):
             with self.subTest(kind=kind):
                 length = len(synthetic_base(kind))
@@ -105,15 +102,15 @@ class CorpusTests(unittest.TestCase):
     def test_corpus_schema(self):
         corpus = gen.build_corpus()
         self.assertEqual(set(corpus), {"version", "programId", "runtimeHashes", "bases", "cases"})
-        self.assertEqual(corpus["version"], 1)
+        self.assertEqual(corpus["version"], 2)
         self.assertEqual(corpus["programId"],
-                         "0xb885ee0bba72d586f189e922bfd765e93d262d20153fedc8f7be30ea3ba0ba7a")
+                         "0xffdeeeeb3449936c0291c21100b7e37b248a49ec0aabda321c48168d56925390")
         self.assertEqual(corpus["runtimeHashes"], dict.fromkeys(
             ("transcriptAndFri", "wrapBinding", "wrapAirEval", "recAirEval", "foldEval")
         ))
         bases = corpus["bases"]
         self.assertEqual(set(bases), {"execute", "cancel", "rotate"})
-        for kind, tag, length in (("execute", 0, 416), ("cancel", 1, 256), ("rotate", 2, 352)):
+        for kind, tag, length in (("execute", 0, 448), ("cancel", 1, 288), ("rotate", 2, 416)):
             self.assertEqual(bases[kind], {
                 "tag": tag, "capacity": 16, "preimageBytes": length,
                 "offsets": gen.section_offsets(kind),
@@ -159,49 +156,50 @@ class CorpusTests(unittest.TestCase):
     def test_rotation_mutations_rebind_only_the_intended_fields(self):
         base = synthetic_base("rotate")
         changes = {
-            "preimage.cross-tag-action": (97, gen.keccak256(b"glaux.quorum.action.v1")),
-            "preimage.cross-tag-cancel": (97, gen.keccak256(b"glaux.quorum.cancel.v1")),
-            "rotate.zero-root": (321, bytes(32)),
-            "rotate.invalid-policy": (373, b"\x01"),
-            "rotate.nonincreasing-epoch": (365, POLICY[12:20]),
-            "rotate.reversed-window": (385, (1).to_bytes(32, "big") + bytes(32)),
-            "rotate.dirty-width-nonce": (312, b"\x01"),
-            "rotate.dirty-width-valid-after": (408, b"\x01"),
-            "rotate.dirty-width-valid-until": (440, b"\x01"),
+            "preimage.cross-tag-action": (113, gen.keccak256(b"glaux.quorum.action.v1")),
+            "preimage.cross-tag-cancel": (113, gen.keccak256(b"glaux.quorum.cancel.v1")),
+            "rotate.zero-root": (369, bytes(48)),
+            "rotate.dirty-width-root": (417, b"\x01"),
+            "rotate.invalid-policy": (453, b"\x01"),
+            "rotate.nonincreasing-epoch": (445, POLICY[12:20]),
+            "rotate.reversed-window": (465, (1).to_bytes(32, "big") + bytes(32)),
+            "rotate.dirty-width-nonce": (360, b"\x01"),
+            "rotate.dirty-width-valid-after": (488, b"\x01"),
+            "rotate.dirty-width-valid-until": (520, b"\x01"),
         }
-        for i in range(4):
-            changes[f"rotate.noncanonical-root-{i}"] = (321 + 8 * i, gen.GOLDILOCKS_MODULUS)
+        for i in range(6):
+            changes[f"rotate.noncanonical-root-{i}"] = (369 + 8 * i, gen.GOLDILOCKS_MODULUS)
         cases = {case["id"]: case for case in gen.build_corpus()["cases"]}
         for name, (offset, data) in changes.items():
             with self.subTest(case=name):
                 case = cases[f"rotate/{name}"]
                 expected = bytearray(base)
                 expected[offset:offset + len(data)] = data
-                expected[32:64] = gen.keccak256(expected[97:449])
+                expected[48:80] = gen.keccak256(expected[113:529])
                 self.assertEqual(gen.apply_case(case, base), (statement_hash(expected), POLICY, expected))
                 self.assertEqual(case["expect"]["rust"], "Preimage")
-        for kind, end in (("execute", 513), ("cancel", 353)):
+        for kind, end in (("execute", 561), ("cancel", 401)):
             case = cases[f"{kind}/preimage.cross-tag-rotate"]
             digest, _, proof = gen.apply_case(case, synthetic_base(kind))
-            self.assertEqual(proof[97:129], gen.keccak256(b"glaux.quorum.rotate.v1"))
-            self.assertEqual(proof[32:64], gen.keccak256(proof[97:end]))
+            self.assertEqual(proof[113:145], gen.keccak256(b"glaux.quorum.rotate.v1"))
+            self.assertEqual(proof[48:80], gen.keccak256(proof[113:end]))
             self.assertEqual(digest, statement_hash(proof))
 
     def test_rotation_vector_matches_rust_and_solidity(self):
         # Same fields as sample(ROTATE) and testRotationWireVector.
         base = bytearray(synthetic_base("rotate"))
-        base[:32] = base[225:257] = bytes([7]) * 32
-        base[321:353] = (5).to_bytes(32, "big")
-        base[353:357] = bytes.fromhex("01010740")
-        base[361:365] = (3).to_bytes(4, "big")
-        base[441:449] = bytes([255]) * 8
+        base[:48] = base[241:289] = bytes([7]) * 48
+        base[369:401] = (5).to_bytes(32, "big")
+        base[433:437] = bytes.fromhex("01010740")
+        base[441:445] = (3).to_bytes(4, "big")
+        base[521:529] = bytes([255]) * 8
         digest, _, proof = gen.apply_ops(base, [
             {"op": "rehashPreimage"}, {"op": "argStatementHash", "value": "recompute"},
         ])
-        self.assertEqual(proof[32:64].hex(),
-                         "26f1a8f2ced77cdf1ca700f06d877850591bd9d006382d2cf0956c6b50e51ad7")
+        self.assertEqual(proof[48:80].hex(),
+                         "1b21a43337920f8c033406babdd4344a67992eab1d5e223f742b5bb6ce943923")
         self.assertEqual(digest.hex(),
-                         "cbb091f88e8f76f1ad876606d9c6c8d0ed090ce370830a173512fca1849f3a94")
+                         "2157d149331352c234d54732e277ba71fd3b6bc1741128587a64dde38c99201c")
 
     def test_coherent_rebindings_keep_stark_bytes(self):
         rebound = {
@@ -217,31 +215,31 @@ class CorpusTests(unittest.TestCase):
                 digest, policy, mutated = gen.apply_case(case, base)
                 self.assertEqual(digest, statement_hash(mutated))
                 self.assertNotEqual(digest, statement_hash(base))
-                self.assertEqual(mutated[32:64], gen.keccak256(mutated[97:end_preimage]))
-                self.assertEqual(mutated[:32], mutated[225:257])
-                self.assertEqual(policy, mutated[64:96])
-                self.assertEqual(policy, mutated[257:289])
+                self.assertEqual(mutated[48:80], gen.keccak256(mutated[113:end_preimage]))
+                self.assertEqual(mutated[:48], mutated[241:289])
+                self.assertEqual(policy, mutated[80:112])
+                self.assertEqual(policy, mutated[305:337])
                 self.assertEqual(mutated[end_preimage:], base[end_preimage:])
                 if case["base"] == "rotate":
-                    self.assertGreater(mutated[365:373], policy[12:20])
+                    self.assertGreater(mutated[445:453], policy[12:20])
 
     def test_alternate_policy_keeps_boundary_epoch_nonzero(self):
         case = next(case for case in gen.build_corpus()["cases"]
                     if case["id"] == "execute/policy.alternate-valid-stale")
         base = bytearray(synthetic_base("execute"))
-        base[76:84] = base[269:277] = b"\x80" + bytes(7)
-        base[32:64] = gen.keccak256(base[97:513])
+        base[92:100] = base[317:325] = b"\x80" + bytes(7)
+        base[48:80] = gen.keccak256(base[113:561])
         digest, policy, mutated = gen.apply_case(case, bytes(base))
         self.assertEqual(policy, POLICY[:12] + b"\x00\x80" + bytes(6) + POLICY[20:])
-        self.assertEqual(mutated[257:289], policy)
-        self.assertEqual(mutated[32:64], gen.keccak256(mutated[97:513]))
+        self.assertEqual(mutated[305:337], policy)
+        self.assertEqual(mutated[48:80], gen.keccak256(mutated[113:561]))
         self.assertEqual(digest, statement_hash(mutated))
 
     def test_canonical_mutations_keep_boundary_limb_canonical(self):
         cases = {case["id"]: case for case in gen.build_corpus()["cases"]}
         for category, offset in (
-            ("l1b.root", 513), ("ood.l1b-base", 849), ("ood.l1b-quorum", 5097),
-            ("l1b.final", 7857), ("ood.l2", 9497), ("l2.final", 12521),
+            ("l1b.root", 561), ("ood.l1b-base", 897), ("ood.l1b-quorum", 5145),
+            ("l1b.final", 8001), ("ood.l2", 9641), ("l2.final", 12665),
         ):
             with self.subTest(category=category):
                 base = bytearray(synthetic_base("execute"))
@@ -270,7 +268,7 @@ class MutationTests(unittest.TestCase):
                            self.base[:2] + b"\xfe\xfd" + self.base[4:])
 
     def test_truncate(self):
-        for length in (0, 3, 96, len(self.base)):
+        for length in (0, 3, 112, len(self.base)):
             with self.subTest(length=length):
                 self.assert_replay({"op": "truncate", "length": length}, self.base[:length])
 
@@ -286,27 +284,27 @@ class MutationTests(unittest.TestCase):
         )
 
     def test_rehash_preimage(self):
-        for kind, end in (("execute", 513), ("cancel", 353), ("rotate", 449)):
+        for kind, end in (("execute", 561), ("cancel", 401), ("rotate", 529)):
             with self.subTest(kind=kind):
                 base = synthetic_base(kind)
                 ops = [{"op": "set", "offset": end - 1, "hex": "0xff"}, {"op": "rehashPreimage"}]
                 changed = base[:end - 1] + b"\xff" + base[end:]
-                digest = gen.keccak256(changed[97:end])
+                digest = gen.keccak256(changed[113:end])
                 self.assertEqual(gen.apply_ops(base, ops), (
-                    statement_hash(base), POLICY, changed[:32] + digest + changed[64:]
+                    statement_hash(base), POLICY, changed[:48] + digest + changed[80:]
                 ))
 
     def test_argument_operations_evaluate_current_prefix(self):
         ops = [
-            {"op": "set", "offset": 64, "hex": "0x02"},
+            {"op": "set", "offset": 80, "hex": "0x02"},
             {"op": "argStatementHash", "value": "recompute"},
             {"op": "argPolicyWord", "value": "fromPrefix"},
-            {"op": "set", "offset": 64, "hex": "0x03"},
+            {"op": "set", "offset": 80, "hex": "0x03"},
         ]
-        intermediate = self.base[:64] + b"\x02" + self.base[65:]
-        final = self.base[:64] + b"\x03" + self.base[65:]
+        intermediate = self.base[:80] + b"\x02" + self.base[81:]
+        final = self.base[:80] + b"\x03" + self.base[81:]
         self.assertEqual(gen.apply_ops(self.base, ops),
-                         (statement_hash(intermediate), intermediate[64:96], final))
+                         (statement_hash(intermediate), intermediate[80:112], final))
 
     def test_argument_operations_accept_literals(self):
         ops = [

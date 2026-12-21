@@ -21,7 +21,7 @@ pub struct Approval {
     pub public_key: Word,
     pub weight: u32,
     pub index: u8,
-    pub path: [[Fp; 4]; TREE_DEPTH],
+    pub path: [[Fp; 6]; TREE_DEPTH],
     pub l0: SlhProof,
 }
 
@@ -33,7 +33,7 @@ pub struct ProveRequest {
 
 pub struct QuorumCertificate {
     pub capacity: Capacity,
-    pub statement: [u8; 96],
+    pub statement: [u8; 112],
     pub l1b: L1Proof,
 }
 

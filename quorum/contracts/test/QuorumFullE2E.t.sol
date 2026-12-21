@@ -54,11 +54,11 @@ contract QuorumFullE2ETest is QuorumTestBase {
         vm.chainId(1);
         vm.warp(1);
         bytes memory proof = vm.readFileBinary(FIXTURE);
-        require(proof.length == 100_177, "controller fixture length");
-        (bytes32 root, bytes32 digest, uint256 policyWord) = abi.decode(proof, (bytes32, bytes32, uint256));
+        require(proof.length == 99_217, "controller fixture length");
+        (bytes32 root, bytes16 lo, bytes32 digest, uint256 policyWord) = _statement(proof);
         policy = policyWord;
         require(Wire.capacity(policyWord) == 16, "fixture capacity");
-        statementHash = _statementHash(root, digest, policyWord);
+        statementHash = _statementHash(root, lo, digest, policyWord);
 
         transcript = _deploy("QuorumTranscriptAndFri");
         binder = _deploy("QuorumWrapBinding");
@@ -68,7 +68,7 @@ contract QuorumFullE2ETest is QuorumTestBase {
         verifier = QuorumRecursiveVerifier(
             _deploy("QuorumRecursiveVerifier", abi.encode(transcript, binder, wrap, rec, fold))
         );
-        controller = Controller(payable(_deploy("ZeroDkgQuorumController", abi.encode(verifier, root, policyWord))));
+        controller = Controller(payable(_deploy("ZeroDkgQuorumController", abi.encode(verifier, root, lo, policyWord))));
         require(address(controller) == FIXTURE_CONTROLLER, "fixture controller address");
         vm.etch(TARGET, type(QuorumActionTarget).runtimeCode);
         new QuorumTestFunding{value: 1}(payable(address(controller)));
@@ -122,19 +122,20 @@ contract QuorumFullE2ETest is QuorumTestBase {
         controller.cancelNonce(action.nonce, action.validUntil, proof);
 
         // Keep the proof layers and replace the envelope with the cancellation statement.
-        bytes32 root = abi.decode(proof, (bytes32));
+        (bytes32 root, bytes16 lo,,) = _statement(proof);
         bytes memory preimage = abi.encode(
             Wire.CANCEL_TAG,
             block.chainid,
             address(controller),
             Runtime.PROGRAM_ID,
             root,
+            lo,
             policy,
             action.nonce,
             action.validUntil
         );
         bytes memory cancelProof = bytes.concat(
-            abi.encode(root, keccak256(preimage), policy),
+            abi.encodePacked(root, lo, keccak256(preimage), policy),
             hex"01",
             preimage,
             _slice(proof, CONTEXT_START, proof.length - CONTEXT_START)
@@ -175,7 +176,7 @@ contract QuorumFullE2ETest is QuorumTestBase {
 
         hash = _replacePreimageWord(proof, 0, Wire.ACTION_TAG);
         require(hash == statementHash, "fixture statement mismatch");
-        hash = _replacePreimageWord(proof, 7, bytes32(uint256(5)));
+        hash = _replacePreimageWord(proof, 8, bytes32(uint256(5)));
         require(!verifier.verifyQuorumProof(hash, policy, proof), "MODEXP target accepted");
 
         Controller.Action memory action = _action();
@@ -232,6 +233,7 @@ contract QuorumFullE2ETest is QuorumTestBase {
 
     function _replacePreimageWord(bytes memory proof, uint256 index, bytes32 value) private view returns (bytes32) {
         bytes32 root;
+        bytes16 lo;
         bytes32 digest;
         uint256 offset = Wire.PREFIX_BYTES;
         uint256 size = Wire.EXECUTE_BYTES;
@@ -240,10 +242,11 @@ contract QuorumFullE2ETest is QuorumTestBase {
             let preimage := add(body, offset)
             mstore(add(preimage, mul(index, 32)), value)
             digest := keccak256(preimage, size)
-            mstore(add(body, 32), digest)
+            mstore(add(body, 48), digest)
+            lo := mload(add(body, 32))
             root := mload(body)
         }
-        return _statementHash(root, digest, policy);
+        return _statementHash(root, lo, digest, policy);
     }
 
     function _action() private pure returns (Controller.Action memory) {
