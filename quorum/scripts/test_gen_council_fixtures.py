@@ -97,6 +97,7 @@ class ModelTests(unittest.TestCase):
         gas = gen.EXECUTE.execution_gas
         actual = gen.bench.transaction(len(calldata), gas - 2_800, zero_bytes=calldata.count(0))
         worst = gen.bench.transaction(len(calldata), gas)
+        self.assertEqual(actual["total_gas"], 4_900_324)
         readme = (quorum.parent / "README.md").read_text("utf-8")
         for label, tx in (("Fixture", actual), ("Worst-case", worst)):
             self.assertIn(f"| {label} transaction | {tx['total_gas']:,} |", readme)
@@ -119,9 +120,9 @@ class ModelTests(unittest.TestCase):
             tx = row["modeled_transactions"]["quorum_execute"]
             self.assertEqual(tx["calldata_bytes"], calldata)
             self.assertEqual(tx["rlp_tx_bytes"], 104_504)
-            self.assertEqual(tx["execution_gas"], 3_799_068)
+            self.assertEqual(tx["execution_gas"], 3_224_648)
             self.assertEqual(tx["eip7623_floor_gas"], 4_196_520)
-            self.assertEqual(tx["total_gas"], 5_490_276)
+            self.assertEqual(tx["total_gas"], 4_915_856)
             self.assertIs(tx["fits_128kib"], True)
             self.assertIs(tx["fits_eip7825"], True)
 

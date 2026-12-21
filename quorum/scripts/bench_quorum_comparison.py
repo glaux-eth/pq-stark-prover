@@ -20,9 +20,9 @@ from pathlib import Path
 
 # Blinded C=16 fixture in quorum/README.md. Controller gas includes verification.
 WIRE_BYTES = 103_993
-VERIFY_GAS = 3_685_169
+VERIFY_GAS = 3_110_749
 EXECUTE_BYTES = 104_388
-EXECUTE_GAS = 3_799_068
+EXECUTE_GAS = 3_224_648
 LEAN_SPHINCS = {
     "scheme_id": "0x02",
     "public_key_bytes": 40,
@@ -224,7 +224,7 @@ def markdown(report: dict) -> str:
         "# Quorum transaction comparison",
         "",
         (
-            "Each raw transaction carries one signature per signer. The v0.5.0 blinded "
+            "Each raw transaction carries one signature per signer. The v0.5.1 blinded "
             "Zero-DKG STARK estimate uses the C=16 fixture size at every threshold. "
             "The wire estimate excludes ABI overhead. The controller calldata already "
             "includes the proof, and its execution gas includes verification."

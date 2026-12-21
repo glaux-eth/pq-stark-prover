@@ -4,13 +4,13 @@ A single Ethereum Mainnet transaction verified **128 NIST FIPS 205 (`SLH-DSA`) p
 
 In the raw `SLH-DSA-SHA2-128s` model, **17 signers** exceed Geth's **128 KiB** transaction pool cap and **18 signers** exceed EIP-7825's **16.78M gas** cap per transaction. [Raw cost model and limits](quorum/docs/security-council-profiles.md#modeled-transactions)
 
-**Zero-DKG STARK Quorum** combines approvals from independent keys and eliminates distributed key generation (DKG). Modeled from the blinded local two-approval capacity-16 fixture (higher capacities and off-chain quorum proving times are unmeasured here), the model projects gas savings over raw verification from **6 signers (`t* = 6`)** up to **128 signers**. The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Local quorum results](#zero-dkg-stark-quorum) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
+**Zero-DKG STARK Quorum** combines approvals from independent keys and eliminates distributed key generation (DKG). The model projects gas savings over raw verification from **5 signers (`t* = 5`)** through **128 signers**. The estimate uses the cost of the blinded two-approval proof at capacity 16 for every threshold. Higher capacities and off-chain quorum proving times remain unmeasured here. The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Local quorum results](#zero-dkg-stark-quorum) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
 
 The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` proof profile has **101.42 bits of classical interactive Johnson soundness** (approximately 50.5 heuristic quantum bits under the QROM caveats in [`docs/security-reduction.md`](docs/security-reduction.md#24-recursive-knowledge-extraction-in-the-classical-rom-vs-fiat-shamir-qrom-caveats)). The hash-only STARK uses zero pairings, zero Groth16 and zero trusted setup. There are **zero crates.io dependencies across all four Rust workspaces (`Cargo.lock`, `quorum/Cargo.lock`, `fp4/Cargo.lock`, `lean-sphincs/Cargo.lock`)**. [Soundness bound](docs/evidence-v3.md#soundness) · [Workspace lockfile](Cargo.lock)
 
 The batch verifier rechecks both evaluator runtime code hashes (`codehash`) on every proof verification. Two independent Keccak-256 implementations cross-check all **104 cases** in the header-negative corpus, including four controls. [Verifier source](contracts/src/SlhRecursiveBatchVerifier.sol) · [Header corpus cross-check](vectors/slh/header-negatives/cross_check.py)
 
-**`v0.5.0` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
+**`v0.5.1` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
 
 [Verify Mainnet](#verify-mainnet) · [Verify committed SLH-DSA proofs offline](#recursive-slh-dsa-batches) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
 
@@ -60,26 +60,33 @@ Rust and Foundry verified the same blinded two-approval proof at capacity 16 und
 
 | Operation | Gas | Basis |
 | --- | ---: | --- |
-| `verifyQuorumProof` | 3,685,169 | Measured execution |
-| `ZeroDkgQuorumController.execute` | 3,799,068 | Measured execution including verification and the target call |
-| Fixture transaction | 5,474,744 | Actual calldata byte mix after a 2,800 gas refund |
-| Worst-case transaction | 5,490,276 | All 104,388 bytes priced as nonzero, no refund (`32.7%` of the EIP-7825 gas cap) |
+| `verifyQuorumProof` | 3,110,749 | Measured execution |
+| `ZeroDkgQuorumController.execute` | 3,224,648 | Measured execution including verification and the target call |
+| Fixture transaction | 4,900,324 | Actual calldata byte mix after a 2,800 gas refund |
+| Worst-case transaction | 4,915,856 | All 104,388 bytes priced as nonzero, no refund (`29.3%` of the EIP-7825 gas cap) |
 
 The [wire proof](quorum/vectors/quorum/controller-execute.bin) is **103,993 B** and the `execute` ABI calldata is **104,388 B**. The [estimated signed Type 2 transaction](quorum/README.md#proof-and-transaction-size) is **104,504 B** including the RLP envelope, below Geth's **128 KiB** transaction pool limit. Masking changes multiproof sibling sharing from proof to proof. With no sibling sharing, the execute wire is at most **123,289 B**. For the fixture action, this gives at most **123,684 B** of calldata. Larger target data adds its own ABI-padded length.
 
-The comparison uses the capacity-16 fixture size and its worst-case byte pricing of 5,490,276 gas. Modeled raw verification costs 4,933,585 gas for five signers and 5,916,102 for six, so the proof saves gas from six approvals (`t* = 6`). Raw signatures take 102,128 B for 13 signers and 109,984 B for 14, so the 104,388 B of calldata is smaller from 14 approvals (`t* = 14`). At `9-of-12` the modeled raw transaction costs 8,863,653 gas, **1.61×** the quorum worst case. The model uses the same reference for higher thresholds, whose gas remains unmeasured. To reproduce the comparison, pass the fixture measurements explicitly. [Council cost model](quorum/docs/security-council-profiles.md) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
+The model compares the 4,915,856 gas worst case with raw SLH-DSA transactions costing 3,951,068 gas for four signers and 4,933,585 for five. Holding the capacity-16 fixture proof size fixed, the blinded proof first saves gas at **`t* = 5`**, by 17,729 gas (at the 123,684 B no-sharing maximum, gas crossover moves to `t* = 6`). Raw signatures take 102,128 B for 13 signers and 109,984 B for 14, so the fixture proof first saves calldata at **`t* = 14`**.
+
+| Threshold | Modeled raw SLH-DSA gas | Raw gas / quorum gas |
+| --- | ---: | ---: |
+| `9-of-12` | 8,863,653 | 1.8031× |
+| `100-of-100` | 98,272,700 | 19.9910× |
+
+Both ratios use the same capacity-16 fixture estimate. The raw `100-of-100` transaction exceeds both the gas and transaction pool limits. [Council cost model](quorum/docs/security-council-profiles.md) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
 
 ```sh
 python3 -B quorum/scripts/bench_quorum_comparison.py \
   --quorum-proof-bytes 103993 --quorum-calldata-bytes 104388 \
-  --quorum-verify-gas 3685169 --quorum-execute-gas 3799068
+  --quorum-verify-gas 3110749 --quorum-execute-gas 3224648
 ```
 
 Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. CI also requires identical Prague and Osaka runtimes, EIP-170 size and no `CLZ` opcode for the `delegated-owner`, `safe-9of12` and `fp4-bench` example builds. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py) · [Example runtime check](quorum/scripts/check_example_runtime.py)
 
 The controller prevents replay and authorizes roster or policy changes through permissionless, STARK-proven `ROTATE_TAG` rotations with sequential rotation nonces and strictly increasing epochs. These replace the former `ROSTER_ADMIN`. The roster root is a 48-byte `[Fp; 6]` Poseidon2 digest. Its ~128-bit quantum BHT collision estimate covers the roster hash only. The prover streams `C = 128` proofs through resumable checkpoints. See [off-chain proving](quorum/README.md#off-chain-proving) for proving stages and checkpoints. [Controller](quorum/contracts/src/ZeroDkgQuorumController.sol) · [Quorum profile](quorum/PROFILE.md)
 
-**Claim boundary.** The `v0.5.0` quorum proof applies L0–L2 trace masks, salted Merkle leaves and FRI masking. It is an **unaudited research candidate for public signer-subset anonymity**, pending independent review of the recursive Fiat–Shamir simulator. There is **zero coordinator privacy**, and there is **no receipt-freeness or coercion resistance**. Classical Johnson soundness is **101.58 / 101.39 / 101.17 bits** at `C = 16 / 64 / 128`. [Claim boundary](quorum/docs/zk-blinding-spec.md#claim-boundary) · [Soundness budget](quorum/README.md#classical-soundness-budget)
+**Claim boundary.** The `v0.5.1` quorum proof applies L0–L2 trace masks, salted Merkle leaves and FRI masking. It is an **unaudited research candidate for public signer-subset anonymity**, pending independent review of the recursive Fiat–Shamir simulator. There is **zero coordinator privacy**, and there is **no receipt-freeness or coercion resistance**. Classical Johnson soundness is **101.58 / 101.39 / 101.17 bits** at `C = 16 / 64 / 128`. [Claim boundary](quorum/docs/zk-blinding-spec.md#claim-boundary) · [Soundness budget](quorum/README.md#classical-soundness-budget)
 
 ### Safe 1.5.0 `9-of-12` and `IQuorumVerifier` (`0xcf61b5e4`)
 
@@ -93,7 +100,7 @@ The local tests exercise the real two-approval weighted proof through the direct
 
 ### Goldilocks⁴ (`Fp4`) and `K384`
 
-The standalone `no_std` crate packs four canonical 64-bit coefficients into one 256-bit EVM word. K384 keeps 48-byte commitments. The live prover uses `Fp3`. `v0.5.0` adds the standalone [`GoldilocksExt4` benchmark](quorum/examples/fp4-bench/README.md) (`fp4-bench`), checked bit for bit against the Rust golden vectors. Its `GoldilocksExt4Bench` runtime is **5,620 B** and identical on Prague and Osaka. The quorum verifier does not use it. [Field encoding](fp4/README.md#field-and-wire-format) · [K384 implementation](fp4/src/k384.rs) · [Solidity benchmark](quorum/examples/fp4-bench/README.md#measurements)
+The standalone `no_std` crate packs four canonical 64-bit coefficients into one 256-bit EVM word. K384 keeps 48-byte commitments. The live prover uses `Fp3`. The standalone [`GoldilocksExt4` benchmark](quorum/examples/fp4-bench/README.md) (`fp4-bench`) is checked bit for bit against the Rust golden vectors. Its `GoldilocksExt4Bench` runtime is **5,620 B** and identical on Prague and Osaka. The quorum verifier does not use it. [Field encoding](fp4/README.md#field-and-wire-format) · [K384 implementation](fp4/src/k384.rs) · [Solidity benchmark](quorum/examples/fp4-bench/README.md#measurements)
 
 Changing the field alone projects **101.430 bits** for 128 signatures. The [130.423-bit schedule](docs/fp4-profile-spec.md#four-layer-slh-budget) also changes the query counts and blowups. It needs 9,728 L2 slots where 8,192 fit. At 24 L2 queries the [projected transaction](docs/fp4-profile-spec.md#proof-size-and-transaction-limits) reaches 150,552 B, above the 128 KiB pool limit.
 
@@ -105,7 +112,7 @@ The [full replay test](lean-sphincs/README.md#recursive-verification) proves and
 
 ### `quorum-zk` Blinding
 
-The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding. In `v0.5.0` the quorum prover applies them from L0 to L2, and the Solidity verifier checks the salted openings and masked DEEP equality on-chain. The coordinator still sees who signed. Any public signer-subset anonymity claim waits on the [exit criteria](quorum/docs/zk-blinding-spec.md#exit-criteria-before-any-public-anonymity-claim), including independent review of the recursive Fiat–Shamir simulator. [Rust primitives](quorum/crates/quorum-zk/src/lib.rs) · [Blinding specification](quorum/docs/zk-blinding-spec.md)
+The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding. In `v0.5.1` the quorum prover applies them from L0 to L2, and the Solidity verifier checks the salted openings and masked DEEP equality on-chain. The coordinator still sees who signed. Any public signer-subset anonymity claim waits on the [exit criteria](quorum/docs/zk-blinding-spec.md#exit-criteria-before-any-public-anonymity-claim), including independent review of the recursive Fiat–Shamir simulator. [Rust primitives](quorum/crates/quorum-zk/src/lib.rs) · [Blinding specification](quorum/docs/zk-blinding-spec.md)
 
 ## Repository Map
 

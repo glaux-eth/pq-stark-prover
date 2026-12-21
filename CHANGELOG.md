@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.1] - 2026-12-21
+
+- Reduced [blinded proof verification](quorum/contracts/test/QuorumGasProfile.t.sol) to 3,110,749 gas on Prague and Osaka (−574,420 gas, −15.59%). The deferred-reduction Horner technique comes from [MuncleUscles/pq-ratchets#990](https://github.com/MuncleUscles/pq-ratchets/pull/990) (`@JoshMelton`, MIT).
+- Restored **`t* = 5`** for gas on blinded proofs against raw SLH-DSA at the capacity-16 fixture proof size (17,729 gas margin; worst-case no-sharing proofs remain at `t* = 6`). The calldata crossover remains **`t* = 14`**. The [capacity-16 controller](quorum/README.md#proof-and-transaction-size) uses 3,224,648 execution gas. The fixture transaction costs an estimated 4,900,324 gas, or 4,915,856 with all calldata priced as nonzero and no refund (29.3% of the EIP-7825 cap).
+- The wire format and frozen `v0.3.1` core are unchanged.
+
 ## [0.5.0] - 2026-12-21
 
 The `v0.3.1` core is unchanged. The new work lives in `quorum/`, the root documentation and CI.
@@ -39,6 +45,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[0.5.1]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.3.0...v0.3.1
