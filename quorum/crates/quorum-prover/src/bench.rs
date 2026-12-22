@@ -133,8 +133,8 @@ fn timed<T, E: std::fmt::Debug>(
     Ok((result, start.elapsed().as_secs_f64() * 1000.0))
 }
 
-fn measure(opts: &Options) -> Result<Measurements, String> {
-    let (members, keys): (Vec<_>, Vec<_>) = (0..opts.roster_size)
+pub(crate) fn test_keys(size: u8) -> (Vec<Member>, Vec<slh_dsa::SecretKey>) {
+    (0..size)
         .map(|index| {
             let seed = |role| {
                 let mut bytes = *b"quorum.bench.1\0\0";
@@ -151,7 +151,11 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
                 sk,
             )
         })
-        .unzip();
+        .unzip()
+}
+
+fn measure(opts: &Options) -> Result<Measurements, String> {
+    let (members, keys) = test_keys(opts.roster_size);
     let roster = Roster::new(&members).map_err(|e| format!("roster: {e:?}"))?;
     let roster_root = encode_hash(roster.root());
     let policy_word = Policy::new(

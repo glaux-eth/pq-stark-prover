@@ -20,6 +20,7 @@ interface QuorumVm {
     function readFileBinary(string calldata path) external view returns (bytes memory);
     function skip(bool) external;
     function etch(address target, bytes calldata code) external;
+    function deal(address target, uint256 balance) external;
     function expectRevert(bytes4 selector) external;
     function chainId(uint256 id) external;
     function warp(uint256 time) external;
@@ -504,5 +505,24 @@ contract QuorumControllerTest is QuorumTestBase {
         vm.expectRevert(Controller.InsufficientGas.selector);
         controller.execute(a, "", "");
         require(!_nonceUsed(controller, a.nonce), "nonce consumed on gas failure");
+    }
+
+    function testValueTransferToNewAccountRequiresGasHeadroom() public {
+        Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, LO, POLICY);
+        address target = address(0x123456);
+        require(target.codehash == bytes32(0), "target already exists");
+        vm.deal(address(controller), 1);
+        Controller.Action memory a =
+            Controller.Action(3, target, 1, 100_000, keccak256(""), 0, type(uint64).max);
+
+        // Enough for the previous 40k allowance but below requested gas + reserve + 250k.
+        vm.expectRevert(Controller.InsufficientGas.selector);
+        controller.execute{gas: 320_000}(a, "", "");
+        require(!_nonceUsed(controller, a.nonce), "nonce consumed on gas failure");
+        require(address(controller).balance == 1 && target.balance == 0, "value moved on gas failure");
+
+        controller.execute{gas: 550_000}(a, "", "");
+        require(_nonceUsed(controller, a.nonce), "nonce not consumed");
+        require(address(controller).balance == 0 && target.balance == 1, "transfer failed");
     }
 }

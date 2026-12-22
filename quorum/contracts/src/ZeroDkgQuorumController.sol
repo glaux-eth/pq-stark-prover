@@ -57,8 +57,9 @@ contract ZeroDkgQuorumController {
     }
 
     uint256 private constant GAS_RESERVE = 50_000;
-    // Covers a cold, value-bearing call to a new account and the instructions before CALL.
-    uint256 private constant CALL_OVERHEAD = 40_000;
+    // Conservative forwarding budget even for a cold value transfer to a new account.
+    // Applying it uniformly avoids probing the target before the EIP-150 check.
+    uint256 private constant CALL_OVERHEAD = 250_000;
 
     address public immutable VERIFIER;
     bytes32 public immutable VERIFIER_CODE_HASH;

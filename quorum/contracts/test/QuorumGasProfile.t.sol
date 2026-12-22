@@ -61,7 +61,7 @@ contract QuorumGasProfileTest is QuorumTestBase {
         _size("QuorumFoldEval", fold, 6_146);
         _size("QuorumWrapBinding", binder, 15_503);
         _size("QuorumWrapAirEval", wrap, 17_916);
-        _size("ZeroDkgQuorumController", controller, 5_822);
+        _size("ZeroDkgQuorumController", controller, 5_824);
     }
 
     function _size(string memory name, address target, uint256 expected) private {
