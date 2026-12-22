@@ -106,11 +106,19 @@ pub fn prove(request: &ProveRequest, caches: &Caches) -> Result<QuorumCertificat
     Ok(certificate)
 }
 
+/// `l1a` covers the whole group stage, including padding. The `padding_*`
+/// fields break out the padding-slot L0 work already counted in `l1a`.
 #[derive(Default)]
 pub struct FoldTimes {
     pub preprocessing: Duration,
     pub l1a: Duration,
     pub l1b: Duration,
+    /// One-off L0 preprocessing and public dummy signature for padding slots.
+    pub padding_l0_setup: Duration,
+    /// L0 proving of newly generated padding-slot proofs, excluding setup.
+    pub padding_l0: Duration,
+    /// Padding-slot L0 proofs generated in this run (checkpoint hits excluded).
+    pub padding_l0_proved: usize,
 }
 
 /// Consume the request so even its active L0 proofs are gone before L1b.
@@ -199,6 +207,7 @@ fn padding_proofs(
     start: usize,
     end: usize,
     files: Option<&Checkpoints>,
+    times: &mut FoldTimes,
 ) -> Result<Vec<l0::SlhProof>> {
     let mut setup = None;
     (start..end)
@@ -206,15 +215,25 @@ fn padding_proofs(
             Checkpoints::l0_or_prove(files, slot, &keys::DUMMY_PK, &keys::DUMMY_MSG, || {
                 let (cache, sig) = match &setup {
                     Some(pair) => pair,
-                    None => setup.insert((l0::preprocess_slh_l0()?, keys::dummy_signature())),
+                    None => {
+                        let begin = Instant::now();
+                        let pair =
+                            setup.insert((l0::preprocess_slh_l0()?, keys::dummy_signature()));
+                        times.padding_l0_setup += begin.elapsed();
+                        &*pair
+                    }
                 };
-                Ok(l0::prove_l0_slot(
+                let begin = Instant::now();
+                let proof = l0::prove_l0_slot(
                     cache,
                     &keys::DUMMY_PK,
                     &keys::DUMMY_MSG,
                     sig,
                     slot as u32,
-                )?)
+                )?;
+                times.padding_l0 += begin.elapsed();
+                times.padding_l0_proved += 1;
+                Ok(proof)
             })
         })
         .collect()
@@ -251,7 +270,7 @@ fn fold_groups<const M: usize>(
     }
     summarize_parent(statement, &summaries).map_err(fold_error)?;
 
-    let padding = padding_proofs(approvals.len(), M * SLOT_COUNT, files)?;
+    let padding = padding_proofs(approvals.len(), M * SLOT_COUNT, files, times)?;
     check_distinct(&padding)?;
     let air = QuorumFoldAir::new()?;
     let mut owned = None;
@@ -366,7 +385,12 @@ mod tests {
         for slot in 126..128 {
             std::fs::write(dir.join(format!("l0-{slot}.bin")), fixture).unwrap();
         }
-        let padding = padding_proofs(126, 128, Some(&files)).unwrap();
+        let mut times = FoldTimes::default();
+        let padding = padding_proofs(126, 128, Some(&files), &mut times).unwrap();
+        // Checkpoint hits are not counted as newly proved padding slots.
+        assert_eq!(times.padding_l0_proved, 0);
+        assert_eq!(times.padding_l0, Duration::ZERO);
+        assert_eq!(times.padding_l0_setup, Duration::ZERO);
         assert_eq!(padding[0].to_bytes(), fixture.as_slice());
         assert!(check_distinct(&padding[..1]).is_ok());
         assert!(check_distinct(&padding).is_err());

@@ -3,6 +3,12 @@
 //! threshold. The first N members in generation order sign it sequentially.
 //! L0 totals include signing and proving, excluding keygen and roster setup.
 //! Verification covers the complete wire proof, or L1b alone with --skip-l2.
+//!
+//! `--distinct-keys N` (and `--preset 9-of-12`) signs all N approvals up front
+//! and fails unless the N public keys and N SLH-DSA signatures are pairwise
+//! distinct, so no signature can be repeated across slots. Real signer L0
+//! proving and padding-slot L0 proving are reported separately. Padding work
+//! stays inside `l1a_prove_total_ms` for backward compatibility.
 #![forbid(unsafe_code)]
 
 use pq_hash::keccak256;
@@ -27,16 +33,79 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const USAGE: &str = "quorum-prover bench --capacity <16|64|128> --approvals N \
-                         [--roster-size M] [--checkpoint-dir PATH] [--skip-l2] [--json]";
+pub const USAGE: &str = "quorum-prover bench (--capacity <16|64|128> \
+                         (--approvals N | --distinct-keys N) [--roster-size M] | --preset 9-of-12) \
+                         [--checkpoint-dir PATH] [--skip-l2] [--json]";
+
+/// A named council shape. The approvals are the first signers in generation order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Preset {
+    pub name: &'static str,
+    pub capacity: Capacity,
+    pub approvals: u8,
+    pub roster_size: u8,
+}
+
+/// Arbitrum-style 9-of-12 council, matching `examples/safe-9of12` (C = 16, t = 9).
+pub(crate) const PRESET_9_OF_12: Preset = Preset {
+    name: "9-of-12",
+    capacity: Capacity::C16,
+    approvals: 9,
+    roster_size: 12,
+};
+
+const PRESETS: [Preset; 1] = [PRESET_9_OF_12];
 
 struct Options {
     capacity: Capacity,
     approvals: u8,
     roster_size: u8,
+    /// Some(N) enforces N pairwise distinct signer keys and signatures.
+    distinct_keys: Option<u8>,
     checkpoint_dir: Option<PathBuf>,
     skip_l2: bool,
     json: bool,
+}
+
+/// Index pair of the first repeated item in sorted order, smaller index first.
+fn first_repeat<T: AsRef<[u8]>>(items: &[T]) -> Option<(usize, usize)> {
+    let mut sorted: Vec<(&[u8], usize)> = items.iter().map(|item| item.as_ref()).zip(0..).collect();
+    sorted.sort_unstable();
+    sorted
+        .windows(2)
+        .find(|pair| pair[0].0 == pair[1].0)
+        .map(|pair| (pair[0].1.min(pair[1].1), pair[0].1.max(pair[1].1)))
+}
+
+/// Require one signature per key, no public padding key, pairwise distinct
+/// public keys and pairwise distinct signatures (no signature repetition).
+pub(crate) fn check_distinct_signers<K: AsRef<[u8]>, S: AsRef<[u8]>>(
+    public_keys: &[K],
+    signatures: &[S],
+) -> Result<(), String> {
+    if public_keys.is_empty() {
+        return Err("no signers".into());
+    }
+    if public_keys.len() != signatures.len() {
+        return Err(format!(
+            "{} public keys but {} signatures",
+            public_keys.len(),
+            signatures.len()
+        ));
+    }
+    if let Some(i) = public_keys
+        .iter()
+        .position(|pk| pk.as_ref() == quorum_prover::keys::DUMMY_PK.as_slice())
+    {
+        return Err(format!("signer {i} uses the public padding key"));
+    }
+    if let Some((i, j)) = first_repeat(public_keys) {
+        return Err(format!("signer public keys {i} and {j} are identical"));
+    }
+    if let Some((i, j)) = first_repeat(signatures) {
+        return Err(format!("signatures {i} and {j} are identical"));
+    }
+    Ok(())
 }
 
 fn parse(args: &[OsString]) -> Result<Options, &'static str> {
@@ -44,6 +113,8 @@ fn parse(args: &[OsString]) -> Result<Options, &'static str> {
     let mut capacity = None;
     let mut approvals = None;
     let mut roster_size = None;
+    let mut distinct_keys = None;
+    let mut preset = None;
     let mut checkpoint_dir = None;
     let mut skip_l2 = false;
     let mut json = false;
@@ -66,6 +137,18 @@ fn parse(args: &[OsString]) -> Result<Options, &'static str> {
             }
             Some("--approvals") if approvals.is_none() => approvals = Some(number()?),
             Some("--roster-size") if roster_size.is_none() => roster_size = Some(number()?),
+            Some("--distinct-keys") if distinct_keys.is_none() => {
+                distinct_keys = Some(number()?)
+            }
+            Some("--preset") if preset.is_none() => {
+                let name = args.next().and_then(|v| v.to_str());
+                preset = Some(
+                    *PRESETS
+                        .iter()
+                        .find(|p| Some(p.name) == name)
+                        .ok_or("unknown preset (supported: 9-of-12)")?,
+                );
+            }
             Some("--checkpoint-dir") if checkpoint_dir.is_none() => {
                 let path = args
                     .next()
@@ -76,6 +159,25 @@ fn parse(args: &[OsString]) -> Result<Options, &'static str> {
             Some("--skip-l2") if !skip_l2 => skip_l2 = true,
             Some("--json") if !json => json = true,
             _ => return Err("unknown or repeated option"),
+        }
+    }
+    if let Some(p) = preset {
+        if capacity.is_some()
+            || approvals.is_some()
+            || roster_size.is_some()
+            || distinct_keys.is_some()
+        {
+            return Err("--preset fixes capacity, approvals, roster size and distinct keys");
+        }
+        capacity = Some(p.capacity);
+        approvals = Some(p.approvals);
+        roster_size = Some(p.roster_size);
+        distinct_keys = Some(p.approvals);
+    }
+    if let Some(n) = distinct_keys {
+        match approvals {
+            Some(a) if a != n => return Err("--distinct-keys must equal --approvals"),
+            _ => approvals = Some(n),
         }
     }
     let capacity = capacity.ok_or("missing --capacity")?;
@@ -91,6 +193,7 @@ fn parse(args: &[OsString]) -> Result<Options, &'static str> {
         capacity,
         approvals,
         roster_size,
+        distinct_keys,
         checkpoint_dir,
         skip_l2,
         json,
@@ -114,6 +217,7 @@ fn execute(root: quorum_air::DigestBytes, policy: Word) -> ActionPreimage {
 
 struct Measurements {
     l0_preprocess_ms: f64,
+    /// Signing plus proving of newly generated real signer L0 proofs.
     l0_prove_total_ms: f64,
     l1_caches_ms: f64,
     l1a_prove_total_ms: f64,
@@ -121,6 +225,19 @@ struct Measurements {
     l2_wrap_prove_ms: Option<f64>,
     verify_ms: f64,
     wire_bytes: Option<usize>,
+    /// Every SLH-DSA signature produced, including up-front distinct-key signing.
+    l0_sign_total_ms: f64,
+    /// Real signer L0 proving only (no signing, no preprocessing).
+    l0_real_prove_ms: f64,
+    l0_real_proved: usize,
+    /// Padding-slot L0 setup and proving, both already inside `l1a_prove_total_ms`.
+    l0_padding_setup_ms: f64,
+    l0_padding_prove_ms: f64,
+    l0_padding_proved: usize,
+}
+
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
 }
 
 fn timed<T, E: std::fmt::Debug>(
@@ -179,11 +296,45 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         .map(|dir| Checkpoints::open(dir, stmt, opts.capacity, opts.approvals, opts.roster_size))
         .transpose()
         .map_err(|e| format!("checkpoint: {e:?}"))?;
+    let signers: Vec<_> = members
+        .iter()
+        .zip(keys)
+        .take(usize::from(opts.approvals))
+        .collect();
+    let mut l0_sign_total_ms = 0.0;
+    // Distinct-key mode signs every approval before proving, even for slots a
+    // checkpoint will resume, so the distinctness check always sees all N.
+    let presigned = match opts.distinct_keys {
+        None => None,
+        Some(n) => {
+            if usize::from(n) != signers.len() {
+                return Err(format!("expected {n} signers, found {}", signers.len()));
+            }
+            eprintln!("bench: signing {n} approvals with distinct keys");
+            let mut signatures = Vec::with_capacity(signers.len());
+            let mut sign_ms = Vec::with_capacity(signers.len());
+            for (_, sk) in &signers {
+                let start = Instant::now();
+                signatures.push(slh_dsa::sign_pure(sk, &stmt.action_digest, None));
+                sign_ms.push(ms(start.elapsed()));
+            }
+            l0_sign_total_ms = sign_ms.iter().sum::<f64>();
+            let public_keys: Vec<Word> = signers.iter().map(|(m, _)| m.public_key).collect();
+            let raw: Vec<&[u8]> = signatures.iter().map(|s| s.0.as_slice()).collect();
+            check_distinct_signers(&public_keys, &raw)
+                .map_err(|e| format!("distinct keys: {e}"))?;
+            eprintln!("bench: {n} public keys and {n} signatures are pairwise distinct");
+            Some((signatures, sign_ms))
+        }
+    };
+
     let mut cache = None;
     let mut l0_preprocess_ms = 0.0;
     let mut approvals = Vec::with_capacity(usize::from(opts.approvals));
     let mut l0_prove_total_ms = 0.0;
-    for (member, sk) in members.iter().zip(keys).take(usize::from(opts.approvals)) {
+    let mut l0_real_prove_ms = 0.0;
+    let mut l0_real_proved = 0;
+    for (member, sk) in &signers {
         let public_key = member.public_key;
         let path = roster
             .path(&encode_hash(key_id(&public_key)))
@@ -201,7 +352,7 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
                         eprintln!("bench: L0 preprocessing");
                         let start = Instant::now();
                         let prep = cache.insert(quorum_air::l0::preprocess_slh_l0()?);
-                        l0_preprocess_ms = start.elapsed().as_secs_f64() * 1000.0;
+                        l0_preprocess_ms = ms(start.elapsed());
                         prep
                     }
                 };
@@ -210,16 +361,31 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
                     slot + 1,
                     opts.approvals
                 );
+                let owned;
+                let (sig, sign_ms) = match &presigned {
+                    Some((signatures, per_signature_ms)) => {
+                        (&signatures[slot], per_signature_ms[slot])
+                    }
+                    None => {
+                        let start = Instant::now();
+                        owned = slh_dsa::sign_pure(sk, &stmt.action_digest, None);
+                        let elapsed = ms(start.elapsed());
+                        l0_sign_total_ms += elapsed;
+                        (&owned, elapsed)
+                    }
+                };
                 let start = Instant::now();
-                let sig = slh_dsa::sign_pure(&sk, &stmt.action_digest, None);
                 let proof = quorum_air::l0::prove_l0_slot(
                     prep,
                     &public_key,
                     &stmt.action_digest,
-                    &sig,
+                    sig,
                     slot as u32,
                 )?;
-                l0_prove_total_ms += start.elapsed().as_secs_f64() * 1000.0;
+                let prove_ms = ms(start.elapsed());
+                l0_real_prove_ms += prove_ms;
+                l0_real_proved += 1;
+                l0_prove_total_ms += sign_ms + prove_ms;
                 Ok(proof)
             },
         )
@@ -233,6 +399,8 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         });
     }
     drop(cache);
+    drop(presigned);
+    drop(signers);
 
     let request = ProveRequest {
         stmt,
@@ -241,9 +409,9 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
     };
     let (certificate, times) =
         prove_streaming(request, checkpoints.as_ref()).map_err(|e| format!("L1 fold: {e:?}"))?;
-    let l1_caches_ms = times.preprocessing.as_secs_f64() * 1000.0;
-    let l1a_prove_total_ms = times.l1a.as_secs_f64() * 1000.0;
-    let l1b_prove_ms = times.l1b.as_secs_f64() * 1000.0;
+    let l1_caches_ms = ms(times.preprocessing);
+    let l1a_prove_total_ms = ms(times.l1a);
+    let l1b_prove_ms = ms(times.l1b);
 
     let (l2_wrap_prove_ms, wire_bytes, verify_ms) = if opts.skip_l2 {
         let ((), ms) = timed("verify L1b (L2 skipped)", || verify(&certificate))?;
@@ -268,6 +436,12 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         l2_wrap_prove_ms,
         verify_ms,
         wire_bytes,
+        l0_sign_total_ms,
+        l0_real_prove_ms,
+        l0_real_proved,
+        l0_padding_setup_ms: ms(times.padding_l0_setup),
+        l0_padding_prove_ms: ms(times.padding_l0),
+        l0_padding_proved: times.padding_l0_proved,
     })
 }
 
@@ -322,12 +496,20 @@ fn nullable(value: Option<impl ToString>) -> String {
     value.map_or_else(|| "null".into(), |v| v.to_string())
 }
 
+fn per_slot(total_ms: f64, proved: usize) -> Option<String> {
+    (proved > 0).then(|| format!("{:.3}", total_ms / proved as f64))
+}
+
 impl Measurements {
     fn report(&self, opts: &Options, peak: Option<u64>, threads: Option<usize>) -> String {
         let capacity = opts.capacity as u8;
         let l1_fold_prove_ms = self.l1a_prove_total_ms + self.l1b_prove_ms;
         let per_sig = self.l0_prove_total_ms / f64::from(opts.approvals);
+        let padding_slots = capacity - opts.approvals;
+        let real_per_slot = per_slot(self.l0_real_prove_ms, self.l0_real_proved);
+        let padding_per_slot = per_slot(self.l0_padding_prove_ms, self.l0_padding_proved);
         if opts.json {
+            // New fields are appended after the original ones, which keep their order.
             return format!(
                 concat!(
                     r#"{{"capacity":{},"approvals":{},"roster_size":{},"skip_l2":{},"#,
@@ -335,7 +517,11 @@ impl Measurements {
                     r#""l0_preprocess_ms":{:.3},"l0_prove_total_ms":{:.3},"l0_prove_per_sig_ms":{:.3},"#,
                     r#""l1_caches_ms":{:.3},"l1a_prove_total_ms":{:.3},"l1b_prove_ms":{:.3},"#,
                     r#""l1_fold_prove_ms":{:.3},"l2_wrap_prove_ms":{},"#,
-                    r#""verify_ms":{:.3},"wire_bytes":{},"peak_rss_kib":{}}}"#,
+                    r#""verify_ms":{:.3},"wire_bytes":{},"peak_rss_kib":{},"#,
+                    r#""distinct_keys":{},"padding_slots":{},"l0_sign_total_ms":{:.3},"#,
+                    r#""l0_real_prove_ms":{:.3},"l0_real_proved":{},"l0_real_prove_per_slot_ms":{},"#,
+                    r#""l0_padding_setup_ms":{:.3},"l0_padding_prove_ms":{:.3},"#,
+                    r#""l0_padding_proved":{},"l0_padding_prove_per_slot_ms":{}}}"#,
                 ),
                 capacity,
                 opts.approvals,
@@ -355,6 +541,16 @@ impl Measurements {
                 self.verify_ms,
                 nullable(self.wire_bytes),
                 nullable(peak),
+                nullable(opts.distinct_keys),
+                padding_slots,
+                self.l0_sign_total_ms,
+                self.l0_real_prove_ms,
+                self.l0_real_proved,
+                nullable(real_per_slot),
+                self.l0_padding_setup_ms,
+                self.l0_padding_prove_ms,
+                self.l0_padding_proved,
+                nullable(padding_per_slot),
             );
         }
         let l2 = match (self.l2_wrap_prove_ms, self.wire_bytes) {
@@ -363,11 +559,23 @@ impl Measurements {
         };
         let threads = threads.map_or_else(|| "unknown".into(), |n| n.to_string());
         let peak = peak.map_or_else(|| "unavailable".into(), |n| format!("{n} KiB"));
+        let distinct = opts.distinct_keys.map_or_else(
+            || "not checked".into(),
+            |n| format!("{n} public keys and {n} signatures pairwise distinct"),
+        );
+        let real_per_slot = real_per_slot.map_or_else(|| "n/a".into(), |v| format!("{v} ms/slot"));
+        let padding_per_slot =
+            padding_per_slot.map_or_else(|| "n/a".into(), |v| format!("{v} ms/slot"));
         format!(
             "Quorum capacity {capacity}, {} approvals, roster size {}\n\
              {OS} {ARCH}, {threads} CPU threads\n\
+             Distinct keys      {distinct}\n\
              L0 preprocessing   {:.3} ms\n\
              L0 sign and prove  {:.3} ms ({per_sig:.3} ms/signature)\n\
+             L0 signing         {:.3} ms\n\
+             L0 real signers    {:.3} ms proving, {} of {} proved ({real_per_slot})\n\
+             L0 padding slots   {:.3} ms proving, {:.3} ms setup, {} of {padding_slots} proved \
+             ({padding_per_slot}, inside L1a)\n\
              L1 caches          {:.3} ms\n\
              L1a groups         {:.3} ms\n\
              L1b proof          {:.3} ms\n\
@@ -379,6 +587,13 @@ impl Measurements {
             opts.roster_size,
             self.l0_preprocess_ms,
             self.l0_prove_total_ms,
+            self.l0_sign_total_ms,
+            self.l0_real_prove_ms,
+            self.l0_real_proved,
+            opts.approvals,
+            self.l0_padding_prove_ms,
+            self.l0_padding_setup_ms,
+            self.l0_padding_proved,
             self.l1_caches_ms,
             self.l1a_prove_total_ms,
             self.l1b_prove_ms,
@@ -538,10 +753,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn json_has_stable_fields_and_marks_skipped_work() {
-        let mut opts = options("--capacity 16 --approvals 2 --json --skip-l2").unwrap();
-        let mut measurements = Measurements {
+    fn sample_measurements() -> Measurements {
+        Measurements {
             l0_preprocess_ms: 1.25,
             l0_prove_total_ms: 5.0,
             l1_caches_ms: 3.0,
@@ -550,8 +763,21 @@ mod tests {
             l2_wrap_prove_ms: None,
             verify_ms: 0.125,
             wire_bytes: None,
-        };
+            l0_sign_total_ms: 1.0,
+            l0_real_prove_ms: 4.0,
+            l0_real_proved: 2,
+            l0_padding_setup_ms: 0.5,
+            l0_padding_prove_ms: 1.75,
+            l0_padding_proved: 14,
+        }
+    }
+
+    #[test]
+    fn json_has_stable_fields_and_marks_skipped_work() {
+        let mut opts = options("--capacity 16 --approvals 2 --json --skip-l2").unwrap();
+        let mut measurements = sample_measurements();
         let report = measurements.report(&opts, None, Some(8));
+        // The original 18 fields keep their names and order. New fields follow them.
         assert_eq!(
             report,
             format!(
@@ -560,7 +786,11 @@ mod tests {
                  \"l0_preprocess_ms\":1.250,\"l0_prove_total_ms\":5.000,\"l0_prove_per_sig_ms\":2.500,\
                  \"l1_caches_ms\":3.000,\"l1a_prove_total_ms\":2.500,\"l1b_prove_ms\":1.500,\
                  \"l1_fold_prove_ms\":4.000,\"l2_wrap_prove_ms\":null,\
-                 \"verify_ms\":0.125,\"wire_bytes\":null,\"peak_rss_kib\":null}}"
+                 \"verify_ms\":0.125,\"wire_bytes\":null,\"peak_rss_kib\":null,\
+                 \"distinct_keys\":null,\"padding_slots\":14,\"l0_sign_total_ms\":1.000,\
+                 \"l0_real_prove_ms\":4.000,\"l0_real_proved\":2,\"l0_real_prove_per_slot_ms\":2.000,\
+                 \"l0_padding_setup_ms\":0.500,\"l0_padding_prove_ms\":1.750,\
+                 \"l0_padding_proved\":14,\"l0_padding_prove_per_slot_ms\":0.125}}"
             )
         );
         opts.skip_l2 = false;
@@ -574,6 +804,186 @@ mod tests {
                 .replace("wire_bytes\":null", "wire_bytes\":103993")
                 .replace("peak_rss_kib\":null", "peak_rss_kib\":1234")
         );
+    }
+
+    #[test]
+    fn json_separates_real_and_padding_l0_and_nulls_unproved_rates() {
+        let opts = options("--preset 9-of-12 --json").unwrap();
+        let mut m = sample_measurements();
+        m.l0_real_proved = 0;
+        m.l0_padding_proved = 0;
+        let report = m.report(&opts, None, None);
+        assert!(report.contains("\"capacity\":16,\"approvals\":9,\"roster_size\":12,"));
+        assert!(report.contains("\"distinct_keys\":9,\"padding_slots\":7,"));
+        assert!(report.contains("\"l0_real_prove_per_slot_ms\":null,"));
+        assert!(report.ends_with("\"l0_padding_prove_per_slot_ms\":null}"));
+        let original = [
+            "capacity",
+            "approvals",
+            "roster_size",
+            "skip_l2",
+            "hardware",
+            "l0_preprocess_ms",
+            "l0_prove_total_ms",
+            "l0_prove_per_sig_ms",
+            "l1_caches_ms",
+            "l1a_prove_total_ms",
+            "l1b_prove_ms",
+            "l1_fold_prove_ms",
+            "l2_wrap_prove_ms",
+            "verify_ms",
+            "wire_bytes",
+            "peak_rss_kib",
+        ];
+        let mut cursor = 0;
+        for field in original {
+            let at = report[cursor..]
+                .find(&format!("\"{field}\":"))
+                .unwrap_or_else(|| panic!("{field} missing or reordered"));
+            cursor += at + 1;
+        }
+        assert!(cursor < report.find("\"distinct_keys\"").unwrap());
+
+        let text = options("--preset 9-of-12").unwrap();
+        let mut m = sample_measurements();
+        m.l0_padding_proved = 7;
+        let report = m.report(&text, None, None);
+        assert!(report.contains("Distinct keys      9 public keys and 9 signatures pairwise distinct"));
+        assert!(report.contains("L0 signing         1.000 ms"));
+        assert!(report.contains("L0 real signers    4.000 ms proving, 2 of 9 proved (2.000 ms/slot)"));
+        assert!(report.contains(
+            "L0 padding slots   1.750 ms proving, 0.500 ms setup, 7 of 7 proved (0.250 ms/slot, inside L1a)"
+        ));
+        let plain = options("--capacity 16 --approvals 2").unwrap();
+        assert!(sample_measurements()
+            .report(&plain, None, None)
+            .contains("Distinct keys      not checked"));
+    }
+
+    #[test]
+    fn preset_9_of_12_fixes_the_council_shape() {
+        assert_eq!(PRESET_9_OF_12.name, "9-of-12");
+        assert_eq!(PRESET_9_OF_12.capacity, Capacity::C16);
+        assert_eq!(
+            (PRESET_9_OF_12.approvals, PRESET_9_OF_12.roster_size),
+            (9, 12)
+        );
+        let opts = options("--preset 9-of-12").unwrap();
+        assert_eq!(opts.capacity, Capacity::C16);
+        assert_eq!(opts.approvals, 9);
+        assert_eq!(opts.roster_size, 12);
+        assert_eq!(opts.distinct_keys, Some(9));
+        assert!(!opts.skip_l2 && !opts.json && opts.checkpoint_dir.is_none());
+        let opts = options("--skip-l2 --preset 9-of-12 --json --checkpoint-dir dir").unwrap();
+        assert!(opts.skip_l2 && opts.json && opts.checkpoint_dir.is_some());
+        assert_eq!(opts.distinct_keys, Some(9));
+        // The policy the preset proves is the Safe example's count-mode t = 9, C = 16.
+        let policy = Policy::new(
+            Mode::Unweighted,
+            opts.capacity as u8,
+            u32::from(opts.approvals),
+            1,
+        )
+        .unwrap();
+        assert_eq!(policy.threshold(), 9);
+        for line in [
+            "--preset",
+            "--preset 8-of-11",
+            "--preset 9-of-12 --preset 9-of-12",
+            "--preset 9-of-12 --capacity 16",
+            "--preset 9-of-12 --approvals 9",
+            "--preset 9-of-12 --roster-size 12",
+            "--preset 9-of-12 --distinct-keys 9",
+        ] {
+            assert!(options(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn distinct_keys_sets_approvals_and_must_agree_with_them() {
+        let opts = options("--capacity 16 --distinct-keys 9 --roster-size 12").unwrap();
+        assert_eq!((opts.approvals, opts.roster_size), (9, 12));
+        assert_eq!(opts.distinct_keys, Some(9));
+        let opts = options("--capacity 64 --approvals 33 --distinct-keys 33").unwrap();
+        assert_eq!((opts.approvals, opts.roster_size), (33, 64));
+        assert_eq!(opts.distinct_keys, Some(33));
+        assert_eq!(options("--capacity 16 --approvals 2").unwrap().distinct_keys, None);
+        for line in [
+            "--distinct-keys 9",
+            "--capacity 16 --distinct-keys",
+            "--capacity 16 --distinct-keys 0",
+            "--capacity 16 --distinct-keys 17",
+            "--capacity 16 --distinct-keys 13 --roster-size 12",
+            "--capacity 16 --approvals 8 --distinct-keys 9",
+            "--capacity 16 --distinct-keys 9 --approvals 8",
+            "--capacity 16 --distinct-keys 9 --distinct-keys 9",
+            "--capacity 16 --distinct-keys -9",
+        ] {
+            assert!(options(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn distinct_signer_validator_rejects_any_repetition() {
+        let keys: Vec<Word> = (1..=9u8).map(|i| [i; 32]).collect();
+        let sigs: Vec<Vec<u8>> = (1..=9u8).map(|i| vec![i; slh_dsa::SIG_LEN]).collect();
+        assert_eq!(check_distinct_signers(&keys, &sigs), Ok(()));
+
+        let mut repeated = keys.clone();
+        repeated[7] = repeated[2];
+        assert_eq!(
+            check_distinct_signers(&repeated, &sigs),
+            Err("signer public keys 2 and 7 are identical".into())
+        );
+        let mut repeated = sigs.clone();
+        repeated[8] = repeated[0].clone();
+        assert_eq!(
+            check_distinct_signers(&keys, &repeated),
+            Err("signatures 0 and 8 are identical".into())
+        );
+        // A single differing byte keeps signatures distinct.
+        let mut close = sigs.clone();
+        close[1] = close[0].clone();
+        *close[1].last_mut().unwrap() ^= 1;
+        assert_eq!(check_distinct_signers(&keys, &close), Ok(()));
+
+        let mut padding = keys.clone();
+        padding[4] = quorum_prover::keys::DUMMY_PK;
+        assert_eq!(
+            check_distinct_signers(&padding, &sigs),
+            Err("signer 4 uses the public padding key".into())
+        );
+        assert!(check_distinct_signers(&keys[..8], &sigs).is_err());
+        assert!(check_distinct_signers::<Word, Vec<u8>>(&[], &[]).is_err());
+        assert_eq!(first_repeat(&[[0u8; 1]; 1]), None);
+        assert_eq!(first_repeat(&[[3u8], [1], [2], [1]]), Some((1, 3)));
+    }
+
+    #[test]
+    fn preset_9_of_12_keys_and_signatures_are_pairwise_distinct() {
+        let p = PRESET_9_OF_12;
+        let (members, keys) = test_keys(p.roster_size);
+        assert_eq!(members.len(), 12);
+        let digest = keccak256(b"quorum.bench.distinct");
+        let n = usize::from(p.approvals);
+        let public_keys: Vec<Word> = members[..n].iter().map(|m| m.public_key).collect();
+        let signatures: Vec<_> = keys[..n]
+            .iter()
+            .map(|sk| slh_dsa::sign_pure(sk, &digest, None))
+            .collect();
+        let raw: Vec<&[u8]> = signatures.iter().map(|s| s.0.as_slice()).collect();
+        assert_eq!(check_distinct_signers(&public_keys, &raw), Ok(()));
+        // The whole 12-member roster is distinct, and builds a valid tree.
+        let all: Vec<Word> = members.iter().map(|m| m.public_key).collect();
+        assert_eq!(first_repeat(&all), None);
+        assert!(Roster::new(&members).is_ok());
+        for (pk, sig) in public_keys.iter().zip(&signatures) {
+            assert!(slh_dsa::verify_pure(
+                &slh_dsa::PublicKey::from_bytes(pk),
+                &digest,
+                sig
+            ));
+        }
     }
 
     #[test]
