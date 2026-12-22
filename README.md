@@ -94,7 +94,7 @@ The [adapter](quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) advertises a sin
 
 The [worked council example](quorum/examples/safe-9of12/README.md) uses one contract owner. The roster commits to 12 members. The proof policy requires nine distinct approvals at capacity 16. Safe handles execution and the nonce.
 
-The local tests exercise the real two-approval weighted proof through the direct-digest signer and check Safe hash binding in a separate test. A full nine-approval Safe transaction remains unmeasured. [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
+A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval proof. It costs an estimated **5,349,394 gas**, or 5,364,514 with all calldata priced as nonzero and no refund, on both Prague and Osaka. Separate tests exercise the two-approval weighted proof through the direct-digest signer. The nine-approval controller proof is still pending. [Safe measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
 
 ## Research / Spec-stage
 

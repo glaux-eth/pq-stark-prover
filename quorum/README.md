@@ -33,7 +33,7 @@ For the fixture action, the selector, nine ABI head words, two lengths, one targ
 
 ## Off-chain proving
 
-Every physical slot requires an independently blinded L0 proof. Empty groups also incur the full L1a cost. Cached preprocessing is reusable. The prover obtains new OS entropy for each proof attempt and fails on entropy errors. The test vectors use public test keys and fresh randomness. Do not use the test keys for production.
+Every physical slot requires an independently blinded L0 proof. Empty groups also incur the full L1a cost. Cached preprocessing is reusable. The prover obtains new OS entropy for each proof attempt and fails on entropy errors. The two-approval controller vector uses public test keys and fresh randomness. The [9-of-12 fixture commands](examples/safe-9of12/README.md#regenerate-the-public-fixtures) use public test keys and a public seed, so their masks provide no privacy. That mode requires the `fixtures` feature and rejects supplied rosters. Do not use the test keys for production.
 
 The benchmark uses `prove_streaming` at all capacities. It releases L0 preprocessing and signing keys before L1a, then releases the L0 proofs and L1a preprocessing before allocating L1b. L2 starts after the L1b cache has been dropped. The borrowed `prove` API still accepts reusable eager caches from `Caches::new`.
 

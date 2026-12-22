@@ -346,6 +346,13 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "RecAirEval(REC).evaluate(", "WrapBindingAndAir(WRAP).evaluate(",
             "staticcall(gas(), verifier,", "verifier.verifyQuorumProof(",
         ))
+    if site.path.name == "QuorumVerifierWire.t.sol" and name == "QuorumControllerTest" and op == 0xF1:
+        if expression in {
+            "vm.deal(address(controller), 1)",
+            'controller.execute{gas: 320_000}(a, "", "")',
+            'controller.execute{gas: 550_000}(a, "", "")',
+        }:
+            return
     if site.path.name == "SafeQuorumErc1271Signer.t.sol" and op == 0xFA:
         if name == "SafeQuorumErc1271SignerTest" and expression.startswith((
             "signer.isValidSignature(", "other.isValidSignature(", "owner.isValidSignature(",

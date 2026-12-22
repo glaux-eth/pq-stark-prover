@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bench;
+mod command;
 
 use quorum_air::security::budget;
 use quorum_prover::{Capacity, by_capacity, codegen};
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
             }
         }
         [command, flags @ ..] if command == "bench" => bench::run(flags),
+        [command, flags @ ..] if command == "prove" => command::run(flags),
         [command, flags @ ..] if command == "generate" => generate(flags),
         [command, flag] if command == "fixtures" && flag == "--check" => {
             eprintln!("Unimplemented");
@@ -46,6 +48,7 @@ fn main() -> ExitCode {
             eprintln!("Usage: quorum-prover security --all-capacities");
             eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");
             eprintln!("       {}", bench::USAGE);
+            eprintln!("       {}", command::USAGE);
             ExitCode::from(2)
         }
     }

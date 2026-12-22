@@ -18,9 +18,32 @@ pub(crate) enum Purpose {
     Salt,
 }
 
+#[cfg(feature = "fixtures")]
+thread_local! {
+    static FIXTURE: std::cell::Cell<Option<[u8; 32]>> = const { std::cell::Cell::new(None) };
+}
+
 impl ProofRng {
+    /// Public test vectors only. All layers start their RNG on the calling thread.
+    /// The public seed provides reproducibility, never privacy.
+    #[cfg(feature = "fixtures")]
+    pub fn with_fixture_seed<T>(seed: [u8; 32], run: impl FnOnce() -> T) -> T {
+        struct Reset(Option<[u8; 32]>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                FIXTURE.set(self.0);
+            }
+        }
+        let _reset = Reset(FIXTURE.replace(Some(seed)));
+        run()
+    }
+
     /// Start every attempt with new OS entropy. Propagate open and short-read errors.
     pub fn new(layer: Layer, slot: u32) -> io::Result<Self> {
+        #[cfg(feature = "fixtures")]
+        if let Some(seed) = FIXTURE.get() {
+            return Ok(Self::from_seed(layer, slot, seed));
+        }
         Self::read_entropy(layer, slot, std::fs::File::open("/dev/urandom")?)
     }
 
