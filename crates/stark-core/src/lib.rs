@@ -1,4 +1,4 @@
-//! Two-phase STARK over Goldilocks with cubic extension challenges.
+//! Two-phase STARK over Goldilocks with cubic or quartic extension challenges.
 #![no_std]
 #![forbid(unsafe_code)]
 extern crate alloc;
@@ -9,6 +9,8 @@ use alloc::{vec, vec::Vec};
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{GenericMerkleProof, GenericMerkleTree as Tree, StarkHasher, Transcript};
 mod algebra;
+mod extension;
+pub use extension::{ExtField, ExtTranscript};
 mod fft;
 mod fri;
 pub mod multiproof;
@@ -18,7 +20,7 @@ pub mod sig;
 pub use algebra::Deep;
 pub use algebra::check_identity;
 use algebra::*;
-pub use fft::{Columns, Fft, root};
+pub use fft::{Columns, Fft, Scalar, root};
 use fft::{commit, interpolate, position};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +56,7 @@ pub struct Frame<'a, F> {
     pub challenges: [F; 2],
     pub public_eval: F,
 }
-pub trait Air: Sync {
+pub trait Air<E: ExtField = Fp3>: Sync {
     const DOMAIN: &'static [u8];
     const MAIN_COLS: usize;
     const PREP_COLS: usize;
@@ -69,29 +71,33 @@ pub trait Air: Sync {
         None
     }
     /// Optional public evaluation at the auxiliary trace challenges.
-    fn public_eval(&self, _public: &[Fp], _challenges: [Fp3; 2]) -> Fp3 {
-        Fp3::ZERO
+    fn public_eval(&self, _public: &[Fp], _challenges: [E; 2]) -> E {
+        E::ZERO
     }
     fn auxiliary(
         &self,
         _main: &Columns<Fp>,
         _public: &[Fp],
-        _challenges: [Fp3; 2],
-    ) -> Result<Columns<Fp3>> {
+        _challenges: [E; 2],
+    ) -> Result<Columns<E>> {
         Ok(Vec::new())
     }
 }
-const fn width<A: Air>() -> usize {
+const fn width<A: Air<E>, E: ExtField>() -> usize {
     A::MAIN_COLS + A::PREP_COLS + A::AUX_COLS
 }
 /// Number of extension words in the current, quotient and shifted openings.
 pub const fn ood_len<A: Air>() -> usize {
-    width::<A>() + A::MAX_DEGREE - 1 + A::NEXT_COLS.len()
+    ood_len_ext::<A, Fp3>()
+}
+pub const fn ood_len_ext<A: Air<E>, E: ExtField>() -> usize {
+    width::<A, E>() + A::MAX_DEGREE - 1 + A::NEXT_COLS.len()
 }
 impl Params {
-    fn check<A: Air>(self, n: usize) -> Result<()> {
+    fn check<A: Air<E>, E: ExtField>(self, n: usize) -> Result<()> {
         if !n.is_power_of_two()
             || !matches!(self.blowup, 8 | 16 | 64 | 256 | 512)
+                && !(E::FIELD == security::ChallengeField::Quartic && self.blowup == 2048)
             || !matches!(self.arity, 2 | 4 | 8)
             || !self.final_len.is_power_of_two()
             || self.final_len >= n
@@ -104,7 +110,7 @@ impl Params {
             || A::NEXT_COLS
                 .iter()
                 .enumerate()
-                .any(|(i, &j)| j >= width::<A>() || A::NEXT_COLS[..i].contains(&j))
+                .any(|(i, &j)| j >= width::<A, E>() || A::NEXT_COLS[..i].contains(&j))
         {
             return Err(Error::Parameters);
         }
@@ -125,8 +131,15 @@ pub struct PreprocessedCommit<H: StarkHasher> {
     tree: Option<Tree<H>>,
 }
 impl<H: StarkHasher> PreprocessedCommit<H> {
-    pub fn new<A: Air>(n: usize, params: Params, mut fixed: Columns<Fp>) -> Result<Self> {
-        params.check::<A>(n)?;
+    pub fn new<A: Air>(n: usize, params: Params, fixed: Columns<Fp>) -> Result<Self> {
+        Self::new_ext::<A, Fp3>(n, params, fixed)
+    }
+    pub fn new_ext<A: Air<E>, E: ExtField>(
+        n: usize,
+        params: Params,
+        mut fixed: Columns<Fp>,
+    ) -> Result<Self> {
+        params.check::<A, E>(n)?;
         let period = fixed.first().map_or(n, Vec::len);
         if fixed.len() != A::PREP_COLS || !period.is_power_of_two() || period > n {
             return Err(Error::Shape);
@@ -177,18 +190,18 @@ pub struct Query<H: StarkHasher> {
     pub fri: Vec<Opening<H>>,
 }
 #[derive(Clone, Debug)]
-pub struct Proof<H: StarkHasher> {
+pub struct Proof<H: StarkHasher, E = Fp3> {
     pub main: H::Digest,
     pub aux: Option<H::Digest>,
     pub quotient: H::Digest,
     /// Current, quotient chunks, then masked next values.
-    pub ood: Vec<Fp3>,
+    pub ood: Vec<E>,
     pub fri: Vec<H::Digest>,
-    pub final_poly: Vec<Fp3>,
+    pub final_poly: Vec<E>,
     pub nonce: u64,
     pub queries: Vec<Query<H>>,
 }
-impl<H: StarkHasher> Proof<H> {
+impl<H: StarkHasher, E: ExtField> Proof<H, E> {
     /// Fixed layout with lengths and optional sections determined by the trusted key and AIR.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -214,26 +227,40 @@ impl<H: StarkHasher> Proof<H> {
             H::encode(d, out);
         }
         H::encode(self.quotient, out);
-        out.extend(self.ood.iter().flat_map(|x| x.to_be_192()));
+        for x in &self.ood {
+            x.write(out);
+        }
         for &d in &self.fri {
             H::encode(d, out);
         }
-        out.extend(self.final_poly.iter().flat_map(|x| x.to_be_192()));
+        for x in &self.final_poly {
+            x.write(out);
+        }
         out.extend(self.nonce.to_be_bytes());
     }
 }
 impl<H: StarkHasher> Key<H> {
     /// Transcript immediately before absorbing the statement.
     pub fn prefix<A: Air>(&self) -> Result<H::Transcript> {
+        self.prefix_ext::<A, Fp3>()
+    }
+    pub fn prefix_ext<A: Air<E>, E: ExtField>(&self) -> Result<H::Transcript> {
         let p = self.params;
-        p.check::<A>(self.n)?;
+        p.check::<A, E>(self.n)?;
         if self.root.is_some() != (A::PREP_COLS > 0)
             || !self.period.is_power_of_two()
             || self.period > self.n
         {
             return Err(Error::Shape);
         }
-        let mut t = H::Transcript::init(b"glaux.stark.v2");
+        let label: &[u8] = match E::FIELD {
+            security::ChallengeField::Cubic => b"glaux.stark.v2",
+            security::ChallengeField::Quartic => b"glaux.stark.v2.fp4",
+            security::ChallengeField::Base | security::ChallengeField::Quadratic => {
+                return Err(Error::Parameters);
+            }
+        };
+        let mut t = H::Transcript::init(label);
         t.absorb_bytes(A::DOMAIN);
         for v in [
             self.n,
@@ -262,25 +289,28 @@ impl<H: StarkHasher> Key<H> {
         }
         Ok(t)
     }
-    fn start<A: Air>(
+    fn start<A: Air<E>, E: ExtField>(
         &self,
         air: &A,
         public: &[Fp],
         main: H::Digest,
-    ) -> Result<(H::Transcript, [Fp3; 2])> {
+    ) -> Result<(H::Transcript, [E; 2])>
+    where
+        H::Transcript: ExtTranscript<E>,
+    {
         if public.len() != A::PUBLIC_INPUTS_LEN {
             return Err(Error::Shape);
         }
-        let mut t = self.prefix::<A>()?;
+        let mut t = self.prefix_ext::<A, E>()?;
         if let Some(public_inputs_hash) = air.public_inputs_hash() {
             t.absorb_bytes(&public_inputs_hash);
         }
         t.absorb_fp_slice(public);
         t.absorb_digest(main);
         let challenges = if A::AUX_COLS > 0 {
-            [t.squeeze_fp3(), t.squeeze_fp3()]
+            [E::squeeze(&mut t), E::squeeze(&mut t)]
         } else {
-            [Fp3::ZERO; 2]
+            [E::ZERO; 2]
         };
         Ok((t, challenges))
     }
@@ -300,11 +330,11 @@ impl<H: StarkHasher> Key<H> {
         Ok(ids)
     }
 }
-fn ood_point<H: StarkHasher>(t: &mut H::Transcript, quotient: H::Digest) -> Fp3 {
+fn ood_point<E: ExtField, T: ExtTranscript<E>>(t: &mut T, quotient: T::Digest) -> E {
     t.absorb_digest(quotient);
     loop {
-        let z = t.squeeze_fp3();
-        if z.0[2] != Fp::ZERO {
+        let z = E::squeeze(t);
+        if z.valid_ood() {
             return z;
         }
     }
@@ -316,7 +346,19 @@ pub fn prove<A: Air, H: StarkHasher>(
     public: &[Fp],
     main: Columns<Fp>,
 ) -> Result<Proof<H>> {
-    prove_inner::<A, H, true>(air, cache, public, main)
+    prove_ext::<A, H, Fp3>(air, cache, public, main)
+}
+
+pub fn prove_ext<A: Air<E>, H: StarkHasher, E: ExtField>(
+    air: &A,
+    cache: &PreprocessedCommit<H>,
+    public: &[Fp],
+    main: Columns<Fp>,
+) -> Result<Proof<H, E>>
+where
+    H::Transcript: ExtTranscript<E>,
+{
+    prove_inner::<A, H, E, true>(air, cache, public, main)
 }
 
 /// Negative-test harness. Commit even an invalid trace, truncate its quotient
@@ -328,20 +370,23 @@ pub fn commit_invalid_trace<A: Air, H: StarkHasher>(
     public: &[Fp],
     main: Columns<Fp>,
 ) -> Result<Proof<H>> {
-    prove_inner::<A, H, false>(air, cache, public, main)
+    prove_inner::<A, H, Fp3, false>(air, cache, public, main)
 }
 
-fn prove_inner<A: Air, H: StarkHasher, const CHECK: bool>(
+fn prove_inner<A: Air<E>, H: StarkHasher, E: ExtField, const CHECK: bool>(
     air: &A,
     cache: &PreprocessedCommit<H>,
     public: &[Fp],
     mut main: Columns<Fp>,
-) -> Result<Proof<H>> {
+) -> Result<Proof<H, E>>
+where
+    H::Transcript: ExtTranscript<E>,
+{
     let key = cache.key;
     let n = key.n;
     let p = key.params;
     let b = p.blowup;
-    p.check::<A>(n)?;
+    p.check::<A, E>(n)?;
     if main.len() != A::MAIN_COLS
         || cache.fixed.len() != A::PREP_COLS
         || public.len() != A::PUBLIC_INPUTS_LEN
@@ -352,7 +397,7 @@ fn prove_inner<A: Air, H: StarkHasher, const CHECK: bool>(
     let original = (A::AUX_COLS > 0).then(|| main.clone());
     interpolate(&mut main, n)?;
     let tree = commit::<H, _>(&main, n, b, W);
-    let (mut t, challenges) = key.start(air, public, tree.root())?;
+    let (mut t, challenges) = key.start::<A, E>(air, public, tree.root())?;
     let mut aux = if let Some(cols) = original {
         air.auxiliary(&cols, public, challenges)?
     } else {
@@ -379,13 +424,13 @@ fn prove_inner<A: Air, H: StarkHasher, const CHECK: bool>(
     let chunks = composition.quotient::<CHECK>(&trace)?;
     trace.q = &chunks;
     let quotient = commit::<H, _>(&chunks, n, b, W);
-    let z = ood_point::<H>(&mut t, quotient.root());
+    let z = ood_point::<E, _>(&mut t, quotient.root());
     let ood = trace.ood::<A>(z);
     if CHECK {
         composition.check(n, z, &ood)?;
     }
     let deep = Deep::new::<A>(&mut t, n, z, &ood);
-    let (layers, final_poly) = fri::commit::<H>(&mut t, deep.codeword::<A>(&trace, b), p)?;
+    let (layers, final_poly) = fri::commit::<H, E>(&mut t, deep.codeword::<A>(&trace, b), p)?;
     let nonce = t.grind(p.grinding);
     let ids = key.draws(&mut t, nonce)?;
     let queries = ids
@@ -424,12 +469,24 @@ pub fn verify<A: Air, H: StarkHasher>(
     public: &[Fp],
     proof: &Proof<H>,
 ) -> Result<()> {
+    verify_ext::<A, H, Fp3>(air, key, public, proof)
+}
+
+pub fn verify_ext<A: Air<E>, H: StarkHasher, E: ExtField>(
+    air: &A,
+    key: &Key<H>,
+    public: &[Fp],
+    proof: &Proof<H, E>,
+) -> Result<()>
+where
+    H::Transcript: ExtTranscript<E>,
+{
     let n = key.n;
     let p = key.params;
     let b = p.blowup;
-    let (mut t, challenges) = key.start(air, public, proof.main)?;
+    let (mut t, challenges) = key.start::<A, E>(air, public, proof.main)?;
     let composition = Composition::new(air, public, challenges, &mut t, proof.aux)?;
-    let z = ood_point::<H>(&mut t, proof.quotient);
+    let z = ood_point::<E, _>(&mut t, proof.quotient);
     composition.check(n, z, &proof.ood)?;
     let deep = Deep::new::<A>(&mut t, n, z, &proof.ood);
     let rounds = fri::rounds(n, p);
@@ -444,10 +501,10 @@ pub fn verify<A: Air, H: StarkHasher>(
         .zip(&proof.fri)
         .map(|(r, &d)| {
             t.absorb_digest(d);
-            (r, t.squeeze_fp3())
+            (r, E::squeeze(&mut t))
         })
         .collect();
-    t.absorb_fp3_slice(&proof.final_poly);
+    t.absorb_ext_slice(&proof.final_poly);
     for (i, q) in key
         .draws(&mut t, proof.nonce)?
         .into_iter()
@@ -455,19 +512,19 @@ pub fn verify<A: Air, H: StarkHasher>(
     {
         let index = position(i, n, b);
         q.main.check(proof.main, A::MAIN_COLS, index, n * b)?;
-        let mut row: Vec<_> = q.main.row.iter().copied().map(Fp3::lift).collect();
+        let mut row: Vec<_> = q.main.row.iter().copied().map(E::lift).collect();
         match (key.root, &q.fixed) {
             (Some(d), Some(o)) => {
                 let size = key.period * b;
                 o.check(d, A::PREP_COLS, position(i % size, key.period, b), size)?;
-                row.extend(o.row.iter().copied().map(Fp3::lift));
+                row.extend(o.row.iter().copied().map(E::lift));
             }
             (None, None) => {}
             _ => return Err(Error::Shape),
         }
         let mut extend = |d, o: &Opening<H>, width| -> Result<()> {
-            o.check(d, 3 * width, index, n * b)?;
-            row.extend(o.row.as_chunks::<3>().0.iter().copied().map(Fp3));
+            o.check(d, E::LIMBS * width, index, n * b)?;
+            row.extend(o.row.chunks_exact(E::LIMBS).map(E::from_row));
             Ok(())
         };
         match (proof.aux, &q.aux) {

@@ -4,58 +4,56 @@ use crate::{
 };
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{GenericMerkleProof, GenericMerkleTree, Transcript};
-use stark_core::{Fft, root};
+use stark_core::{ExtField, ExtTranscript, Fft, root};
 
 /// Commit U_0,...,U_7,M together. A natural LDE draw i maps to leaf
 /// (i % B)*n + i/B, the same ordering as the transparent trace.
-pub struct QuotientCommitment<H: LeafHasher> {
-    polynomials: MaskedQuotient,
+pub struct QuotientCommitment<H: LeafHasher, E = Fp3> {
+    polynomials: MaskedQuotient<E>,
     leaves: LeafKey,
     tree: GenericMerkleTree<H>,
 }
 
-fn domain_size(d: Degree, layer: Layer) -> Result<usize, Error> {
+fn domain_size<E: ExtField>(d: Degree, layer: Layer) -> Result<usize, Error> {
     d.n()
-        .checked_mul(layer.blowup())
+        .checked_mul(layer.blowup_ext::<E>())
         .filter(|&v| v <= u32::MAX as usize)
         .ok_or(Error::Parameters)
 }
 
-fn projected(d: Degree, layer: Layer, draw: usize) -> Result<u32, Error> {
-    if draw >= domain_size(d, layer)? {
+fn projected<E: ExtField>(d: Degree, layer: Layer, draw: usize) -> Result<u32, Error> {
+    if draw >= domain_size::<E>(d, layer)? {
         return Err(Error::Shape);
     }
-    let b = layer.blowup();
+    let b = layer.blowup_ext::<E>();
     Ok(((draw % b) * d.n() + draw / b) as u32)
 }
 
-fn payload(u: ChunkValues, m: Fp3) -> [Fp; 27] {
-    let mut row = [Fp::ZERO; 27];
-    for (out, x) in row
-        .as_chunks_mut::<3>()
-        .0
-        .iter_mut()
-        .zip(u.into_iter().chain([m]))
-    {
-        out.copy_from_slice(&x.0);
+fn payload<E: ExtField>(u: ChunkValues<E>, m: E) -> Vec<Fp> {
+    let mut row = Vec::with_capacity((CHUNKS + 1) * E::LIMBS);
+    for value in u.into_iter().chain([m]) {
+        value.append(&mut row);
     }
     row
 }
 
-impl MaskedQuotient {
-    pub fn commit<H: LeafHasher>(self, rng: &mut ProofRng) -> Result<QuotientCommitment<H>, Error> {
+impl<E: ExtField> MaskedQuotient<E> {
+    pub fn commit<H: LeafHasher>(
+        self,
+        rng: &mut ProofRng,
+    ) -> Result<QuotientCommitment<H, E>, Error> {
         if rng.layer != self.layer || !H::supports(self.layer) {
             return Err(Error::Parameters);
         }
-        let leaves = rng.leaves(Tree::Quotient)?;
+        let leaves = rng.leaves_ext::<E>(Tree::Quotient)?;
         let n = self.degree.n();
-        let size = domain_size(self.degree, self.layer)?;
+        let size = domain_size::<E>(self.degree, self.layer)?;
         let mut hashes = Vec::with_capacity(size);
         let fft = Fft::new(n, false);
-        let mut columns = vec![vec![Fp3::ZERO; n]; CHUNKS + 1];
+        let mut columns = vec![vec![E::ZERO; n]; CHUNKS + 1];
         let step = root(size);
         let mut shift = W;
-        for _ in 0..self.layer.blowup() {
+        for _ in 0..self.layer.blowup_ext::<E>() {
             // Reduce modulo X^n - shift^n on this coset. Truncating at n
             // would silently drop every high masking coefficient.
             let shift_n = shift.pow(n as u64);
@@ -65,11 +63,11 @@ impl MaskedQuotient {
             {
                 values.copy_from_slice(&poly[..n]);
                 for (v, &high) in values.iter_mut().zip(&poly[n..]) {
-                    *v += high.mul_base(shift_n);
+                    *v += high.scale(shift_n);
                 }
                 let mut power = Fp::ONE;
                 for v in values.iter_mut() {
-                    *v = v.mul_base(power);
+                    *v = v.scale(power);
                     power *= shift;
                 }
                 fft.apply(values);
@@ -89,37 +87,37 @@ impl MaskedQuotient {
     }
 }
 
-impl<H: LeafHasher> QuotientCommitment<H> {
+impl<H: LeafHasher, E: ExtField> QuotientCommitment<H, E> {
     pub fn root(&self) -> H::Digest {
         self.tree.root()
     }
 
-    pub fn ood_values(&self, z: Fp3) -> ChunkValues {
+    pub fn ood_values(&self, z: E) -> ChunkValues<E> {
         self.polynomials.values(z)
     }
 
-    pub fn open(&self, draw: usize) -> Result<QuotientOpening<H>, Error> {
+    pub fn open(&self, draw: usize) -> Result<QuotientOpening<H, E>, Error> {
         let polys = &self.polynomials;
-        let index = projected(polys.degree, polys.layer, draw)?;
-        let x = W * root(domain_size(polys.degree, polys.layer)?).pow(draw as u64);
+        let index = projected::<E>(polys.degree, polys.layer, draw)?;
+        let x = W * root(domain_size::<E>(polys.degree, polys.layer)?).pow(draw as u64);
         Ok(QuotientOpening {
             blinding: self.leaves.blinding(index),
-            chunks: polys.values(Fp3::from_base(x)),
+            chunks: polys.values(E::lift(x)),
             mask: polys.mask_at(x),
             path: self.tree.open(index as usize).ok_or(Error::Shape)?,
         })
     }
 
     /// Apply the first FRI input mask in natural LDE order.
-    pub fn mask_codeword(&self, eta: Eta, deep: &mut [Fp3]) -> Result<(), Error> {
+    pub fn mask_codeword(&self, eta: Eta<E>, deep: &mut [E]) -> Result<(), Error> {
         let polys = &self.polynomials;
-        if deep.len() != domain_size(polys.degree, polys.layer)? {
+        if deep.len() != domain_size::<E>(polys.degree, polys.layer)? {
             return Err(Error::Shape);
         }
-        let mut mask = vec![Fp3::ZERO; deep.len()];
+        let mut mask = vec![E::ZERO; deep.len()];
         let mut power = Fp::ONE;
         for (v, &c) in mask.iter_mut().zip(&polys.mask) {
-            *v = c.mul_base(power);
+            *v = c.scale(power);
             power *= W;
         }
         Fft::new(deep.len(), false).apply(&mut mask);
@@ -130,14 +128,14 @@ impl<H: LeafHasher> QuotientCommitment<H> {
     }
 }
 
-pub struct QuotientOpening<H: LeafHasher> {
+pub struct QuotientOpening<H: LeafHasher, E = Fp3> {
     pub blinding: LeafBlinding,
-    pub chunks: ChunkValues,
-    pub mask: Fp3,
+    pub chunks: ChunkValues<E>,
+    pub mask: E,
     pub path: GenericMerkleProof<H>,
 }
 
-impl<H: LeafHasher> QuotientOpening<H> {
+impl<H: LeafHasher, E: ExtField> QuotientOpening<H, E> {
     /// Authenticate the entire row before supplying U to DEEP. The returned
     /// value must equal the corresponding lane of the first FRI group.
     pub fn fri_input(
@@ -146,13 +144,13 @@ impl<H: LeafHasher> QuotientOpening<H> {
         d: Degree,
         root: H::Digest,
         draw: usize,
-        eta: Eta,
-        deep: impl FnOnce(&ChunkValues) -> Fp3,
-    ) -> Result<Fp3, Error> {
-        let index = projected(d, layer, draw)?;
-        LeafDomain::new(layer, Tree::Quotient)?.verify(
+        eta: Eta<E>,
+        deep: impl FnOnce(&ChunkValues<E>) -> E,
+    ) -> Result<E, Error> {
+        let index = projected::<E>(d, layer, draw)?;
+        LeafDomain::new_ext::<E>(layer, Tree::Quotient)?.verify(
             root,
-            domain_size(d, layer)?,
+            domain_size::<E>(d, layer)?,
             index,
             self.blinding,
             &payload(self.chunks, self.mask),
@@ -163,39 +161,39 @@ impl<H: LeafHasher> QuotientOpening<H> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Eta(Fp3);
+pub struct Eta<E = Fp3>(E);
 
-impl Eta {
-    pub fn new(value: Fp3) -> Result<Self, Error> {
-        if value == Fp3::ZERO {
+impl<E: ExtField> Eta<E> {
+    pub fn new(value: E) -> Result<Self, Error> {
+        if value == E::ZERO {
             return Err(Error::ZeroEta);
         }
         Ok(Self(value))
     }
-    pub fn mix(self, mask: Fp3, deep: Fp3) -> Fp3 {
+    pub fn mix(self, mask: E, deep: E) -> E {
         mask + self.0 * deep
     }
 }
 
-pub struct DeepChallenges {
-    pub weight: Fp3,
-    pub linear: Fp3,
-    pub eta: Eta,
+pub struct DeepChallenges<E = Fp3> {
+    pub weight: E,
+    pub linear: E,
+    pub eta: Eta<E>,
 }
 
 /// Borrows the transcript from the joint commitment through OOD absorption.
-pub struct Ood<'a, T: Transcript> {
+pub struct Ood<'a, T: Transcript, E = Fp3> {
     transcript: &'a mut T,
     layer: Layer,
-    z: Fp3,
+    z: E,
 }
 
-impl<'a, T: Transcript> Ood<'a, T> {
+impl<'a, E: ExtField, T: ExtTranscript<E>> Ood<'a, T, E> {
     pub fn draw(transcript: &'a mut T, layer: Layer, joint_root: T::Digest) -> Result<Self, Error> {
         transcript.absorb_digest(joint_root);
-        let z = transcript.squeeze_fp3();
+        let z = E::squeeze(transcript);
         // Preserve the existing first-try predicate for recursive replay.
-        if z.0[2] == Fp::ZERO {
+        if !z.valid_ood() {
             return Err(Error::Sampling);
         }
         Ok(Self {
@@ -205,17 +203,17 @@ impl<'a, T: Transcript> Ood<'a, T> {
         })
     }
 
-    pub fn point(&self) -> Fp3 {
+    pub fn point(&self) -> E {
         self.z
     }
 
     /// Absorb one vector in current/U/NEXT order. M has no OOD claim.
     pub fn finish(
         self,
-        current: &[Fp3],
-        chunks: &ChunkValues,
-        next: &[Fp3],
-    ) -> Result<DeepChallenges, Error> {
+        current: &[E],
+        chunks: &ChunkValues<E>,
+        next: &[E],
+    ) -> Result<DeepChallenges<E>, Error> {
         let widths = match self.layer {
             Layer::L0 => (216 + 66 + 12, 99),
             Layer::L1a => (185 + 62 + 7, 38),
@@ -226,11 +224,11 @@ impl<'a, T: Transcript> Ood<'a, T> {
             return Err(Error::Shape);
         }
         let t = self.transcript;
-        t.absorb_fp3_slice(&[current, chunks, next].concat());
+        t.absorb_ext_slice(&[current, chunks, next].concat());
         Ok(DeepChallenges {
-            weight: t.squeeze_fp3(),
-            linear: t.squeeze_fp3(),
-            eta: Eta::new(t.squeeze_fp3())?,
+            weight: E::squeeze(t),
+            linear: E::squeeze(t),
+            eta: Eta::new(E::squeeze(t))?,
         })
     }
 }
