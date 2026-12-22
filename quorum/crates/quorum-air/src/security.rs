@@ -1,12 +1,13 @@
 //! Finite classical Johnson error budget for the four-layer profile.
 use crate::{QuorumFoldAir, QuorumL1bAir, l1a, l1b, wrap};
-use pq_field::P;
-use quorum_zk::{Capacity, Layer, stark::ood_len};
-use stark_core::{Air, Params};
+use pq_field::{Fp3, P};
+use quorum_zk::{Capacity, Layer, stark::ood_len_ext};
+use stark_core::{Air, ExtField, security::ChallengeField};
 
 /// Interactive finite-error estimate, conditional on the blinded batching argument.
 #[derive(Debug)]
 pub struct SoundnessReport {
+    pub field: ChallengeField,
     pub rate: f64,
     pub finite_query_bits: f64,
     pub composition_error: f64,
@@ -17,14 +18,21 @@ pub struct SoundnessReport {
     pub total_error: f64,
     pub proven_johnson_bits: f64,
 }
-fn report<A: Air>(params: Params, layer: Layer) -> SoundnessReport {
-    let d = layer.degree();
+
+/// Finite Johnson soundness report for an AIR parameterized over `E`.
+pub fn report<A: Air<E>, E: ExtField>(layer: Layer) -> SoundnessReport {
+    report_projected::<A, E, E>(layer)
+}
+
+fn report_projected<A: Air<F>, F: ExtField, E: ExtField>(layer: Layer) -> SoundnessReport {
+    let params = layer.params_ext::<E>();
+    let d = layer.degree_ext::<E>();
     assert_eq!(params.final_len, d.final_len(layer.folds()).unwrap());
     let domain = (d.n() * params.blowup) as f64;
     let k = d.k() as f64;
     let rate = k / domain;
-    let size = (P as f64).powi(3);
-    let batch = A::NUM_CONSTRAINTS.max(ood_len::<A>()) as f64;
+    let size = E::FIELD.size();
+    let batch = A::NUM_CONSTRAINTS.max(ood_len_ext::<A, F>()) as f64;
     let m = 4.0;
     let list = m / (rate - 2.0 * m / domain);
     let finite = (rate.sqrt() * (1.0 + 0.5 / m)).powi(params.queries as i32)
@@ -36,13 +44,14 @@ fn report<A: Air>(params: Params, layer: Layer) -> SoundnessReport {
         + ((A::MAX_DEGREE as f64 + 1.0) * k + 2.0) * list.powi(2)
             / (size - size / P as f64 - 2.0 * domain - k);
     // Charge a further proximity gap for the affine batch and a collision
-    // among candidate pairs for a fresh nonzero cubic challenge.
+    // among candidate pairs for a fresh nonzero extension challenge.
     let masking_error = gap / 3.0 + list.powi(2) / (size - 1.0);
     let arities = layer.folds().iter().sum::<usize>() as f64;
     let fri_error = gap / 6.0 + (2.0 * m + 1.0) * (domain + 1.0) * arities / (rate.sqrt() * size);
     let total_error =
         finite + composition_error + proximity_error + deep_error + masking_error + fri_error;
     SoundnessReport {
+        field: E::FIELD,
         rate,
         finite_query_bits: -finite.log2(),
         composition_error,
@@ -55,28 +64,25 @@ fn report<A: Air>(params: Params, layer: Layer) -> SoundnessReport {
     }
 }
 pub fn l0() -> SoundnessReport {
-    report::<slh_air::SlhAir>(crate::l0::SLH_L0_PARAMS, Layer::L0)
+    report::<slh_air::SlhAir, Fp3>(Layer::L0)
 }
 
 pub fn l1a() -> SoundnessReport {
-    report::<QuorumFoldAir>(l1a::PARAMS, Layer::L1a)
+    report::<QuorumFoldAir, Fp3>(Layer::L1a)
 }
 
 pub fn l1b<const M: usize>() -> SoundnessReport {
     assert!(l1b::Capacity::from_m(M).is_ok());
-    report::<QuorumL1bAir<M>>(
-        l1b::L1_PARAMS,
-        Layer::L1b(match M {
-            4 => Capacity::C16,
-            16 => Capacity::C64,
-            _ => Capacity::C128,
-        }),
-    )
+    report::<QuorumL1bAir<M>, Fp3>(Layer::L1b(match M {
+        4 => Capacity::C16,
+        16 => Capacity::C64,
+        _ => Capacity::C128,
+    }))
 }
 
 /// The outer AIR has the same proof parameters and dimensions for every capacity.
 pub fn l2() -> SoundnessReport {
-    report::<wrap::QuorumWrapAir<4>>(wrap::L2_PARAMS, Layer::L2)
+    report::<wrap::QuorumWrapAir<4>, Fp3>(Layer::L2)
 }
 
 pub struct Budget {
@@ -86,19 +92,59 @@ pub struct Budget {
 
 impl Budget {
     pub fn meets_minimum(&self) -> bool {
-        self.union_bits > 101.0 && self.layers.iter().all(|l| l.proven_johnson_bits >= 102.0)
+        if self.layers[0].field == ChallengeField::Quartic {
+            self.union_bits >= 160.0 && self.layers.iter().all(|l| l.proven_johnson_bits >= 160.0)
+        } else {
+            self.union_bits > 101.0 && self.layers.iter().all(|l| l.proven_johnson_bits >= 102.0)
+        }
     }
 }
 
 pub fn budget<const M: usize>() -> Budget {
-    let layers = [l0(), l1a(), l1b::<M>(), l2()];
+    budget_for_airs::<M, slh_air::SlhAir, QuorumFoldAir, QuorumL1bAir<M>, wrap::QuorumWrapAir<4>, Fp3>(
+    )
+}
+
+/// Four-layer finite Johnson budget for AIRs natively parameterized over `E`.
+pub fn budget_for_airs<
+    const M: usize,
+    L0: Air<E>,
+    L1a: Air<E>,
+    L1b: Air<E>,
+    L2: Air<E>,
+    E: ExtField,
+>() -> Budget {
+    budget_projected::<M, L0, L1a, L1b, L2, E, E>()
+}
+
+fn budget_projected<
+    const M: usize,
+    L0: Air<F>,
+    L1a: Air<F>,
+    L1b: Air<F>,
+    L2: Air<F>,
+    F: ExtField,
+    E: ExtField,
+>() -> Budget {
+    assert!(l1b::Capacity::from_m(M).is_ok());
+    let cap = match M {
+        4 => Capacity::C16,
+        16 => Capacity::C64,
+        _ => Capacity::C128,
+    };
+    let layers = [
+        report_projected::<L0, F, E>(Layer::L0),
+        report_projected::<L1a, F, E>(Layer::L1a),
+        report_projected::<L1b, F, E>(Layer::L1b(cap)),
+        report_projected::<L2, F, E>(Layer::L2),
+    ];
     let groups = M as f64;
     let slots = (l1a::SLOT_COUNT * M) as f64;
     // Include cleared-denominator degrees, lookup poles and public Horner batching.
     let lookup = (slots * 276.0 * slh_air::SLH_L0_ROWS as f64
-        + slots * (48.0 * l1a::PERIOD as f64 + QuorumFoldAir::PUBLIC_INPUTS_LEN as f64)
-        + groups * (48.0 * l1b::L1B_PERIOD as f64 + QuorumL1bAir::<M>::PUBLIC_INPUTS_LEN as f64))
-        / (P as f64).powi(3);
+        + slots * (48.0 * l1a::PERIOD as f64 + L1a::PUBLIC_INPUTS_LEN as f64)
+        + groups * (48.0 * l1b::L1B_PERIOD as f64 + L1b::PUBLIC_INPUTS_LEN as f64))
+        / E::FIELD.size();
     let error = slots * layers[0].total_error
         + groups * layers[1].total_error
         + layers[2].total_error
@@ -110,6 +156,113 @@ pub fn budget<const M: usize>() -> Budget {
     }
 }
 
+/// Projection at the current cubic AIR dimensions, including the blinded rate
+/// (n+r)/(nB), affine mask and lookup terms. Switch to [budget_for_airs] once
+/// the layer AIRs implement `Air<Fp4>`.
+pub fn budget_ext<const M: usize, E: ExtField>() -> Budget {
+    budget_projected::<
+        M,
+        slh_air::SlhAir,
+        QuorumFoldAir,
+        QuorumL1bAir<M>,
+        wrap::QuorumWrapAir<4>,
+        Fp3,
+        E,
+    >()
+}
+
 pub fn union_bits<const M: usize>() -> f64 {
     budget::<M>().union_bits
+}
+
+#[test]
+fn quartic_masking_and_full_capacity_union() {
+    use pq_field::Fp4;
+    let mut budget = budget_ext::<32, Fp4>();
+    let size = (P as f64).powi(4);
+    for (r, layer) in
+        budget
+            .layers
+            .iter()
+            .zip([Layer::L0, Layer::L1a, Layer::L1b(Capacity::C128), Layer::L2])
+    {
+        let d = layer.degree_ext::<Fp4>();
+        let domain = (d.n() * layer.blowup_ext::<Fp4>()) as f64;
+        let rate = d.k() as f64 / domain;
+        let list = 4.0 / (rate - 8.0 / domain);
+        let gap = 4.5f64.powi(7) * domain.powi(2) / (rate.powf(1.5) * size);
+        assert_eq!(r.rate, rate);
+        assert_eq!(r.masking_error, gap / 3.0 + list.powi(2) / (size - 1.0));
+    }
+    assert!(budget.meets_minimum());
+    assert!(
+        (160.95..160.97).contains(&budget.union_bits),
+        "{}",
+        budget.union_bits
+    );
+    budget.union_bits = 159.99;
+    assert!(!budget.meets_minimum());
+    budget.union_bits = 160.0;
+    budget.layers[0].proven_johnson_bits = 159.99;
+    assert!(!budget.meets_minimum());
+}
+
+#[test]
+fn report_tracks_widened_quartic_air_ood_openings() {
+    use air::Field;
+    use pq_field::Fp4;
+    use stark_core::Frame;
+
+    struct Mirror<A>(core::marker::PhantomData<A>);
+    impl<A: Air> Air<Fp4> for Mirror<A> {
+        const DOMAIN: &'static [u8] = A::DOMAIN;
+        const MAIN_COLS: usize = A::MAIN_COLS;
+        const PREP_COLS: usize = A::PREP_COLS;
+        const AUX_COLS: usize = A::AUX_COLS;
+        const NEXT_COLS: &'static [usize] = A::NEXT_COLS;
+        const NUM_CONSTRAINTS: usize = A::NUM_CONSTRAINTS;
+        const PUBLIC_INPUTS_LEN: usize = A::PUBLIC_INPUTS_LEN;
+        const MAX_DEGREE: usize = A::MAX_DEGREE;
+        fn eval_constraints<F: Field>(&self, _: Frame<'_, F>, _: impl FnMut(F)) {}
+    }
+
+    struct WideL2;
+    impl Air<Fp4> for WideL2 {
+        const DOMAIN: &'static [u8] = wrap::QuorumWrapAir::<4>::DOMAIN;
+        const MAIN_COLS: usize = wrap::QuorumWrapAir::<4>::MAIN_COLS + 50;
+        const PREP_COLS: usize = wrap::QuorumWrapAir::<4>::PREP_COLS;
+        const AUX_COLS: usize = wrap::QuorumWrapAir::<4>::AUX_COLS;
+        const NEXT_COLS: &'static [usize] = &[0; 60];
+        const NUM_CONSTRAINTS: usize = wrap::QuorumWrapAir::<4>::NUM_CONSTRAINTS;
+        const PUBLIC_INPUTS_LEN: usize = wrap::QuorumWrapAir::<4>::PUBLIC_INPUTS_LEN;
+        const MAX_DEGREE: usize = wrap::QuorumWrapAir::<4>::MAX_DEGREE;
+        fn eval_constraints<F: Field>(&self, _: Frame<'_, F>, _: impl FnMut(F)) {}
+    }
+
+    type BaseL2 = Mirror<wrap::QuorumWrapAir<4>>;
+    let base_ood = ood_len_ext::<BaseL2, Fp4>();
+    let wide_ood = ood_len_ext::<WideL2, Fp4>();
+    assert_eq!((base_ood, wide_ood), (123, 188));
+
+    let base = report::<BaseL2, Fp4>(Layer::L2);
+    let wide = report::<WideL2, Fp4>(Layer::L2);
+    // Proximity error scales linearly with (batch + 1) where batch = max(constraints, ood_len_ext).
+    let expected_ratio = (wide_ood as f64 + 1.0) / (base_ood as f64 + 1.0);
+    assert!(
+        (wide.proximity_error / base.proximity_error - expected_ratio).abs() < 1e-12,
+        "{} vs {expected_ratio}",
+        wide.proximity_error / base.proximity_error
+    );
+    assert!(wide.deep_error > base.deep_error);
+    assert!(wide.proven_johnson_bits < base.proven_johnson_bits);
+
+    type BaseL0 = Mirror<slh_air::SlhAir>;
+    type BaseL1a = Mirror<QuorumFoldAir>;
+    type BaseL1b = Mirror<QuorumL1bAir<32>>;
+    let projected = budget_ext::<32, Fp4>();
+    let native = budget_for_airs::<32, BaseL0, BaseL1a, BaseL1b, BaseL2, Fp4>();
+    let widened = budget_for_airs::<32, BaseL0, BaseL1a, BaseL1b, WideL2, Fp4>();
+    assert_eq!(native.union_bits, projected.union_bits);
+    assert!(widened.union_bits < native.union_bits);
+    assert!(widened.meets_minimum());
 }

@@ -1,38 +1,4 @@
 use super::*;
-pub trait Scalar: Field + Send + Sync {
-    fn transform(fft: &Fft, v: &mut [Self]);
-    fn scale(self, v: Fp) -> Self;
-    fn weighted(self, weight: Fp3) -> Fp3;
-    fn append(self, out: &mut Vec<Fp>);
-}
-impl Scalar for Fp {
-    fn transform(fft: &Fft, v: &mut [Self]) {
-        fft.apply(v)
-    }
-    fn scale(self, v: Fp) -> Self {
-        self * v
-    }
-    fn weighted(self, weight: Fp3) -> Fp3 {
-        weight.mul_base(self)
-    }
-    fn append(self, out: &mut Vec<Fp>) {
-        out.push(self)
-    }
-}
-impl Scalar for Fp3 {
-    fn transform(fft: &Fft, v: &mut [Self]) {
-        fft.apply(v)
-    }
-    fn scale(self, v: Fp) -> Self {
-        self.mul_base(v)
-    }
-    fn weighted(self, weight: Fp3) -> Fp3 {
-        self * weight
-    }
-    fn append(self, out: &mut Vec<Fp>) {
-        out.extend(self.0)
-    }
-}
 pub fn parallel<T: Send>(out: &mut [T], f: impl Fn(usize, &mut T) + Sync) {
     chunks(out, |start, part| {
         for (j, item) in part.iter_mut().enumerate() {
@@ -59,11 +25,11 @@ pub fn chunks<T: Send>(out: &mut [T], run: impl Fn(usize, &mut [T]) + Sync) {
 pub fn horner<F: Field>(coeff: &[F], x: F) -> F {
     coeff.iter().rev().fold(F::default(), |acc, &c| acc * x + c)
 }
-pub fn unshift(v: &mut [Fp3], offset: Fp) {
+pub fn unshift<E: ExtField>(v: &mut [E], offset: Fp) {
     let mut power = Fp::ONE;
     let step = offset.inv().unwrap();
     for x in v {
-        *x = x.mul_base(power);
+        *x = x.scale(power);
         power *= step;
     }
 }
@@ -72,7 +38,7 @@ pub fn interpolate<F: Scalar>(cols: &mut Columns<F>, n: usize) -> Result<()> {
         return Err(Error::Shape);
     }
     let fft = Fft::new(n, true);
-    parallel(cols, |_, col| F::transform(&fft, col));
+    parallel(cols, |_, col| fft.apply(col));
     Ok(())
 }
 pub fn coset<F: Scalar>(cols: &[Vec<F>], fft: &Fft, shift: Fp, out: &mut Columns<F>) {
@@ -92,7 +58,7 @@ pub fn coset<F: Scalar>(cols: &[Vec<F>], fft: &Fft, shift: Fp, out: &mut Columns
         for (i, &v) in cols[j][factors.len()..].iter().enumerate() {
             col[i] = col[i] + v.scale(high * factors[i]);
         }
-        F::transform(fft, col);
+        fft.apply(col);
     });
 }
 /// Natural index i = coset + B * row. Commit in coset order.

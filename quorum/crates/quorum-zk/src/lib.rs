@@ -2,7 +2,9 @@
 #![forbid(unsafe_code)]
 
 pub mod stark;
-pub use stark::{BlindedProof, prove_blinded, verify_blinded};
+pub use stark::{
+    BlindedProof, prove_blinded, prove_blinded_ext, verify_blinded, verify_blinded_ext,
+};
 mod fri;
 mod leaf;
 mod params;

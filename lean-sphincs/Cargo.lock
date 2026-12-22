@@ -12,6 +12,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fp4-goldilocks"
+version = "0.4.0"
+
+[[package]]
 name = "keccak-air"
 version = "0.1.0"
 dependencies = [
@@ -75,6 +79,7 @@ name = "stark-core"
 version = "0.1.0"
 dependencies = [
  "air",
+ "fp4-goldilocks",
  "pq-field",
  "pq-hash",
  "pq-sig",
