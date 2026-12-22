@@ -77,7 +77,7 @@ In the star verifier, [`QuorumRecursiveVerifier`](contracts/src/QuorumRecursiveV
 
 See the [build profiles](foundry.toml) and the [runtime checker](scripts/check_runtime.py) for the 24,576-byte contract limit and cross-fork parity checks.
 
-[`ZeroDkgQuorumController(verifier, initialRootHi, initialRootLo, initialPolicy)`](contracts/src/ZeroDkgQuorumController.sol) pins the verifier address and runtime code hash. It rejects empty or `0xef01`-prefixed code at construction and rechecks the code hash before authorization. Execution, cancellation and rotation bind the chain, controller, program, active roster and policy. Execution and cancellation share a nonce map that persists across rotations.
+[`ZeroDkgQuorumController(verifier, initialRootHi, initialRootLo, initialPolicy)`](contracts/src/ZeroDkgQuorumController.sol) pins the verifier address and runtime code hash. It rejects empty or `0xef01`-prefixed code at construction and rechecks the code hash before authorization. Execution, cancellation and rotation bind the chain, controller, program, active roster and policy. Execution and cancellation share a nonce map that persists across rotations. `execute` reverts with `TargetHasNoCode()` when it carries calldata for an address without code, including precompiles, so the nonce stays unused. Plain value transfers with empty calldata are unaffected.
 
 ## Classical soundness budget
 

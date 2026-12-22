@@ -17,6 +17,7 @@ contract ZeroDkgQuorumController {
     error InvalidPolicy();
     error InvalidEpoch();
     error InvalidTarget();
+    error TargetHasNoCode();
     error InvalidCalldata();
     error OutsideValidityWindow();
     error NonceUsed();
@@ -58,7 +59,7 @@ contract ZeroDkgQuorumController {
 
     uint256 private constant GAS_RESERVE = 50_000;
     // Conservative forwarding budget even for a cold value transfer to a new account.
-    // Applying it uniformly avoids probing the target before the EIP-150 check.
+    // Applying it uniformly keeps the EIP-150 check independent of the target's account state.
     uint256 private constant CALL_OVERHEAD = 250_000;
 
     address public immutable VERIFIER;
@@ -96,6 +97,9 @@ contract ZeroDkgQuorumController {
         if (action.target == address(this) || action.target == address(5)) revert InvalidTarget();
         if (block.timestamp < action.validAfter || block.timestamp > action.validUntil) revert OutsideValidityWindow();
         if (keccak256(data) != action.calldataHash) revert InvalidCalldata();
+        // A CALL to an address without code succeeds and would consume the nonce without running the action.
+        // Precompiles have no code either, so only plain value transfers can reach them.
+        if (data.length != 0 && action.target.code.length == 0) revert TargetHasNoCode();
         bytes32 digest = keccak256(
             abi.encode(
                 Wire.ACTION_TAG,
