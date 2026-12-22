@@ -1,3 +1,6 @@
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::time::Instant;
+
 use lean_sphincs_air::prove_lean_sphincs_l0;
 use lean_sphincs_recursion::*;
 use pq_field::{Fp, Fp3};
@@ -50,7 +53,12 @@ fn real_proofs_and_mutations() {
         };
         assert_eq!(st.verify_profile(other, &proof), Err(Error::Shape));
         if profile == Profile::Recursive {
-            check_schedule(&L1a::new(pad).unwrap(), &proof, &st);
+            check_schedule(
+                &L1a::new(pad).unwrap(),
+                &proof,
+                &st,
+                std::env::var("LEAN_SPHINCS_FULL_REPLAY").as_deref() == Ok("1"),
+            );
         }
         assert_eq!(t.betas.len(), 4);
         assert_eq!(t.draws.len(), profile.params().queries);
@@ -98,7 +106,35 @@ fn real_proofs_and_mutations() {
     }
 }
 
-fn check_schedule(air: &L1a, proof: &lean_sphincs_air::LeanSphincsProof, statement: &L0Statement) {
+fn upstream_statement() -> L0Statement {
+    let (pk, msg, _) = common::split(common::VALID[0]);
+    L0Statement {
+        pk: *pk,
+        msg: *msg,
+        pad: DomainPad::Keccak256,
+    }
+}
+
+#[test]
+#[ignore = "full recursive proof of the upstream key0_0 fixture"]
+fn upstream_full_replay() {
+    let st = upstream_statement();
+    let start = Instant::now();
+    let proof = st
+        .prove_recursive(common::split(common::VALID[0]).2)
+        .unwrap();
+    LeanSphincsL0Transcript::replay_profile(Profile::Recursive, &st, &proof).unwrap();
+    eprintln!("Recursive L0 proved and verified in {:?}", start.elapsed());
+    check_schedule(&L1a::new(st.pad).unwrap(), &proof, &st, true);
+    eprintln!("End-to-end replay took {:?}", start.elapsed());
+}
+
+fn check_schedule(
+    air: &L1a,
+    proof: &lean_sphincs_air::LeanSphincsProof,
+    statement: &L0Statement,
+    full: bool,
+) {
     let children = core::array::from_fn(|_| proof.clone());
     let public = statement.public_words().repeat(4);
     let mut trace = Trace::new(air, &children, &public);
@@ -125,7 +161,7 @@ fn check_schedule(air: &L1a, proof: &lean_sphincs_air::LeanSphincsProof, stateme
     let fixed = trace.row(FIXED);
     trace.mutate(fixed, 118, trace.main[118][fixed] + Fp::ONE, &[134]);
     eprintln!("L1a single-cell checks passed");
-    if std::env::var("LEAN_SPHINCS_FULL_REPLAY").as_deref() == Ok("1") {
+    if full {
         let start = std::time::Instant::now();
         let main = trace.main;
         drop(trace.aux);
@@ -163,7 +199,72 @@ fn check_schedule(air: &L1a, proof: &lean_sphincs_air::LeanSphincsProof, stateme
             "L1b single-cell checks passed, full recursive stage took {:?}",
             start.elapsed()
         );
+        drop(trace.aux);
+        // Optional column-major checkpoint to measure L1b RSS in a fresh process.
+        if statement.pad == DomainPad::Keccak256
+            && let Some(path) = std::env::var_os("LEAN_SPHINCS_L1B_TRACE")
+        {
+            let mut out = BufWriter::new(std::fs::File::create_new(path).unwrap());
+            for word in trace.main.iter().flatten() {
+                out.write_all(&word.to_be_bytes()).unwrap();
+            }
+            out.flush().unwrap();
+        }
+        prove_l1b(statement, &parent, trace.main);
     }
+}
+
+#[test]
+#[ignore = "requires LEAN_SPHINCS_L1B_TRACE from upstream_full_replay"]
+fn isolated_l1b() {
+    let st = upstream_statement();
+    let parent = L1b::<4>::new(st.pad, &L1a::key(st.pad)).unwrap();
+    let path = std::env::var_os("LEAN_SPHINCS_L1B_TRACE").unwrap();
+    let mut input = BufReader::new(std::fs::File::open(path).unwrap());
+    let mut main = vec![vec![Fp::ZERO; L1b::<4>::ROWS]; L1b::<4>::MAIN_COLS];
+    for word in main.iter_mut().flatten() {
+        let mut bytes = [0; 8];
+        input.read_exact(&mut bytes).unwrap();
+        *word = Fp::from_canonical_checked(u64::from_be_bytes(bytes)).unwrap();
+    }
+    assert_eq!(input.read(&mut [0]).unwrap(), 0);
+    prove_l1b(&st, &parent, main);
+}
+
+fn prove_l1b(st: &L0Statement, parent: &L1b<4>, main: Columns<Fp>) {
+    let mut pairs = [(st.pk, st.msg); 16];
+    let batch = BatchStatement {
+        pad: st.pad,
+        pairs: &pairs,
+    };
+    let public = batch.padded_words::<4>().unwrap();
+    let start = Instant::now();
+    let cache = parent.preprocess().unwrap();
+    let key = cache.key();
+    let prep = start.elapsed();
+    let proof = stark_core::prove(parent, &cache, &public, main).unwrap();
+    let elapsed = start.elapsed();
+    drop(cache);
+    let bytes = proof.to_bytes().len();
+    let child_key = L1a::key(st.pad);
+    let verify = Instant::now();
+    let outer = L2Statement::replay::<4>(&batch, &child_key, &key, &proof).unwrap();
+    let verified = verify.elapsed();
+    assert_eq!(outer.public_inputs_hash, batch.public_inputs_hash());
+    let slots = l2_slots::<4>().unwrap();
+    assert_eq!(slots, 198);
+    assert!(slots <= SLOTS_PER_QUERY);
+    eprintln!(
+        "L1b prep={prep:?} prove={:?} combined={elapsed:?} bytes={bytes} L2 replay={verified:?} slots={slots}/{SLOTS_PER_QUERY} queries={}",
+        elapsed - prep,
+        proof.queries.len()
+    );
+    pairs[15].1[39] ^= 1;
+    let bad = BatchStatement {
+        pad: st.pad,
+        pairs: &pairs,
+    };
+    assert!(L2Statement::replay::<4>(&bad, &child_key, &key, &proof).is_err());
 }
 
 // Fixed schedule selector offsets and zero-based AIR residuals are pinned

@@ -77,3 +77,5 @@ mod outer;
 mod soundness;
 pub use outer::*;
 pub use soundness::*;
+
+pub mod bridge_gate;

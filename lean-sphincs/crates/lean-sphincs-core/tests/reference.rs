@@ -117,3 +117,23 @@ fn complete_python_trace() {
         "1240a7c7495bcea311b20a5579c5915e893ca6880ad96c69228925268ea47026"
     );
 }
+
+// ethereum/lean-sphincs b8baf1b, evm/sphincs.py and test_python_key0_0.
+// Compare the raw first absorb block, independent of the Solidity ABI.
+#[test]
+fn b8baf1b_framing() {
+    assert_eq!((N, LAYERS, K, A), (20, [5, 5, 20], 17, 10));
+    assert_eq!((V, W, T), (40, 16, 375));
+    assert_eq!((PK_LEN, MSG_LEN, SIG_LEN, SEED_LEN), (40, 40, 6772, 32));
+    let (pk, msg, sig) = split(FIRST);
+    let mut block = [0; 136];
+    block[..20].copy_from_slice(&sig[..20]);
+    block[20..60].copy_from_slice(pk);
+    block[60..80].copy_from_slice(b"\x00\x12leanSPHINCS:160-v1");
+    block[80..120].copy_from_slice(msg);
+    block[120] = 0x01;
+    block[135] = 0x80;
+    let trace = verify_with_trace(pk, msg, sig).unwrap();
+    assert_eq!(trace.permutations[0].tag, CallTag::MessageDigest);
+    assert_eq!(trace.permutations[0].block, block);
+}
