@@ -4,9 +4,9 @@ pragma solidity =0.8.30;
 library QuorumRuntime {
     bytes32 internal constant PROGRAM_ID = 0xbbbd2665219018f248fb1c9f4dada14c3af0b44de983362fd56beb883735ed56;
 
-    bytes32 internal constant TRANSCRIPT_HASH = 0x5f31ffc8676453d1eef436631d8dbecba24350e369c0328b8db07359321e8274;
-    bytes32 internal constant WRAP_BINDING_HASH = 0xb6b15c3b319972b1703a836082418a15577b06d88574195ddb1810a261e04e83;
-    bytes32 internal constant WRAP_AIR_HASH = 0x517830eeef3e62451e5127ad201f06f929c136903d95fd77cd02634b6a98b5e4;
-    bytes32 internal constant REC_HASH = 0xc32822736ab7e20c3e4062a7cfc3e3f910b997e8a604a1789e1e0a390190fbde;
-    bytes32 internal constant FOLD_HASH = 0x04ec9a6d0942f55742702b4703b95930190eab63b75efc5430cb78ffc3108e8a;
+    bytes32 internal constant TRANSCRIPT_HASH = 0x1573655264ddd9d682c64f99cd005d9938c2b058c476ee719a17d7752d134404;
+    bytes32 internal constant WRAP_BINDING_HASH = 0x09f32df376c9f26429977058fc0584c080f1066ff8d8488155cbac35f9cd11e0;
+    bytes32 internal constant WRAP_AIR_HASH = 0x597c6dabd3eb3baf59bed7edbb1432b6bb5f6873948e2764eaf9dcb7839f47db;
+    bytes32 internal constant REC_HASH = 0x1c4135d3ac0b210b74a6831409b850388b64b6556b598c28ceb592ce176b8953;
+    bytes32 internal constant FOLD_HASH = 0x494ef371b0b85f22a5322601ec83a46c2fe0d504a4d8f856faf24db7641445d6;
 }

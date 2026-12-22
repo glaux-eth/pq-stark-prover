@@ -58,33 +58,48 @@ const DOT2: &str =
                     mod(add(g, add(add(mul(a, z), mul(b, y)), mul(c, x))), P)))
             }
 ";
-const QUOTIENT8: &str =
-    "    // Eight low-to-high quotient chunks times the vanishing polynomial. Pairs of
-    // Horner steps fit without an intermediate reduction (less than 2^200).
+const QUOTIENT8: &str = r#"    // Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).
+    function isCanonicalFp3(uint256 value) internal pure returns (bool valid) {
+        assembly ("memory-safe") {
+            // Subtract from three packed copies of P - 1. The lowest limb
+            // exceeding P - 1 borrows from the next limb, flipping its low
+            // bit relative to value because every bound limb is even.
+            let bound := 0xffffffff00000000ffffffff00000000ffffffff00000000
+            let borrows := 0x1000000000000000100000000000000010000000000000000
+            valid := iszero(or(shr(192, value), and(xor(sub(bound, value), value), borrows)))
+        }
+    }
+
+    // Horner on eight low-to-high chunks, then multiply by zn - 1.
     function quotient8(bytes calldata ood, uint256 start, uint256 zn) internal pure returns (uint256 value) {
-        assembly (\"memory-safe\") {
+        assembly ("memory-safe") {
             let d := add(ood.offset, mul(24, start))
             let x := shr(128, zn)
             let y := and(shr(64, zn), MASK)
             let z := and(zn, MASK)
+            let twiceY := shl(1, y)
+            let twiceZ := shl(1, z)
             let c := calldataload(add(d, 168))
             let a := shr(192, c)
             let b := and(shr(128, c), MASK)
             c := and(shr(64, c), MASK)
+            // squareN supplies 64-bit zn limbs. With M = 2^64 - 1,
+            // one step bounds (a,b,c) by (5M^2+M, 4M^2+M, 3M^2+M).
+            // The second step is at most 19M^3+5M^2+M < 2^197.
             for { let ptr := add(d, 168) } gt(ptr, add(d, 24)) {} {
                 ptr := sub(ptr, 48)
                 {
                     let k := calldataload(add(ptr, 24))
-                    let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
-                    let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                    let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
+                    let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                     c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
                     a := u
                     b := h
                 }
                 {
                     let k := calldataload(ptr)
-                    let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
-                    let h := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)
+                    let u := mod(add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY))), P)
+                    let h := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ))), P)
                     c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
                     a := u
                     b := h
@@ -92,18 +107,20 @@ const QUOTIENT8: &str =
             }
             {
                 let k := calldataload(d)
-                let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
-                let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
+                let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                 c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
+                // x + P - 1 <= 2M, so the final product is at most
+                // 24M^3+6M^2 < 2^197 even without reducing x first.
                 x := add(x, sub(P, 1))
                 value := or(shl(128,
-                    mod(add(mul(u, x), shl(1, add(mul(h, z), mul(c, y)))), P)), or(shl(64,
-                    mod(add(add(mul(u, y), mul(h, x)), shl(1, mul(c, z))), P)),
+                    mod(add(add(mul(u, x), mul(h, twiceZ)), mul(c, twiceY)), P)), or(shl(64,
+                    mod(add(add(mul(u, y), mul(h, x)), mul(c, twiceZ)), P)),
                     mod(add(add(mul(u, z), mul(h, y)), mul(c, x)), P)))
             }
         }
     }
-";
+"#;
 const QUOTIENT_START: usize = L1B_AUX_START + L1B_AUX;
 const NEXT_START: usize = L1B_OOD - L1B_NEXT.len();
 const Z: usize = L1B_OOD;
@@ -437,14 +454,31 @@ fn poseidon_taps(out: &mut String, wrap_totals: Option<usize>) {
     .unwrap();
 }
 
-// The baseline Horner loop as a function over [end, ptr), packed in 85-bit
-// lanes. Its first step of each pair stays below 2^131 and its second below 2^198.
+fn quorum_horner() -> String {
+    HORNER
+        .replace(
+            "// The leading residual starts Horner. Pairs of steps fit\n                // without an intermediate reduction (less than 2^220).",
+            "// Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).\n                // For M = 2^64 - 1 and L = 2^85 - 1, the point limbs are at\n                // most M and residual limbs at most L. Starting with lanes <= L,\n                // the first step bounds the lanes by L*(5M+1, 4M+1, 3M+1).\n                // The second is bounded by L*(19M^2+5M+1) < 2^218.",
+        )
+        .replace(
+            "let z := and(alpha,WIDE)",
+            "let z := and(alpha,WIDE)\n                let twiceY := shl(1,y)\n                let twiceZ := shl(1,z)",
+        )
+        .replace(
+            "add(mul(a,x),shl(1,add(mul(b,z),mul(c,y))))",
+            "add(add(mul(a,x),mul(b,twiceZ)),mul(c,twiceY))",
+        )
+        .replace("shl(1,mul(c,z))", "mul(c,twiceZ)")
+}
+
+// The wrapping evaluator uses the same loop over [end, ptr) and packs its
+// result in 85-bit lanes for the following products.
 fn horner_function(out: &mut String) {
     const SUM: &str = "sum := or(shl(128,a),or(shl(64,b),c))";
     assert!(HORNER.contains(SUM));
     out.push_str("            function horner(ptr,end,point) -> out {\n");
     out.push_str(
-        &HORNER
+        &quorum_horner()
             .replace("10784", "end")
             .replace("alpha", "point")
             .replace(SUM, "out := or(shl(170,a),or(shl(85,b),c))"),
@@ -755,7 +789,7 @@ fn evaluator(trace: &Trace, base: bool) -> String {
         addr(INPUTS + residual_count)
     )
     .unwrap();
-    out.push_str(&HORNER.replace("10784", &addr(INPUTS).to_string()));
+    out.push_str(&quorum_horner().replace("10784", &addr(INPUTS).to_string()));
     out.push_str("            }\n        }\n    }\n    // forgefmt: disable-end\n}\n");
     out
 }
@@ -802,7 +836,6 @@ fn wrap_evaluator() -> String {
     let words = totals + 4;
     let mut out = format!(
         r#"{HEADER}import {{QuorumPrecomputed as A}} from "./QuorumPrecomputed.sol";
-import {{GoldilocksExt3 as F}} from "stark-lib/GoldilocksExt3.sol";
 
 contract QuorumWrapAirEval {{
     // forgefmt: disable-start
@@ -813,7 +846,7 @@ contract QuorumWrapAirEval {{
     function evaluate(uint256[119] calldata binding, bytes calldata ood, uint256 z, uint256 alpha)
         external pure returns (bool)
     {{
-        if (ood.length != {} || uint64(z) == 0 || !F.isCanonical(z) || !F.isCanonical(alpha)) return false;
+        if (ood.length != {} || uint64(z) == 0 || !A.isCanonicalFp3(z) || !A.isCanonicalFp3(alpha)) return false;
         uint256[] memory registers = A.allocate({words});
         A.loadWide(registers, ood);
         assembly ("memory-safe") {{

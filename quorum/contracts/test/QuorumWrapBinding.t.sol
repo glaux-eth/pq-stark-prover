@@ -135,4 +135,39 @@ contract QuorumWrapBindingTest is QuorumTestBase {
         d.rho = type(uint256).max;
         _compare(ctx, 4, cubic, d);
     }
+
+    function _checkPointRejected(bytes memory ctx, uint256 point, L1Derived memory d) private view {
+        bytes memory input = abi.encodeCall(IQuorumWrapBinding.evaluate, (ctx, 4, point, d));
+        address[2] memory targets = [frozen, current];
+        for (uint256 i; i < 2; ++i) {
+            address verifier = targets[i];
+            bool success;
+            uint256 size;
+            assembly ("memory-safe") {
+                success := staticcall(gas(), verifier, add(input, 32), mload(input), 0, 0)
+                size := returndatasize()
+            }
+            require(!success && size == 0, "noncanonical point accepted");
+        }
+    }
+
+    function testNoncanonicalPointReverts() public view {
+        bytes memory ctx = new bytes(Wire.CONTEXT_BYTES);
+        L1Derived memory d;
+        uint256 high = P - 1;
+        uint256 point = (high << 128) | (high << 64) | high;
+        // The same context and challenges succeed for the canonical point.
+        _compare(ctx, 4, point, d);
+        uint256[3] memory bad = [P, P + 1, uint256(type(uint64).max)];
+        for (uint256 i; i < 9; ++i) {
+            uint256 shift = (i / 3) * 64;
+            uint256 mask = uint256(type(uint64).max) << shift;
+            _checkPointRejected(ctx, (point & ~mask) | (bad[i % 3] << shift), d);
+        }
+        _checkPointRejected(ctx, point | (1 << 192), d);
+        _checkPointRejected(ctx, point | (1 << 255), d);
+        _checkPointRejected(ctx, type(uint256).max, d);
+        // A canonical base-field point is rejected as well.
+        _checkPointRejected(ctx, high << 128, d);
+    }
 }

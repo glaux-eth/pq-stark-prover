@@ -4,13 +4,13 @@ pragma solidity 0.8.30;
 import {K384} from "stark-lib/K384.sol";
 import {K384Multiproof as Merkle} from "stark-lib/K384Multiproof.sol";
 import {QuorumSaltedFri as Fri} from "./QuorumSaltedFri.sol";
-import {Cubic as U} from "stark-lib/Cubic.sol";
-import {GoldilocksExt3 as F} from "stark-lib/GoldilocksExt3.sol";
 import {IQuorumTranscriptAndFri, L1Derived, QuorumTranscript} from "./IQuorumEvaluator.sol";
 import {QuorumWire as Wire} from "./QuorumWire.sol";
 import {QuorumPrecomputed as C} from "./generated/QuorumPrecomputed.sol";
 
 contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
+    uint256 private constant P = 0xffffffff00000001;
+    uint256 private constant MASK = 0xffffffffffffffff;
     uint256 private constant L1_NONCE = Wire.CONTEXT * 8;
     uint256 private constant L2_FINAL = 3192;
     uint256 private constant L2_NONCE = 4752;
@@ -78,12 +78,38 @@ contract QuorumTranscriptAndFri is IQuorumTranscriptAndFri {
     }
 
     function _publicEval(bytes memory words, uint256 beta) private pure returns (uint256 value) {
-        for (uint256 i; i < words.length; i += 8) {
-            uint256 limb;
-            assembly ("memory-safe") {
-                limb := shr(192, mload(add(add(words, 32), i)))
+        assembly ("memory-safe") {
+            let x := shr(128, beta)
+            let y := and(shr(64, beta), MASK)
+            let z := and(beta, MASK)
+            let twiceY := shl(1, y)
+            let twiceZ := shl(1, z)
+            let a := 0
+            let b := 0
+            let c := 0
+            // Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).
+            // _statementWords emits 18 base-field coefficients. With M = 2^64 - 1,
+            // the first step bounds (a,b,c) by (5M^2+M, 4M^2, 3M^2). The second
+            // step is bounded by 19M^3+M^2+M < 2^197.
+            // Load each coefficient at the low end of a word within the allocation.
+            let end := add(words, mload(words))
+            for { let ptr := words } lt(ptr, end) { ptr := add(ptr, 16) } {
+                {
+                    let k := and(mload(add(ptr, 8)), MASK)
+                    let u := add(k, add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
+                    let h := add(add(mul(a, y), mul(b, x)), mul(c, twiceZ))
+                    c := add(add(mul(a, z), mul(b, y)), mul(c, x))
+                    a := u
+                    b := h
+                }
+                let k := and(mload(add(ptr, 16)), MASK)
+                let u := mod(add(k, add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY))), P)
+                let h := mod(add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)), P)
+                c := mod(add(add(mul(a, z), mul(b, y)), mul(c, x)), P)
+                a := u
+                b := h
             }
-            value = U.add(F.mul(value, beta), limb << 128);
+            value := or(shl(128, a), or(shl(64, b), c))
         }
     }
 
