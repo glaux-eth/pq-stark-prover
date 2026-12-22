@@ -16,6 +16,7 @@ use stark_core::{Air, Columns, Error, Fft, Frame, Params, Result, root};
 mod p2w12_4row;
 mod schedule;
 mod witness;
+pub use schedule::L1bSchedule;
 use schedule::{L1Derived, RESIDUALS, T, Table, evaluate, ext};
 
 pub const ROWS: usize = 32_768;
@@ -102,7 +103,7 @@ impl<'a, const M: usize> L1Transcript<'a, M> {
         let eta = t.squeeze_fp3();
         quorum_zk::Eta::new(eta).map_err(|_| Error::Shape)?;
         let mut beta = [Fp3::ZERO; 4];
-        let rounds = if M == 4 { 3 } else { 4 };
+        let rounds = quorum_zk::Layer::L1b(capacity.zk_capacity()).folds().len();
         for (j, b) in beta[..rounds].iter_mut().enumerate() {
             t.absorb_digest(digest(18 + 6 * j));
             *b = t.squeeze_fp3();
@@ -271,13 +272,17 @@ mod tests {
     use super::*;
 
     fn geometry<const M: usize>(slots: usize, depth: usize) {
-        let layout = schedule::layout::<M>();
+        let capacity = Capacity::from_m(M).unwrap();
+        let layout = L1bSchedule::FP3_V051.layout(capacity);
         assert_eq!(
             layout[..4],
             [(185, depth), (59, 19), (21, depth), (27, depth)]
         );
         let table = Table::new::<M>(&[Fp::ZERO; CONTEXT], &L1Derived::default()).unwrap();
         assert_eq!(table.slots, slots);
+        assert_eq!(table.slots, L1bSchedule::FP3_V051.slots(capacity));
+        let budget = quorum_zk::Budget::l2(capacity.zk_capacity());
+        assert_eq!(budget.remaining(0), Ok(table.q.len() - table.slots));
         assert_eq!(quorum_zk::stark::ood_len::<QuorumL1bAir<M>>(), L1B_OOD);
         assert_eq!(quorum_zk::stark::ood_len::<QuorumWrapAir<M>>(), 123);
         assert_ne!(QuorumWrapAir::<M>::DOMAIN, wrap::WrapSlhAir::<M>::DOMAIN);

@@ -128,6 +128,14 @@ impl Capacity {
         self as usize / l1a::SLOT_COUNT
     }
 
+    pub(crate) fn zk_capacity(self) -> quorum_zk::Capacity {
+        match self {
+            Self::C16 => quorum_zk::Capacity::C16,
+            Self::C64 => quorum_zk::Capacity::C64,
+            Self::C128 => quorum_zk::Capacity::C128,
+        }
+    }
+
     pub const fn query_bits(self) -> u8 {
         match self {
             Self::C16 => 21,
