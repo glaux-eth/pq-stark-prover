@@ -1,5 +1,7 @@
 # Recursive proof error budget
 
+> **Legacy / P2SPX v2.** Superseded by the FIPS 205 Mainnet profile; see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 The [classical estimator](../crates/stark-core/src/security.rs) evaluates the finite Johnson-radius bound with list parameter four. It uses cubic challenges over the Goldilocks field and includes the proximity, DEEP and FRI terms. Only the query term receives the grinding factor. The figures below come from `cargo run --release -p xtask -- precomputed-recursive --check`.
 
 | Layer | Commitment | Blowup | Queries | Grinding bits | Query sampling |

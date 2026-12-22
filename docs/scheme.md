@@ -1,5 +1,7 @@
 # P2SPX-C-GL8-128s
 
+> **Legacy / P2SPX v1–v2.** Experimental scheme superseded by NIST FIPS 205 (`SLH-DSA-SHA2-128s`); see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 This is an experimental, deterministic, stateless hash-based signature scheme. A security proof is pending. The parameter name does not establish a security level. The reference signer uses variable-time searches.
 
 ## Parameters and conventions

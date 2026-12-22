@@ -1,5 +1,7 @@
 # Recursive verifier measurements
 
+> **Legacy / P2SPX v2.** Superseded by the FIPS 205 Mainnet profile; see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 The four [binary proofs](../vectors/v2) passed native verification, both Solidity identities, registration and account execution. All four release limits pass on Prague and Osaka. At 128 signatures, the submission has 23,272 bytes of RLP headroom and 87,891 gas of headroom under the rounded per-signature limit.
 
 | 128 signatures | Verification gas | Total submission gas | Gas per signature, rounded up | RLP bytes |
