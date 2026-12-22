@@ -272,6 +272,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                     let x := shr(128, rho)
                     let y := and(shr(64, rho), MASK)
                     let z := and(rho, MASK)
+                    let twiceY := shl(1, y)
                     let twiceZ := shl(1, z)
                     let seed := mload(add(dst, first))
                     let a := shr(128, seed)
@@ -280,7 +281,7 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                     // Each unreduced limb is at most five 64-by-64 products (< 2^131).
                     let end := add(dst, last)
                     for { let j := add(add(dst, first), stride) } iszero(gt(j, end)) { j := add(j, stride) } {
-                        let u := mod(add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))), P)
+                        let u := mod(add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)), P)
                         let v := mod(add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)), P)
                         c := mod(add(add(mul(a, z), mul(b, y)), mul(c, x)), P)
                         a := u
@@ -292,14 +293,11 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                     let x := shr(128, rho)
                     let y := and(shr(64, rho), MASK)
                     let z := and(rho, MASK)
+                    let twiceY := shl(1, y)
                     let twiceZ := shl(1, z)
                     let a := 0
                     let b := 0
                     let c := 0
-                    // A transcript always has 64-bit limbs. Preserve the old
-                    // wrapping arithmetic for direct calls with oversized rho.
-                    let crossMod := P
-                    if gt(x, MASK) { crossMod := not(0) }
                     // Seed with the top two (38) or three (259) terms so
                     // that the remaining count is a multiple of four.
                     let i := sub(add(src, mul(n, 24)), 48)
@@ -310,22 +308,24 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                         b := and(shr(128, k), MASK)
                         c := and(shr(64, k), MASK)
                     }
-                    // With M = 2^64, reducing the first cross sum bounds
-                    // (a,b,c) by (M²+3M, 4M², 3M²), hence each < 2^130.
-                    // The next step is at most 15M³ + 3M² + M < 2^196.
-                    // Always reduce all three limbs before the next pair.
+                    // Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).
+                    // For M = 2^64 - 1 and x <= M, the first step bounds the lanes
+                    // by (5M^2+M, 4M^2+M, 3M^2+M). The second is bounded by
+                    // 19M^3+5M^2+M < 2^197. Reduce all three before the next pair.
+                    // For direct calls with x > M the old first-step cross sum
+                    // was taken modulo 2^256 - 1. Its inputs still fit 64 bits,
+                    // so the sum was <= 2M^2 and that reduction was the identity.
                     {
                         {
                             let k := calldataload(add(i, 24))
-                            let cross := mod(add(mul(b, z), mul(c, y)), crossMod)
-                            let u := add(shr(192, k), add(mul(a, x), shl(1, cross)))
+                            let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
                             let v := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                             c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
                             a := u
                             b := v
                         }
                         let k := calldataload(i)
-                        let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
+                        let u := mod(add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY))), P)
                         let v := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ))), P)
                         c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
                         a := u
@@ -336,15 +336,14 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                         {
                             {
                                 let k := calldataload(add(i, 72))
-                                let cross := mod(add(mul(b, z), mul(c, y)), crossMod)
-                                let u := add(shr(192, k), add(mul(a, x), shl(1, cross)))
+                                let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
                                 let v := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                                 c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
                                 a := u
                                 b := v
                             }
                             let k := calldataload(add(i, 48))
-                            let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
+                            let u := mod(add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY))), P)
                             let v := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ))), P)
                             c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
                             a := u
@@ -352,15 +351,14 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
                         }
                         {
                             let k := calldataload(add(i, 24))
-                            let cross := mod(add(mul(b, z), mul(c, y)), crossMod)
-                            let u := add(shr(192, k), add(mul(a, x), shl(1, cross)))
+                            let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
                             let v := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                             c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
                             a := u
                             b := v
                         }
                         let k := calldataload(i)
-                        let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
+                        let u := mod(add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY))), P)
                         let v := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ))), P)
                         c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
                         a := u
@@ -850,7 +848,8 @@ contract QuorumWrapBinding is IQuorumWrapBinding {
         returns (uint256[119] memory)
     {
         require(
-            (m == 4 || m == 16 || m == 32) && data.length == Wire.CONTEXT_BYTES && F.isCanonical(z) && (z & MASK) != 0
+            (m == 4 || m == 16 || m == 32) && data.length == Wire.CONTEXT_BYTES && C.isCanonicalFp3(z)
+                && (z & MASK) != 0
         );
         State memory t;
         t.m = m;

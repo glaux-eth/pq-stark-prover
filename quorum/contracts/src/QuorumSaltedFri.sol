@@ -63,10 +63,13 @@ library QuorumSaltedFri {
         d.hz = U.mulBase(challenges.z, ROOT_15);
         assembly ("memory-safe") {
             function pack(a, b, c) -> r { r := or(shl(128, a), or(shl(64, b), c)) }
+            // Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).
             function powers(dst, rho) {
                 let x := shr(128, rho)
                 let y := and(shr(64, rho), MASK)
                 let z := and(rho, MASK)
+                let twiceY := shl(1, y)
+                let twiceZ := shl(1, z)
                 let a := 1
                 let b := 0
                 let c := 0
@@ -74,8 +77,8 @@ library QuorumSaltedFri {
                     mstore(dst, a)
                     mstore(add(dst, 3936), b)
                     mstore(add(dst, 7872), c)
-                    let u := mod(add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))), P)
-                    let v := mod(add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))), P)
+                    let u := mod(add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)), P)
+                    let v := mod(add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)), P)
                     c := mod(add(add(mul(a, z), mul(b, y)), mul(c, x)), P)
                     a := u
                     b := v
@@ -85,6 +88,8 @@ library QuorumSaltedFri {
                 let x := shr(128, rho)
                 let y := and(shr(64, rho), MASK)
                 let z := and(rho, MASK)
+                let twiceY := shl(1, y)
+                let twiceZ := shl(1, z)
                 let a := 0
                 let b := 0
                 let c := 0
@@ -97,19 +102,22 @@ library QuorumSaltedFri {
                     b := and(shr(128, k), MASK)
                     c := and(shr(64, k), MASK)
                 }
+                // With M = 2^64 - 1, all point and coefficient lanes are <= M.
+                // The first step bounds the lanes by (5M^2+M, 4M^2+M, 3M^2+M).
+                // The second is bounded by 19M^3+5M^2+M < 2^197.
                 for {} gt(i, src) {} {
                     i := sub(i, 48)
                     {
                         let k := calldataload(add(i, 24))
-                        let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
-                        let v := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                        let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
+                        let v := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                         c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
                         a := u
                         b := v
                     }
                     let k := calldataload(i)
-                    let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
-                    let v := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)
+                    let u := mod(add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY))), P)
+                    let v := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ))), P)
                     c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
                     a := u
                     b := v

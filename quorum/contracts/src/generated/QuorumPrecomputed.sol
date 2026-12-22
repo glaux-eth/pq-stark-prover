@@ -146,32 +146,48 @@ library QuorumPrecomputed {
         }
     }
 
-    // Eight low-to-high quotient chunks times the vanishing polynomial. Pairs of
-    // Horner steps fit without an intermediate reduction (less than 2^200).
+    // Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).
+    function isCanonicalFp3(uint256 value) internal pure returns (bool valid) {
+        assembly ("memory-safe") {
+            // Subtract from three packed copies of P - 1. The lowest limb
+            // exceeding P - 1 borrows from the next limb, flipping its low
+            // bit relative to value because every bound limb is even.
+            let bound := 0xffffffff00000000ffffffff00000000ffffffff00000000
+            let borrows := 0x1000000000000000100000000000000010000000000000000
+            valid := iszero(or(shr(192, value), and(xor(sub(bound, value), value), borrows)))
+        }
+    }
+
+    // Horner on eight low-to-high chunks, then multiply by zn - 1.
     function quotient8(bytes calldata ood, uint256 start, uint256 zn) internal pure returns (uint256 value) {
         assembly ("memory-safe") {
             let d := add(ood.offset, mul(24, start))
             let x := shr(128, zn)
             let y := and(shr(64, zn), MASK)
             let z := and(zn, MASK)
+            let twiceY := shl(1, y)
+            let twiceZ := shl(1, z)
             let c := calldataload(add(d, 168))
             let a := shr(192, c)
             let b := and(shr(128, c), MASK)
             c := and(shr(64, c), MASK)
+            // squareN supplies 64-bit zn limbs. With M = 2^64 - 1,
+            // one step bounds (a,b,c) by (5M^2+M, 4M^2+M, 3M^2+M).
+            // The second step is at most 19M^3+5M^2+M < 2^197.
             for { let ptr := add(d, 168) } gt(ptr, add(d, 24)) {} {
                 ptr := sub(ptr, 48)
                 {
                     let k := calldataload(add(ptr, 24))
-                    let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
-                    let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                    let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
+                    let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                     c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
                     a := u
                     b := h
                 }
                 {
                     let k := calldataload(ptr)
-                    let u := mod(add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y))))), P)
-                    let h := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z)))), P)
+                    let u := mod(add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY))), P)
+                    let h := mod(add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ))), P)
                     c := mod(add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x))), P)
                     a := u
                     b := h
@@ -179,13 +195,15 @@ library QuorumPrecomputed {
             }
             {
                 let k := calldataload(d)
-                let u := add(shr(192, k), add(mul(a, x), shl(1, add(mul(b, z), mul(c, y)))))
-                let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), shl(1, mul(c, z))))
+                let u := add(shr(192, k), add(add(mul(a, x), mul(b, twiceZ)), mul(c, twiceY)))
+                let h := add(and(shr(128, k), MASK), add(add(mul(a, y), mul(b, x)), mul(c, twiceZ)))
                 c := add(and(shr(64, k), MASK), add(add(mul(a, z), mul(b, y)), mul(c, x)))
+                // x + P - 1 <= 2M, so the final product is at most
+                // 24M^3+6M^2 < 2^197 even without reducing x first.
                 x := add(x, sub(P, 1))
                 value := or(shl(128,
-                    mod(add(mul(u, x), shl(1, add(mul(h, z), mul(c, y)))), P)), or(shl(64,
-                    mod(add(add(mul(u, y), mul(h, x)), shl(1, mul(c, z))), P)),
+                    mod(add(add(mul(u, x), mul(h, twiceZ)), mul(c, twiceY)), P)), or(shl(64,
+                    mod(add(add(mul(u, y), mul(h, x)), mul(c, twiceZ)), P)),
                     mod(add(add(mul(u, z), mul(h, y)), mul(c, x)), P)))
             }
         }

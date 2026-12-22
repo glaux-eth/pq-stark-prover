@@ -101,6 +101,42 @@ contract QuorumCodegenTest is QuorumTestBase {
         require(result == QuorumQuotientV050.quotient8(ood, start, zn), "quotient mismatch");
     }
 
+    function checkedQuotient(bytes calldata chunks, uint256 zn, bool useReference) external pure returns (uint256) {
+        require(chunks.length == 192);
+        require(useReference ? F.isCanonical(zn) : A.isCanonicalFp3(zn));
+        for (uint256 i; i < chunks.length; i += 24) {
+            uint256 term = uint192(bytes24(chunks[i:i + 24]));
+            require(useReference ? F.isCanonical(term) : A.isCanonicalFp3(term));
+        }
+        if (useReference) return QuorumQuotientV050.quotient8(chunks, 0, zn);
+        return A.quotient8(chunks, 0, zn);
+    }
+
+    function _callSelf(bytes memory callData) private view returns (bool success, bytes memory result) {
+        address verifier = address(this);
+        uint256 size;
+        assembly ("memory-safe") {
+            success := staticcall(gas(), verifier, add(callData, 0x20), mload(callData), 0, 0)
+            size := returndatasize()
+        }
+        result = new bytes(size);
+        assembly ("memory-safe") {
+            returndatacopy(add(result, 0x20), 0, size)
+        }
+    }
+
+    function _checkCanonicalQuotient(bytes memory chunks, uint256 zn, bool canonical) private view {
+        (bool expectedOk, bytes memory expected) = _callSelf(abi.encodeCall(this.checkedQuotient, (chunks, zn, true)));
+        (bool ok, bytes memory actual) = _callSelf(abi.encodeCall(this.checkedQuotient, (chunks, zn, false)));
+        require(expectedOk == canonical && ok == expectedOk, "checked quotient status");
+        if (ok) {
+            require(actual.length == 32 && expected.length == 32, "checked quotient ABI");
+            require(abi.decode(actual, (uint256)) == abi.decode(expected, (uint256)), "checked quotient value");
+        } else {
+            require(actual.length == 0 && expected.length == 0, "checked quotient revert");
+        }
+    }
+
     function _checkQuotient(bytes memory ood, uint256 start, uint256 zn) private view {
         _staticResult(address(this), abi.encodeCall(this.checkQuotient, (ood, start, zn)), 0);
     }
@@ -114,6 +150,34 @@ contract QuorumCodegenTest is QuorumTestBase {
         }
         _put(ood, start + 8, MAX);
         _checkQuotient(ood, start, _canonical(zn));
+    }
+
+    function testFuzzQuotient8RevertParity(bytes32 seed, uint8 position, uint32 excess) public view {
+        bytes memory chunks = new bytes(192);
+        for (uint256 i; i < 8; ++i) {
+            _put(chunks, i, _canonical(uint256(keccak256(abi.encode(seed, i)))));
+        }
+        uint256 zn = _canonical(uint256(seed));
+        _checkCanonicalQuotient(chunks, zn, true);
+
+        uint256 limb = position % 28;
+        uint256 bad = P + uint256(excess) % type(uint32).max;
+        uint256 shift = (limb % 3) * 64;
+        uint256 mask = uint256(type(uint64).max) << shift;
+        if (limb < 24) {
+            uint256 index = limb / 3;
+            uint256 term = _canonical(uint256(keccak256(abi.encode(seed, index))));
+            _put(chunks, index, (term & ~mask) | (bad << shift));
+        } else if (limb < 27) {
+            zn = (zn & ~mask) | (bad << shift);
+        } else {
+            zn |= 1 << (192 + excess % 64);
+        }
+        _checkCanonicalQuotient(chunks, zn, false);
+
+        // The internal helper consumes prechecked inputs. Its arithmetic also
+        // agrees with the reference for unreduced 64-bit limbs.
+        if (limb < 27) _checkQuotient(chunks, 0, zn);
     }
 
     function testQuotient8Boundaries() public view {
