@@ -33,43 +33,54 @@ The ERC-8569 adapter still supports rotation for controller callers.
 
 Two contracts implement `IQuorumVerifier`. [`DirectSlhQuorumErc8569Verifier`](DirectSlhQuorumErc8569Verifier.sol)
 checks one to four signatures individually. `ZeroDkgQuorumVerifierAdapter` checks one STARK proof
-and costs less from five signers.
+and supports larger quorums.
 
-| Signers `k` | Direct `verifyQuorum` execution gas (measured, FIPS 205) | Direct total tx gas (measured exec + worst-case calldata) | STARK `controller.execute`, worst-case total gas | Lower gas |
-| ---: | ---: | ---: | ---: | --- |
-| 1 | 842,676 | 993,484 | 4,915,856 | Direct |
-| 2 | 1,665,193 | 1,945,809 | 4,915,856 | Direct |
-| 3 | 2,513,628 | 2,924,052 | 4,915,856 | Direct |
-| 4 | 3,338,992 | 3,879,224 | 4,915,856 | Direct |
-| 5 | — (rejected; `MAX_THRESHOLD = 4`) | ~4,850,000+ | 4,915,856 | STARK (`t* = 5` crossover) |
+| Signers `k` | Direct `verifyQuorum` execution gas (measured, FIPS 205) | Direct fixture transaction gas (estimated) |
+| ---: | ---: | ---: |
+| 1 | 857,961 | 1,014,645 |
+| 2 | 1,641,870 | 1,928,602 |
+| 3 | 2,548,376 | 2,964,644 |
+| 4 | 3,369,132 | 3,915,448 |
 
 The direct execution column is measured directly in
 [`DirectSlhQuorum.t.sol`](direct-slh/DirectSlhQuorum.t.sol) against the pinned 2,058-byte
-`GlauxSlhVerifier` runtime bytecode and four real OpenSSL 3.6.4 FIPS 205 `SLH-DSA-SHA2-128s`
-signatures (Prague and Osaka identical). The direct total column adds `21,000 + k × 16 × 8,113`
-for intrinsic base gas and worst-case non-zero calldata (`8,113` bytes per record), excluding the
-outer consumer wrapper. The STARK column takes
-the [two-approval capacity-16 fixture](../README.md#proof-and-transaction-size) as constant in `k` and
-includes the controller. The direct contract rejects thresholds above four.
+`GlauxSlhVerifier` runtime bytecode. The fixture contains one action hash, four test public keys and
+ten OpenSSL 3.6.4 FIPS 205 `SLH-DSA-SHA2-128s` signatures, grouped by the four threshold policies.
+Prague and Osaka give identical measurements.
+
+The direct transaction estimate uses the measured execution gas, 21,000 base gas, 2,500 gas for
+cold access to the signature verifier, and 16 gas per byte of full ABI calldata. The calldata
+length is `164 + 32 × ceil((32 + 8,113 × k) / 32)` bytes, including the selector, argument
+head, proof length, proof header and padding. The estimate prices every calldata byte as nonzero
+and covers a call to `verifyQuorum` itself. Consumer execution and signature-dependent gas vary.
+
+The [two-approval capacity-16 STARK controller fixture](../contracts/test/QuorumFullE2E.t.sol)
+measures 3,204,026 execution gas, including the target call. Pricing all 104,388 calldata bytes
+as nonzero and taking no refund gives 4,895,234 gas. The direct contract caps the threshold at four.
 
 ### Direct verifier
 
-Deploy it with the address of an [`ISlhDsaVerifier`](ISlhDsaVerifier.sol) exposing
+Deploy it with the address of a stateless [`ISlhDsaVerifier`](ISlhDsaVerifier.sol) exposing
 `verifyPure(bytes calldata pk, bytes calldata ctx, bytes calldata m, bytes calldata sig)` for pure
 FIPS 205 `SLH-DSA-SHA2-128s` (matching `GlauxSlhVerifier.sol`). The contract pins the runtime code
 hash of that immediate dependency.
 
 - **Policy.** The same version-1 [policy word](../PROFILE.md#statement-and-policy) in count mode, with
   threshold 1 to 4. Weighted policies return `false`.
-- **Proof.** Exactly `k` records of 8,113 bytes with strictly increasing roster indices:
+- **Proof.** A 32-byte application `actionHash` followed by exactly `k` records of 8,113 bytes
+  with strictly increasing roster indices. Each record encodes
   `uint8 index || bytes32 publicKey || bytes32[7] siblings || signature`. Siblings run from leaf to root.
 - **Roster.** `rosterRoot` is the root of a 128-leaf Keccak-256 tree. An occupied leaf is
-  `keccak256(abi.encode(LEAF_TAG, publicKey))`, an empty leaf is zero and a node is `keccak256(left || right)`.
+  `keccak256(0x00 || publicKey)`, an empty leaf is zero and a node is `keccak256(left || right)`.
+  Leaf and internal-node preimages are 33 and 64 bytes, respectively.
   **It differs from the STARK roster commitment**, so moving between the two verifiers needs a new root
   and fresh approvals. A key enrolled at two indices counts once per proof.
-- **Message.** Each member signs the raw 32-byte `actionDigest`.
-- **Window and replay.** `IQuorumVerifier` has no time or nonce input. The consumer must bind the chain,
-  account, roster, policy, nonce and window in `actionDigest`, then enforce the window and consume the nonce.
+- **Message.** Each member signs the raw 32-byte `actionDigest` returned by
+  `actionDigestFor(rosterRoot, policy, actionHash)`. It commits to the roster, the full policy word
+  (including its epoch and capacity), and the application action hash. The verifier checks the digest
+  against the proof header before verifying signatures.
+- **Window and replay.** The consumer derives `actionHash` from the intended action, chain,
+  account, nonce and validity window. It enforces the window and consumes the nonce.
 - **Privacy.** The proof publishes who signed.
 
 The signers below require the STARK wire format and a 48-byte Poseidon2 root, so they do not accept direct proofs.

@@ -32,18 +32,18 @@ contract SlhDsaStub is ISlhDsaVerifier {
 /// @dev IQuorumVerifier has no time input. This consumer binds and enforces the 16-byte big-endian window prefix
 ///      in the same way as ZeroDkgSafeTxSigner.
 contract WindowedConsumer {
-    IQuorumVerifier private immutable verifier;
+    DirectSlhQuorumErc8569Verifier private immutable verifier;
     bytes32 private immutable root;
     uint256 private immutable policy;
 
-    constructor(IQuorumVerifier verifier_, bytes32 root_, uint256 policy_) {
+    constructor(DirectSlhQuorumErc8569Verifier verifier_, bytes32 root_, uint256 policy_) {
         verifier = verifier_;
         root = root_;
         policy = policy_;
     }
 
-    function actionDigest(bytes32 hash, uint64 validAfter, uint64 validUntil) public view returns (bytes32) {
-        return keccak256(abi.encode(block.chainid, address(this), root, policy, hash, validAfter, validUntil));
+    function actionHash(bytes32 hash, uint64 validAfter, uint64 validUntil) public view returns (bytes32) {
+        return keccak256(abi.encode(block.chainid, address(this), hash, validAfter, validUntil));
     }
 
     function isValid(bytes32 hash, bytes calldata envelope) external view returns (bool) {
@@ -51,7 +51,8 @@ contract WindowedConsumer {
         uint64 validAfter = uint64(bytes8(envelope[:8]));
         uint64 validUntil = uint64(bytes8(envelope[8:16]));
         if (validUntil == 0 || block.timestamp < validAfter || block.timestamp > validUntil) return false;
-        return verifier.verifyQuorum(root, actionDigest(hash, validAfter, validUntil), policy, envelope[16:]);
+        bytes32 digest = verifier.actionDigestFor(root, policy, actionHash(hash, validAfter, validUntil));
+        return verifier.verifyQuorum(root, digest, policy, envelope[16:]);
     }
 }
 
@@ -60,14 +61,18 @@ contract DirectSlhQuorumTest {
     uint256 private constant SIGNATURE_OFFSET = 257;
     uint256 private constant RECORD_BYTES = 8113;
     uint256 private constant MEMBERS = 12;
-    bytes32 private constant DIGEST = keccak256("example action digest");
+    bytes32 private constant ACTION_HASH = keccak256("example action hash");
+    uint256 private constant PROOF_HEADER_BYTES = 32;
 
     /// @dev Runtime bytecode of the frozen GlauxSlhVerifier.sol.
     string private constant GLAUX_RUNTIME = "quorum/examples/direct-slh/fixtures/glaux-slh-verifier-runtime.bin";
-    /// @dev actionDigest || 4 * (publicKey || signature), signed by OpenSSL in pure mode with an empty context.
+    /// @dev actionHash || four public keys || signature groups for k=1,2,3,4 in that order.
+    ///      Group k contains k OpenSSL pure-mode signatures with an empty context.
     string private constant REAL_FIXTURE = "quorum/examples/direct-slh/fixtures/real-fips205-k4.bin";
     address private constant GLAUX_VERIFIER = address(0x5000);
-    uint256 private constant REAL_ENTRY_BYTES = 32 + 7856;
+    uint256 private constant REAL_KEY_COUNT = 4;
+    uint256 private constant REAL_SIGNATURE_BYTES = 7856;
+    uint256 private constant REAL_SIGNATURES_OFFSET = 32 + REAL_KEY_COUNT * 32;
 
     event log_named_uint(string key, uint256 value);
 
@@ -89,7 +94,7 @@ contract DirectSlhQuorumTest {
     }
 
     function _leaf(bytes32 key) private pure returns (bytes32) {
-        return keccak256(abi.encode(keccak256("glaux.quorum.direct.leaf.v1"), key));
+        return keccak256(abi.encodePacked(bytes1(0), key));
     }
 
     function _buildTree() private {
@@ -114,19 +119,33 @@ contract DirectSlhQuorumTest {
         return abi.encodePacked(uint8(index), key, _path(index), head, tail);
     }
 
-    function _record(uint256 index) private view returns (bytes memory) {
-        return _record(index, _key(index), DIGEST);
+    function _digest(bytes32 root, uint256 policy, bytes32 actionHash) private pure returns (bytes32) {
+        return keccak256(abi.encode(keccak256("glaux.quorum.direct.action.v1"), root, policy, actionHash));
+    }
+
+    function _record(uint256 index, uint256 k) private view returns (bytes memory) {
+        return _record(index, _key(index), _digest(tree[1], _policy(k), ACTION_HASH));
     }
 
     /// @dev Approvals from roster indices 0 to k - 1.
-    function _proof(uint256 k, bytes32 digest) private view returns (bytes memory proof) {
+    function _records(uint256 k, bytes32 digest) private view returns (bytes memory records) {
         for (uint256 i; i < k; ++i) {
-            proof = bytes.concat(proof, _record(i, _key(i), digest));
+            records = bytes.concat(records, _record(i, _key(i), digest));
         }
     }
 
-    function _verify(uint256 k, bytes memory proof) private view returns (bool) {
-        return quorum.verifyQuorum(tree[1], DIGEST, _policy(k), proof);
+    function _verify(uint256 k, bytes memory records) private view returns (bool) {
+        return _verifyPolicy(_policy(k), records);
+    }
+
+    function _verifyPolicy(uint256 policy, bytes memory records) private view returns (bool) {
+        return quorum.verifyQuorum(
+            tree[1], _digest(tree[1], policy, ACTION_HASH), policy, abi.encodePacked(ACTION_HASH, records)
+        );
+    }
+
+    function _records(uint256 k) private view returns (bytes memory) {
+        return _records(k, _digest(tree[1], _policy(k), ACTION_HASH));
     }
 
     // ---------------------------------------------------------------- interface and configuration
@@ -138,6 +157,7 @@ contract DirectSlhQuorumTest {
         require(quorum.supportsInterface(type(IERC165).interfaceId), "IERC165");
         require(!quorum.supportsInterface(0xffffffff), "ERC-165 sentinel");
         require(quorum.SIGNATURE_OFFSET() == SIGNATURE_OFFSET && quorum.RECORD_BYTES() == RECORD_BYTES, "layout");
+        require(quorum.actionDigestFor(tree[1], _policy(1), ACTION_HASH) == _digest(tree[1], _policy(1), ACTION_HASH));
     }
 
     function testConstructorRejectsEmptyAndDelegatedCode() public {
@@ -153,21 +173,21 @@ contract DirectSlhQuorumTest {
 
     function testAcceptsOneToFourSigners() public view {
         for (uint256 k = 1; k <= 4; ++k) {
-            bytes memory proof = _proof(k, DIGEST);
+            bytes memory proof = _records(k);
             require(proof.length == k * RECORD_BYTES, "proof length");
             require(_verify(k, proof), "valid quorum rejected");
         }
     }
 
     function testAcceptsNonconsecutiveSigners() public view {
-        require(_verify(4, bytes.concat(_record(1), _record(4), _record(5), _record(11))), "sparse signers");
+        require(_verify(4, bytes.concat(_record(1, 4), _record(4, 4), _record(5, 4), _record(11, 4))), "sparse signers");
     }
 
     /// @dev Everything except FIPS 205 verification, which costs far more. Run with -vv to print the values.
     function testGasExcludingSignatureVerification() public {
         string[4] memory names = ["stub gas k=1", "stub gas k=2", "stub gas k=3", "stub gas k=4"];
         for (uint256 k = 1; k <= 4; ++k) {
-            bytes memory proof = _proof(k, DIGEST);
+            bytes memory proof = _records(k);
             require(_verify(k, proof), "valid quorum rejected");
             (, uint64 cost,,,) = vm.lastCallGas();
             emit log_named_uint(names[k - 1], cost);
@@ -178,31 +198,37 @@ contract DirectSlhQuorumTest {
     // ---------------------------------------------------------------- signer set
 
     function testRejectsDuplicateAndUnorderedSigners() public view {
-        require(!_verify(2, bytes.concat(_record(3), _record(3))), "duplicate signer");
-        require(!_verify(2, bytes.concat(_record(4), _record(3))), "descending signers");
-        require(!_verify(3, bytes.concat(_record(1), _record(2), _record(1))), "repeated first signer");
+        require(!_verify(2, bytes.concat(_record(3, 2), _record(3, 2))), "duplicate signer");
+        require(!_verify(2, bytes.concat(_record(4, 2), _record(3, 2))), "descending signers");
+        require(!_verify(3, bytes.concat(_record(1, 3), _record(2, 3), _record(1, 3))), "repeated first signer");
     }
 
     function testRejectsAliasedIndex() public view {
-        bytes memory proof = bytes.concat(_record(3), _record(3));
-        proof[RECORD_BYTES] = bytes1(uint8(3 + 128));
-        require(!_verify(2, proof), "index 131 aliases index 3");
+        bytes memory proof = _record(0, 1);
+        require(_verify(1, proof), "index zero control");
+        proof[0] = 0x80;
+        require(!_verify(1, proof), "out-of-range index");
     }
 
     function testRejectsOneKeyEnrolledTwice() public {
         tree[128 + MEMBERS] = _leaf(_key(0));
         _buildTree();
-        bytes memory repeated = _record(MEMBERS, _key(0), DIGEST);
-        require(_verify(1, repeated), "second enrollment is a roster member");
-        require(!_verify(2, bytes.concat(_record(0), repeated)), "one key counted twice");
-        require(!_verify(3, bytes.concat(_record(0), _record(1), repeated)), "nonadjacent repeat");
+        bytes32 key = _key(0);
+        bytes32 root = tree[1];
+        bytes memory single = _record(MEMBERS, key, _digest(root, _policy(1), ACTION_HASH));
+        bytes memory pair = _record(MEMBERS, key, _digest(root, _policy(2), ACTION_HASH));
+        bytes memory triple = _record(MEMBERS, key, _digest(root, _policy(3), ACTION_HASH));
+        require(_verify(1, single), "second enrollment is a roster member");
+        require(!_verify(2, bytes.concat(_record(0, 2), pair)), "one key counted twice");
+        require(!_verify(3, bytes.concat(_record(0, 3), _record(1, 3), triple)), "nonadjacent repeat");
     }
 
     function testRejectsNonmemberAndWrongPath() public view {
-        require(!_verify(1, _record(0, keccak256("outsider"), DIGEST)), "outsider");
-        require(!_verify(1, _record(MEMBERS, _key(MEMBERS), DIGEST)), "empty leaf");
+        bytes32 digest = _digest(tree[1], _policy(1), ACTION_HASH);
+        require(!_verify(1, _record(0, keccak256("outsider"), digest)), "outsider");
+        require(!_verify(1, _record(MEMBERS, _key(MEMBERS), digest)), "empty leaf");
 
-        bytes memory proof = _proof(1, DIGEST);
+        bytes memory proof = _records(1);
         for (uint256 i; i < 7; ++i) {
             uint256 at = 33 + 32 * i;
             proof[at] ^= 0x01;
@@ -217,40 +243,57 @@ contract DirectSlhQuorumTest {
 
     function testRejectsWrongRosterRootAndDigest() public view {
         for (uint256 k = 1; k <= 4; ++k) {
-            bytes memory proof = _proof(k, DIGEST);
+            bytes memory proof = abi.encodePacked(ACTION_HASH, _records(k));
             bytes32 root = tree[1];
-            require(!quorum.verifyQuorum(root ^ bytes32(uint256(1)), DIGEST, _policy(k), proof), "root");
-            require(!quorum.verifyQuorum(bytes32(0), DIGEST, _policy(k), proof), "zero root");
-            require(!quorum.verifyQuorum(root, DIGEST ^ bytes32(uint256(1)), _policy(k), proof), "digest");
+            bytes32 digest = _digest(root, _policy(k), ACTION_HASH);
+            require(!quorum.verifyQuorum(root ^ bytes32(uint256(1)), digest, _policy(k), proof), "root");
+            require(!quorum.verifyQuorum(bytes32(0), digest, _policy(k), proof), "zero root");
+            require(!quorum.verifyQuorum(root, digest ^ bytes32(uint256(1)), _policy(k), proof), "digest");
+            proof[0] ^= 0x01;
+            require(!quorum.verifyQuorum(root, digest, _policy(k), proof), "action hash");
         }
     }
 
     function testRejectsWrongThreshold() public view {
         for (uint256 k = 1; k <= 4; ++k) {
-            bytes memory proof = _proof(k, DIGEST);
             for (uint256 required; required <= 5; ++required) {
-                require(_verify(required, proof) == (required == k), "threshold must equal record count");
+                bytes32 digest = _digest(tree[1], _policy(required), ACTION_HASH);
+                require(_verify(required, _records(k, digest)) == (required == k), "threshold must equal record count");
             }
         }
-        require(!_verify(5, _proof(5, DIGEST)), "five signers need the STARK path");
+        require(!_verify(5, _records(5)), "five signers need the STARK path");
     }
 
     function testRejectsUnsupportedPolicies() public view {
-        bytes memory proof = _proof(2, DIGEST);
         uint256 policy = _policy(2);
-        bytes32 root = tree[1];
-        require(quorum.verifyQuorum(root, DIGEST, policy, proof), "control");
-        require(!quorum.verifyQuorum(root, DIGEST, policy | (uint256(1) << 240), proof), "weighted mode");
-        require(!quorum.verifyQuorum(root, DIGEST, policy ^ (uint256(3) << 248), proof), "version 2");
-        require(!quorum.verifyQuorum(root, DIGEST, policy ^ (uint256(1) << 96), proof), "zero epoch");
-        require(!quorum.verifyQuorum(root, DIGEST, policy | 1, proof), "reserved bits");
-        require(!quorum.verifyQuorum(root, DIGEST, 2, proof), "bare threshold");
+        require(_verify(2, _records(2)), "control");
+        uint256[5] memory unsupported =
+            [policy | (uint256(1) << 240), policy ^ (uint256(3) << 248), policy ^ (uint256(1) << 96), policy | 1, 2];
+        for (uint256 i; i < unsupported.length; ++i) {
+            uint256 invalid = unsupported[i];
+            require(!_verifyPolicy(invalid, _records(2, _digest(tree[1], invalid, ACTION_HASH))), "unsupported policy");
+        }
+    }
+
+    function testRejectsProofUnderDifferentPolicy() public view {
+        uint256 policy = _policy(2);
+        uint256[2] memory changedPolicies = [policy ^ (uint256(3) << 96), policy ^ (uint256(0x50) << 224)];
+        bytes32 digest = _digest(tree[1], policy, ACTION_HASH);
+        bytes memory proof = abi.encodePacked(ACTION_HASH, _records(2));
+        require(quorum.verifyQuorum(tree[1], digest, policy, proof), "control");
+        for (uint256 i; i < changedPolicies.length; ++i) {
+            uint256 changed = changedPolicies[i];
+            bytes32 changedDigest = _digest(tree[1], changed, ACTION_HASH);
+            require(_verifyPolicy(changed, _records(2, changedDigest)), "alternate policy control");
+            require(!quorum.verifyQuorum(tree[1], digest, changed, proof), "policy binding");
+            require(!quorum.verifyQuorum(tree[1], changedDigest, changed, proof), "signature binding");
+        }
     }
 
     // ---------------------------------------------------------------- signatures and encoding
 
     function testRejectsInvalidSignatureInEveryRecord() public view {
-        bytes memory proof = _proof(4, DIGEST);
+        bytes memory proof = _records(4);
         for (uint256 i; i < 4; ++i) {
             uint256 first = i * RECORD_BYTES + SIGNATURE_OFFSET;
             uint256 last = (i + 1) * RECORD_BYTES - 1;
@@ -265,13 +308,17 @@ contract DirectSlhQuorumTest {
     }
 
     function testRejectsMalformedProofLength() public view {
-        bytes memory proof = _proof(2, DIGEST);
+        bytes memory proof = _records(2);
         require(!_verify(2, bytes.concat(proof, hex"00")), "trailing byte");
         assembly ("memory-safe") {
             mstore(proof, sub(mload(proof), 1))
         }
         require(!_verify(2, proof), "truncated");
         require(!_verify(1, ""), "empty");
+        require(
+            !quorum.verifyQuorum(tree[1], _digest(tree[1], _policy(1), ACTION_HASH), _policy(1), _records(1)),
+            "missing header"
+        );
     }
 
     function testVerifierFailureModesReturnFalse() public {
@@ -287,11 +334,13 @@ contract DirectSlhQuorumTest {
         address target = address(0x3000);
         vm.etch(target, code);
         DirectSlhQuorumErc8569Verifier direct = new DirectSlhQuorumErc8569Verifier(ISlhDsaVerifier(target));
-        return direct.verifyQuorum(tree[1], DIGEST, _policy(1), _proof(1, DIGEST));
+        return direct.verifyQuorum(
+            tree[1], _digest(tree[1], _policy(1), ACTION_HASH), _policy(1), abi.encodePacked(ACTION_HASH, _records(1))
+        );
     }
 
     function testVerifierCodeChangeReturnsFalse() public {
-        bytes memory proof = _proof(1, DIGEST);
+        bytes memory proof = _records(1);
         require(_verify(1, proof), "control");
         vm.etch(address(quorum.verifier()), hex"600160005260206000f3");
         require(!_verify(1, proof), "code hash pin");
@@ -302,7 +351,9 @@ contract DirectSlhQuorumTest {
         vm.etch(eoa, abi.encodePacked(hex"ef0100", address(quorum)));
         DirectSlhQuorumErc8569Verifier delegated = DirectSlhQuorumErc8569Verifier(eoa);
         require(delegated.SELF() == address(quorum), "delegation reaches the verifier");
-        require(!delegated.verifyQuorum(tree[1], DIGEST, _policy(1), _proof(1, DIGEST)), "delegated execution");
+        bytes32 digest = _digest(tree[1], _policy(1), ACTION_HASH);
+        bytes memory proof = abi.encodePacked(ACTION_HASH, _records(1));
+        require(!delegated.verifyQuorum(tree[1], digest, _policy(1), proof), "delegated execution");
     }
 
     // ---------------------------------------------------------------- consumer-enforced window
@@ -311,7 +362,9 @@ contract DirectSlhQuorumTest {
         uint256 policy = _policy(3);
         WindowedConsumer consumer = new WindowedConsumer(quorum, tree[1], policy);
         bytes32 hash = keccak256("example transaction");
-        bytes memory proof = _proof(3, consumer.actionDigest(hash, 100, 200));
+        bytes32 actionHash = consumer.actionHash(hash, 100, 200);
+        bytes memory records = _records(3, _digest(tree[1], policy, actionHash));
+        bytes memory proof = abi.encodePacked(actionHash, records);
         bytes memory envelope = abi.encodePacked(uint64(100), uint64(200), proof);
 
         vm.warp(99);
@@ -353,7 +406,7 @@ contract DirectSlhQuorumTest {
     function test_realFips205_rejectsBitFlip() public {
         (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof) = _realProof(4);
         bytes32 root = tree[1];
-        uint256 first = SIGNATURE_OFFSET;
+        uint256 first = PROOF_HEADER_BYTES + SIGNATURE_OFFSET;
         uint256 last = proof.length - 1;
         proof[first] ^= 0x01;
         require(!direct.verifyQuorum(root, digest, _policy(4), proof), "first bit flip");
@@ -368,20 +421,22 @@ contract DirectSlhQuorumTest {
         (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof) = _realProof(1);
         bytes32 root = tree[1];
         require(direct.verifyQuorum(root, digest, _policy(1), proof), "control");
-        require(!direct.verifyQuorum(root, digest ^ bytes32(uint256(1)), _policy(1), proof), "wrong digest");
+        proof[0] ^= 0x01;
+        bytes32 changedDigest = _digest(root, _policy(1), bytes32(proof));
+        require(!direct.verifyQuorum(root, changedDigest, _policy(1), proof), "wrong signed digest");
     }
 
     /// @dev Logs the execution gas of the whole verifyQuorum call, excluding calldata and transaction costs.
     function _checkReal(uint256 k, string memory name) private {
         (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof) = _realProof(k);
-        require(proof.length == k * RECORD_BYTES, "proof length");
+        require(proof.length == PROOF_HEADER_BYTES + k * RECORD_BYTES, "proof length");
         bool valid = direct.verifyQuorum(tree[1], digest, _policy(k), proof);
         (, uint64 cost,,,) = vm.lastCallGas();
         require(valid, "real quorum rejected");
         emit log_named_uint(name, cost);
     }
 
-    /// @dev Etches GlauxSlhVerifier, enrolls the four real keys at indices 0 to 3 and uses the first k signatures.
+    /// @dev Etches GlauxSlhVerifier, enrolls the four real keys at indices 0 to 3 and uses the signatures for policy k.
     function _realProof(uint256 k)
         private
         returns (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof)
@@ -391,16 +446,22 @@ contract DirectSlhQuorumTest {
         direct = new DirectSlhQuorumErc8569Verifier(ISlhDsaVerifier(GLAUX_VERIFIER));
 
         bytes memory fixture = vm.readFileBinary(REAL_FIXTURE);
-        require(fixture.length == 32 + 4 * REAL_ENTRY_BYTES, "fixture size");
-        digest = bytes32(_slice(fixture, 0, 32));
-        for (uint256 i; i < 4; ++i) {
-            tree[128 + i] = _leaf(bytes32(_slice(fixture, 32 + i * REAL_ENTRY_BYTES, 32)));
+        require(fixture.length == REAL_SIGNATURES_OFFSET + 10 * REAL_SIGNATURE_BYTES, "fixture size");
+        bytes32 actionHash = bytes32(fixture);
+        for (uint256 i; i < REAL_KEY_COUNT; ++i) {
+            tree[128 + i] = _leaf(bytes32(_slice(fixture, 32 + i * 32, 32)));
+        }
+        for (uint256 i = REAL_KEY_COUNT; i < MEMBERS; ++i) {
+            delete tree[128 + i];
         }
         _buildTree();
+        digest = _digest(tree[1], _policy(k), actionHash);
+        proof = abi.encodePacked(actionHash);
+        uint256 first = k * (k - 1) / 2;
         for (uint256 i; i < k; ++i) {
-            uint256 at = 32 + i * REAL_ENTRY_BYTES;
-            bytes memory key = _slice(fixture, at, 32);
-            bytes memory signature = _slice(fixture, at + 32, 7856);
+            bytes memory key = _slice(fixture, 32 + i * 32, 32);
+            uint256 at = REAL_SIGNATURES_OFFSET + (first + i) * REAL_SIGNATURE_BYTES;
+            bytes memory signature = _slice(fixture, at, REAL_SIGNATURE_BYTES);
             proof = abi.encodePacked(proof, uint8(i), key, _path(i), signature);
         }
     }

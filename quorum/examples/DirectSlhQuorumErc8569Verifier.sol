@@ -8,12 +8,14 @@ import {QuorumWire as Wire} from "../contracts/src/QuorumWire.sol";
 
 /// @notice Verifies one to four SLH-DSA-SHA2-128s approvals directly, without a STARK proof.
 /// @dev Unaudited research example. Uses the version-1 count-mode policy word from PROFILE.md with threshold k <= 4.
-///      The proof is exactly k records, sorted by strictly increasing roster index:
+///      The proof starts with a bytes32 application action hash, followed by exactly k records,
+///      sorted by strictly increasing roster index:
 ///      uint8 index || bytes32 publicKey || bytes32[7] siblings (leaf to root) || bytes signature (7,856 B).
-///      The roster is a 128-leaf Keccak-256 tree. An occupied leaf is keccak256(abi.encode(LEAF_TAG, publicKey)),
+///      The roster is a 128-leaf Keccak-256 tree. An occupied leaf is keccak256(LEAF_TAG || publicKey),
 ///      an empty leaf is zero and a node is keccak256(left || right). This root differs from the STARK roster root.
 contract DirectSlhQuorumErc8569Verifier is IQuorumVerifier {
-    bytes32 public constant LEAF_TAG = keccak256("glaux.quorum.direct.leaf.v1");
+    bytes1 public constant LEAF_TAG = 0x00;
+    bytes32 public constant ACTION_TAG = keccak256("glaux.quorum.direct.action.v1");
     uint256 public constant MAX_THRESHOLD = 4;
     uint256 public constant ROSTER_SIZE = 128;
     uint256 public constant SIGNATURE_BYTES = 7856;
@@ -34,8 +36,12 @@ contract DirectSlhQuorumErc8569Verifier is IQuorumVerifier {
         return interfaceId == type(IERC165).interfaceId || interfaceId == type(IQuorumVerifier).interfaceId;
     }
 
-    /// @dev Members sign the raw actionDigest. The consumer must derive it from the intended action, chain, account,
-    ///      roster, policy, nonce and validity window, and enforce the window and replay protection itself.
+    function actionDigestFor(bytes32 rosterRoot, uint256 policy, bytes32 actionHash) public pure returns (bytes32) {
+        return keccak256(abi.encode(ACTION_TAG, rosterRoot, policy, actionHash));
+    }
+
+    /// @dev Members sign the raw actionDigest. The consumer must derive actionHash from the intended action, chain,
+    ///      account, nonce and validity window, and enforce the window and replay protection itself.
     function verifyQuorum(bytes32 rosterRoot, bytes32 actionDigest, uint256 policy, bytes calldata proof)
         external
         view
@@ -44,9 +50,11 @@ contract DirectSlhQuorumErc8569Verifier is IQuorumVerifier {
     {
         if (address(this) != SELF) return false;
         uint256 k = _threshold(policy);
-        if (k == 0 || proof.length != k * RECORD_BYTES) return false;
+        if (k == 0 || proof.length != 32 + k * RECORD_BYTES) return false;
+        if (actionDigestFor(rosterRoot, policy, bytes32(proof[:32])) != actionDigest) return false;
         // Check the whole roster before paying for the first signature.
-        return _checkRoster(rosterRoot, proof) && _checkSignatures(actionDigest, proof);
+        bytes calldata records = proof[32:];
+        return _checkRoster(rosterRoot, records) && _checkSignatures(actionDigest, records);
     }
 
     /// @dev Returns zero for any policy this contract does not support.
@@ -90,7 +98,8 @@ contract DirectSlhQuorumErc8569Verifier is IQuorumVerifier {
 
     /// @dev `member` is the public key followed by its seven siblings.
     function _root(uint256 index, bytes calldata member) private pure returns (bytes32 node) {
-        node = keccak256(abi.encode(LEAF_TAG, bytes32(member[:32])));
+        // Leaf and internal-node preimages have distinct lengths (33 and 64 bytes).
+        node = keccak256(abi.encodePacked(LEAF_TAG, bytes32(member[:32])));
         for (uint256 at = 32; at < member.length; at += 32) {
             bytes32 sibling = bytes32(member[at:at + 32]);
             node = (index & 1) == 0 ? keccak256(abi.encode(node, sibling)) : keccak256(abi.encode(sibling, node));
