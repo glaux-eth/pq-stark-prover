@@ -27,33 +27,34 @@ impl Round {
     fn count(self) -> usize {
         self.size / self.k
     }
-    fn group(self, data: &[Fp3], i: usize) -> [Fp3; 8] {
-        let mut group = [Fp3::ZERO; 8];
+    fn group<E: ExtField>(self, data: &[E], i: usize) -> [E; 8] {
+        let mut group = [E::ZERO; 8];
         for (j, v) in group[..self.k].iter_mut().enumerate() {
             *v = data[i + j * self.count()];
         }
         group
     }
-    fn row(self, data: &[Fp3], i: usize) -> Vec<Fp> {
-        self.group(data, i)[..self.k]
-            .iter()
-            .flat_map(|x| x.0)
-            .collect()
+    fn row<E: ExtField>(self, data: &[E], i: usize) -> Vec<Fp> {
+        let mut row = Vec::with_capacity(E::LIMBS * self.k);
+        for x in &self.group(data, i)[..self.k] {
+            x.append(&mut row);
+        }
+        row
     }
     fn point(self, i: usize) -> Fp {
         self.offset * root(self.size).pow(i as u64)
     }
-    fn fold(self, inv: &Fft, mut group: [Fp3; 8], beta: Fp3, inverse_x: Fp) -> Fp3 {
+    fn fold<E: ExtField>(self, inv: &Fft, mut group: [E; 8], beta: E, inverse_x: Fp) -> E {
         inv.apply(&mut group[..self.k]);
-        horner(&group[..self.k], beta.mul_base(inverse_x))
+        horner(&group[..self.k], beta.scale(inverse_x))
     }
 }
-pub struct Layer<H: StarkHasher> {
+pub struct Layer<H: StarkHasher, E: ExtField> {
     tree: Tree<H>,
-    data: Vec<Fp3>,
+    data: Vec<E>,
     round: Round,
 }
-impl<H: StarkHasher> Layer<H> {
+impl<H: StarkHasher, E: ExtField> Layer<H, E> {
     pub fn root(&self) -> H::Digest {
         self.tree.root()
     }
@@ -65,11 +66,16 @@ impl<H: StarkHasher> Layer<H> {
         }
     }
 }
-pub fn commit<H: StarkHasher>(
+type Commitment<H, E> = (Vec<Layer<H, E>>, Vec<E>);
+
+pub fn commit<H: StarkHasher, E: ExtField>(
     t: &mut H::Transcript,
-    mut data: Vec<Fp3>,
+    mut data: Vec<E>,
     p: Params,
-) -> Result<(Vec<Layer<H>>, Vec<Fp3>)> {
+) -> Result<Commitment<H, E>>
+where
+    H::Transcript: ExtTranscript<E>,
+{
     let mut layers = Vec::new();
     let mut offset = W;
     for r in rounds(data.len() / p.blowup, p) {
@@ -77,9 +83,9 @@ pub fn commit<H: StarkHasher>(
         parallel(&mut hashes, |i, d| *d = H::hash_leaf(&r.row(&data, i)));
         let tree = Tree::<H>::from_hashes(hashes).unwrap();
         t.absorb_digest(tree.root());
-        let beta = t.squeeze_fp3();
+        let beta = E::squeeze(t);
         let inv = Fft::new(r.k, true);
-        let mut next = vec![Fp3::ZERO; r.count()];
+        let mut next = vec![E::ZERO; r.count()];
         let ratio = root(r.size).inv().unwrap();
         let initial = r.offset.inv().unwrap();
         fft::chunks(&mut next, |start, part| {
@@ -98,20 +104,20 @@ pub fn commit<H: StarkHasher>(
         offset = offset.pow(r.k as u64);
     }
     Fft::new(data.len(), true).apply(&mut data);
-    if data[p.final_len..].iter().any(|&x| x != Fp3::ZERO) {
+    if data[p.final_len..].iter().any(|&x| x != E::ZERO) {
         return Err(Error::Fri);
     }
     data.truncate(p.final_len);
     unshift(&mut data, offset);
-    t.absorb_fp3_slice(&data);
+    t.absorb_ext_slice(&data);
     Ok((layers, data))
 }
-pub fn verify<H: StarkHasher>(
-    proof: &Proof<H>,
-    steps: &[(Round, Fp3)],
+pub fn verify<H: StarkHasher, E: ExtField>(
+    proof: &Proof<H, E>,
+    steps: &[(Round, E)],
     q: &Query<H>,
     i: usize,
-    mut value: Fp3,
+    mut value: E,
 ) -> Result<()> {
     if q.fri.len() != steps.len() {
         return Err(Error::Shape);
@@ -119,10 +125,10 @@ pub fn verify<H: StarkHasher>(
     let mut point = Fp::ONE;
     for ((&(r, beta), &d), opening) in steps.iter().zip(&proof.fri).zip(&q.fri) {
         let base = i % r.count();
-        opening.check(d, 3 * r.k, base, r.count())?;
-        let mut group = [Fp3::ZERO; 8];
-        for (dst, &v) in group.iter_mut().zip(opening.row.as_chunks::<3>().0) {
-            *dst = Fp3(v);
+        opening.check(d, E::LIMBS * r.k, base, r.count())?;
+        let mut group = [E::ZERO; 8];
+        for (dst, v) in group.iter_mut().zip(opening.row.chunks_exact(E::LIMBS)) {
+            *dst = E::from_row(v);
         }
         if group[(i % r.size) / r.count()] != value {
             return Err(Error::Fri);
@@ -131,7 +137,7 @@ pub fn verify<H: StarkHasher>(
         value = r.fold(&Fft::new(r.k, true), group, beta, x.inv().unwrap());
         point = x.pow(r.k as u64);
     }
-    if horner(&proof.final_poly, Fp3::lift(point)) != value {
+    if horner(&proof.final_poly, E::lift(point)) != value {
         return Err(Error::Fri);
     }
     Ok(())
@@ -162,6 +168,36 @@ fn fold_matches_coefficient_grouping() {
                 x.inv().unwrap(),
             );
             assert_eq!(result, horner(&folded, Fp3::lift(x.pow(k as u64))));
+        }
+    }
+}
+
+#[test]
+fn quartic_fold_matches_coefficients() {
+    use pq_field::Fp4;
+    for k in [2, 4, 8] {
+        let r = Round {
+            size: 32,
+            k,
+            offset: W,
+        };
+        let beta = Fp4([W, Fp::ONE, W, -W]);
+        let coeff: Vec<_> = (0..16u32)
+            .map(|i| Fp4([Fp::from(i), W, -W, Fp::from(i + 2)]))
+            .collect();
+        let grouped: Vec<_> = coeff.chunks(k).map(|part| horner(part, beta)).collect();
+        let data: Vec<_> = (0..32)
+            .map(|i| horner(&coeff, Fp4::lift(r.point(i))))
+            .collect();
+        for i in 0..r.count() {
+            let x = r.point(i);
+            let actual = r.fold(
+                &Fft::new(k, true),
+                r.group(&data, i),
+                beta,
+                x.inv().unwrap(),
+            );
+            assert_eq!(actual, horner(&grouped, Fp4::lift(x.pow(k as u64))));
         }
     }
 }

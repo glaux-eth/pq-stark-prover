@@ -7,15 +7,79 @@
 use super::Params;
 use pq_field::P;
 
-#[derive(Clone, Copy, Debug)]
+// Share the standalone no_std implementation for arbitrary weighted budgets,
+// including its outward rounding and fail-closed validation.
+pub use fp4_goldilocks::{JohnsonLayer, soundness_bits_johnson};
+use fp4_goldilocks::{V040_LAYERS, V040_LOOKUP_NUMERATOR};
+
+/// Transparent projection for 128 slots. L2 reserves 132 batched terms
+/// for Squeeze (a projected cap, not a measured AIR width). Blinded AIRs
+/// must separately account for K = n + r and the masking error.
+pub const V060_LAYERS: [(JohnsonLayer, u64); 4] = [
+    (
+        JohnsonLayer {
+            queries: 80,
+            ..V040_LAYERS[0].0
+        },
+        128,
+    ),
+    (
+        JohnsonLayer {
+            blowup: 64,
+            queries: 51,
+            ..V040_LAYERS[1].0
+        },
+        32,
+    ),
+    (
+        JohnsonLayer {
+            queries: 49,
+            ..V040_LAYERS[2].0
+        },
+        1,
+    ),
+    (
+        JohnsonLayer {
+            blowup: 2048,
+            queries: 26,
+            grinding: 32,
+            ood_openings: 132,
+            ..V040_LAYERS[3].0
+        },
+        1,
+    ),
+];
+
+/// Weighted finite Johnson lower bound including the SLH lookup numerator.
+pub fn v060_union_bits() -> f64 {
+    soundness_bits_johnson(&V060_LAYERS, V040_LOOKUP_NUMERATOR)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChallengeField {
     Base,
     Quadratic,
     Cubic,
+    Quartic,
+}
+
+impl ChallengeField {
+    pub fn size(self) -> f64 {
+        power(
+            P as f64,
+            match self {
+                Self::Base => 1,
+                Self::Quadratic => 2,
+                Self::Cubic => 3,
+                Self::Quartic => 4,
+            },
+        )
+    }
 }
 
 #[derive(Debug)]
 pub struct SoundnessReport {
+    pub field: ChallengeField,
     pub johnson_radius: f64,
     pub limiting_query_bits: f64,
     pub finite_query_bits: f64,
@@ -76,14 +140,16 @@ impl SoundnessReport {
         l1b: &Self,
         l2: &Self,
     ) -> f64 {
-        let p3 = power(P as f64, 3);
+        if m_l1b == 0 {
+            return 0.0;
+        }
         let m = m_l1b as f64;
         let n_sigs = 4.0 * m;
         // Per row, L0 has degree 207 and 69 denominators, L1 has degree 36
         // and 12 denominators. Each L1 child also has 48 public coefficients.
-        let lookup_l0 = n_sigs * (276.0 * 262_144.0) / p3;
-        let lookup_l1a = n_sigs * (48.0 * 16_384.0 + 48.0) / p3;
-        let lookup_l1b = m * (48.0 * 8_192.0 + 48.0) / p3;
+        let lookup_l0 = n_sigs * (276.0 * 262_144.0) / l0_slh.field.size();
+        let lookup_l1a = n_sigs * (48.0 * 16_384.0 + 48.0) / l1a.field.size();
+        let lookup_l1b = m * (48.0 * 8_192.0 + 48.0) / l1b.field.size();
         bits(
             n_sigs * l0_slh.total_error
                 + m * l1a.total_error
@@ -99,7 +165,10 @@ impl SoundnessReport {
     pub fn union_bound(children: usize, l0: &Self, l1: &Self, l2: &Self) -> f64 {
         // Eight memory tuples of degree four and four scalar range terms per row,
         // plus at most 48 public Horner coefficients per child.
-        let lookup = (36.0 * 8192.0 + 48.0) * children as f64 / power(P as f64, 3);
+        if children == 0 {
+            return 0.0;
+        }
+        let lookup = (36.0 * 8192.0 + 48.0) * children as f64 / l1.field.size();
         bits(children as f64 * l0.total_error + l1.total_error + l2.total_error + lookup)
     }
     /// Use batch_factor = 1 for independent weights or the number of
@@ -121,13 +190,8 @@ impl SoundnessReport {
                 && batch_factor > 0
                 && num_constraints > 0
         );
-        let extension = match field {
-            ChallengeField::Base => 1,
-            ChallengeField::Quadratic => 2,
-            ChallengeField::Cubic => 3,
-        };
         let base = P as f64;
-        let size = power(base, extension);
+        let size = field.size();
         let rho = 1.0 / p.blowup as f64;
         let log_b = p.blowup.ilog2();
         let sqrt_rho = power(0.5, (log_b / 2) as usize)
@@ -147,8 +211,8 @@ impl SoundnessReport {
         let gap = power(m + 0.5, 7) * domain * domain / (rho * sqrt_rho * size);
         // Power batching, plus a separate gap for the (x + lambda) adjustment.
         let proximity_error = (batch_factor as f64 + 1.0) * gap / 3.0;
-        // Two opening points. The cubic sampler excludes a zero top limb.
-        let ood_size = if extension == 1 {
+        // Two opening points. The extension sampler excludes a zero top limb.
+        let ood_size = if field == ChallengeField::Base {
             size
         } else {
             size - size / base
@@ -169,6 +233,7 @@ impl SoundnessReport {
         let composition_error = (num_constraints - 1) as f64 / size;
         let before = composition_error + proximity_error + deep_error + fri_error;
         Self {
+            field,
             johnson_radius: 1.0 - sqrt_rho,
             limiting_query_bits: bits(query(sqrt_rho)),
             finite_query_bits: bits(finite),
@@ -227,4 +292,131 @@ fn profiles() {
     let r = SoundnessReport::calculate(actual, 1 << 16, 8, Quadratic, 169, 169);
     assert_eq!(r.limiting_query_bits, 62.0);
     assert!(r.proven_johnson_bits < 62.0);
+}
+
+#[cfg(test)]
+mod quartic {
+    use super::*;
+    fn report(layer: JohnsonLayer) -> SoundnessReport {
+        let p = Params {
+            blowup: layer.blowup as usize,
+            queries: layer.queries as usize,
+            grinding: u8::try_from(layer.grinding).unwrap(),
+            arity: layer.fri_arity as usize,
+            final_len: layer.final_len as usize,
+            dedup_queries: false,
+        };
+        SoundnessReport::calculate(
+            p,
+            layer.rows as usize,
+            layer.max_degree as usize,
+            ChallengeField::Quartic,
+            layer.constraints.max(layer.ood_openings) as usize,
+            layer.constraints as usize,
+        )
+    }
+
+    fn close(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() <= 1e-9,
+            "{actual:.12} vs {expected:.12}"
+        );
+    }
+
+    fn compare(layers: [(JohnsonLayer, u64); 4]) -> f64 {
+        for (layer, weight) in layers {
+            let r = report(layer);
+            close(
+                bits(weight as f64 * r.total_error),
+                soundness_bits_johnson(&[(layer, weight)], 0),
+            );
+        }
+        let [a, b, c, d] = layers.map(|(l, _)| report(l));
+        let union = SoundnessReport::union_bound_4layer(32, &a, &b, &c, &d);
+        close(
+            union,
+            soundness_bits_johnson(&layers, V040_LOOKUP_NUMERATOR),
+        );
+        union
+    }
+
+    #[test]
+    fn reference_profiles_and_nonquery_ceiling() {
+        close(compare(V040_LAYERS), 130.423_027_667_555_03);
+        let mut alternate = V040_LAYERS;
+        alternate[2].0.blowup = 256;
+        alternate[2].0.queries = 28;
+        close(compare(alternate), 130.276_821_097_126_9);
+        let mut field_only = V040_LAYERS;
+        for ((layer, _), (b, q)) in
+            field_only
+                .iter_mut()
+                .zip([(16, 48), (64, 30), (64, 28), (512, 17)])
+        {
+            layer.blowup = b;
+            layer.queries = q;
+        }
+        close(compare(field_only), 101.430_301_428_583_28);
+        let lookup = bits(V040_LOOKUP_NUMERATOR as f64 / ChallengeField::Quartic.size());
+        close(lookup, soundness_bits_johnson(&[], V040_LOOKUP_NUMERATOR));
+        close(lookup, 222.873_939_700_638_3);
+        let mut l2 = V040_LAYERS[3];
+        l2.0.queries = 2000;
+        let ceiling = report(l2.0).proven_johnson_bits;
+        close(ceiling, 173.970_674_985_675_2);
+        close(ceiling, soundness_bits_johnson(&[l2], 0));
+        l2.0.grinding = 2000;
+        close(ceiling, soundness_bits_johnson(&[l2], 0));
+    }
+
+    #[test]
+    fn v060_weighted_layers() {
+        for ((layer, weight), target) in V060_LAYERS
+            .into_iter()
+            .zip([163.40, 163.33, 162.67, 166.73])
+        {
+            let weighted = bits(weight as f64 * report(layer).total_error);
+            assert!((weighted - target).abs() < 0.01, "{weighted}");
+        }
+        close(compare(V060_LAYERS), v060_union_bits());
+        assert!(v060_union_bits() >= 161.4);
+    }
+
+    #[test]
+    fn invalid_budgets_fail_closed() {
+        let layer = V060_LAYERS[0].0;
+        assert_eq!(soundness_bits_johnson(&[], 0), 0.0);
+        assert_eq!(soundness_bits_johnson(&[(layer, 0)], 0), 0.0);
+        let mut mixed = V060_LAYERS;
+        mixed[2].1 = 0;
+        assert_eq!(soundness_bits_johnson(&mixed, V040_LOOKUP_NUMERATOR), 0.0);
+        for bad in [
+            JohnsonLayer { rows: 8, ..layer },
+            JohnsonLayer { rows: 17, ..layer },
+            JohnsonLayer { blowup: 1, ..layer },
+            JohnsonLayer { blowup: 3, ..layer },
+            JohnsonLayer {
+                fri_arity: 2,
+                ..layer
+            },
+            JohnsonLayer {
+                fri_arity: 6,
+                ..layer
+            },
+            JohnsonLayer {
+                final_len: 0,
+                ..layer
+            },
+            JohnsonLayer {
+                final_len: layer.rows,
+                ..layer
+            },
+            JohnsonLayer {
+                constraints: 0,
+                ..layer
+            },
+        ] {
+            assert_eq!(soundness_bits_johnson(&[(bad, 1)], 1), 0.0);
+        }
+    }
 }

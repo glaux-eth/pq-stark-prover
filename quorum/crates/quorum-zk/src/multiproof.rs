@@ -10,10 +10,8 @@ fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
     *bytes = rest;
     Ok(*v)
 }
-fn cubic(bytes: &mut &[u8], len: usize) -> Result<Vec<Fp3>> {
-    (0..len)
-        .map(|_| Fp3::from_be_192(take(bytes)?).ok_or(Error::Shape))
-        .collect()
+fn extensions<E: ExtField>(bytes: &mut &[u8], len: usize) -> Result<Vec<E>> {
+    (0..len).map(|_| E::read(bytes)).collect()
 }
 struct TreeSpec {
     oracle: Oracle,
@@ -24,10 +22,10 @@ struct TreeSpec {
 }
 impl TreeSpec {
     // Encode leaves followed by only missing siblings, in ascending order at each level.
-    fn encode(&self, openings: &[&Opening<K384>], out: &mut Vec<u8>) -> Result<()> {
+    fn encode<E: ExtField>(&self, openings: &[&Opening<K384>], out: &mut Vec<u8>) -> Result<()> {
         let mut layer = BTreeMap::new();
         for (&id, &o) in self.ids.iter().zip(openings) {
-            o.authenticate(Layer::L2, self.oracle, self.root, id, self.size)?;
+            o.authenticate::<E>(Layer::L2, self.oracle, self.root, id, self.size)?;
             if let Some(prev) = layer.insert(id, o)
                 && (prev.salt != o.salt
                     || prev.row != o.row
@@ -52,7 +50,7 @@ impl TreeSpec {
         }
         Ok(())
     }
-    fn decode(&self, bytes: &mut &[u8]) -> Result<Vec<Opening<K384>>> {
+    fn decode<E: ExtField>(&self, bytes: &mut &[u8]) -> Result<Vec<Opening<K384>>> {
         let mut leaves = BTreeMap::new();
         for &i in &self.ids {
             leaves.entry(i).or_insert_with(|| Opening {
@@ -71,7 +69,7 @@ impl TreeSpec {
             }
             layer.insert(
                 i,
-                LeafDomain::new(Layer::L2, self.oracle)
+                LeafDomain::new_ext::<E>(Layer::L2, self.oracle)
                     .map_err(invalid)?
                     .hash::<K384>(i as u32, salt, &o.row)
                     .map_err(invalid)?,
@@ -98,14 +96,17 @@ impl TreeSpec {
         Ok(self.ids.iter().map(|i| leaves[i].clone()).collect())
     }
 }
-impl Proof<K384> {
-    fn trees<A: Air>(&self, air: &A, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
+impl<E: ExtField> Proof<K384, E>
+where
+    pq_hash::K384Transcript: ExtTranscript<E>,
+{
+    fn trees<A: Air<E>>(&self, air: &A, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
         let p = key.params;
-        let (mut t, _) = key.start(air, public, self.main)?;
+        let (mut t, _) = key.start::<A, E>(air, public, self.main)?;
         if !p.dedup_queries
             || self.aux.is_some() != (A::AUX_COLS != 0)
-            || self.ood.len() != ood_len::<A>()
-            || self.fri.len() != fri::rounds(key.n, p).len()
+            || self.ood.len() != ood_len_ext::<A, E>()
+            || self.fri.len() != Layer::L2.folds().len()
             || self.final_poly.len() != p.final_len
         {
             return Err(Error::Shape);
@@ -113,17 +114,17 @@ impl Proof<K384> {
         if let Some(d) = self.aux {
             t.absorb_digest(d);
         }
-        t.squeeze_fp3();
-        Ood::draw(&mut t, Layer::L2, self.quotient).map_err(invalid)?;
-        t.absorb_fp3_slice(&self.ood);
-        t.squeeze_fp3();
-        t.squeeze_fp3();
-        crate::Eta::new(t.squeeze_fp3()).map_err(invalid)?;
+        E::squeeze(&mut t);
+        Ood::<_, E>::draw(&mut t, Layer::L2, self.quotient).map_err(invalid)?;
+        t.absorb_ext_slice(&self.ood);
+        E::squeeze(&mut t);
+        E::squeeze(&mut t);
+        crate::Eta::new(E::squeeze(&mut t)).map_err(invalid)?;
         for &d in &self.fri {
             t.absorb_digest(d);
-            t.squeeze_fp3();
+            E::squeeze(&mut t);
         }
-        t.absorb_fp3_slice(&self.final_poly);
+        t.absorb_ext_slice(&self.final_poly);
         let ids = key.draws(&mut t, self.nonce)?;
         let trace = |oracle, root, width, n| TreeSpec {
             oracle,
@@ -137,7 +138,12 @@ impl Proof<K384> {
         };
         let mut trees = vec![
             trace(Oracle::Main, self.main, A::MAIN_COLS, key.n),
-            trace(Oracle::Quotient, self.quotient, 27, key.n),
+            trace(
+                Oracle::Quotient,
+                self.quotient,
+                (CHUNKS + 1) * E::LIMBS,
+                key.n,
+            ),
         ];
         let mut size = key.n * p.blowup;
         for (j, &root) in self.fri.iter().enumerate() {
@@ -147,14 +153,14 @@ impl Proof<K384> {
                 oracle: Oracle::Fri(j as u8),
 
                 root,
-                width: 3 * k,
+                width: E::LIMBS * k,
                 size,
                 ids: ids.iter().map(|i| i % size).collect(),
             });
         }
         Ok(trees)
     }
-    pub fn to_multiproof_bytes<A: Air>(
+    pub fn to_multiproof_bytes<A: Air<E>>(
         &self,
         air: &A,
         key: &Key<K384>,
@@ -185,35 +191,36 @@ impl Proof<K384> {
         let mut out = Vec::new();
         self.write_header(&mut out);
         for (tree, col) in trees.iter().zip(cols) {
-            tree.encode(&col, &mut out)?;
+            tree.encode::<E>(&col, &mut out)?;
         }
         Ok(out)
     }
     /// Checks the wire, nonce and commitments. Call verify for the AIR and FRI checks.
-    pub fn from_multiproof_bytes<A: Air>(
+    pub fn from_multiproof_bytes<A: Air<E>>(
         air: &A,
         key: &Key<K384>,
         public: &[Fp],
         mut bytes: &[u8],
     ) -> Result<Self> {
-        key.prefix::<A>()?;
+        key.prefix_ext::<A, E>()?;
         let mut proof = Self {
             main: take(&mut bytes)?,
             aux: (A::AUX_COLS > 0).then(|| take(&mut bytes)).transpose()?,
             quotient: take(&mut bytes)?,
-            ood: cubic(&mut bytes, ood_len::<A>())?,
-            fri: fri::rounds(key.n, key.params)
+            ood: extensions(&mut bytes, ood_len_ext::<A, E>())?,
+            fri: Layer::L2
+                .folds()
                 .iter()
                 .map(|_| take(&mut bytes))
                 .collect::<Result<_>>()?,
-            final_poly: cubic(&mut bytes, key.params.final_len)?,
+            final_poly: extensions(&mut bytes, key.params.final_len)?,
             nonce: u64::from_be_bytes(take(&mut bytes)?),
             queries: vec![],
         };
         let mut cols = proof
             .trees(air, key, public)?
             .iter()
-            .map(|t| t.decode(&mut bytes).map(Vec::into_iter))
+            .map(|t| t.decode::<E>(&mut bytes).map(Vec::into_iter))
             .collect::<Result<Vec<_>>>()?;
         if !bytes.is_empty() {
             return Err(Error::Shape);
