@@ -2,10 +2,11 @@ use crate::{
     Error, Layer, ProofRng,
     random::{Key, Purpose},
 };
-use pq_field::Fp;
+use pq_field::{Fp, Fp3};
 use pq_hash::{
     GenericMerkleProof, K384, K384Tag, Poseidon2K384, Poseidon2W12, Poseidon2W12Sponge, StarkHasher,
 };
+use stark_core::ExtField;
 
 /// Fixed preprocessing deliberately stays on StarkHasher::hash_leaf.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +41,10 @@ pub struct LeafDomain {
 
 impl LeafDomain {
     pub fn new(layer: Layer, tree: Tree) -> Result<Self, Error> {
+        Self::new_ext::<Fp3>(layer, tree)
+    }
+
+    pub fn new_ext<E: ExtField>(layer: Layer, tree: Tree) -> Result<Self, Error> {
         let width = match tree {
             Tree::Main => match layer {
                 Layer::L0 => 216,
@@ -47,12 +52,12 @@ impl LeafDomain {
                 Layer::L2 => 70,
             },
             Tree::Auxiliary => match layer {
-                Layer::L0 => 36,
-                Layer::L1a | Layer::L1b(_) => 21,
+                Layer::L0 => 12 * E::LIMBS,
+                Layer::L1a | Layer::L1b(_) => 7 * E::LIMBS,
                 Layer::L2 => return Err(Error::Shape),
             },
-            Tree::Quotient => 27,
-            Tree::Fri(round) => 3 * layer.folds().get(round as usize).ok_or(Error::Shape)?,
+            Tree::Quotient => (crate::CHUNKS + 1) * E::LIMBS,
+            Tree::Fri(round) => E::LIMBS * layer.folds().get(round as usize).ok_or(Error::Shape)?,
         };
         Ok(Self { layer, tree, width })
     }
@@ -120,7 +125,11 @@ impl ProofRng {
     /// Derive once per commitment. Recompute salts by projected index for
     /// openings, including repeated draws of the same leaf.
     pub fn leaves(&mut self, tree: Tree) -> Result<LeafKey, Error> {
-        let domain = LeafDomain::new(self.layer, tree)?;
+        self.leaves_ext::<Fp3>(tree)
+    }
+
+    pub fn leaves_ext<E: ExtField>(&mut self, tree: Tree) -> Result<LeafKey, Error> {
+        let domain = LeafDomain::new_ext::<E>(self.layer, tree)?;
         Ok(LeafKey {
             domain,
             key: self.derive(tree, Purpose::Salt, 0),

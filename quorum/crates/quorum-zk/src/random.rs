@@ -1,6 +1,7 @@
 use crate::{Layer, Tree};
-use pq_field::{Fp, Fp3};
+use pq_field::Fp;
 use pq_hash::keccak256;
+use stark_core::ExtField;
 use std::io::{self, Read};
 
 /// Private to one proof attempt, including dummy slots. Never persist or clone.
@@ -149,7 +150,7 @@ impl Stream {
         }
     }
 
-    pub fn fp3(&mut self) -> Fp3 {
-        Fp3(std::array::from_fn(|_| self.fp()))
+    pub fn extension<E: ExtField>(&mut self) -> E {
+        E::from_fn(|_| self.fp())
     }
 }

@@ -5,7 +5,9 @@ use crate::{
 use air::Field;
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{GenericMerkleProof, GenericMerkleTree as Tree, StarkHasher, Transcript};
-use stark_core::{Air, Columns, Error, Fft, Frame, Params, Result, root};
+use stark_core::{
+    Air, Columns, Error, ExtField, ExtTranscript, Fft, Frame, Params, Result, Scalar, root,
+};
 #[path = "algebra.rs"]
 mod algebra;
 #[path = "coset.rs"]
@@ -20,37 +22,34 @@ use fft::{commit, interpolate, position};
 fn invalid(_: crate::Error) -> Error {
     Error::Constraint
 }
-fn profile(n: usize, p: Params) -> Result<Layer> {
+fn profile<E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     let layer = match (n, p.blowup) {
         (262144, 16) => Layer::L0,
         (65536, 64) => Layer::L1a,
         (32768, 64) => Layer::L1b(Capacity::C16),
         (131072, 64) => Layer::L1b(Capacity::C64),
         (262144, 64) => Layer::L1b(Capacity::C128),
-        (32768, 512) => Layer::L2,
+        (32768, b) if b == Layer::L2.blowup_ext::<E>() => Layer::L2,
         _ => return Err(Error::Parameters),
     };
-    let d = layer.degree();
-    if p.final_len != d.final_len(layer.folds()).map_err(invalid)?
-        || p.arity != 8
-        || p.queries != d.queries()
-        || p.dedup_queries != (layer == Layer::L2)
-        || p.grinding != if layer == Layer::L2 { 29 } else { 24 }
-    {
+    if p != layer.params_ext::<E>() {
         return Err(Error::Parameters);
     }
     Ok(layer)
 }
-const fn width<A: Air>() -> usize {
+const fn width<A: Air<E>, E: ExtField>() -> usize {
     A::MAIN_COLS + A::PREP_COLS + A::AUX_COLS
 }
 /// Number of extension words in the current, quotient and shifted openings.
 pub const fn ood_len<A: Air>() -> usize {
-    width::<A>() + CHUNKS + A::NEXT_COLS.len()
+    ood_len_ext::<A, Fp3>()
+}
+pub const fn ood_len_ext<A: Air<E>, E: ExtField>() -> usize {
+    width::<A, E>() + CHUNKS + A::NEXT_COLS.len()
 }
 
-fn check<A: Air, H: LeafHasher>(n: usize, p: Params) -> Result<Layer> {
-    let l = profile(n, p)?;
+fn check<A: Air<E>, H: LeafHasher, E: ExtField>(n: usize, p: Params) -> Result<Layer> {
+    let l = profile::<E>(n, p)?;
     let (fixed, next) = match l {
         Layer::L0 => (66, 99),
         Layer::L1a => (62, 38),
@@ -61,9 +60,13 @@ fn check<A: Air, H: LeafHasher>(n: usize, p: Params) -> Result<Layer> {
         || A::NEXT_COLS.len() != next
         || !H::supports(l)
         || A::MAX_DEGREE != 8
-        || A::MAIN_COLS != LeafDomain::new(l, Oracle::Main).map_err(invalid)?.width()
-        || A::AUX_COLS * 3 != LeafDomain::new(l, Oracle::Auxiliary).map_or(0, |v| v.width())
-        || A::NEXT_COLS.iter().any(|&i| i >= width::<A>())
+        || A::MAIN_COLS
+            != LeafDomain::new_ext::<E>(l, Oracle::Main)
+                .map_err(invalid)?
+                .width()
+        || A::AUX_COLS * E::LIMBS
+            != LeafDomain::new_ext::<E>(l, Oracle::Auxiliary).map_or(0, |v| v.width())
+        || A::NEXT_COLS.iter().any(|&i| i >= width::<A, E>())
     {
         return Err(Error::Parameters);
     }
@@ -83,8 +86,15 @@ pub struct PreprocessedCommit<H: LeafHasher> {
     tree: Option<Tree<H>>,
 }
 impl<H: LeafHasher> PreprocessedCommit<H> {
-    pub fn new<A: Air>(n: usize, params: Params, mut fixed: Columns<Fp>) -> Result<Self> {
-        check::<A, H>(n, params)?;
+    pub fn new<A: Air>(n: usize, params: Params, fixed: Columns<Fp>) -> Result<Self> {
+        Self::new_ext::<A, Fp3>(n, params, fixed)
+    }
+    pub fn new_ext<A: Air<E>, E: ExtField>(
+        n: usize,
+        params: Params,
+        mut fixed: Columns<Fp>,
+    ) -> Result<Self> {
+        check::<A, H, E>(n, params)?;
         let period = fixed.first().map_or(n, Vec::len);
         if fixed.len() != A::PREP_COLS || !period.is_power_of_two() || period > n {
             return Err(Error::Shape);
@@ -120,7 +130,7 @@ pub struct Opening<H: LeafHasher> {
     pub path: GenericMerkleProof<H>,
 }
 impl<H: LeafHasher> Opening<H> {
-    fn authenticate(
+    fn authenticate<E: ExtField>(
         &self,
         l: Layer,
         tree: Oracle,
@@ -128,7 +138,7 @@ impl<H: LeafHasher> Opening<H> {
         i: usize,
         size: usize,
     ) -> Result<()> {
-        LeafDomain::new(l, tree)
+        LeafDomain::new_ext::<E>(l, tree)
             .map_err(invalid)?
             .verify(
                 d,
@@ -158,18 +168,18 @@ pub struct Query<H: LeafHasher> {
     pub fri: Vec<Opening<H>>,
 }
 #[derive(Clone, Debug)]
-pub struct Proof<H: LeafHasher> {
+pub struct Proof<H: LeafHasher, E = Fp3> {
     pub main: H::Digest,
     pub aux: Option<H::Digest>,
     pub quotient: H::Digest,
     /// Current, quotient chunks, then masked next values.
-    pub ood: Vec<Fp3>,
+    pub ood: Vec<E>,
     pub fri: Vec<H::Digest>,
-    pub final_poly: Vec<Fp3>,
+    pub final_poly: Vec<E>,
     pub nonce: u64,
     pub queries: Vec<Query<H>>,
 }
-impl<H: LeafHasher> Proof<H> {
+impl<H: LeafHasher, E: ExtField> Proof<H, E> {
     /// Fixed layout with lengths and optional sections determined by the trusted key and AIR.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -198,30 +208,43 @@ impl<H: LeafHasher> Proof<H> {
             H::encode(d, out);
         }
         H::encode(self.quotient, out);
-        out.extend(self.ood.iter().flat_map(|x| x.to_be_192()));
+        for x in &self.ood {
+            x.write(out);
+        }
         for &d in &self.fri {
             H::encode(d, out);
         }
-        out.extend(self.final_poly.iter().flat_map(|x| x.to_be_192()));
+        for x in &self.final_poly {
+            x.write(out);
+        }
         out.extend(self.nonce.to_be_bytes());
     }
 }
 impl<H: LeafHasher> Key<H> {
     /// Transcript immediately before absorbing the statement.
     pub fn prefix<A: Air>(&self) -> Result<H::Transcript> {
+        self.prefix_ext::<A, Fp3>()
+    }
+    pub fn prefix_ext<A: Air<E>, E: ExtField>(&self) -> Result<H::Transcript> {
         let p = self.params;
-        let layer = check::<A, H>(self.n, p)?;
+        let layer = check::<A, H, E>(self.n, p)?;
         if self.root.is_some() != (A::PREP_COLS > 0)
             || !self.period.is_power_of_two()
             || self.period > self.n
         {
             return Err(Error::Shape);
         }
-        let mut t = H::Transcript::init(b"glaux.quorum.stark.zk.v1");
+        let label: &[u8] = match E::FIELD {
+            stark_core::security::ChallengeField::Cubic => b"glaux.quorum.stark.zk.v1",
+            stark_core::security::ChallengeField::Quartic => b"glaux.quorum.stark.zk.v1.fp4",
+            stark_core::security::ChallengeField::Base
+            | stark_core::security::ChallengeField::Quadratic => return Err(Error::Parameters),
+        };
+        let mut t = H::Transcript::init(label);
         t.absorb_bytes(A::DOMAIN);
         for v in [
             layer.tag() as usize,
-            layer.degree().r(),
+            layer.degree_ext::<E>().r(),
             CHUNKS,
             self.n,
             self.period,
@@ -249,25 +272,28 @@ impl<H: LeafHasher> Key<H> {
         }
         Ok(t)
     }
-    fn start<A: Air>(
+    fn start<A: Air<E>, E: ExtField>(
         &self,
         air: &A,
         public: &[Fp],
         main: H::Digest,
-    ) -> Result<(H::Transcript, [Fp3; 2])> {
+    ) -> Result<(H::Transcript, [E; 2])>
+    where
+        H::Transcript: ExtTranscript<E>,
+    {
         if public.len() != A::PUBLIC_INPUTS_LEN {
             return Err(Error::Shape);
         }
-        let mut t = self.prefix::<A>()?;
+        let mut t = self.prefix_ext::<A, E>()?;
         if let Some(public_inputs_hash) = air.public_inputs_hash() {
             t.absorb_bytes(&public_inputs_hash);
         }
         t.absorb_fp_slice(public);
         t.absorb_digest(main);
         let challenges = if A::AUX_COLS > 0 {
-            [t.squeeze_fp3(), t.squeeze_fp3()]
+            [E::squeeze(&mut t), E::squeeze(&mut t)]
         } else {
-            [Fp3::ZERO; 2]
+            [E::ZERO; 2]
         };
         Ok((t, challenges))
     }
@@ -288,28 +314,53 @@ impl<H: LeafHasher> Key<H> {
     }
 }
 
-pub type BlindedProof<H> = Proof<H>;
+pub type BlindedProof<H, E = Fp3> = Proof<H, E>;
 pub fn prove_blinded<A: Air, H: LeafHasher>(
     air: &A,
     cache: &PreprocessedCommit<H>,
     public: &[Fp],
     main: Columns<Fp>,
 ) -> Result<BlindedProof<H>> {
-    prove_slot(air, cache, public, main, 0)
+    prove_blinded_ext::<A, H, Fp3>(air, cache, public, main)
+}
+
+pub fn prove_blinded_ext<A: Air<E>, H: LeafHasher, E: ExtField>(
+    air: &A,
+    cache: &PreprocessedCommit<H>,
+    public: &[Fp],
+    main: Columns<Fp>,
+) -> Result<BlindedProof<H, E>>
+where
+    H::Transcript: ExtTranscript<E>,
+{
+    prove_slot_ext(air, cache, public, main, 0)
 }
 pub fn prove_slot<A: Air, H: LeafHasher>(
     air: &A,
     cache: &PreprocessedCommit<H>,
     public: &[Fp],
-    mut main: Columns<Fp>,
+    main: Columns<Fp>,
     slot: u32,
 ) -> Result<BlindedProof<H>> {
+    prove_slot_ext::<A, H, Fp3>(air, cache, public, main, slot)
+}
+
+pub fn prove_slot_ext<A: Air<E>, H: LeafHasher, E: ExtField>(
+    air: &A,
+    cache: &PreprocessedCommit<H>,
+    public: &[Fp],
+    mut main: Columns<Fp>,
+    slot: u32,
+) -> Result<BlindedProof<H, E>>
+where
+    H::Transcript: ExtTranscript<E>,
+{
     let key = cache.key;
     let n = key.n;
     let p = key.params;
     let b = p.blowup;
-    let layer = check::<A, H>(n, p)?;
-    let d = layer.degree();
+    let layer = check::<A, H, E>(n, p)?;
+    let d = layer.degree_ext::<E>();
     let mut rng = ProofRng::new(layer, slot).map_err(|_| Error::Witness)?;
     if main.len() != A::MAIN_COLS
         || cache.fixed.len() != A::PREP_COLS
@@ -323,9 +374,9 @@ pub fn prove_slot<A: Air, H: LeafHasher>(
     for (i, col) in main.iter_mut().enumerate() {
         *col = d.blind_main(col, i as u32, &mut rng).map_err(invalid)?;
     }
-    let mk = rng.leaves(Oracle::Main).map_err(invalid)?;
+    let mk = rng.leaves_ext::<E>(Oracle::Main).map_err(invalid)?;
     let tree = commit::<H, _>(&main, n, b, W, Some(&mk));
-    let (mut t, challenges) = key.start(air, public, tree.root())?;
+    let (mut t, challenges) = key.start::<A, E>(air, public, tree.root())?;
     let mut aux = if let Some(cols) = original {
         air.auxiliary(&cols, public, challenges)?
     } else {
@@ -343,7 +394,7 @@ pub fn prove_slot<A: Air, H: LeafHasher>(
                 .blind_auxiliary(col, i as u32, &mut rng)
                 .map_err(invalid)?;
         }
-        let ak = rng.leaves(Oracle::Auxiliary).map_err(invalid)?;
+        let ak = rng.leaves_ext::<E>(Oracle::Auxiliary).map_err(invalid)?;
         Some((commit::<H, _>(&aux, n, b, W, Some(&ak)), ak))
     };
     let aux_root = aux_tree.as_ref().map(|(tr, _)| tr.root());
@@ -357,19 +408,19 @@ pub fn prove_slot<A: Air, H: LeafHasher>(
         q: &empty,
     };
     let q = composition.quotient(&trace, d)?;
-    let masked = d.mask_quotient(&q, &mut rng).map_err(invalid)?;
+    let masked = d.mask_quotient_ext(&q, &mut rng).map_err(invalid)?;
     let mut joint = Vec::from(masked.chunks);
     joint.push(masked.mask);
     trace.q = &joint[..CHUNKS];
-    let qk = rng.leaves(Oracle::Quotient).map_err(invalid)?;
+    let qk = rng.leaves_ext::<E>(Oracle::Quotient).map_err(invalid)?;
     let quotient = commit::<H, _>(&joint, n, b, W, Some(&qk));
-    let stage = Ood::draw(&mut t, layer, quotient.root()).map_err(invalid)?;
+    let stage = Ood::<_, E>::draw(&mut t, layer, quotient.root()).map_err(invalid)?;
     let z = stage.point();
     let ood = trace.ood::<A>(z);
     composition.check(n, z, &ood)?;
     let deep = Deep::new::<A, _>(stage, n, z, &ood)?;
     let word = deep.codeword::<A>(&trace, b, &joint[CHUNKS]);
-    let (layers, final_poly) = fri::commit::<H>(&mut t, word, p, &mut rng)?;
+    let (layers, final_poly) = fri::commit::<H, E>(&mut t, word, p, &mut rng)?;
     let nonce = t.grind(p.grinding);
     let ids = key.draws(&mut t, nonce)?;
     let queries = ids
@@ -411,17 +462,29 @@ pub fn verify_blinded<A: Air, H: LeafHasher>(
     public: &[Fp],
     proof: &Proof<H>,
 ) -> Result<()> {
+    verify_blinded_ext::<A, H, Fp3>(air, key, public, proof)
+}
+
+pub fn verify_blinded_ext<A: Air<E>, H: LeafHasher, E: ExtField>(
+    air: &A,
+    key: &Key<H>,
+    public: &[Fp],
+    proof: &Proof<H, E>,
+) -> Result<()>
+where
+    H::Transcript: ExtTranscript<E>,
+{
     let n = key.n;
     let p = key.params;
     let b = p.blowup;
-    let (mut t, challenges) = key.start(air, public, proof.main)?;
+    let (mut t, challenges) = key.start::<A, E>(air, public, proof.main)?;
     let composition = Composition::new(air, public, challenges, &mut t, proof.aux)?;
-    let layer = profile(n, p)?;
-    let stage = Ood::draw(&mut t, layer, proof.quotient).map_err(invalid)?;
+    let layer = profile::<E>(n, p)?;
+    let stage = Ood::<_, E>::draw(&mut t, layer, proof.quotient).map_err(invalid)?;
     let z = stage.point();
     composition.check(n, z, &proof.ood)?;
     let deep = Deep::new::<A, _>(stage, n, z, &proof.ood)?;
-    let rounds = fri::rounds(n, p);
+    let rounds = fri::rounds(layer, n * b);
     if proof.fri.len() != rounds.len()
         || proof.final_poly.len() != p.final_len
         || proof.queries.len() != p.queries
@@ -433,10 +496,10 @@ pub fn verify_blinded<A: Air, H: LeafHasher>(
         .zip(&proof.fri)
         .map(|(r, &d)| {
             t.absorb_digest(d);
-            (r, t.squeeze_fp3())
+            (r, E::squeeze(&mut t))
         })
         .collect();
-    t.absorb_fp3_slice(&proof.final_poly);
+    t.absorb_ext_slice(&proof.final_poly);
     for (i, q) in key
         .draws(&mut t, proof.nonce)?
         .into_iter()
@@ -444,20 +507,20 @@ pub fn verify_blinded<A: Air, H: LeafHasher>(
     {
         let index = position(i, n, b);
         q.main
-            .authenticate(layer, Oracle::Main, proof.main, index, n * b)?;
-        let mut row: Vec<_> = q.main.row.iter().copied().map(Fp3::lift).collect();
+            .authenticate::<E>(layer, Oracle::Main, proof.main, index, n * b)?;
+        let mut row: Vec<_> = q.main.row.iter().copied().map(E::lift).collect();
         match (key.root, &q.fixed) {
             (Some(d), Some(o)) => {
                 let size = key.period * b;
                 o.check(d, A::PREP_COLS, position(i % size, key.period, b), size)?;
-                row.extend(o.row.iter().copied().map(Fp3::lift));
+                row.extend(o.row.iter().copied().map(E::lift));
             }
             (None, None) => {}
             _ => return Err(Error::Shape),
         }
         let mut extend = |d, o: &Opening<H>, oracle| -> Result<()> {
-            o.authenticate(layer, oracle, d, index, n * b)?;
-            row.extend(o.row.as_chunks::<3>().0.iter().copied().map(Fp3));
+            o.authenticate::<E>(layer, oracle, d, index, n * b)?;
+            row.extend(o.row.chunks_exact(E::LIMBS).map(E::from_row));
             Ok(())
         };
         match (proof.aux, &q.aux) {
@@ -478,4 +541,263 @@ pub fn verify_blinded<A: Air, H: LeafHasher>(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pq_field::Fp4;
+    use pq_hash::{K384, K384Transcript, Poseidon2K384, Poseidon2W12};
+
+    const L1B_NEXT: [usize; 38] = [
+        244, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+    ];
+    const L2_NEXT: [usize; 45] = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
+    ];
+
+    struct QuarticL1bAir;
+    impl Air<Fp4> for QuarticL1bAir {
+        const DOMAIN: &'static [u8] = b"glaux.test.quartic.l1b";
+        const MAIN_COLS: usize = 185;
+        const PREP_COLS: usize = 59;
+        const AUX_COLS: usize = 7;
+        const NEXT_COLS: &'static [usize] = &L1B_NEXT;
+        const NUM_CONSTRAINTS: usize = 2;
+        const PUBLIC_INPUTS_LEN: usize = 1;
+        const MAX_DEGREE: usize = 8;
+
+        fn auxiliary(
+            &self,
+            main: &Columns<Fp>,
+            _: &[Fp],
+            [a, b]: [Fp4; 2],
+        ) -> Result<Columns<Fp4>> {
+            let n = main[0].len();
+            let mut sum = Fp4::ZERO;
+            let mut col = Vec::with_capacity(n);
+            for (&x, &y) in main[0].iter().zip(&main[1]) {
+                col.push(sum);
+                let term = |v| (a + b.scale(v)).inv().ok_or(Error::Witness);
+                sum += term(x)? - term(y)?;
+            }
+            let mut cols = vec![col];
+            cols.resize_with(Self::AUX_COLS, || vec![Fp4::ZERO; n]);
+            Ok(cols)
+        }
+
+        fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, mut emit: impl FnMut(F)) {
+            let scale = F::lift(f.public[0]);
+            // Main[2] matches scaled periodic fixed[0].
+            emit(f.current[2] - scale * f.current[Self::MAIN_COLS]);
+            // Cyclic LogUp permutation between main[0] and main[1] in aux[0].
+            let [a, b] = f.challenges;
+            let x = a + b * f.current[0];
+            let y = a + b * f.current[1];
+            let aux0 = Self::MAIN_COLS + Self::PREP_COLS;
+            emit((f.next[0] - f.current[aux0]) * x * y - (y - x));
+        }
+    }
+
+    struct L2TestAir;
+    impl<E: ExtField> Air<E> for L2TestAir {
+        const DOMAIN: &'static [u8] = b"glaux.test.quartic.l2";
+        const MAIN_COLS: usize = 70;
+        const PREP_COLS: usize = 0;
+        const AUX_COLS: usize = 0;
+        const NEXT_COLS: &'static [usize] = &L2_NEXT;
+        const NUM_CONSTRAINTS: usize = 2;
+        const PUBLIC_INPUTS_LEN: usize = 1;
+        const MAX_DEGREE: usize = 8;
+
+        fn public_inputs_hash(&self) -> Option<[u8; 32]> {
+            Some([0x5a; 32])
+        }
+
+        fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, mut emit: impl FnMut(F)) {
+            let scale = F::lift(f.public[0]);
+            emit(f.current[1] - scale * f.current[0]);
+            emit(f.current[2] - f.next[0]);
+        }
+    }
+
+    #[test]
+    fn quartic_l2_profile_prefix_and_rejections() {
+        let p4 = Layer::L2.params_ext::<Fp4>();
+        let p3 = Layer::L2.params_ext::<Fp3>();
+        assert_eq!(p4.blowup, 2048);
+        assert_eq!(p4.queries, 26);
+        assert_eq!(p4.grinding, 32);
+        assert_eq!(p4.arity, 8);
+        assert_eq!(p4.final_len, 65);
+        assert!(p4.dedup_queries);
+
+        let cache4 = PreprocessedCommit::<K384>::new_ext::<L2TestAir, Fp4>(32768, p4, vec![])
+            .expect("quartic L2 profile accepted");
+        let cache3 = PreprocessedCommit::<K384>::new::<L2TestAir>(32768, p3, vec![])
+            .expect("cubic L2 profile accepted");
+
+        // Cross-field blowup and wrong backend must fail closed.
+        assert!(matches!(
+            PreprocessedCommit::<K384>::new_ext::<L2TestAir, Fp3>(32768, p4, vec![]),
+            Err(Error::Parameters)
+        ));
+        assert!(matches!(
+            PreprocessedCommit::<K384>::new_ext::<L2TestAir, Fp4>(32768, p3, vec![]),
+            Err(Error::Parameters)
+        ));
+        assert!(matches!(
+            PreprocessedCommit::<Poseidon2W12>::new_ext::<L2TestAir, Fp4>(32768, p4, vec![]),
+            Err(Error::Parameters)
+        ));
+
+        // Quartic transcript domain is explicitly separated from cubic.
+        let t4 = cache4.key().prefix_ext::<L2TestAir, Fp4>().unwrap();
+        let t3 = cache3.key().prefix::<L2TestAir>().unwrap();
+        assert_ne!(t4.state(), t3.state());
+
+        let mut expected = K384Transcript::init(b"glaux.quorum.stark.zk.v1.fp4");
+        expected.absorb_bytes(<L2TestAir as Air<Fp4>>::DOMAIN);
+        for v in [
+            Layer::L2.tag() as usize,
+            Layer::L2.degree_ext::<Fp4>().r(),
+            CHUNKS,
+            32768,
+            32768,
+            p4.blowup,
+            p4.queries,
+            p4.dedup_queries as usize,
+            p4.grinding as usize,
+            p4.arity,
+            p4.final_len,
+            <L2TestAir as Air<Fp4>>::MAIN_COLS,
+            <L2TestAir as Air<Fp4>>::PREP_COLS,
+            <L2TestAir as Air<Fp4>>::AUX_COLS,
+            <L2TestAir as Air<Fp4>>::MAX_DEGREE,
+            <L2TestAir as Air<Fp4>>::NUM_CONSTRAINTS,
+            <L2TestAir as Air<Fp4>>::PUBLIC_INPUTS_LEN,
+            <L2TestAir as Air<Fp4>>::NEXT_COLS.len(),
+        ]
+        .iter()
+        .chain(<L2TestAir as Air<Fp4>>::NEXT_COLS)
+        {
+            expected.absorb_bytes(&(*v as u64).to_be_bytes());
+        }
+        assert_eq!(t4.state(), expected.state());
+    }
+
+    #[test]
+    fn quartic_blinded_l1b_c16_end_to_end_roundtrip() {
+        let layer = Layer::L1b(Capacity::C16);
+        let p = layer.params_ext::<Fp4>();
+        let n = layer.degree_ext::<Fp4>().n();
+        assert_eq!((n, p.blowup, p.queries, p.final_len), (32768, 64, 49, 65));
+
+        let period = 4;
+        let fixed_pattern = [Fp::from(1), Fp::from(2), Fp::from(3), Fp::from(4)];
+        let mut fixed = vec![fixed_pattern.to_vec()];
+        fixed.resize_with(QuarticL1bAir::PREP_COLS, || vec![Fp::ZERO; period]);
+        let cache = PreprocessedCommit::<Poseidon2K384>::new_ext::<QuarticL1bAir, Fp4>(n, p, fixed)
+            .unwrap();
+
+        let scale = Fp::from(7);
+        let public = [scale];
+        let col0: Vec<_> = (0..n as u32).map(Fp::from).collect();
+        let col1: Vec<_> = col0.iter().copied().rev().collect();
+        let col2: Vec<_> = (0..n).map(|i| scale * fixed_pattern[i % period]).collect();
+        let mut main = vec![col0, col1, col2];
+        main.resize_with(QuarticL1bAir::MAIN_COLS, || vec![Fp::ZERO; n]);
+
+        let proof: BlindedProof<Poseidon2K384, Fp4> =
+            prove_blinded_ext(&QuarticL1bAir, &cache, &public, main).unwrap();
+        let key = cache.key();
+        verify_blinded_ext(&QuarticL1bAir, &key, &public, &proof).unwrap();
+
+        assert_eq!(proof.final_poly.len(), 65);
+        assert_eq!(proof.queries.len(), 49);
+        assert_eq!(proof.fri.len(), 3);
+        assert_eq!(proof.ood.len(), ood_len_ext::<QuarticL1bAir, Fp4>());
+        assert!(proof.aux.is_some());
+        assert_eq!(proof.queries[0].aux.as_ref().unwrap().row.len(), 7 * 4);
+        assert_eq!(proof.queries[0].quotient.row.len(), (CHUNKS + 1) * 4);
+        assert_eq!(proof.queries[0].fri[0].row.len(), 8 * 4);
+
+        // Fourth-limb mutations across OOD, aux, quotient, FRI and final_poly must fail.
+        let mut bad = proof.clone();
+        bad.ood[0].0[3] += Fp::ONE;
+        assert_eq!(
+            verify_blinded_ext(&QuarticL1bAir, &key, &public, &bad),
+            Err(Error::Constraint)
+        );
+
+        let mut bad = proof.clone();
+        bad.queries[0].aux.as_mut().unwrap().row[3] += Fp::ONE;
+        assert_eq!(
+            verify_blinded_ext(&QuarticL1bAir, &key, &public, &bad),
+            Err(Error::Merkle)
+        );
+
+        let mut bad = proof.clone();
+        bad.queries[0].quotient.row[3] += Fp::ONE;
+        assert_eq!(
+            verify_blinded_ext(&QuarticL1bAir, &key, &public, &bad),
+            Err(Error::Merkle)
+        );
+
+        let mut bad = proof.clone();
+        bad.queries[0].fri[0].row[3] += Fp::ONE;
+        assert_eq!(
+            verify_blinded_ext(&QuarticL1bAir, &key, &public, &bad),
+            Err(Error::Merkle)
+        );
+
+        let mut bad = proof.clone();
+        bad.final_poly[0].0[3] += Fp::ONE;
+        assert!(verify_blinded_ext(&QuarticL1bAir, &key, &public, &bad).is_err());
+
+        assert!(verify_blinded_ext(&QuarticL1bAir, &key, &[Fp::from(8)], &proof).is_err());
+
+        // Reject shape mismatch before committing trace trees.
+        assert!(matches!(
+            prove_blinded_ext::<QuarticL1bAir, Poseidon2K384, Fp4>(
+                &QuarticL1bAir,
+                &cache,
+                &public,
+                vec![],
+            ),
+            Err(Error::Shape)
+        ));
+    }
+
+    #[test]
+    #[ignore = "full quartic L2 (n=32768, B=2048, g=32) requires ~15 GiB RAM"]
+    fn quartic_blinded_l2_full_profile_roundtrip() {
+        let p = Layer::L2.params_ext::<Fp4>();
+        let n = Layer::L2.degree_ext::<Fp4>().n();
+        assert_eq!((n, p.blowup, p.queries, p.final_len), (32768, 2048, 26, 65));
+
+        let cache = PreprocessedCommit::<K384>::new_ext::<L2TestAir, Fp4>(n, p, vec![]).unwrap();
+        let scale = Fp::from(11);
+        let public = [scale];
+        let col0: Vec<_> = (0..n as u32).map(Fp::from).collect();
+        let col1: Vec<_> = col0.iter().map(|&v| v * scale).collect();
+        let col2: Vec<_> = (0..n).map(|i| col0[(i + 1) % n]).collect();
+        let mut main = vec![col0, col1, col2];
+        main.resize_with(<L2TestAir as Air<Fp4>>::MAIN_COLS, || vec![Fp::ZERO; n]);
+
+        let proof: BlindedProof<K384, Fp4> =
+            prove_blinded_ext(&L2TestAir, &cache, &public, main).unwrap();
+        let key = cache.key();
+        verify_blinded_ext(&L2TestAir, &key, &public, &proof).unwrap();
+
+        let wire = proof
+            .to_multiproof_bytes(&L2TestAir, &key, &public)
+            .unwrap();
+        let decoded =
+            Proof::<K384, Fp4>::from_multiproof_bytes(&L2TestAir, &key, &public, &wire).unwrap();
+        assert_eq!(decoded.to_bytes(), proof.to_bytes());
+        verify_blinded_ext(&L2TestAir, &key, &public, &decoded).unwrap();
+    }
 }

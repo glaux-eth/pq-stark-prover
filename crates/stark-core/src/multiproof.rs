@@ -10,10 +10,8 @@ fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
     *bytes = rest;
     Ok(*v)
 }
-fn cubic(bytes: &mut &[u8], len: usize) -> Result<Vec<Fp3>> {
-    (0..len)
-        .map(|_| Fp3::from_be_192(take(bytes)?).ok_or(Error::Shape))
-        .collect()
+fn extensions<E: ExtField>(bytes: &mut &[u8], len: usize) -> Result<Vec<E>> {
+    (0..len).map(|_| E::read(bytes)).collect()
 }
 struct TreeSpec {
     root: Digest384,
@@ -85,13 +83,16 @@ impl TreeSpec {
         Ok(self.ids.iter().map(|i| leaves[i].clone()).collect())
     }
 }
-impl Proof<K384> {
-    fn trees<A: Air>(&self, air: &A, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
+impl<E: ExtField> Proof<K384, E>
+where
+    pq_hash::K384Transcript: ExtTranscript<E>,
+{
+    fn trees<A: Air<E>>(&self, air: &A, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
         let p = key.params;
-        let (mut t, _) = key.start(air, public, self.main)?;
+        let (mut t, _) = key.start::<A, E>(air, public, self.main)?;
         if !p.dedup_queries
             || self.aux.is_some() != (A::AUX_COLS != 0)
-            || self.ood.len() != ood_len::<A>()
+            || self.ood.len() != ood_len_ext::<A, E>()
             || self.fri.len() != fri::rounds(key.n, p).len()
             || self.final_poly.len() != p.final_len
         {
@@ -100,16 +101,16 @@ impl Proof<K384> {
         if let Some(d) = self.aux {
             t.absorb_digest(d);
         }
-        t.squeeze_fp3();
-        ood_point::<K384>(&mut t, self.quotient);
-        t.absorb_fp3_slice(&self.ood);
-        t.squeeze_fp3();
-        t.squeeze_fp3();
+        E::squeeze(&mut t);
+        ood_point::<E, _>(&mut t, self.quotient);
+        t.absorb_ext_slice(&self.ood);
+        E::squeeze(&mut t);
+        E::squeeze(&mut t);
         for &d in &self.fri {
             t.absorb_digest(d);
-            t.squeeze_fp3();
+            E::squeeze(&mut t);
         }
-        t.absorb_fp3_slice(&self.final_poly);
+        t.absorb_ext_slice(&self.final_poly);
         let ids = key.draws(&mut t, self.nonce)?;
         let trace = |root, width, n| TreeSpec {
             root,
@@ -125,9 +126,9 @@ impl Proof<K384> {
             trees.push(trace(d, A::PREP_COLS, key.period));
         }
         if let Some(d) = self.aux {
-            trees.push(trace(d, 3 * A::AUX_COLS, key.n));
+            trees.push(trace(d, E::LIMBS * A::AUX_COLS, key.n));
         }
-        trees.push(trace(self.quotient, 3 * (A::MAX_DEGREE - 1), key.n));
+        trees.push(trace(self.quotient, E::LIMBS * (A::MAX_DEGREE - 1), key.n));
         let mut degree = key.n;
         for &root in &self.fri {
             let k = p.arity.min(degree / p.final_len);
@@ -135,14 +136,14 @@ impl Proof<K384> {
             let size = degree * p.blowup;
             trees.push(TreeSpec {
                 root,
-                width: 3 * k,
+                width: E::LIMBS * k,
                 size,
                 ids: ids.iter().map(|i| i % size).collect(),
             });
         }
         Ok(trees)
     }
-    pub fn to_multiproof_bytes<A: Air>(
+    pub fn to_multiproof_bytes<A: Air<E>>(
         &self,
         air: &A,
         key: &Key<K384>,
@@ -178,23 +179,23 @@ impl Proof<K384> {
         Ok(out)
     }
     /// Checks the wire, nonce and commitments. Call verify for the AIR and FRI checks.
-    pub fn from_multiproof_bytes<A: Air>(
+    pub fn from_multiproof_bytes<A: Air<E>>(
         air: &A,
         key: &Key<K384>,
         public: &[Fp],
         mut bytes: &[u8],
     ) -> Result<Self> {
-        key.prefix::<A>()?;
+        key.prefix_ext::<A, E>()?;
         let mut proof = Self {
             main: take(&mut bytes)?,
             aux: (A::AUX_COLS > 0).then(|| take(&mut bytes)).transpose()?,
             quotient: take(&mut bytes)?,
-            ood: cubic(&mut bytes, ood_len::<A>())?,
+            ood: extensions(&mut bytes, ood_len_ext::<A, E>())?,
             fri: fri::rounds(key.n, key.params)
                 .iter()
                 .map(|_| take(&mut bytes))
                 .collect::<Result<_>>()?,
-            final_poly: cubic(&mut bytes, key.params.final_len)?,
+            final_poly: extensions(&mut bytes, key.params.final_len)?,
             nonce: u64::from_be_bytes(take(&mut bytes)?),
             queries: vec![],
         };

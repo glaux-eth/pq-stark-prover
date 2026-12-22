@@ -1,10 +1,10 @@
 use crate::{Degree, Error, ProofRng, Tree, random::Purpose};
 use pq_field::{Fp, Fp3, W};
-use stark_core::Fft;
+use stark_core::{ExtField, Fft};
 use std::ops::SubAssign;
 
 pub const CHUNKS: usize = 8;
-pub type ChunkValues = [Fp3; CHUNKS];
+pub type ChunkValues<E = Fp3> = [E; CHUNKS];
 
 /// All coefficient vectors here are in ascending order.
 fn blind<F: Copy + Default + SubAssign>(
@@ -36,35 +36,35 @@ impl Degree {
         blind(self, trace, || stream.fp())
     }
 
-    pub fn blind_auxiliary(
+    pub fn blind_auxiliary<E: ExtField>(
         self,
-        trace: &[Fp3],
+        trace: &[E],
         column: u32,
         rng: &mut ProofRng,
-    ) -> Result<Vec<Fp3>, Error> {
+    ) -> Result<Vec<E>, Error> {
         let mut stream = rng
             .derive(Tree::Auxiliary, Purpose::Trace, column)
             .stream(0);
-        blind(self, trace, || stream.fp3())
+        blind(self, trace, || stream.extension::<E>())
     }
 
     /// Interpolate C from W * root(16n)^i, then divide exactly by X^n - 1.
     /// The caller must enforce the symbolic AIR degree at most eight.
-    pub fn quotient(self, mut composition: Vec<Fp3>) -> Result<Vec<Fp3>, Error> {
+    pub fn quotient<E: ExtField>(self, mut composition: Vec<E>) -> Result<Vec<E>, Error> {
         let n = self.n;
         if composition.len() != 16 * n {
             return Err(Error::Shape);
         }
         Fft::new(16 * n, true).apply(&mut composition);
         let bound = 8 * self.k();
-        if composition[bound..].iter().any(|&v| v != Fp3::ZERO) {
+        if composition[bound..].iter().any(|&v| v != E::ZERO) {
             return Err(Error::Degree);
         }
         composition.truncate(bound);
         let mut power = Fp::ONE;
         let step = W.inv().unwrap();
         for c in &mut composition {
-            *c = c.mul_base(power);
+            *c = c.scale(power);
             power *= step;
         }
         // Descending synthetic division leaves the remainder in [0,n)
@@ -73,7 +73,7 @@ impl Degree {
             let leading = composition[i];
             composition[i - n] += leading;
         }
-        if composition[..n].iter().any(|&v| v != Fp3::ZERO) {
+        if composition[..n].iter().any(|&v| v != E::ZERO) {
             return Err(Error::Remainder);
         }
         composition.drain(..n);
@@ -83,14 +83,19 @@ impl Degree {
     /// A single draw of each coefficient is written with both signs across
     /// adjacent stride-n chunks. No incoming S for U_0 or outgoing S for U_7.
     pub fn mask_quotient(self, q: &[Fp3], rng: &mut ProofRng) -> Result<MaskedQuotient, Error> {
-        if q.len() > CHUNKS * self.n
-            || q.iter()
-                .skip(self.quotient_bound())
-                .any(|&v| v != Fp3::ZERO)
+        self.mask_quotient_ext(q, rng)
+    }
+
+    pub fn mask_quotient_ext<E: ExtField>(
+        self,
+        q: &[E],
+        rng: &mut ProofRng,
+    ) -> Result<MaskedQuotient<E>, Error> {
+        if q.len() > CHUNKS * self.n || q.iter().skip(self.quotient_bound()).any(|&v| v != E::ZERO)
         {
             return Err(Error::Degree);
         }
-        let mut chunks: [Vec<Fp3>; CHUNKS] = std::array::from_fn(|_| vec![Fp3::ZERO; self.k()]);
+        let mut chunks: [Vec<E>; CHUNKS] = std::array::from_fn(|_| vec![E::ZERO; self.k()]);
         for (u, coeffs) in chunks.iter_mut().zip(q.chunks(self.n)) {
             u[..coeffs.len()].copy_from_slice(coeffs);
         }
@@ -99,13 +104,13 @@ impl Degree {
                 .derive(Tree::Quotient, Purpose::Chunk, i as u32)
                 .stream(0);
             for j in 0..self.r {
-                let s = stream.fp3();
+                let s = stream.extension::<E>();
                 chunks[i][self.n + j] = s;
                 chunks[i + 1][j] -= s;
             }
         }
         let mut stream = rng.derive(Tree::Quotient, Purpose::FriMask, 0).stream(0);
-        let mask = (0..self.k()).map(|_| stream.fp3()).collect();
+        let mask = (0..self.k()).map(|_| stream.extension::<E>()).collect();
         Ok(MaskedQuotient {
             degree: self,
             layer: rng.layer,
@@ -114,46 +119,49 @@ impl Degree {
         })
     }
 
-    pub fn recombine(self, x: Fp3, values: &ChunkValues) -> Fp3 {
+    pub fn recombine<E: ExtField>(self, x: E, values: &ChunkValues<E>) -> E {
         evaluate(values, x.pow(self.n as u64))
     }
 
-    pub fn check_identity(
+    pub fn check_identity<E: ExtField>(
         self,
-        z: Fp3,
-        composition: Fp3,
-        values: &ChunkValues,
+        z: E,
+        composition: E,
+        values: &ChunkValues<E>,
     ) -> Result<(), Error> {
         let zn = z.pow(self.n as u64);
-        if z.0[1..] == [Fp::ZERO; 2] || composition != (zn - Fp3::ONE) * evaluate(values, zn) {
+        if z.as_base().is_some()
+            || (E::FIELD == stark_core::security::ChallengeField::Quartic && !z.valid_ood())
+            || composition != (zn - E::ONE) * evaluate(values, zn)
+        {
             return Err(Error::Identity);
         }
         Ok(())
     }
 }
 
-pub(crate) fn evaluate(coeffs: &[Fp3], x: Fp3) -> Fp3 {
-    coeffs.iter().rev().fold(Fp3::ZERO, |acc, &c| acc * x + c)
+pub(crate) fn evaluate<E: ExtField>(coeffs: &[E], x: E) -> E {
+    coeffs.iter().rev().fold(E::ZERO, |acc, &c| acc * x + c)
 }
 
 /// Prover-private coefficients. Only U has out-of-domain claims.
-pub struct MaskedQuotient {
+pub struct MaskedQuotient<E = Fp3> {
     pub(crate) degree: Degree,
     pub(crate) layer: crate::Layer,
-    pub(crate) chunks: [Vec<Fp3>; CHUNKS],
-    pub(crate) mask: Vec<Fp3>,
+    pub(crate) chunks: [Vec<E>; CHUNKS],
+    pub(crate) mask: Vec<E>,
 }
 
-impl MaskedQuotient {
-    pub fn chunks(&self) -> &[Vec<Fp3>; CHUNKS] {
+impl<E: ExtField> MaskedQuotient<E> {
+    pub fn chunks(&self) -> &[Vec<E>; CHUNKS] {
         &self.chunks
     }
 
-    pub fn values(&self, x: Fp3) -> ChunkValues {
+    pub fn values(&self, x: E) -> ChunkValues<E> {
         self.chunks.each_ref().map(|u| evaluate(u, x))
     }
 
-    pub fn mask_at(&self, x: Fp) -> Fp3 {
-        evaluate(&self.mask, Fp3::from_base(x))
+    pub fn mask_at(&self, x: Fp) -> E {
+        evaluate(&self.mask, E::lift(x))
     }
 }
