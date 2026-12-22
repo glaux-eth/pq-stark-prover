@@ -42,6 +42,15 @@ the state. `k384Grind` and `k384SqueezeBits` revert with `K384WidthTooLarge()`. 
 reverts with `K384InvalidDomain()` for zero or a non-power of two and `K384WidthTooLarge()` for a
 power of two above `2^32`.
 
+> **Warning (v0.5.0 benchmark only):** `k384SqueezeFp4`, `k384SqueezeOod`, and `k384SqueezeOodFirstTry`
+> in `GoldilocksExt4.sol` omit the v0.6.0 leading `0x0f` (`SqueezeFp4`) domain-separation transition
+> before the four `0x05` draws. Do not copy them verbatim into a v0.6.0 verifier: v0.6.0 requires
+> replacing the state with `K384(0x0f, state)` before the four `0x05` draws (and repeating `0x0f` plus
+> four `0x05` draws on a `d = 0` OOD retry), as specified in
+> [`docs/fp4-profile-spec.md`](../../docs/fp4-profile-spec.md#commitments-and-transcript) and tested in
+> `crates/pq-hash/src/k384.rs`. Omitting `0x0f` rejects honest v0.6.0 proofs or loses separation from
+> cubic `Fp3` challenges.
+
 ## Golden parity
 
 The following tests in [`GoldilocksExt4.t.sol`](../examples/fp4-bench/GoldilocksExt4.t.sol) cover

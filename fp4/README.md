@@ -36,6 +36,14 @@ challenge uses four successive `squeeze_fp` calls, retrying noncanonical
 words. For an out-of-domain (OOD) point, `squeeze_ood` redraws the entire
 value if `d = 0`.
 
+> **Warning (v0.5.0 benchmark only):** This standalone crate omits the v0.6.0
+> leading `0x0f` (`SqueezeFp4`) domain-separation transition before the four
+> `0x05` draws. A v0.6.0 prover or verifier must prepend `0x0f` (and repeat
+> `0x0f` plus four `0x05` draws on a `d = 0` OOD retry) as specified in
+> [`docs/fp4-profile-spec.md`](../docs/fp4-profile-spec.md#commitments-and-transcript)
+> and implemented in `crates/pq-hash/src/k384.rs`; omitting `0x0f` loses
+> separation from cubic `Fp3` challenges or rejects honest v0.6.0 proofs.
+
 In a static child circuit, only the OOD draw can reject a sample.
 `squeeze_ood_first_try` returns `None` without advancing the transcript
 if any limb is noncanonical or `d = 0`. For valid widths and domains,
