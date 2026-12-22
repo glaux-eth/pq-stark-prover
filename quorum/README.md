@@ -49,6 +49,13 @@ Use a dedicated directory with one writer. Repeat the command to resume, or omit
 
 The JSON field `l1_fold_prove_ms` is the sum of `l1a_prove_total_ms` and `l1b_prove_ms`. The L1a stage includes approval validation, padding and checkpoint I/O. Both stages exclude L1 preprocessing, reported in `l1_caches_ms`. Active L0 signing and proving times count newly generated proofs only.
 
+`--preset 9-of-12` fixes capacity 16, 9 approvals and a 12-member roster. `--distinct-keys N` sets N approvals (it must equal `--approvals` if both are given). In both modes the bench signs all N approvals before proving and stops unless the N public keys and N SLH-DSA signatures are pairwise distinct and none uses the public padding key. Fields appended after `peak_rss_kib` split L0 time into `l0_sign_total_ms`, real signer proving (`l0_real_prove_ms`, `l0_real_proved`) and padding-slot proving (`l0_padding_setup_ms`, `l0_padding_prove_ms`, `l0_padding_proved`). Padding work remains inside `l1a_prove_total_ms`.
+
+```sh
+cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover -- \
+  bench --preset 9-of-12 --json
+```
+
 ## Architecture
 
 ### Four-layer recursive STARK
