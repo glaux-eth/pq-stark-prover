@@ -248,11 +248,16 @@ contract QuorumFoldEval {
             mstore(11200,times(mload(4480),mload(7936)))
             alpha := expand(alpha)
             { let ptr := 11232
-                // The leading residual starts Horner. Pairs of steps fit
-                // without an intermediate reduction (less than 2^220).
+                // Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).
+                // For M = 2^64 - 1 and L = 2^85 - 1, the point limbs are at
+                // most M and residual limbs at most L. Starting with lanes <= L,
+                // the first step bounds the lanes by L*(5M+1, 4M+1, 3M+1).
+                // The second is bounded by L*(19M^2+5M+1) < 2^218.
                 let x := shr(170,alpha)
                 let y := and(shr(85,alpha),WIDE)
                 let z := and(alpha,WIDE)
+                let twiceY := shl(1,y)
+                let twiceZ := shl(1,z)
                 let a := 0
                 let b := 0
                 let c := 0
@@ -267,16 +272,16 @@ contract QuorumFoldEval {
                     ptr := sub(ptr,64)
                     {
                         let v := mload(add(ptr,32))
-                        let u := add(shr(170,v),add(mul(a,x),shl(1,add(mul(b,z),mul(c,y)))))
-                        let h := add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),shl(1,mul(c,z))))
+                        let u := add(shr(170,v),add(add(mul(a,x),mul(b,twiceZ)),mul(c,twiceY)))
+                        let h := add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),mul(c,twiceZ)))
                         c := add(and(v,WIDE),add(add(mul(a,z),mul(b,y)),mul(c,x)))
                         a := u
                         b := h
                     }
                     {
                         let v := mload(ptr)
-                        let u := mod(add(shr(170,v),add(mul(a,x),shl(1,add(mul(b,z),mul(c,y))))),P)
-                        let h := mod(add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),shl(1,mul(c,z)))),P)
+                        let u := mod(add(shr(170,v),add(add(mul(a,x),mul(b,twiceZ)),mul(c,twiceY))),P)
+                        let h := mod(add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),mul(c,twiceZ))),P)
                         c := mod(add(and(v,WIDE),add(add(mul(a,z),mul(b,y)),mul(c,x))),P)
                         a := u
                         b := h

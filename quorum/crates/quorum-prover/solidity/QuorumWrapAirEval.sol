@@ -2,7 +2,6 @@
 pragma solidity =0.8.30;
 
 import {QuorumPrecomputed as A} from "./QuorumPrecomputed.sol";
-import {GoldilocksExt3 as F} from "stark-lib/GoldilocksExt3.sol";
 
 contract QuorumWrapAirEval {
     // forgefmt: disable-start
@@ -13,7 +12,7 @@ contract QuorumWrapAirEval {
     function evaluate(uint256[119] calldata binding, bytes calldata ood, uint256 z, uint256 alpha)
         external pure returns (bool)
     {
-        if (ood.length != 2952 || uint64(z) == 0 || !F.isCanonical(z) || !F.isCanonical(alpha)) return false;
+        if (ood.length != 2952 || uint64(z) == 0 || !A.isCanonicalFp3(z) || !A.isCanonicalFp3(alpha)) return false;
         uint256[] memory registers = A.allocate(700);
         A.loadWide(registers, ood);
         assembly ("memory-safe") {
@@ -195,11 +194,16 @@ contract QuorumWrapAirEval {
                 mcopy(p,tap,384)
             }
             function horner(ptr,end,point) -> out {
-                // The leading residual starts Horner. Pairs of steps fit
-                // without an intermediate reduction (less than 2^220).
+                // Techniques adapted from MuncleUscles/pq-ratchets (#983, #984, #988, #990, MIT).
+                // For M = 2^64 - 1 and L = 2^85 - 1, the point limbs are at
+                // most M and residual limbs at most L. Starting with lanes <= L,
+                // the first step bounds the lanes by L*(5M+1, 4M+1, 3M+1).
+                // The second is bounded by L*(19M^2+5M+1) < 2^218.
                 let x := shr(170,point)
                 let y := and(shr(85,point),WIDE)
                 let z := and(point,WIDE)
+                let twiceY := shl(1,y)
+                let twiceZ := shl(1,z)
                 let a := 0
                 let b := 0
                 let c := 0
@@ -214,16 +218,16 @@ contract QuorumWrapAirEval {
                     ptr := sub(ptr,64)
                     {
                         let v := mload(add(ptr,32))
-                        let u := add(shr(170,v),add(mul(a,x),shl(1,add(mul(b,z),mul(c,y)))))
-                        let h := add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),shl(1,mul(c,z))))
+                        let u := add(shr(170,v),add(add(mul(a,x),mul(b,twiceZ)),mul(c,twiceY)))
+                        let h := add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),mul(c,twiceZ)))
                         c := add(and(v,WIDE),add(add(mul(a,z),mul(b,y)),mul(c,x)))
                         a := u
                         b := h
                     }
                     {
                         let v := mload(ptr)
-                        let u := mod(add(shr(170,v),add(mul(a,x),shl(1,add(mul(b,z),mul(c,y))))),P)
-                        let h := mod(add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),shl(1,mul(c,z)))),P)
+                        let u := mod(add(shr(170,v),add(add(mul(a,x),mul(b,twiceZ)),mul(c,twiceY))),P)
+                        let h := mod(add(and(shr(85,v),WIDE),add(add(mul(a,y),mul(b,x)),mul(c,twiceZ))),P)
                         c := mod(add(and(v,WIDE),add(add(mul(a,z),mul(b,y)),mul(c,x))),P)
                         a := u
                         b := h
