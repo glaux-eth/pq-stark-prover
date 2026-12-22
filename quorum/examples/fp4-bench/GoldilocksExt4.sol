@@ -38,6 +38,9 @@ library GoldilocksExt4 {
     uint8 internal constant TAG_PUBLIC_INPUTS = 0x08;
     uint8 internal constant TAG_ABSORB_FP4 = 0x0d;
     uint8 internal constant TAG_ABSORB_FP4_SLICE = 0x0e;
+    // WARNING (v0.5.0 bench only): omits the v0.6.0 `0x0f` (SqueezeFp4) domain-separation transition
+    // specified in docs/fp4-profile-spec.md and crates/pq-hash/src/k384.rs. Do not copy squeeze helpers
+    // verbatim into a v0.6.0 verifier without prepending the 0x0f transition.
 
     error NoncanonicalFp4();
     error K384WidthTooLarge();
@@ -398,6 +401,9 @@ library GoldilocksExt4 {
     }
 
     /// Four successive k384SqueezeFp draws in basis order a, b, c, d.
+    /// WARNING (v0.5.0 bench only): omits the v0.6.0 leading `0x0f` domain-separation transition before
+    /// the four `0x05` draws (see docs/fp4-profile-spec.md and crates/pq-hash/src/k384.rs). Do not copy
+    /// verbatim into a v0.6.0 verifier.
     function k384SqueezeFp4(K384State memory s) internal pure returns (uint256) {
         uint256 a = k384SqueezeFp(s);
         uint256 b = k384SqueezeFp(s);
@@ -406,6 +412,8 @@ library GoldilocksExt4 {
     }
 
     /// Redraws the whole value while d = 0.
+    /// WARNING (v0.5.0 bench only): omits the v0.6.0 leading `0x0f` domain-separation transition on each
+    /// draw (v0.6.0 repeats `0x0f` plus four `0x05` draws on every `d = 0` retry).
     function k384SqueezeOod(K384State memory s) internal pure returns (uint256 value) {
         do {
             value = k384SqueezeFp4(s);
@@ -413,6 +421,8 @@ library GoldilocksExt4 {
     }
 
     /// Static-circuit variant: any noncanonical word or d = 0 returns (false, 0) and leaves s unchanged.
+    /// WARNING (v0.5.0 bench only): omits the v0.6.0 leading `0x0f` domain-separation transition before
+    /// the four `0x05` draws. Do not copy verbatim into a v0.6.0 verifier.
     function k384SqueezeOodFirstTry(K384State memory s) internal pure returns (bool ok, uint256 value) {
         K384State memory trial = K384State(s.hi, s.lo);
         for (uint256 i; i < 4; ++i) {
