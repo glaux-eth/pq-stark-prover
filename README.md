@@ -74,10 +74,10 @@ The model compares the 4,915,856 gas worst case with raw SLH-DSA transactions co
 | Threshold | Modeled raw SLH-DSA gas | Quorum worst-case gas | Raw / quorum | Basis |
 | --- | ---: | ---: | ---: | --- |
 | `9-of-12` (modeled controller) | 8,863,653 | 4,915,856 | 1.8031× | Extrapolated from the 2-approval `C = 16` controller fixture |
-| `9-of-12` (measured Safe 1.5.0) | 8,863,653 | 5,364,514 | 1.65× | Local 9-approval proof (`safe-9of12.bin`) including Safe 1.5.0 proxy overhead (`5,349,394` actual gas) |
+| `9-of-12` (measured Safe 1.5.0) | 8,863,653 | 5,364,514 | 1.65× | Local 9-approval proof (`safe-9of12.bin`) including Safe 1.5.0 proxy overhead (estimated `5,349,394` gas with the actual calldata byte mix) |
 | `100-of-100` (modeled controller) | 98,272,700 | 4,915,856 | 19.9910× | Extrapolated from the 2-approval `C = 16` fixture; raw tx exceeds both gas and 128 KiB limits |
 
-The two modeled controller rows extrapolate the measured two-approval `C = 16` controller fixture across thresholds, whereas the Safe 1.5.0 row measures a real local nine-approval proof (`safe-9of12.bin`) including full Safe 1.5.0 proxy overhead (the modeled raw figure excludes keys, ABI encoding, and Safe overhead; the nine-approval controller proof is still pending). **Anonymity limit:** unanimity (`k = n`, such as `100-of-100`) or dominant signer weights uniquely determine the qualifying signing set and provide zero signer-subset anonymity. [Council cost model](quorum/docs/security-council-profiles.md) · [Safe 9-of-12 measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
+The two modeled controller rows extrapolate the measured two-approval `C = 16` controller fixture across thresholds, whereas the Safe 1.5.0 row measures a real local nine-approval proof (`safe-9of12.bin`) including full Safe 1.5.0 proxy overhead (the modeled raw figure excludes keys, ABI encoding, and Safe overhead; the nine-approval controller proof is still pending). **Anonymity limit:** when only one signing set can meet the policy, as with unanimity (`t = N`, such as `100-of-100`) or sufficiently dominant signer weights, the proof provides zero signer-subset anonymity. [Council cost model](quorum/docs/security-council-profiles.md) · [Safe 9-of-12 measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
 
 ```sh
 python3 -B quorum/scripts/bench_quorum_comparison.py \
