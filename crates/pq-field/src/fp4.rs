@@ -233,4 +233,51 @@ mod tests {
             assert_eq!(Fp4::from_be_bytes_checked(a.to_be_bytes()), Some(a));
         }
     }
+
+    #[test]
+    fn subfield_and_single_coordinate_inverses() {
+        let nonzero = [
+            Fp::ONE,
+            Fp(2),
+            W,
+            Fp(1 << 32),
+            Fp(P - 1),
+            Fp(0x0123_4567_89ab_cdef),
+        ];
+
+        // Base subfield (a, 0, 0, 0) and every single nonzero coordinate.
+        for a in nonzero {
+            let base = Fp4([a, Fp::ZERO, Fp::ZERO, Fp::ZERO]);
+            let base_inv = base.inv().unwrap();
+            assert_eq!(base * base_inv, Fp4::ONE);
+            assert_eq!(base_inv, Fp4::from_base(a.inv().unwrap()));
+
+            for idx in 1..4 {
+                let mut limbs = [Fp::ZERO; 4];
+                limbs[idx] = a;
+                let single = Fp4(limbs);
+                let inv = single.inv().unwrap();
+                assert_eq!(single * inv, Fp4::ONE);
+                assert_eq!(inv * single, Fp4::ONE);
+                assert_eq!(inv.inv(), Some(single));
+            }
+        }
+
+        // Quadratic subfield (a, 0, c, 0) and odd subspace (0, b, 0, d).
+        for a in nonzero {
+            for c in nonzero {
+                let even = Fp4([a, Fp::ZERO, c, Fp::ZERO]);
+                let even_inv = even.inv().unwrap();
+                assert_eq!(even * even_inv, Fp4::ONE);
+                assert_eq!(even_inv.0[1], Fp::ZERO);
+                assert_eq!(even_inv.0[3], Fp::ZERO);
+
+                let odd = Fp4([Fp::ZERO, a, Fp::ZERO, c]);
+                let odd_inv = odd.inv().unwrap();
+                assert_eq!(odd * odd_inv, Fp4::ONE);
+                assert_eq!(odd_inv.0[0], Fp::ZERO);
+                assert_eq!(odd_inv.0[2], Fp::ZERO);
+            }
+        }
+    }
 }

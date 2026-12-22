@@ -114,14 +114,37 @@ and packed EVM words for K384. A slice takes one transition even when empty.
 Poseidon2 returns the first four lanes and retains all six chaining lanes.
 K384 first replaces the state with `K384(0x0f, state)`, then performs four
 successive `squeeze_fp` calls under `0x05`, retrying each noncanonical limb.
-The standalone `fp4/` and Solidity benchmark start directly with those four
-calls. A verifier for v0.6.0 must include the extra transition to separate
-the first three limbs from a cubic challenge drawn from the same state.
+
+> **Warning (v0.5.0 benchmark incompatibility):** The standalone `fp4/` crate
+> and `quorum/examples/fp4-bench/GoldilocksExt4.sol` (`k384SqueezeFp4`,
+> `k384SqueezeOod`, `k384SqueezeOodFirstTry`) omit the leading `0x0f` transition
+> and start directly with four `0x05` draws. Do not copy those functions
+> verbatim into a v0.6.0 prover or verifier: a one-sided omission rejects honest
+> proofs, and omitting `0x0f` on both sides collapses the first three limbs onto
+> a cubic `squeeze_fp3` challenge drawn from the same state.
+
+Test vector for the v0.6.0 `0x0f` transition (from
+[`crates/pq-hash/src/k384.rs`](../crates/pq-hash/src/k384.rs)):
+
+```text
+state_in:  d75717e4dc80edf89198cb1fa5a2065aac2517cf6b69106d63562d89126a41d0aa568e2452c92bf70c9161a36e750ad2
+limbs:     [0x290b0dd859b1e61f, 0x3e7dab8e8d9e4e9e, 0xba2143250fb277a9, 0x8683442af2a2a689]
+state_out: 8683442af2a2a6893f27afcef02d340bf8bcd3c89d989c8b907098cc2a69ffbac20298c6a079428976f5ac64f6164377
+```
+
+For reference, the v0.5.0 four-draw benchmark without `0x0f` produces
+`[0x5f157be3b9ba537f, 0x6c4cdc3ad09e2a5d, 0x9c607b20f6432be8, 0x3fdfc33afd4aa2b9]`
+and post-state `3fdfc33afd4aa2b91c3575a68a9f6ffa5fd19de572b40da751d3029a093df4fdbc1a4ce790528a735a0e19f256711848`
+from the same `state_in`.
 
 For out-of-domain (OOD) points require `d != 0`. This excludes the entire
 three-dimensional hyperplane `{d = 0}`, which contains the quadratic subfield
 `Fp2 = {b = d = 0}`. The [estimator](../crates/stark-core/src/security.rs#L154)
-therefore counts `p^4 - p^3` choices. Replay the entire draw on rejection.
+therefore counts `p^4 - p^3` choices. On a `d = 0` rejection, replay the entire
+`squeeze_fp4` draw—repeating the leading `0x0f` transition followed by four
+`0x05` limb draws (matching a loop over `squeeze_fp4`). By contrast, a
+noncanonical limb (`>= p`) within a draw retries only `0x05` for that limb
+without repeating `0x0f`.
 Static child circuits require the OOD point to pass on the first try unless
 they constrain every retry. For valid inputs, K384's `squeeze_bits` and
 `draw_query_index` draw once without rejection. Absorb final coefficients
