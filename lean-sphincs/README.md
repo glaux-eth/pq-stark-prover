@@ -79,7 +79,7 @@ Poseidon2 chip and LogUp bus are adapted from the parent workspace's
   preprocessing from before this change. `L1b::new` checks the L1a key.
   `L2Statement::replay` checks both keys against the batch pad and fan-in,
   verifies L1b and derives the header hash and twelve post-nonce limbs for
-  the outer verifier. The outer AIR and bridge codec remain separate work.
+  the outer verifier. The outer AIR remains separate from the statement bridge below.
 
 | Children per L1b | Signatures | L2 slots per query | Four-layer Johnson bits |
 | ---: | ---: | ---: | ---: |
@@ -94,7 +94,14 @@ real L0 proofs for both pads and checks the L1a witness. The full run proves
 and verifies one L1a proof over four copies of the recursive SHAKE256 input,
 then repeats that proof across the four slots of an L1b witness. It checks
 all 247 constraints on every row of both witnesses, both LogUp sums and
-targeted single-cell mutations. It stops before proving L1b.
+targeted single-cell mutations. It then proves L1b and verifies it through
+the L2 statement replay. The ignored `upstream_full_replay` test runs the
+same chain on the upstream Keccak fixture.
+
+The [L1b and bridge gate](docs/l1b-and-bridge-gate.md) gives the measurement
+procedure and results. Its independent eight-leaf `BridgeAir` proves that
+a Keccak root and a Poseidon2-W12 root commit to the same ordered scheme,
+public-key hash and message hash triples.
 
 Run these slower checks separately from the repository root. The second
 command rebuilds the pinned roots for both pads and all supported fan-ins.

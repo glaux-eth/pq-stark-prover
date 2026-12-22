@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+keccak-air = { path = "../keccak-air" }
 lean-sphincs-air = { path = "../lean-sphincs-air" }
 lean-sphincs-core = { path = "../lean-sphincs-core" }
 pq-field = { path = "../../../crates/pq-field" }
