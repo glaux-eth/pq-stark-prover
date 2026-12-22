@@ -100,10 +100,23 @@ for 32 B. The ideal quantum collision estimate for K384 is 128 bits.
 Keep Poseidon2-W12 commitments through L1b. L0 and L1a use its transcript,
 L1b uses K384 with those commitments, and L2 uses K384 throughout.
 Version the protocol domain, verification keys and program ID together.
-Reserve new typed tags for quartic scalar and slice absorption in both
-transcripts and a separate quartic squeeze tag in Poseidon2-W12. Take its
-first four output lanes. K384 must perform four successive `squeeze_fp`
-calls with the existing rejection of noncanonical limbs.
+
+The v0.6.0 workspace uses these tags for quartic operations.
+
+| Operation | Poseidon2-W12 capacity tag | K384 tag |
+|---|---:|---:|
+| `absorb_fp4` | 13 | `0x0d` |
+| `absorb_fp4_slice` | 14 | `0x0e` |
+| `squeeze_fp4` | 15 | `0x0f` |
+
+Absorb coefficients in basis order, using field elements for Poseidon2
+and packed EVM words for K384. A slice takes one transition even when empty.
+Poseidon2 returns the first four lanes and retains all six chaining lanes.
+K384 first replaces the state with `K384(0x0f, state)`, then performs four
+successive `squeeze_fp` calls under `0x05`, retrying each noncanonical limb.
+The standalone `fp4/` and Solidity benchmark start directly with those four
+calls. A verifier for v0.6.0 must include the extra transition to separate
+the first three limbs from a cubic challenge drawn from the same state.
 
 For out-of-domain (OOD) points require `d != 0`. This excludes the entire
 three-dimensional hyperplane `{d = 0}`, which contains the quadratic subfield
