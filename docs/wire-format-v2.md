@@ -1,5 +1,7 @@
 # Recursive proof wire format
 
+> **Legacy / P2SPX v2.** Superseded by the FIPS 205 Mainnet profile; see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 All integers are big-endian. A field word occupies eight bytes and must be less than `0xffffffff00000001`. A cubic word is three consecutive field words in coefficient order. A K384 digest occupies 48 unrestricted bytes. No length prefixes or alignment bytes occur inside the proof.
 
 For the [128-signature fixture](evidence-v2.md), the bridge occupies 8,800 bytes, the context 8,504 and the outer proof 89,960. The complete proof is 107,264 bytes. The ABI calldata and type 2 RLP envelope bring the encoded transaction to 107,800 bytes.

@@ -1,5 +1,7 @@
 # Local v1 measurements
 
+> **Legacy / P2SPX v1.** Superseded by the FIPS 205 Mainnet profile; see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 The [vectors](../vectors/v1/manifest.json) contain scheme 3 proofs with B = 16, q = 19 and 24 grinding bits. Each passed native verification and the deployed Solidity verifier on both local hardforks. Repeating generation produced identical binaries, manifest and Solidity metadata.
 
 ## Native results

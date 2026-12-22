@@ -1,5 +1,7 @@
 # Recursive scheme 3 batches
 
+> **Legacy / P2SPX v2.** Superseded by the FIPS 205 Mainnet profile; see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 An operation contributes one or two signatures. The verifier counts signatures in record order, then by ascending key ID. It chooses the smallest supported capacity and fills every unused position with the last real pair. Each group of four goes to one signature proof. An aggregation proof covers the ordered groups. One outer proof authenticates that aggregation.
 
 | Signature count | Groups M | Aggregation rows | Inner FRI arities | Slots per query | Used slots | Spare slots |

@@ -10,7 +10,7 @@ The six [SLH-DSA-SHA2-128s fixtures](../vectors/slh) passed native verification,
 
 ## Ethereum Mainnet demonstration
 
-A verification-only demo of the 128-signature `SLH-DSA-SHA2-128s` batch ran on Ethereum Mainnet on 2026-12-16 (`status = 1`, finalized). The contracts are unaudited, hold no user funds and serve only to demonstrate on-chain verification. The 128 operations use synthetic distinct operation hashes under one key, bound to `chainId = 1`, canonical EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`), `batchSeq = 1`, `validUntil = 1797917929` and `daCommitment = 0x546865206f776c20666c696573206174206475736b206f662045434453410000` (the 30-byte ASCII tag `"The owl flies at dusk of ECDSA"`, right-padded with two zero bytes).
+A verification-only demo of the 128-signature `SLH-DSA-SHA2-128s` batch ran on Ethereum Mainnet on 2026-12-16 with `v0.3.0` (`status = 1`, finalized); its verifier bytecode is preserved unchanged in the frozen `v0.3.1` core. The contracts are unaudited, hold no user funds and serve only to demonstrate on-chain verification. The 128 operations use synthetic distinct operation hashes under one key, bound to `chainId = 1`, canonical EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`), `batchSeq = 1`, `validUntil = 1797917929` and `daCommitment = 0x546865206f776c20666c696573206174206475736b206f662045434453410000` (the 30-byte ASCII tag `"The owl flies at dusk of ECDSA"`, right-padded with two zero bytes).
 
 All four contracts were compiled with `solc 0.8.28`, `evm_version = "prague"`, `optimizer_runs = 10000`, `via_ir = false`, `bytecode_hash = "none"` and `cbor_metadata = false`. All four are verified on Etherscan and match on Sourcify (partial match, because metadata hashing is disabled).
 

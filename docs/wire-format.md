@@ -1,5 +1,7 @@
 # Batch proof wire format v1
 
+> **Legacy / P2SPX v1.** Superseded by the FIPS 205 Mainnet profile; see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 The byte string is `bridge_bytes || stark_bytes`. All integers use fixed-width big-endian encoding. K is Ethereum Keccak-256. A digest is 32 raw bytes. An Fp value is a u64 strictly below p = 0xffffffff00000001. An Fp2 value a + bu is a followed by b, with u² = 7. Reject noncanonical elements, missing bytes, excess bytes and any profile mismatch. No field reduction occurs during parsing.
 
 ## Bridge prefix

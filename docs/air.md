@@ -1,5 +1,7 @@
 # Batch AIR v1
 
+> **Legacy / P2SPX v1.** Superseded by the FIPS 205 Mainnet profile; see [SLH-DSA recursion](slh-recursion.md) and [v3 measurements](evidence-v3.md).
+
 The relation asserts knowledge of one valid [P2SPX-C-GL8-128s](scheme.md) signature for each public key and digest pair reconstructed by the scheme 3 bridge. Proofs are transparent and unmasked. Applications must assume that openings reveal witness information.
 
 ## Domain and layout

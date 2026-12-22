@@ -1,22 +1,24 @@
 # pq-stark-prover
 
-A single Ethereum Mainnet transaction verified **128 NIST FIPS 205 (`SLH-DSA`) post-quantum signatures under one key over distinct synthetic operation hashes at 38,277 gas/signature**, including calldata. Raw verification costs about **982,517 gas/signature** in the model, or **25.7×** the Mainnet result. The signed transaction was **105,842 B**, about **9.5× smaller** than the **1,005,568 B** of raw signatures alone. [Mainnet transaction](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32) · [Measurements](docs/evidence-v3.md) · [NIST FIPS 205](https://csrc.nist.gov/pubs/fips/205/final)
+`pq-stark-prover` aggregates NIST FIPS 205 (`SLH-DSA-SHA2-128s`) post-quantum signatures into a single hash-only recursive STARK proof verified on Ethereum. It covers both ERC-4337 signature batches and `t-of-N` threshold quorums across independent signers, requiring no distributed key generation (DKG), pairings, or trusted setup.
+
+A single Ethereum Mainnet transaction verified **128 `SLH-DSA-SHA2-128s` signatures under one key over distinct synthetic operation hashes at 38,277 gas/signature**, including calldata. Raw verification costs about **982,517 gas/signature** in the model, or **25.7×** the Mainnet result. The signed transaction was **105,842 B**, about **9.5× smaller** than the **1,005,568 B** of raw signatures alone. [Mainnet transaction](https://etherscan.io/tx/0x7cd002451fa8a1f11860d078981096d83e86a76acc7f07d5939ed9c300690a32) · [Measurements](docs/evidence-v3.md) · [NIST FIPS 205](https://csrc.nist.gov/pubs/fips/205/final)
 
 In the raw `SLH-DSA-SHA2-128s` model, **17 signers** exceed Geth's **128 KiB** transaction pool cap and **18 signers** exceed EIP-7825's **16.78M gas** cap per transaction. [Raw cost model and limits](quorum/docs/security-council-profiles.md#modeled-transactions)
 
-**Zero-DKG STARK Quorum** combines approvals from independent keys and eliminates distributed key generation (DKG). The model projects gas savings over raw verification from **5 signers (`t* = 5`)** through **128 signers**. The estimate uses the cost of the blinded two-approval proof at capacity 16 for every threshold. Higher capacities and off-chain quorum proving times remain unmeasured here. The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Local quorum results](#zero-dkg-stark-quorum) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
+**Zero-DKG STARK Quorum** combines approvals from independent keys without DKG, for rollup security councils and Safe/Zodiac integrations. The model projects gas savings over raw verification from **5 signers (`t* = 5`, margin 17,729 gas; `t* = 6` without multiproof sibling sharing)** through **128 signers**. The model holds the blinded two-approval capacity-16 fixture cost fixed across thresholds; higher capacities and off-chain quorum proving times remain unmeasured here. The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Local quorum results](#zero-dkg-stark-quorum) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
 
-The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` proof profile has **101.42 bits of classical interactive Johnson soundness** (approximately 50.5 heuristic quantum bits under the QROM caveats in [`docs/security-reduction.md`](docs/security-reduction.md#24-recursive-knowledge-extraction-in-the-classical-rom-vs-fiat-shamir-qrom-caveats)). The hash-only STARK uses zero pairings, zero Groth16 and zero trusted setup. There are **zero crates.io dependencies across all four Rust workspaces (`Cargo.lock`, `quorum/Cargo.lock`, `fp4/Cargo.lock`, `lean-sphincs/Cargo.lock`)**. [Soundness bound](docs/evidence-v3.md#soundness) · [Workspace lockfile](Cargo.lock)
+The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` 128-signature proof profile has **101.42 bits of classical interactive Johnson soundness** (approximately **50.7 heuristic quantum query bits** under the half-exponent QROM scaling and caveats in [`docs/security-reduction.md`](docs/security-reduction.md#24-recursive-knowledge-extraction-in-the-classical-rom-vs-fiat-shamir-qrom-caveats), which computed ≈50.5 bits for the earlier 101.03-bit P2SPX v2 profile). The hash-only STARK uses zero pairings, zero Groth16, and zero trusted setup. There are **zero crates.io dependencies across all four Rust workspaces (`Cargo.lock`, `quorum/Cargo.lock`, `fp4/Cargo.lock`, `lean-sphincs/Cargo.lock`)**. [Soundness bound](docs/evidence-v3.md#soundness) · [Workspace lockfile](Cargo.lock)
 
 The batch verifier rechecks both evaluator runtime code hashes (`codehash`) on every proof verification. Two independent Keccak-256 implementations cross-check all **104 cases** in the header-negative corpus, including four controls. [Verifier source](contracts/src/SlhRecursiveBatchVerifier.sol) · [Header corpus cross-check](vectors/slh/header-negatives/cross_check.py)
 
 **`v0.5.1` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
 
-[Verify Mainnet](#verify-mainnet) · [Verify committed SLH-DSA proofs offline](#recursive-slh-dsa-batches) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
+[Verify Mainnet](#verify-mainnet) · [Try FIPS 205 offline](#try-it) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
 
 ## Live on Ethereum Mainnet
 
-The frozen `v0.3.1` verifier checked 128 signatures over distinct synthetic operation hashes under one key in block `26640928`. The verification-only demo held no user funds. Verification used **3,097,972 gas** and the full transaction used **4,899,342 gas**. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
+The 128-signature Mainnet demo ran on 2026-12-16 with `v0.3.0` in block `26640928`, checking 128 `SLH-DSA-SHA2-128s` signatures over distinct synthetic operation hashes under one key. Its verifier bytecode is preserved unchanged in the frozen `v0.3.1` core. The verification-only demo held no user funds. Verification used **3,097,972 gas** and the full transaction used **4,899,342 gas**. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
 
 The deployed `SlhRecursiveBatchVerifier` runtime is **24,153 B**, **423 B** below the **24,576 B** EIP-170 limit. It uses two storage slots for the `WRAP` and `REC` evaluator addresses set at construction. Verification is stateless after deployment, with zero mutable user or batch state and no replay storage in the verifier. The demo aggregator records batches separately. [Verifier source](contracts/src/SlhRecursiveBatchVerifier.sol) · [Batch record](contracts/test/StarkBatchAggregatorSlh.sol)
 
@@ -67,14 +69,15 @@ Rust and Foundry verified the same blinded two-approval proof at capacity 16 und
 
 The [wire proof](quorum/vectors/quorum/controller-execute.bin) is **103,993 B** and the `execute` ABI calldata is **104,388 B**. The [estimated signed Type 2 transaction](quorum/README.md#proof-and-transaction-size) is **104,504 B** including the RLP envelope, below Geth's **128 KiB** transaction pool limit. Masking changes multiproof sibling sharing from proof to proof. With no sibling sharing, the execute wire is at most **123,289 B**. For the fixture action, this gives at most **123,684 B** of calldata. Larger target data adds its own ABI-padded length.
 
-The model compares the 4,915,856 gas worst case with raw SLH-DSA transactions costing 3,951,068 gas for four signers and 4,933,585 for five. Holding the capacity-16 fixture proof size fixed, the blinded proof first saves gas at **`t* = 5`**, by 17,729 gas (at the 123,684 B no-sharing maximum, gas crossover moves to `t* = 6`). Raw signatures take 102,128 B for 13 signers and 109,984 B for 14, so the fixture proof first saves calldata at **`t* = 14`**.
+The model compares the 4,915,856 gas worst case with raw SLH-DSA transactions costing 3,951,068 gas for four signers and 4,933,585 for five. Holding the capacity-16 fixture proof size fixed, the blinded proof first saves gas at **`t* = 5`** with a **17,729 gas** margin (`4,933,585 - 4,915,856`); without multiproof sibling sharing (up to 123,684 B of calldata), the break-even threshold becomes **`t* = 6`**. Raw signatures take 102,128 B for 13 signers and 109,984 B for 14, so the fixture proof first saves calldata at **`t* = 14`**.
 
-| Threshold | Modeled raw SLH-DSA gas | Raw gas / quorum gas |
-| --- | ---: | ---: |
-| `9-of-12` | 8,863,653 | 1.8031× |
-| `100-of-100` | 98,272,700 | 19.9910× |
+| Threshold | Modeled raw SLH-DSA gas | Quorum worst-case gas | Raw / quorum | Basis |
+| --- | ---: | ---: | ---: | --- |
+| `9-of-12` (modeled controller) | 8,863,653 | 4,915,856 | 1.8031× | Extrapolated from the 2-approval `C = 16` controller fixture |
+| `9-of-12` (measured Safe 1.5.0) | 8,863,653 | 5,364,514 | 1.65× | Local 9-approval proof (`safe-9of12.bin`) including Safe 1.5.0 proxy overhead (`5,349,394` actual gas) |
+| `100-of-100` (modeled controller) | 98,272,700 | 4,915,856 | 19.9910× | Extrapolated from the 2-approval `C = 16` fixture; raw tx exceeds both gas and 128 KiB limits |
 
-Both ratios use the same capacity-16 fixture estimate. The raw `100-of-100` transaction exceeds both the gas and transaction pool limits. [Council cost model](quorum/docs/security-council-profiles.md) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
+The two modeled controller rows extrapolate the measured two-approval `C = 16` controller fixture across thresholds, whereas the Safe 1.5.0 row measures a real local nine-approval proof (`safe-9of12.bin`) including full Safe 1.5.0 proxy overhead (the modeled raw figure excludes keys, ABI encoding, and Safe overhead; the nine-approval controller proof is still pending). **Anonymity limit:** unanimity (`k = n`, such as `100-of-100`) or dominant signer weights uniquely determine the qualifying signing set and provide zero signer-subset anonymity. [Council cost model](quorum/docs/security-council-profiles.md) · [Safe 9-of-12 measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
 
 ```sh
 python3 -B quorum/scripts/bench_quorum_comparison.py \
@@ -94,7 +97,7 @@ The [adapter](quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) advertises a sin
 
 The [worked council example](quorum/examples/safe-9of12/README.md) uses one contract owner. The roster commits to 12 members. The proof policy requires nine distinct approvals at capacity 16. Safe handles execution and the nonce.
 
-A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval proof. It costs an estimated **5,349,394 gas**, or 5,364,514 with all calldata priced as nonzero and no refund, on both Prague and Osaka. Separate tests exercise the two-approval weighted proof through the direct-digest signer. The nine-approval controller proof is still pending. [Safe measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
+A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval proof. It costs an estimated **5,349,394 gas**, or **5,364,514 gas** with all calldata priced as nonzero and no refund (**1.65×** cheaper than the 8,863,653-gas modeled raw SLH-DSA call), on both Prague and Osaka. Separate tests exercise the two-approval weighted proof through the direct-digest signer. The nine-approval controller proof is still pending. [Safe measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
 
 ## Research / Spec-stage
 
@@ -127,53 +130,40 @@ The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding
 
 ## Try it
 
-> **Legacy / Experimental · P2SPX v1.** For the FIPS 205 Mainnet profile, start with [Recursive SLH-DSA batches](#recursive-slh-dsa-batches).
-
-These examples use `P2SPX-C-GL8-128s`. The [Solidity verifier](contracts/src/P2SpxBatchVerifier.sol) accepts [v1 proofs](docs/wire-format.md) of one to four P2SPX-C-GL8-128s signatures, including two-signer operations. The [batch AIR](docs/air.md) binds keys and messages to the scheme 3 ERC-4337 statement. A fixed-column Merkle commitment lets both verifiers check the program without rebuilding its 65,536 rows.
-
-The P2SPX security proof is pending. See the [scheme specification](docs/scheme.md) for the encoding, verification cost and test vector. The Solidity contracts are unaudited.
-
-The prover uses `no_std` with `alloc` and supports optional `std` parallelism. With Rust 1.100.1 installed, build and test offline.
+Build the `pqsp` CLI offline with Rust 1.100.1 and verify the committed FIPS 205 (`SLH-DSA-SHA2-128s`) recursive proof bundles from the repository root.
 
 ```sh
-cargo test --workspace --release --offline -- --include-ignored
 cargo build --release --offline -p pqsp-cli
-target/release/pqsp bench --count 4
-```
-
-The example below uses a public test seed. The CLI accepts seeds on the command line and `keygen` prints the seed in its JSON output. Use test inputs only.
-
-```sh
-seed=4242424242424242424242424242424242424242424242424242424242424242
-msg=abababababababababababababababababababababababababababababababab
-target/release/pqsp keygen --seed "$seed"
-signed=$(target/release/pqsp sign --seed "$seed" --msg "$msg")
-```
-
-With `jq` available, extract the two hex strings and verify the signature.
-
-```sh
-pk=$(printf '%s' "$signed" | jq -r .pk)
-sig=$(printf '%s' "$signed" | jq -r .sig)
-target/release/pqsp verify --pk "$pk" --msg "$msg" --sig "$sig"
-```
-
-A valid signature produces `{"valid":true,"perm_count":2042}` and exit status zero. The benchmark reports mean milliseconds for key generation, signing with the cached top tree, and verification.
-
-## Recursive SLH-DSA batches
-
-The frozen `v0.3.1` verifier checks four-layer (`L0 -> L1a -> L1b -> L2`) recursive proofs of NIST FIPS 205 `SLH-DSA-SHA2-128s` signatures with `16`, `64`, or `128` signature slots. With Rust 1.100.1, verify the committed proof bundles and their decoded records offline from the repository root. [Solidity verifier](contracts/src/SlhRecursiveBatchVerifier.sol) · [Reproduction details](docs/evidence-v3.md#reproduction)
-
-```sh
 cargo run --release --offline -p xtask -- slh-recursive-vectors --check
 ```
 
-Supply one raw Pure signature per key in SLH bridge record order. The CLI pads the batch and binds `publicInputsHash = keccak256(proof[0..352])` in the outer K384 transcript.
+Verify the committed 128-signature FIPS 205 bundle (`vectors/slh/n128.bin`) directly with `pqsp`. `SLH_PROGRAM_ID` is `keccak256("glaux.slh.sha2_128s.stark.v1.scheme1")` and `PUBLIC_HASH` is `keccak256(proof[0..352])`.
 
 ```sh
-target/release/pqsp prove-slh-recursive --bridge batch-slh.bridge --signatures signatures.bin --out batch-slh.proof
-target/release/pqsp verify-slh-recursive --proof batch-slh.proof --public-inputs-hash "$PUBLIC_HASH" --program-id "$SLH_PROGRAM_ID"
+SLH_PROGRAM_ID=8051004fae53fb3d5b18eeb0251e0c29724a3e9809743656ef1a5263ee0e85db
+PUBLIC_HASH=f74fbdeb57d718800672c82a26221b46838c5ec76ce0bd36e4bc0148608c3e7f
+target/release/pqsp verify-slh-recursive \
+  --proof vectors/slh/n128.bin \
+  --public-inputs-hash "$PUBLIC_HASH" \
+  --program-id "$SLH_PROGRAM_ID"
 ```
+
+To prove and verify a custom FIPS 205 batch, supply a bridge file and one raw 7,856-byte Pure signature per key in SLH bridge record order. The prover pads the batch to `16`, `64`, or `128` slots, binds `publicInputsHash = keccak256(proof[0..352])` in the outer K384 transcript, and prints JSON containing `public_inputs_hash` (in an application, check against an independently computed header hash).
+
+```sh
+SLH_PROGRAM_ID=8051004fae53fb3d5b18eeb0251e0c29724a3e9809743656ef1a5263ee0e85db
+report=$(target/release/pqsp prove-slh-recursive \
+  --bridge batch-slh.bridge --signatures signatures.bin --out batch-slh.proof)
+PUBLIC_HASH=$(printf '%s' "$report" | jq -r .public_inputs_hash)
+target/release/pqsp verify-slh-recursive \
+  --proof batch-slh.proof \
+  --public-inputs-hash "$PUBLIC_HASH" \
+  --program-id "$SLH_PROGRAM_ID"
+```
+
+## Recursive SLH-DSA batches
+
+The frozen `v0.3.1` core verifier checks four-layer (`L0 -> L1a -> L1b -> L2`) recursive proofs of NIST FIPS 205 `SLH-DSA-SHA2-128s` signatures with `16`, `64`, or `128` signature slots. [Solidity verifier](contracts/src/SlhRecursiveBatchVerifier.sol) · [SLH recursion specification](docs/slh-recursion.md) · [Reproduction details](docs/evidence-v3.md#reproduction)
 
 ### Off-chain prover performance & reproducibility
 
@@ -231,82 +221,13 @@ python3 vectors/slh/header-negatives/gen_header_negatives.py --check
 
 CI also runs [`cross_check.py`](vectors/slh/header-negatives/cross_check.py). It requires the regenerated file to be byte-identical and hashes every mutated header on two independent paths, the pure Python Keccak-256 and `cast keccak`, against the recorded values.
 
-## Recursive P2SPX batches
+## Legacy P2SPX profiles
 
 > **Legacy / Experimental · P2SPX v2** has been superseded by FIPS 205 [`SLH-DSA-SHA2-128s`](#recursive-slh-dsa-batches). The P2SPX security proof is pending. For the 38,277 gas/signature result, see [Mainnet](#live-on-ethereum-mainnet).
 
-The [v2 verifier](contracts/src/P2SpxRecursiveBatchVerifier.sol) accepts [recursive proofs](docs/recursion.md) with 16, 64 or 128 signature slots. Supply a [v2 bridge](docs/wire-format-v2.md) and one raw signature per key in record order. The CLI pads the batch internally. The outer K384 transcript binds `publicInputsHash = keccak256(proof[0..352])` before the L1 state. The CLI computes this hash and checks it against `--public-inputs-hash` when supplied. Use an independently obtained value to verify a specific header.
+The [v2 verifier](contracts/src/P2SpxRecursiveBatchVerifier.sol) accepts [recursive proofs](docs/recursion.md) with 16, 64 or 128 signature slots. At 128 signatures, verification used 3,070,482 gas and submission used 4,904,109 gas (38,314 gas/signature rounded up, 107,800 B RLP, 101.027347 classical Johnson bits). See the [v2 wire format](docs/wire-format-v2.md), [v2 measurements](docs/evidence-v2.md), [security assumptions](docs/security-budget.md), and [cryptographic security analysis](docs/security-reduction.md).
 
-```sh
-target/release/pqsp prove-recursive --bridge batch-v2.bin --signatures signatures.bin --out batch-v2.proof
-target/release/pqsp verify-recursive --proof batch-v2.proof --public-inputs-hash "$PUBLIC_HASH" --program-id "$PROGRAM_ID"
-```
-
-All four [fixtures](vectors/v2) passed native verification and the mock v0.7 EntryPoint tests on Prague and Osaka. The five-signature fixture includes a two-key operation and repeats the last pair to fill 16 slots.
-
-At 128 signatures, verification used 3,070,482 gas. The encoded submission occupied 107,800 bytes and cost 4,904,109 gas, or 38,314 per signature rounded up. Both forks passed all four limits. The recursive verifier runtime measures 24,203 bytes, leaving 373 bytes under EIP-170. The classical Johnson union bound is 101.027347 bits at this capacity with 512× blowup, 17 distinct queries and 29 grinding bits. See the [measurements](docs/evidence-v2.md), [security assumptions](docs/security-budget.md), and [cryptographic security analysis](docs/security-reduction.md).
-
-## V1 batch proofs
-
-> **Legacy / Experimental · P2SPX v1** has been superseded by FIPS 205 [`SLH-DSA-SHA2-128s`](#recursive-slh-dsa-batches). The P2SPX security proof is pending. The **~62-bit Johnson bound** for the query phase and **6.2–6.9M gas** per `verifyProof` call apply only to v1.
-
-Create and verify a single-signer test proof with the public seed above. The optional `--user-op-hash` sets the 32-byte operation hash before the bridge computes the signing digest. The example uses the header commitments returned by the demo. In an application, supply independently trusted public inputs and program ID.
-
-```sh
-pqsp=target/release/pqsp
-report=$("$pqsp" prove --seed "$seed" --out target/demo.proof)
-"$pqsp" verify-batch --proof target/demo.proof \
-  --public-inputs-hash "$(printf '%s' "$report" | jq -r .public_inputs_hash)" \
-  --program-id "$(printf '%s' "$report" | jq -r .program_id)"
-"$pqsp" bench-stark --slots 1
-"$pqsp" bench-stark --slots 4
-```
-
-For external inputs, supply the packed binary bridge and one concatenated 7,368-byte signature per signer in bridge order. Padding happens internally. Both proving commands verify the generated proof and write raw bytes with `--out` or include proof hex in the JSON report if omitted.
-
-```sh
-target/release/pqsp prove-batch --bridge batch.bin --signatures signatures.bin --out batch.proof
-```
-
-The default `verify-batch` command accepts only `V1` (FRI-16, blowup `B = 16`, `q = 19` distinct queries, 24 grinding bits). The [FRI query and grinding budget](docs/wire-format.md#fri-security-budget) depends on the decoding assumption.
-
-| Up-to-capacity heuristic | Proven Johnson bound |
-| --- | --- |
-| **~100 bits conjectured** (`19 * 4 + 24`) | **~62 bits** (`19 * 2 + 24`) |
-
-These estimates cover the query phase only. Targeting at least 100 bits in the Johnson regime requires more queries or a larger blowup, for example `q = 38` at `B = 16` or `q = 31` at `B = 32`. Proofs have no zero-knowledge masking.
-
-For tests only, building `pqsp-cli` with `--features insecure-fast-test` enables `--fast` on both proving and verification commands. This profile has only ~38 conjectured bits. The extended three- and four-signer test is ignored by default.
-
-Benchmark times exclude key generation and signing. Peak trace cells count the base trace and its simultaneous coset extension, excluding Merkle trees and polynomial scratch space.
-
-## V1 EVM verification
-
-> **Legacy / Experimental · P2SPX v1.** For the FIPS 205 results, see [Mainnet](#live-on-ethereum-mainnet) and [local gas benchmarks](#local-gas-benchmarks).
-
-The runtime artifacts are byte-identical across Prague and Osaka. Deployed code measures 14,264 bytes for `P2SpxBatchVerifier` and 9,482 bytes for `P2SpxAirEval`.
-
-All [four Rust vectors](vectors/v1/manifest.json) ran through registration and execution on the mock v0.7 EntryPoint. Gas matched across forks. The E2E total sums `submitBatch` and `handleAggregatedOps`. Registration already includes verification.
-
-| Ops | Signers | Padded slots | Proof bytes | `verifyProof` gas | `submitBatch` gas | `handleAggregatedOps` gas | E2E gas |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 1 | 76,026 | 6,220,586 | 6,301,970 | 67,373 | 6,369,343 |
-| 1 | 2 | 2 | 81,279 | 6,618,247 | 6,702,222 | 67,834 | 6,770,056 |
-| 3 | 3 | 4 | 82,538 | 6,814,177 | 6,898,800 | 198,975 | 7,097,775 |
-| 4 | 4 | 4 | 85,088 | 6,904,322 | 6,990,243 | 264,189 | 7,254,432 |
-
-See [measurements and reproduction steps](docs/evidence.md) for native timing, calldata costs, runtime sizes and test conditions. With Foundry 1.7.1 and solc 0.8.28 cached locally, run the verifier tests from `contracts/`.
-
-```sh
-forge test --offline -vv
-FOUNDRY_CONFIG=foundry.osaka.toml forge test --offline --out out-osaka --cache-path cache/osaka -vv
-```
-
-Deploy `P2SpxAirEval` first. The verifier constructor checks its runtime hash and pins its address. Supply the trusted program ID, scheme 3, blowup 16, query count 19, grinding bits 24, the three [generated roots](contracts/src/generated/P2SpxPrecomputed.sol) in N = 1, 2, 4 order and the evaluator address. The constructor requires those exact roots, at least 19 queries and 24–32 grinding bits. The deployed parameters must match the prover. The verifier returns a boolean. The aggregator enforces chain, deployment and expiry checks.
-
-## Statement bridge
-
-The [bridge](crates/bridge/src/erc4337_glaux_v1) reproduces the aggregator's scheme 1 commitment vectors. Packed statement records use scheme 3 and carry one or two 33-byte P2SPX public keys per operation. Reconstruction checks the header commitment, program ID, key ordering and batch root, then returns ordered public key and digest pairs for signature verification.
+Legacy experimental P2SPX v1 instructions (CLI signing, v1 batch proofs, v1 EVM verification, and the scheme 3 statement bridge) live in [`docs/legacy-p2spx-v1.md`](docs/legacy-p2spx-v1.md).
 
 ## Related projects
 
