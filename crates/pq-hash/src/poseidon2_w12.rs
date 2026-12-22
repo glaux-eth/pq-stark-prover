@@ -4,7 +4,7 @@ use crate::{
     poseidon2::{block, sbox},
 };
 use alloc::vec::Vec;
-use pq_field::{Fp, P};
+use pq_field::{Fp, Fp4, P};
 
 pub const EXTERNAL_INITIAL: [[u64; 12]; 4] = [
     [
@@ -287,12 +287,40 @@ impl Poseidon2W12Sponge {
 
 /// Each duplex operation uses its own capacity tag. A fixed six-word
 /// chaining value precedes the padded payload.
+/// Quartic tags are 13 (one element), 14 (slice), and 15 (challenge).
+/// Cubic operations retain tags 5, 12, and 8 respectively.
 #[derive(Clone)]
 pub struct Poseidon2W12Transcript(Digest);
 impl Poseidon2W12Transcript {
+    const ABSORB_FP4: u32 = 13;
+    const ABSORB_FP4_SLICE: u32 = 14;
+    const SQUEEZE_FP4: u32 = 15;
+
     pub fn state(&self) -> Digest {
         self.0
     }
+
+    /// Absorb four coefficients in increasing degree order.
+    pub fn absorb_fp4(&mut self, x: Fp4) {
+        self.0 = self.step(Self::ABSORB_FP4, &x.0);
+    }
+
+    /// One padded sponge transition for the entire slice, including an empty slice.
+    pub fn absorb_fp4_slice(&mut self, xs: &[Fp4]) {
+        let mut s = Poseidon2W12Sponge::new(Self::ABSORB_FP4_SLICE);
+        s.absorb(&self.0);
+        for x in xs {
+            s.absorb(&x.0);
+        }
+        self.0 = s.finish();
+    }
+
+    /// Draw the first four lanes and retain all six chaining lanes.
+    pub fn squeeze_fp4(&mut self) -> Fp4 {
+        self.0 = self.step(Self::SQUEEZE_FP4, &[]);
+        Fp4(*self.0.first_chunk().unwrap())
+    }
+
     fn step(&self, tag: u32, data: &[Fp]) -> Digest {
         let mut s = Poseidon2W12Sponge::new(tag);
         s.absorb(&self.0);
@@ -401,5 +429,60 @@ fn slice_domains_and_padding() {
         cubic.absorb_fp3_slice(&ext);
         assert_eq!(cubic.state(), t.step(12, &row[..3 * ext.len()]));
         assert_ne!(cubic.state(), single.state());
+    }
+}
+
+#[test]
+fn quartic_capacity_tags_and_cubic_replay() {
+    use pq_field::Fp3;
+    let t = Poseidon2W12Transcript::init(b"test");
+    let a = Fp3([1, 2, 3].map(Fp::from));
+    let b = Fp4([1, 2, 3, 0].map(Fp::from));
+
+    let mut cubic = t.clone();
+    let mut quartic = t.clone();
+    cubic.absorb_fp3(a);
+    quartic.absorb_fp4(b);
+    assert_eq!(quartic.state(), t.step(13, &b.0));
+    assert_ne!(quartic.state(), cubic.state());
+    cubic.absorb_fp3_slice(&[a, Fp3::ZERO]);
+    assert_eq!(
+        cubic.squeeze_fp3().0.map(Fp::as_u64),
+        [0xf81c468433597b31, 0xaf808a25bc11e505, 0xfae8fbaba1e87150]
+    );
+
+    let mut cubic = t.clone();
+    let mut quartic = t.clone();
+    let challenge = quartic.squeeze_fp4();
+    assert_eq!(quartic.state(), t.step(15, &[]));
+    assert_eq!(challenge.0, quartic.state()[..4]);
+    assert_ne!(challenge.0[..3], cubic.squeeze_fp3().0);
+    cubic.squeeze_fp();
+    assert_ne!(quartic.state(), cubic.state());
+}
+
+#[test]
+fn quartic_slice_padding_and_domains() {
+    use pq_field::Fp3;
+    let t = Poseidon2W12Transcript::init(b"test");
+    // Include empty, partial, exact-rate and multi-block payloads.
+    for n in 0..=6 {
+        let row: Vec<_> = (0..4 * n).map(Fp::from).collect();
+        let xs: Vec<_> = row.as_chunks::<4>().0.iter().copied().map(Fp4).collect();
+        let mut quartic = t.clone();
+        quartic.absorb_fp4_slice(&xs);
+        assert_eq!(quartic.state(), t.step(14, &row));
+        assert_ne!(quartic.state(), t.step(11, &row));
+        if n == 1 {
+            let mut scalar = t.clone();
+            scalar.absorb_fp4(xs[0]);
+            assert_ne!(quartic.state(), scalar.state());
+        }
+        let (triples, tail) = row.as_chunks::<3>();
+        if tail.is_empty() {
+            let mut cubic = t.clone();
+            cubic.absorb_fp3_slice(&triples.iter().copied().map(Fp3).collect::<Vec<_>>());
+            assert_ne!(quartic.state(), cubic.state());
+        }
     }
 }
