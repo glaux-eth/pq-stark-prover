@@ -43,6 +43,7 @@ name = "lean-sphincs-recursion"
 version = "0.1.0"
 dependencies = [
  "air",
+ "keccak-air",
  "lean-sphincs-air",
  "lean-sphincs-core",
  "pq-field",
