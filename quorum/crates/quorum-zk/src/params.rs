@@ -150,16 +150,24 @@ impl Budget {
         }
     }
 
+    pub const L2_QUERY_STRIDE: usize = 256;
+
+    /// Live v0.5.1 Fp3 table totals include the salted heads and wider quotient.
+    /// The v0.6.0 Fp4 projection (215/244/253) is separate in quorum-air.
     pub fn l2(capacity: Capacity) -> Self {
-        let used = match capacity {
-            Capacity::C16 => 199,
-            Capacity::C64 => 227,
-            Capacity::C128 => 235,
+        let slots = match capacity {
+            Capacity::C16 => 206,
+            Capacity::C64 => 235,
+            Capacity::C128 => 243,
         };
+        let prefixes = 3 + Layer::L1b(capacity).folds().len();
+        let wider_quotient = 1;
+        // remaining() debits both costs. Reconstruct the pre-blinding allowance
+        // (e.g. C128 used 243 - 7 - 1 = 235 slots before those charges).
         Self {
-            free_before: 256 - used,
-            prefixes: 3 + Layer::L1b(capacity).folds().len(),
-            wider_quotient: 1,
+            free_before: Self::L2_QUERY_STRIDE - slots + prefixes + wider_quotient,
+            prefixes,
+            wider_quotient,
         }
     }
 

@@ -13,31 +13,106 @@
 //!
 //! Sparse columns carry activation, index, point and three final limbs.
 use super::*;
+use quorum_zk::{Budget, CHUNKS, Layer};
+
 pub const Q: usize = 79;
 pub const S: usize = 6;
 pub const K: usize = 30;
 pub const RESIDUALS: usize = 116;
-pub const T: usize = 7168;
+const STRIDE: usize = Budget::L2_QUERY_STRIDE;
+pub const T: usize = L1bSchedule::FP3_V051.reserved_slots();
 pub fn ext(p: &[Fp], i: usize) -> Fp3 {
     Fp3(p[i..i + 3].try_into().unwrap())
 }
-pub(super) fn layout<const M: usize>() -> Vec<(usize, usize)> {
-    let mut n = M * L1B_PERIOD;
-    let blowup = L1_PARAMS.blowup;
-    let d = (blowup * n).ilog2() as usize;
-    let mut trees = vec![
-        (L1B_MAIN, d),
-        (L1B_FIXED, (L1B_PERIOD * blowup).ilog2() as usize),
-        (3 * L1B_AUX, d),
-        (27, d),
-    ];
-    while n > 64 {
-        let k = L1_PARAMS.arity.min(n / 64);
-        n /= k;
-        trees.push((3 * k, (n * blowup).ilog2() as usize));
-    }
-    trees
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LeafHead {
+    SaltedPrefix,
+    CapacityLane6,
 }
+
+/// Static L2 opening geometry. Only Fp3 v0.5.1 drives the live AIR and witness.
+#[derive(Clone, Copy, Debug)]
+pub struct L1bSchedule {
+    pub period: usize,
+    pub params: Params,
+    main: usize,
+    limbs: usize,
+    head: LeafHead,
+}
+
+impl L1bSchedule {
+    pub const FP3_V051: Self = Self {
+        period: L1B_PERIOD,
+        params: L1_PARAMS,
+        main: L1B_MAIN,
+        limbs: 3,
+        head: LeafHead::SaltedPrefix,
+    };
+
+    /// Pre-flight only. Widen four registers in each of two arithmetic lanes
+    /// (docs/fp4-profile-spec.md). The domain tag initializes capacity lane 6
+    /// on the first payload block. This assumes a future binding of index,
+    /// width and salt without the separate six-word Fp3 prefix permutation.
+    pub const FP4_V060: Self = Self {
+        period: 16_384,
+        params: Params {
+            blowup: 64,
+            queries: 49,
+            grinding: 24,
+            arity: 8,
+            final_len: 129,
+            dedup_queries: false,
+        },
+        main: L1B_MAIN + 2 * 4,
+        limbs: 4,
+        head: LeafHead::CapacityLane6,
+    };
+
+    pub(super) fn layout(self, capacity: Capacity) -> Vec<(usize, usize)> {
+        // Doubling the period and the unmasked final length together retains
+        // the pinned fold product. C128 ends at 128 rows without a fifth tree.
+        self.layout_with_folds(capacity, Layer::L1b(capacity.zk_capacity()).folds())
+    }
+
+    fn layout_with_folds(self, capacity: Capacity, folds: &[usize]) -> Vec<(usize, usize)> {
+        let mut n = capacity.m() * self.period;
+        let depth = |rows: usize| (rows * self.params.blowup).ilog2() as usize;
+        let mut trees = vec![
+            (self.main, depth(n)),
+            (L1B_FIXED, depth(self.period)),
+            (self.limbs * L1B_AUX, depth(n)),
+            (self.limbs * (CHUNKS + 1), depth(n)),
+        ];
+        for &arity in folds {
+            n /= arity;
+            trees.push((self.limbs * arity, depth(n)));
+        }
+        assert_eq!(n + 1, self.params.final_len);
+        trees
+    }
+
+    /// Count the segment start, optional non-fixed heads, padded six-word
+    /// payload blocks, authentication paths and one root check per tree.
+    fn count_slots(self, trees: &[(usize, usize)]) -> usize {
+        let mut slots = 1;
+        for (tree, &(words, depth)) in trees.iter().enumerate() {
+            slots += usize::from(tree != 1 && self.head == LeafHead::SaltedPrefix);
+            slots += words / 6 + 1 + depth + 1;
+        }
+        slots
+    }
+
+    pub fn slots(self, capacity: Capacity) -> usize {
+        self.count_slots(&self.layout(capacity))
+    }
+
+    /// Whole windows are reserved even when the last slots are idle.
+    pub const fn reserved_slots(self) -> usize {
+        self.params.queries * STRIDE
+    }
+}
+
 pub struct Table {
     pub q: Vec<[Fp; Q]>,
     pub s: Vec<[Fp; S]>,
@@ -63,9 +138,16 @@ pub struct L1Derived {
 impl Table {
     pub(super) fn new<const M: usize>(p: &[Fp; CONTEXT], d: &L1Derived) -> Result<Self> {
         let key = l1b_key::<M>()?;
-        let mut q = vec![[Fp::ZERO; Q]; 256];
+        let mut q = vec![[Fp::ZERO; Q]; STRIDE];
         let mut s = vec![[Fp::ZERO; S]; 8192];
-        let layout = layout::<M>();
+        let capacity = Capacity::from_m(M)?;
+        let layer = Layer::L1b(capacity.zk_capacity());
+        let schedule = L1bSchedule::FP3_V051;
+        let layout = schedule.layout(capacity);
+        if schedule.count_slots(&layout) > STRIDE {
+            return Err(Error::Parameters);
+        }
+        let fold_product = layer.folds().iter().product::<usize>();
         let rho = d.rho;
         let mut weights = [Fp3::ONE; L1B_OOD];
         for i in 1..L1B_OOD {
@@ -99,12 +181,7 @@ impl Table {
             // q4 marks a prefix on head rows and M on continuation rows.
             // q5 carries tag - 1 on heads. q77 is free on path rows.
             if tree != 1 {
-                let cap = match M {
-                    4 => quorum_zk::Capacity::C16,
-                    16 => quorum_zk::Capacity::C64,
-                    _ => quorum_zk::Capacity::C128,
-                };
-                let tag = crate::leaf_domain(quorum_zk::Layer::L1b(cap), tree)?.tag();
+                let tag = crate::leaf_domain(layer, tree)?.tag();
                 q[r][1] = Fp::ONE;
                 q[r][4] = Fp::ONE;
                 q[r][5] = Fp::from(tag - 1);
@@ -187,11 +264,11 @@ impl Table {
                 }
             }
             for (j, &draw) in d.draws.iter().enumerate() {
-                let base = 256 * j;
+                let base = STRIDE * j;
                 let id = u64::from(draw);
                 if tree == 0 {
                     let x = W * root(key.n * L1_PARAMS.blowup).pow(id);
-                    let point = x.pow((key.n / 64) as u64);
+                    let point = x.pow(fold_product as u64);
                     let last = (0..L1_PARAMS.final_len).rev().fold(Fp3::ZERO, |a, i| {
                         a.mul_base(point) + ext(p, FINAL_START + 3 * i)
                     });
@@ -487,5 +564,78 @@ pub fn evaluate<F: Field>(
         emit(gate * q[62] * deep[i]);
         emit(gate * which * (selected[i] - e[i]));
         emit(gate * q[64] * (a[i] - c[56 + i]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_fp4_windows_fit_every_capacity() {
+        let schedule = L1bSchedule::FP4_V060;
+        assert_eq!(schedule.period, 16_384);
+        assert_eq!(schedule.head, LeafHead::CapacityLane6);
+        assert_eq!(schedule.params.final_len, 129);
+        for (m, slots) in [(4, 215), (16, 244), (32, 253)] {
+            let capacity = Capacity::from_m(m).unwrap();
+            let used = schedule.slots(capacity);
+            assert_eq!(used, slots, "M={m}");
+            assert!(used <= STRIDE);
+            let folds = Layer::L1b(capacity.zk_capacity()).folds();
+            let degree = quorum_zk::Degree::new(
+                m * schedule.period,
+                schedule.params.queries,
+                folds.iter().product(),
+            )
+            .unwrap();
+            assert_eq!(degree.final_len(folds), Ok(schedule.params.final_len));
+        }
+        assert_eq!(
+            schedule.layout(Capacity::C128),
+            [
+                (193, 25),
+                (59, 20),
+                (28, 25),
+                (36, 25),
+                (32, 22),
+                (32, 19),
+                (32, 16),
+                (32, 13)
+            ]
+        );
+    }
+
+    #[test]
+    fn squeeze_l2_reserves_whole_windows() {
+        let schedule = L1bSchedule::FP4_V060;
+        let slots = (1 << 15) / 2; // Two rows per Squeeze-L2 permutation.
+        assert_eq!(slots, 16_384);
+        assert_eq!((schedule.params.queries, STRIDE), (49, 256));
+        assert_eq!(schedule.reserved_slots(), 12_544);
+        assert!(schedule.reserved_slots() <= slots);
+        assert_eq!(slots - schedule.reserved_slots(), 3_840);
+    }
+
+    #[test]
+    fn uncompacted_fp4_exceeds_the_periodic_stride() {
+        let compact = L1bSchedule::FP4_V060;
+        let capacity = Capacity::C128;
+        let prefixed = L1bSchedule {
+            head: LeafHead::SaltedPrefix,
+            ..compact
+        };
+        assert_eq!(prefixed.slots(capacity), compact.slots(capacity) + 7);
+
+        let mut original = prefixed;
+        original.params.final_len = 65;
+        let mut folds = Layer::L1b(capacity.zk_capacity()).folds().to_vec();
+        folds.push(2);
+        let trees = original.layout_with_folds(capacity, &folds);
+        assert_eq!(trees.last(), Some(&(8, 12)));
+        let used = original.count_slots(&trees);
+        assert_eq!(used, prefixed.slots(capacity) + 16);
+        assert_eq!(used, 276);
+        assert!(used > STRIDE);
     }
 }
