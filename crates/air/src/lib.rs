@@ -59,6 +59,14 @@ impl Field for pq_field::Fp3 {
         Self::from_base(x)
     }
 }
+impl Field for pq_field::Fp4 {
+    fn as_base(self) -> Option<Fp> {
+        (self.0[1..] == [Fp::ZERO; 3]).then_some(self.0[0])
+    }
+    fn lift(x: Fp) -> Self {
+        Self::from_base(x)
+    }
+}
 impl Field for Fp2 {
     fn lift(x: Fp) -> Self {
         Self([x, Fp::ZERO])

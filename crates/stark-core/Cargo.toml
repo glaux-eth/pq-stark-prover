@@ -15,3 +15,4 @@ air.workspace = true
 pq-field.workspace = true
 pq-hash.workspace = true
 pq-sig.workspace = true
+fp4-goldilocks = { path = "../../fp4" }

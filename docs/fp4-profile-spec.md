@@ -6,6 +6,37 @@ Keep Goldilocks traces and 48-byte commitments. The 128-bit candidates clear
 the projected soundness target. They require a new L2 schedule and exceed
 the transaction budget in the examples below.
 
+## v0.6.0 Rust integration
+
+The default `Air`, `Proof<H>`, `prove` and `verify` APIs retain cubic challenges.
+For a quartic AIR, implement `Air<Fp4>`, preprocess with
+`PreprocessedCommit::<H>::new_ext::<A, Fp4>` and use `prove_ext` and
+`verify_ext` with `Proof<H, Fp4>`. The quartic transcript domains are
+`glaux.stark.v2.fp4` and `glaux.quorum.stark.zk.v1.fp4`.
+The blinded protocol uses `Layer::params_ext::<Fp4>()`,
+`prove_blinded_ext` and `verify_blinded_ext`. The recursive AIRs and
+existing quorum wire codecs still use their cubic profiles.
+
+At 128 slots, [the transparent estimator](../crates/stark-core/src/security.rs)
+and [the blinded estimator](../quorum/crates/quorum-air/src/security.rs)
+give the following finite Johnson projections. Each row includes its proof
+multiplicity. Both unions include lookup errors.
+
+| Layer | (B, q, g) | Proofs | Transparent bits | Blinded bits |
+| --- | --- | ---: | ---: | ---: |
+| L0 | (16, 80, 24) | 128 | 163.4059 | 162.9568 |
+| L1a | (64, 51, 24) | 32 | 163.3336 | 162.7633 |
+| L1b | (64, 49, 24) | 1 | 162.6736 | 162.1256 |
+| L2 Squeeze | (2048, 26, 32) | 1 | 166.7312 | 166.8211 |
+| **Union** | | | **161.4752** | **160.9599** |
+
+`v060_union_bits()` uses the standalone reference geometry with a projected
+L2 cap of 132 batched terms. The original 120 terms give 166.8572 L2 bits.
+`budget_ext::<32, Fp4>()` uses current blinded AIR counts (123 L2 openings),
+rate `(n+r)/(nB)` and the extra masking error `gap/3 + list²/(P⁴−1)`.
+Recount these dimensions after implementing the quartic recursive AIRs.
+The projections exclude hash security and reduction losses.
+
 ## Why the challenge field must grow
 
 [Fp3](../crates/pq-field/src/fp3.rs) uses `u³ = 2` over the Goldilocks prime
@@ -45,7 +76,7 @@ Every schedule entry is `(B, q, g)`. Bits are `-log2` of the summed error.
 
 ## Field and encoding contract
 
-Add `Fp4([Fp; 4])` to [pq-field](../crates/pq-field/src/lib.rs) in coefficient
+[pq-field](../crates/pq-field/src/lib.rs) exposes `Fp4([Fp; 4])` in coefficient
 order `a + b u + c u² + d u³`, with `u⁴ = W = 7`. Reuse `Fp2` via `v = u²`,
 `v² = 7`. The following Python checks establish the required nonsquare.
 
@@ -139,7 +170,7 @@ from the same `state_in`.
 
 For out-of-domain (OOD) points require `d != 0`. This excludes the entire
 three-dimensional hyperplane `{d = 0}`, which contains the quadratic subfield
-`Fp2 = {b = d = 0}`. The [estimator](../crates/stark-core/src/security.rs#L154)
+`Fp2 = {b = d = 0}`. The [estimator](../crates/stark-core/src/security.rs)
 therefore counts `p^4 - p^3` choices. On a `d = 0` rejection, replay the entire
 `squeeze_fp4` draw—repeating the leading `0x0f` transition followed by four
 `0x05` limb draws (matching a loop over `squeeze_fp4`). By contrast, a
@@ -167,8 +198,9 @@ The native and Solidity verifiers replay L1b and check its OOD identity.
 Bind the header hash followed by the full post-nonce L1b state in L2.
 Keep `stateToFp12` as twelve big-endian 32-bit chunks lifted to base elements.
 
-Add `ChallengeField::Quartic` and replace hardcoded cubic denominators in both
-union functions. [slh_union_bits](../crates/recursion/src/slh/mod.rs) includes
+Both union functions use the challenge field of the corresponding lookup
+layer. For `ChallengeField::Quartic`, the denominator is `S = p^4`.
+[slh_union_bits](../crates/recursion/src/slh/mod.rs) includes
 cleared denominators, lookup poles and public Horner checks.
 
 ```text

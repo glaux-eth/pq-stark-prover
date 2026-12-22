@@ -1,5 +1,9 @@
 use crate::Error;
-use pq_field::{Fp, W};
+use pq_field::{Fp, Fp3, W};
+use stark_core::{
+    ExtField, Params,
+    security::{ChallengeField, JohnsonLayer, V060_LAYERS},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Capacity {
@@ -37,7 +41,24 @@ impl Layer {
         }
     }
 
+    fn quartic_schedule(self) -> JohnsonLayer {
+        V060_LAYERS[match self {
+            Self::L0 => 0,
+            Self::L1a => 1,
+            Self::L1b(_) => 2,
+            Self::L2 => 3,
+        }]
+        .0
+    }
+
     pub fn blowup(self) -> usize {
+        self.blowup_ext::<Fp3>()
+    }
+
+    pub fn blowup_ext<E: ExtField>(self) -> usize {
+        if E::FIELD == ChallengeField::Quartic {
+            return self.quartic_schedule().blowup as usize;
+        }
         match self {
             Self::L0 => 16,
             Self::L1a | Self::L1b(_) => 64,
@@ -46,6 +67,28 @@ impl Layer {
     }
 
     pub fn degree(self) -> Degree {
+        self.degree_ext::<Fp3>()
+    }
+
+    pub fn params_ext<E: ExtField>(self) -> Params {
+        let d = self.degree_ext::<E>();
+        Params {
+            blowup: self.blowup_ext::<E>(),
+            queries: d.queries(),
+            grinding: if E::FIELD == ChallengeField::Quartic {
+                self.quartic_schedule().grinding as u8
+            } else if self == Self::L2 {
+                29
+            } else {
+                24
+            },
+            arity: 8,
+            dedup_queries: self == Self::L2,
+            final_len: d.final_len(self.folds()).expect("aligned blinding degree"),
+        }
+    }
+
+    pub fn degree_ext<E: ExtField>(self) -> Degree {
         let (n, q) = match self {
             Self::L0 => (262144, 48),
             Self::L1a => (65536, 30),
@@ -58,6 +101,11 @@ impl Layer {
                 28,
             ),
             Self::L2 => (32768, 17),
+        };
+        let q = if E::FIELD == ChallengeField::Quartic {
+            self.quartic_schedule().queries as usize
+        } else {
+            q
         };
         let product = self.folds().iter().product();
         let r = (2 * q + 22usize).next_multiple_of(product);
@@ -150,16 +198,24 @@ impl Budget {
         }
     }
 
+    pub const L2_QUERY_STRIDE: usize = 256;
+
+    /// Live v0.5.1 Fp3 table totals include the salted heads and wider quotient.
+    /// The v0.6.0 Fp4 projection (215/244/253) is separate in quorum-air.
     pub fn l2(capacity: Capacity) -> Self {
-        let used = match capacity {
-            Capacity::C16 => 199,
-            Capacity::C64 => 227,
-            Capacity::C128 => 235,
+        let slots = match capacity {
+            Capacity::C16 => 206,
+            Capacity::C64 => 235,
+            Capacity::C128 => 243,
         };
+        let prefixes = 3 + Layer::L1b(capacity).folds().len();
+        let wider_quotient = 1;
+        // remaining() debits both costs. Reconstruct the pre-blinding allowance
+        // (e.g. C128 used 243 - 7 - 1 = 235 slots before those charges).
         Self {
-            free_before: 256 - used,
-            prefixes: 3 + Layer::L1b(capacity).folds().len(),
-            wider_quotient: 1,
+            free_before: Self::L2_QUERY_STRIDE - slots + prefixes + wider_quotient,
+            prefixes,
+            wider_quotient,
         }
     }
 
