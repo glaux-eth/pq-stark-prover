@@ -74,10 +74,11 @@ contract DirectSlhQuorumErc8569Verifier is IQuorumVerifier {
     }
 
     function _checkSignatures(bytes32 actionDigest, bytes calldata proof) private view returns (bool) {
+        bytes memory message = abi.encodePacked(actionDigest);
         for (uint256 offset; offset < proof.length; offset += RECORD_BYTES) {
+            bytes calldata key = proof[offset + 1:offset + 33];
             bytes calldata signature = proof[offset + SIGNATURE_OFFSET:offset + RECORD_BYTES];
-            bytes memory input =
-                abi.encodeCall(ISlhDsaVerifier.verify, (_publicKey(proof, offset), actionDigest, signature));
+            bytes memory input = abi.encodeCall(ISlhDsaVerifier.verifyPure, (key, bytes(""), message, signature));
             if (!VerifierCall.check(address(verifier), verifierCodeHash, input)) return false;
         }
         return true;

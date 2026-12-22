@@ -35,28 +35,29 @@ Two contracts implement `IQuorumVerifier`. [`DirectSlhQuorumErc8569Verifier`](Di
 checks one to four signatures individually. `ZeroDkgQuorumVerifierAdapter` checks one STARK proof
 and costs less from five signers.
 
-| Signers `k` | Direct signatures, modeled total gas | STARK `controller.execute`, worst-case total gas | Lower gas |
-| ---: | ---: | ---: | --- |
-| 1 | 1,003,517 | 4,915,856 | Direct |
-| 2 | 1,986,034 | 4,915,856 | Direct |
-| 3 | 2,968,551 | 4,915,856 | Direct |
-| 4 | 3,951,068 | 4,915,856 | Direct |
-| 5 | 4,933,585 | 4,915,856 | STARK (by 17,729) |
+| Signers `k` | Direct `verifyQuorum` execution gas (measured, FIPS 205) | Direct total tx gas (measured exec + worst-case calldata) | STARK `controller.execute`, worst-case total gas | Lower gas |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 842,676 | 993,484 | 4,915,856 | Direct |
+| 2 | 1,665,193 | 1,945,809 | 4,915,856 | Direct |
+| 3 | 2,513,628 | 2,924,052 | 4,915,856 | Direct |
+| 4 | 3,338,992 | 3,879,224 | 4,915,856 | Direct |
+| 5 | — (rejected; `MAX_THRESHOLD = 4`) | ~4,850,000+ | 4,915,856 | STARK (`t* = 5` crossover) |
 
-**The direct column is modeled, not measured with this contract.** It is
-`21,000 + k × (16 × 7,856 + 856,821)`, using the
-[recorded `GlauxSlhVerifier` execution cost](../docs/security-council-profiles.md#modeled-transactions)
-of 856,821 gas per signature. It excludes this contract's roster checks, the 257 bytes of index, key and
-path per signer (at most 4,112 gas of calldata each), ABI overhead and the consumer. The STARK column takes
+The direct execution column is measured directly in
+[`DirectSlhQuorum.t.sol`](direct-slh/DirectSlhQuorum.t.sol) against the pinned 2,058-byte
+`GlauxSlhVerifier` runtime bytecode and four real OpenSSL 3.6.4 FIPS 205 `SLH-DSA-SHA2-128s`
+signatures (Prague and Osaka identical). The direct total column adds `21,000 + k × 16 × 8,113`
+for intrinsic base gas and worst-case non-zero calldata (`8,113` bytes per record), excluding the
+outer consumer wrapper. The STARK column takes
 the [two-approval capacity-16 fixture](../README.md#proof-and-transaction-size) as constant in `k` and
 includes the controller. The direct contract rejects thresholds above four.
 
 ### Direct verifier
 
-Deploy it with the address of an [`ISlhDsaVerifier`](ISlhDsaVerifier.sol), which must implement pure
-SLH-DSA-SHA2-128s with an empty context. **This repository does not include one.** An external verifier
-with a different ABI needs a stateless shim. The contract pins the runtime code hash of that immediate
-dependency, so a shim must fix its own target.
+Deploy it with the address of an [`ISlhDsaVerifier`](ISlhDsaVerifier.sol) exposing
+`verifyPure(bytes calldata pk, bytes calldata ctx, bytes calldata m, bytes calldata sig)` for pure
+FIPS 205 `SLH-DSA-SHA2-128s` (matching `GlauxSlhVerifier.sol`). The contract pins the runtime code
+hash of that immediate dependency.
 
 - **Policy.** The same version-1 [policy word](../PROFILE.md#statement-and-policy) in count mode, with
   threshold 1 to 4. Weighted policies return `false`.
@@ -73,8 +74,9 @@ dependency, so a shim must fix its own target.
 
 The signers below require the STARK wire format and a 48-byte Poseidon2 root, so they do not accept direct proofs.
 
-The [tests](direct-slh/DirectSlhQuorum.t.sol) replace SLH-DSA with a stub. They cover the quorum rules, not
-FIPS 205 verification, and the gas they log excludes it. Follow the
+The [tests](direct-slh/DirectSlhQuorum.t.sol) cover both stubbed quorum edge cases and real
+end-to-end FIPS 205 verification (`k = 1..4`, bit-flip rejection, wrong-digest rejection) against
+the 2,058-byte `GlauxSlhVerifier` runtime fixture under `direct-slh/fixtures/`. Follow the
 [offline reproduction steps](../README.md#offline-reproduction) first, then run from the repository root.
 
 ```sh

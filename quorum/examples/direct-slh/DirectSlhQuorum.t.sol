@@ -12,19 +12,20 @@ interface DirectVm {
     function warp(uint256 time) external;
     function chainId(uint256 id) external;
     function lastCallGas() external view returns (uint64, uint64, uint64, int64, uint64);
+    function readFileBinary(string calldata path) external view returns (bytes memory);
 }
 
 /// @dev Not a signature scheme: anyone can produce an accepted value. It binds the key, the message and every
-///      signature byte, so these tests cover the quorum logic but not FIPS 205 verification or its gas.
+///      signature byte, so tests using it cover the quorum logic but not FIPS 205 verification or its gas.
 contract SlhDsaStub is ISlhDsaVerifier {
-    function verify(bytes32 publicKey, bytes32 message, bytes calldata signature)
+    function verifyPure(bytes calldata pk, bytes calldata ctx, bytes calldata m, bytes calldata sig)
         external
         pure
         override
         returns (bool)
     {
-        return signature.length == 7856
-            && bytes32(signature[:32]) == keccak256(abi.encode(publicKey, message, keccak256(signature[32:])));
+        if (pk.length != 32 || ctx.length != 0 || m.length != 32 || sig.length != 7856) return false;
+        return bytes32(sig[:32]) == keccak256(abi.encode(bytes32(pk), bytes32(m), keccak256(sig[32:])));
     }
 }
 
@@ -61,6 +62,13 @@ contract DirectSlhQuorumTest {
     uint256 private constant MEMBERS = 12;
     bytes32 private constant DIGEST = keccak256("example action digest");
 
+    /// @dev Runtime bytecode of the frozen GlauxSlhVerifier.sol.
+    string private constant GLAUX_RUNTIME = "quorum/examples/direct-slh/fixtures/glaux-slh-verifier-runtime.bin";
+    /// @dev actionDigest || 4 * (publicKey || signature), signed by OpenSSL in pure mode with an empty context.
+    string private constant REAL_FIXTURE = "quorum/examples/direct-slh/fixtures/real-fips205-k4.bin";
+    address private constant GLAUX_VERIFIER = address(0x5000);
+    uint256 private constant REAL_ENTRY_BYTES = 32 + 7856;
+
     event log_named_uint(string key, uint256 value);
 
     DirectSlhQuorumErc8569Verifier private quorum;
@@ -94,14 +102,16 @@ contract DirectSlhQuorumTest {
         return (uint256(0x01000710) << 224) | (k << 160) | (uint256(1) << 96);
     }
 
-    function _record(uint256 index, bytes32 key, bytes32 digest) private view returns (bytes memory) {
-        bytes memory path;
+    function _path(uint256 index) private view returns (bytes memory path) {
         for (uint256 at = 128 + index; at > 1; at >>= 1) {
             path = abi.encodePacked(path, tree[at ^ 1]);
         }
+    }
+
+    function _record(uint256 index, bytes32 key, bytes32 digest) private view returns (bytes memory) {
         bytes memory tail = new bytes(7824);
         bytes32 head = keccak256(abi.encode(key, digest, keccak256(tail)));
-        return abi.encodePacked(uint8(index), key, path, head, tail);
+        return abi.encodePacked(uint8(index), key, _path(index), head, tail);
     }
 
     function _record(uint256 index) private view returns (bytes memory) {
@@ -320,5 +330,86 @@ contract DirectSlhQuorumTest {
         require(!other.isValid(hash, envelope), "account binding");
         vm.chainId(block.chainid + 1);
         require(!consumer.isValid(hash, envelope), "chain binding");
+    }
+
+    // ---------------------------------------------------------------- real FIPS 205 signatures
+
+    function test_realFips205_k1() public {
+        _checkReal(1, "real FIPS 205 verifyQuorum gas k=1");
+    }
+
+    function test_realFips205_k2() public {
+        _checkReal(2, "real FIPS 205 verifyQuorum gas k=2");
+    }
+
+    function test_realFips205_k3() public {
+        _checkReal(3, "real FIPS 205 verifyQuorum gas k=3");
+    }
+
+    function test_realFips205_k4() public {
+        _checkReal(4, "real FIPS 205 verifyQuorum gas k=4");
+    }
+
+    function test_realFips205_rejectsBitFlip() public {
+        (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof) = _realProof(4);
+        bytes32 root = tree[1];
+        uint256 first = SIGNATURE_OFFSET;
+        uint256 last = proof.length - 1;
+        proof[first] ^= 0x01;
+        require(!direct.verifyQuorum(root, digest, _policy(4), proof), "first bit flip");
+        proof[first] ^= 0x01;
+        proof[last] ^= 0x01;
+        require(!direct.verifyQuorum(root, digest, _policy(4), proof), "last bit flip");
+        proof[last] ^= 0x01;
+        require(direct.verifyQuorum(root, digest, _policy(4), proof), "restored proof");
+    }
+
+    function test_realFips205_rejectsWrongDigest() public {
+        (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof) = _realProof(1);
+        bytes32 root = tree[1];
+        require(direct.verifyQuorum(root, digest, _policy(1), proof), "control");
+        require(!direct.verifyQuorum(root, digest ^ bytes32(uint256(1)), _policy(1), proof), "wrong digest");
+    }
+
+    /// @dev Logs the execution gas of the whole verifyQuorum call, excluding calldata and transaction costs.
+    function _checkReal(uint256 k, string memory name) private {
+        (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof) = _realProof(k);
+        require(proof.length == k * RECORD_BYTES, "proof length");
+        bool valid = direct.verifyQuorum(tree[1], digest, _policy(k), proof);
+        (, uint64 cost,,,) = vm.lastCallGas();
+        require(valid, "real quorum rejected");
+        emit log_named_uint(name, cost);
+    }
+
+    /// @dev Etches GlauxSlhVerifier, enrolls the four real keys at indices 0 to 3 and uses the first k signatures.
+    function _realProof(uint256 k)
+        private
+        returns (DirectSlhQuorumErc8569Verifier direct, bytes32 digest, bytes memory proof)
+    {
+        vm.etch(GLAUX_VERIFIER, vm.readFileBinary(GLAUX_RUNTIME));
+        require(GLAUX_VERIFIER.code.length == 2058, "GlauxSlhVerifier runtime size");
+        direct = new DirectSlhQuorumErc8569Verifier(ISlhDsaVerifier(GLAUX_VERIFIER));
+
+        bytes memory fixture = vm.readFileBinary(REAL_FIXTURE);
+        require(fixture.length == 32 + 4 * REAL_ENTRY_BYTES, "fixture size");
+        digest = bytes32(_slice(fixture, 0, 32));
+        for (uint256 i; i < 4; ++i) {
+            tree[128 + i] = _leaf(bytes32(_slice(fixture, 32 + i * REAL_ENTRY_BYTES, 32)));
+        }
+        _buildTree();
+        for (uint256 i; i < k; ++i) {
+            uint256 at = 32 + i * REAL_ENTRY_BYTES;
+            bytes memory key = _slice(fixture, at, 32);
+            bytes memory signature = _slice(fixture, at + 32, 7856);
+            proof = abi.encodePacked(proof, uint8(i), key, _path(i), signature);
+        }
+    }
+
+    function _slice(bytes memory data, uint256 start, uint256 length) private pure returns (bytes memory part) {
+        require(start + length <= data.length, "slice bounds");
+        part = new bytes(length);
+        assembly ("memory-safe") {
+            mcopy(add(part, 32), add(add(data, 32), start), length)
+        }
     }
 }
