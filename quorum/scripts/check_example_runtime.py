@@ -7,8 +7,8 @@ from pathlib import Path
 
 from check_runtime import ADAPTER_SOURCE, EXAMPLE_CONTRACTS, artifacts, code, instructions
 
-# Pin concrete contracts by source and name. The delegated-owner directory contains
-# only tests, and GoldilocksExt4.sol also emits a library stub.
+# Pin concrete contracts by source and name. The delegated-owner and direct-slh directories
+# contain only tests, and GoldilocksExt4.sol also emits a library stub.
 EXAMPLES = {
     "delegated-owner": EXAMPLE_CONTRACTS,
     "safe-9of12": {
@@ -16,6 +16,7 @@ EXAMPLES = {
         "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
     },
     "fp4-bench": {"GoldilocksExt4Bench": "GoldilocksExt4.sol"},
+    "direct-slh": {"DirectSlhQuorumErc8569Verifier": "DirectSlhQuorumErc8569Verifier.sol"},
 }
 EIP170_LIMIT = 24_576
 CLZ = 0x1E
