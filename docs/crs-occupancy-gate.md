@@ -6,10 +6,10 @@ heaviest 6/4 batch leaves 444 slots (28,416 rows). Reclaiming the fixed
 tail would change the 7/4 result, leaving 78 slots at its observed peak.
 
 ```sh
-cargo test --release --offline -p slh-air --test crs_occupancy_gate -- --nocapture
+cargo test --manifest-path quorum/Cargo.toml --release --offline -p quorum-prover --test crs_occupancy_gate -- --nocapture
 ```
 
-[The experiment](../crates/slh-air/tests/crs_occupancy_gate.rs) signs 1,050 distinct
+[The experiment](../quorum/crates/quorum-prover/tests/crs_occupancy_gate.rs) signs 1,050 distinct
 32-byte messages with distinct deterministic test keys, in index order. All pass
 [`trace_verify_pure`](../crates/slh-dsa/src/lib.rs), the verifier used by
 [`build_slh_trace`](../crates/slh-air/src/witness.rs). For all 7,350 layers it
