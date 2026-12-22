@@ -180,6 +180,56 @@ contract QuorumCodegenTest is QuorumTestBase {
         if (limb < 27) _checkQuotient(chunks, 0, zn);
     }
 
+    // The expected verdict comes from the edge index, not from either implementation.
+    // All limb combinations cover a borrow entering a limb that is itself on the boundary.
+    function testCanonicalFp3Boundaries() public pure {
+        uint256[7] memory edges =
+            [uint256(0), 1, P - 1, P, P + 1, uint256(type(uint64).max) - 1, uint256(type(uint64).max)];
+        for (uint256 i; i < 343; ++i) {
+            uint256 value = F.pack(edges[i / 49], edges[(i / 7) % 7], edges[i % 7]);
+            bool expected = i / 49 < 3 && (i / 7) % 7 < 3 && i % 7 < 3;
+            require(A.isCanonicalFp3(value) == expected, "packed canonicality");
+            require(F.isCanonical(value) == expected, "reference canonicality");
+        }
+        for (uint256 bit = 192; bit < 256; ++bit) {
+            require(!A.isCanonicalFp3(1 << bit), "dirty zero");
+            require(!A.isCanonicalFp3(MAX | (1 << bit)), "dirty maximum");
+        }
+        require(!A.isCanonicalFp3(type(uint256).max), "all ones");
+        require(!A.isCanonicalFp3(type(uint256).max << 192), "dirty high word");
+    }
+
+    function testFuzzCanonicalFp3(uint256 value) public pure {
+        require(A.isCanonicalFp3(value) == F.isCanonical(value), "raw word");
+        value &= type(uint192).max;
+        require(A.isCanonicalFp3(value) == F.isCanonical(value), "three limbs");
+    }
+
+    function testQuotient8NoncanonicalBoundaries() public view {
+        bytes memory chunks = new bytes(192);
+        for (uint256 i; i < 8; ++i) {
+            _put(chunks, i, MAX);
+        }
+        _checkCanonicalQuotient(chunks, MAX, true);
+        uint256[3] memory bad = [P, P + 1, uint256(type(uint64).max)];
+        for (uint256 limb; limb < 27; ++limb) {
+            uint256 shift = (limb % 3) * 64;
+            for (uint256 j; j < 3; ++j) {
+                uint256 term = (MAX & ~(uint256(type(uint64).max) << shift)) | (bad[j] << shift);
+                uint256 zn = limb < 24 ? MAX : term;
+                if (limb < 24) _put(chunks, limb / 3, term);
+                _checkCanonicalQuotient(chunks, zn, false);
+                _checkQuotient(chunks, 0, zn);
+            }
+            if (limb < 24) _put(chunks, limb / 3, MAX);
+        }
+        // Every limb was restored, so only the dirty high word can reject below.
+        _checkCanonicalQuotient(chunks, MAX, true);
+        for (uint256 bit = 192; bit < 256; ++bit) {
+            _checkCanonicalQuotient(chunks, MAX | (1 << bit), false);
+        }
+    }
+
     function testQuotient8Boundaries() public view {
         bytes memory chunks = new bytes(192);
         _checkQuotient(chunks, 0, MAX);
@@ -205,16 +255,25 @@ contract QuorumCodegenTest is QuorumTestBase {
         return abi.decode(_staticResult(current, input, 32), (bool));
     }
 
-    function _checkWrap(uint256[119] memory binding, bytes memory ood, uint256 z, uint256 alpha) private view {
-        // The evaluator only returns a bool. Use the frozen sum as the expected RHS
-        // with a constant quotient, then perturb it by exactly one field unit.
+    // The constant quotient satisfying the identity for the frozen residual sum.
+    function _solveQuotient(uint256[119] memory binding, bytes memory ood, uint256 z, uint256 alpha)
+        private
+        view
+        returns (uint256)
+    {
         bytes memory input = abi.encodeCall(QuorumWrapAirEvalV050.residualSum, (binding, ood, alpha));
         uint256 sum = abi.decode(_staticResult(frozen, input, 32), (uint256));
         uint256 zn = z;
         for (uint256 i; i < 15; ++i) {
             zn = F.square(zn);
         }
-        uint256 q = F.mul(sum, F.inv(F.sub(zn, F.fromBase(1))));
+        return F.mul(sum, F.inv(F.sub(zn, F.fromBase(1))));
+    }
+
+    function _checkWrap(uint256[119] memory binding, bytes memory ood, uint256 z, uint256 alpha) private view {
+        // The evaluator only returns a bool. Use the frozen sum as the expected RHS
+        // with a constant quotient, then perturb it by exactly one field unit.
+        uint256 q = _solveQuotient(binding, ood, z, alpha);
         _put(ood, 70, q);
         require(_evaluate(binding, ood, z, alpha), "wrap sum mismatch");
         _put(ood, 70, F.add(q, F.fromBase(1)));
@@ -268,5 +327,35 @@ contract QuorumCodegenTest is QuorumTestBase {
         require(!_evaluate(binding, ood, P, 0), "noncanonical z");
         require(!_evaluate(binding, ood, 1, P), "noncanonical alpha");
         require(!_evaluate(binding, new bytes(ood.length - 1), 1, 0), "short openings");
+
+        // The zero quotient makes the RHS zero for every z, so these reach only the z guard.
+        uint256[3] memory bad = [P, P + 1, uint256(type(uint64).max)];
+        for (uint256 i; i < 9; ++i) {
+            uint256 shift = (i / 3) * 64;
+            uint256 z = (1 & ~(uint256(type(uint64).max) << shift)) | (bad[i % 3] << shift);
+            require(!_evaluate(binding, ood, z, 0), "noncanonical z limb");
+        }
+        for (uint256 bit = 192; bit < 256; ++bit) {
+            require(!_evaluate(binding, ood, 1 | (1 << bit), 0), "dirty z");
+        }
+        // Widening to 85-bit lanes discards alpha bits from 214 up, leaving zero.
+        for (uint256 bit = 214; bit < 256; ++bit) {
+            require(!_evaluate(binding, ood, 1, 1 << bit), "dirty alpha");
+        }
+    }
+
+    // Each rejected alpha is congruent to an accepted one for the same openings.
+    // Without the range check, the unreduced encoding would satisfy the identity too.
+    function testWrapAirRejectsAliasedAlpha() public view {
+        uint256[119] memory binding;
+        bytes memory ood = new bytes(24 * A.L2_OOD);
+        uint256[3] memory bad = [P, P + 1, uint256(type(uint64).max)];
+        for (uint256 i; i < 9; ++i) {
+            uint256 shift = (i / 3) * 64;
+            uint256 alpha = (bad[i % 3] - P) << shift;
+            _put(ood, 70, _solveQuotient(binding, ood, 1, alpha));
+            require(_evaluate(binding, ood, 1, alpha), "canonical alpha rejected");
+            require(!_evaluate(binding, ood, 1, bad[i % 3] << shift), "aliased alpha accepted");
+        }
     }
 }
