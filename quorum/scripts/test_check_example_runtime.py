@@ -136,6 +136,20 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SafeQuorumErc1271Signer.sol"):
             self.check(example.name)
 
+    def test_direct_leansphincs_requires_imported_verifier(self):
+        example = self.examples / "direct-leansphincs"
+        example.mkdir()
+        (example / "DirectLeanSphincsQuorum.t.sol").touch()
+        self.both("Unrelated.sol", "DirectLeanSphincsQuorumErc8569Verifier", "00")
+        with self.assertRaisesRegex(ValueError, "DirectLeanSphincsQuorumErc8569Verifier.sol"):
+            self.check(example.name)
+        self.both(
+            "DirectLeanSphincsQuorumErc8569Verifier.sol",
+            "DirectLeanSphincsQuorumErc8569Verifier",
+            "00",
+        )
+        self.assertEqual(self.check(example.name), 2)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]

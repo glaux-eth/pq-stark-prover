@@ -111,5 +111,13 @@ jobs:
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-slh \
             forge test --offline --out quorum/target/direct-slh-out-osaka --cache-path quorum/target/direct-slh-cache-osaka \
             --match-path 'quorum/examples/direct-slh/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/direct-leansphincs \
+            forge test --offline --out quorum/target/direct-leansphincs-out --cache-path quorum/target/direct-leansphincs-cache \
+            --match-path 'quorum/examples/direct-leansphincs/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-leansphincs \
+            forge test --offline --out quorum/target/direct-leansphincs-out-osaka --cache-path quorum/target/direct-leansphincs-cache-osaka \
+            --match-path 'quorum/examples/direct-leansphincs/*.t.sol' -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
-        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench direct-slh
+        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench direct-slh direct-leansphincs
