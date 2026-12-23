@@ -52,7 +52,17 @@ fn live_verification_counts_and_layout() {
             },
         }
     );
-    assert_eq!(cost.geometry.witness_words(), 61_505_536);
+    assert_eq!(cost.geometry.witness_words(), 63_602_688);
+    assert_eq!(cost.geometry.constraint_slots(), 107_544_576);
+}
+
+#[test]
+fn witness_words_expand_cubic_auxiliary_columns() {
+    // The provers commit three base limbs for every Fp3 auxiliary value.
+    assert_eq!(SLH.witness_words(), 262_144 * (216 + 3 * 12));
+    assert_eq!(SLH.witness_words(), 66_060_288);
+    assert_eq!(LEAN.witness_words(), 32_768 * (3618 + 3 * 9));
+    assert_eq!(LEAN.witness_words(), 119_439_360);
 }
 
 #[test]

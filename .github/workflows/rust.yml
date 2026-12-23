@@ -38,6 +38,10 @@ jobs:
       - run: cargo fmt --manifest-path fp4/Cargo.toml -- --check
       - run: cargo clippy --manifest-path fp4/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path fp4/Cargo.toml --offline
+      - run: cargo fmt --manifest-path crates/ml-dsa-65/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path crates/ml-dsa-65/Cargo.toml --all-targets --locked --offline -- -D warnings
+      # The debug profile keeps overflow checks and residue-range assertions enabled.
+      - run: cargo test --manifest-path crates/ml-dsa-65/Cargo.toml --locked --offline
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo check --locked --offline -p xtask

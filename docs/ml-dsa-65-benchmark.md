@@ -18,7 +18,7 @@ The Rust measurements cover successful verification. The ML-DSA L0 layout and ga
 | Keccak-f[1600] permutations | 0 | 920 | 174 |
 | Forward / inverse NTTs | 0 / 0 | 0 / 0 | 12 / 6 |
 | NTT butterflies | 0 | 0 | 18,432 |
-| L0 rows, comparison baseline | 262,144 | 360,448 | 16,384 modeled |
+| L0 rows, comparison baseline | 262,144 | 360,448 hypothetical | 16,384 modeled |
 | L0 rows, implemented AIR | 262,144 | 32,768 | Unimplemented |
 | Quorum L2 verifier execution, gas | 3,110,749 fixture | Unmeasured | Unmeasured |
 
@@ -26,7 +26,7 @@ The Rust measurements cover successful verification. The ML-DSA L0 layout and ga
 
 ### Measurement protocol
 
-The [benchmark](../crates/ml-dsa-65/examples/benchmark.rs) uses optimized Rust 1.100.1 on Darwin arm64. Each verifier gets ten warmups and eleven batches of 100 calls on one fixed valid input. The table gives the median and range of per-batch averages from one run. Inputs pass through `black_box`. Timing excludes key generation, signing, trace extraction and cost estimation. Cache warmth, host load and implementation choices affect these numbers.
+The [benchmark](../crates/ml-dsa-65/examples/benchmark.rs) uses optimized Rust 1.100.1 on Darwin arm64. Each verifier gets ten warmups and eleven batches of 100 calls on one fixed valid input. The table gives the median and range of per-batch averages from one run. Inputs pass through `black_box`. Timing excludes key generation, signing, trace extraction and cost estimation. The ML-DSA figure includes its inline operation counters, since `verify` calls `verify_counted`. Cache warmth, host load and implementation choices affect these numbers.
 
 * SLH and ML sign 32 bytes of `0x42` with an empty context. SLH uses three 16-byte seeds filled with 1, 2 and 3. ML uses 32 bytes of `0x11`. The [SLH verifier](../crates/slh-dsa/src/lib.rs) records the seed block, message hashing and the signature-dependent chains. The AIR reserves 4,096 compression slots including padding.
 * lean uses its native 40-byte message from [key0_0.bin](../lean-sphincs/crates/lean-sphincs-core/tests/vectors/key0_0.bin). Its [core trace](../lean-sphincs/crates/lean-sphincs-core/src/lib.rs) contains 920 permutations for 900 calls with Keccak padding.
@@ -74,11 +74,11 @@ The width starts from the [Keccak AIR](../lean-sphincs/crates/keccak-air/src/col
 
 | L0 geometry | Main / fixed / auxiliary | Constraints | Witness words | Dense constraint slots |
 | --- | ---: | ---: | ---: | ---: |
-| [SLH](../crates/slh-air/src/columns.rs), 262,144 rows | 216 / 66 / 12 | 282 | 59,768,832 | 73,924,608 |
-| [lean](../lean-sphincs/crates/lean-sphincs-air/src/lib.rs), 32,768 rows | 3,618 / 90 / 9 | 5,729 | 118,849,536 | 187,727,872 |
-| ML estimate, 16,384 rows | 3,690 / 128 / 64 | 6,564 | 61,505,536 | 107,544,576 |
+| [SLH](../crates/slh-air/src/columns.rs), 262,144 rows | 216 / 66 / 12 | 282 | 66,060,288 | 73,924,608 |
+| [lean](../lean-sphincs/crates/lean-sphincs-air/src/lib.rs), 32,768 rows | 3,618 / 90 / 9 | 5,729 | 119,439,360 | 187,727,872 |
+| ML estimate, 16,384 rows | 3,690 / 128 / 64 | 6,564 | 63,602,688 | 107,544,576 |
 
-The 360,448-row lean comparison baseline is 11 times the [repository layout](../lean-sphincs/docs/lean-sphincs-air-spec.md). The work table uses the implemented width and row count together. ML has 1/16 of the SLH rows and 1/22 of the alternative lean baseline. Its projected witness still occupies **1.03×** the SLH words and **1.45×** the dense constraint slots. Witness words count rows × (main + auxiliary). Slots count rows × constraints. These proxies omit degree, blowup, FFTs, commitment hashing, grinding and recursion. No ML prover time or peak memory has been measured.
+The 360,448-row lean baseline is a hypothetical scenario at 11 times the [repository layout](../lean-sphincs/docs/lean-sphincs-air-spec.md). No layout in this repository produces it. The work table uses the implemented width and row count together. ML has 1/16 of the SLH rows, half of the implemented lean rows and 1/22 of the hypothetical lean baseline. Its projected witness still occupies **0.96×** the SLH words and **1.45×** the dense constraint slots. Auxiliary columns hold cubic extension elements of three Goldilocks words each, so witness words count rows × (main + 3 × auxiliary). Slots count rows × constraints. These proxies omit degree, blowup, FFTs, commitment hashing, grinding and recursion. No ML prover time or peak memory has been measured.
 
 ## ERC-8569 and direct verification
 

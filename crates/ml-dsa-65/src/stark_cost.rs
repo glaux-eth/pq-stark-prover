@@ -97,10 +97,12 @@ pub struct Geometry {
     pub auxiliary: usize,
     pub constraints: usize,
 }
+/// Auxiliary columns hold Fp3 elements, committed as three Goldilocks limbs each.
+pub const AUX_LIMBS: usize = 3;
 impl Geometry {
-    /// Base-domain Goldilocks words, excluding fixed columns.
+    /// Trace-domain Goldilocks words before blowup, excluding fixed columns.
     pub fn witness_words(&self) -> usize {
-        self.rows * (self.main + self.auxiliary)
+        self.rows * (self.main + AUX_LIMBS * self.auxiliary)
     }
     /// Dense base-domain proxy, before blowup and without weighting by degree.
     pub fn constraint_slots(&self) -> usize {
@@ -121,7 +123,7 @@ pub const LEAN: Geometry = Geometry {
     auxiliary: 9,
     constraints: 5729,
 };
-/// Requested alternative comparison baseline, distinct from the checked-in AIR.
+/// Hypothetical row count, 11 times the checked-in AIR. Not derived from a layout here.
 pub const LEAN_COMPARISON_ROWS: usize = 360_448;
 
 pub const QUORUM_CALLDATA: u64 = 104_388;
