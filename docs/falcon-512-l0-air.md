@@ -1,6 +1,6 @@
 # Falcon-512 L0 proof measurements
 
-The [v0.8.0 workspace crate](../crates/falcon-512-air/) proved and verified the first [Round-3 padded fixture](../crates/falcon-512/tests/vectors/round3.txt) with Goldilocks, K384 and cubic extension challenges. It used 544 draws, 4,900 payload bits and a squared norm of 29,863,776. All 16 fixtures passed direct evaluation of every constraint on every trace row. See the [fixture provenance](falcon-512-benchmark.md#fixture-provenance) for the reference implementation and suite. These are repository reference vectors. No certification is implied.
+The [v0.7.0 workspace crate](../crates/falcon-512-air/) proved and verified the first [Round-3 padded fixture](../crates/falcon-512/tests/vectors/round3.txt) with Goldilocks, K384 and cubic extension challenges. It used 544 draws, 4,900 payload bits and a squared norm of 29,863,776. All 16 fixtures passed direct evaluation of every constraint on every trace row. See the [fixture provenance](falcon-512-benchmark.md#fixture-provenance) for the reference implementation and suite. These are repository reference vectors. No certification is implied.
 
 ## Measured cost
 
