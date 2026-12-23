@@ -6,7 +6,7 @@ A single Ethereum Mainnet transaction verified **128 `SLH-DSA-SHA2-128s` signatu
 
 In the raw `SLH-DSA-SHA2-128s` model, **17 signers** exceed Geth's **128 KiB** transaction pool cap and **18 signers** exceed EIP-7825's **16.78M gas** cap per transaction. [Raw cost model and limits](quorum/docs/security-council-profiles.md#modeled-transactions)
 
-**Zero-DKG STARK Quorum** combines approvals from independent keys without DKG, for rollup security councils and Safe/Zodiac integrations. The model projects gas savings over raw verification from **5 signers (`t* = 5`, margin 17,729 gas; `t* = 6` without multiproof sibling sharing)** through **128 signers**. The model holds the blinded two-approval capacity-16 fixture cost fixed across thresholds; higher capacities and off-chain quorum proving times remain unmeasured here. The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Local quorum results](#zero-dkg-stark-quorum) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
+**Zero-DKG STARK Quorum** combines approvals from independent keys without DKG, for rollup security councils and Safe/Zodiac integrations. The model projects gas savings over raw verification from **5 signers (`t* = 5`, margin 17,729 gas; `t* = 6` without multiproof sibling sharing)** through **128 signers**. The model holds the blinded two-approval capacity-16 fixture cost fixed across thresholds; higher capacities and off-chain quorum proving times remain unmeasured here. **Raw `leanSPHINCS-160` is cheaper than this quorum below about 16–19 signers**, including at `9-of-12` ([comparison](#raw-leansphincs-comparison)). The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Local quorum results](#zero-dkg-stark-quorum) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
 
 The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` 128-signature proof profile has **101.42 bits of classical interactive Johnson soundness** (approximately **50.7 heuristic quantum query bits** under the half-exponent QROM scaling and caveats in [`docs/security-reduction.md`](docs/security-reduction.md#24-recursive-knowledge-extraction-in-the-classical-rom-vs-fiat-shamir-qrom-caveats), which computed ≈50.5 bits for the earlier 101.03-bit P2SPX v2 profile). The hash-only STARK uses zero pairings, zero Groth16, and zero trusted setup. There are **zero crates.io dependencies across all four Rust workspaces (`Cargo.lock`, `quorum/Cargo.lock`, `fp4/Cargo.lock`, `lean-sphincs/Cargo.lock`)**. [Soundness bound](docs/evidence-v3.md#soundness) · [Workspace lockfile](Cargo.lock)
 
@@ -84,6 +84,18 @@ python3 -B quorum/scripts/bench_quorum_comparison.py \
   --quorum-proof-bytes 103993 --quorum-calldata-bytes 104388 \
   --quorum-verify-gas 3110749 --quorum-execute-gas 3224648
 ```
+
+#### Raw `leanSPHINCS` comparison
+
+**For a `9-of-12` council that can accept a draft, non-NIST scheme, raw `leanSPHINCS-160` costs about half as much gas as the STARK quorum on Prague.**
+
+| `9-of-12` option | Prague gas | Gas at a 64 gas/B calldata floor | Choose it when |
+| --- | ---: | ---: | --- |
+| Raw `leanSPHINCS-160` ([draft](https://github.com/ethereum/EIPs/pull/12932)) | **2,458,920** | **3,921,672** | Gas matters most, `t` is below 19 (Prague) or 16 (64 gas/B), and public signers are acceptable |
+| Raw `SLH-DSA-SHA2-128s` | 8,863,653 | 8,863,653 | You need FIPS 205 signatures and `t` is below 5 (Prague) or 7 (64 gas/B) |
+| Zero-DKG STARK Quorum | 4,915,856 | 6,701,832 | You need FIPS 205 member signatures at `t >= 5` (Prague) or `t >= 7` (64 gas/B), `t` reaches 19 or 16 against raw `leanSPHINCS`, or the public proof should not list the signers |
+
+These are modeled costs with all calldata bytes nonzero. They hold the capacity-16 fixture fixed, although `t > 16` needs a larger, unmeasured capacity. Without multiproof sibling sharing, the crossovers rise to 6 and 9 against raw SLH-DSA, and 20 and 19 against raw `leanSPHINCS` (Prague and 64 gas/B). FIPS 205 covers the member signatures; the STARK that aggregates them is not a NIST standard. Signer anonymity is an unaudited research candidate, and the coordinator still sees who signed. [Council cost model](quorum/docs/security-council-profiles.md#modeled-transactions)
 
 Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. CI also requires identical Prague and Osaka runtimes, EIP-170 size and no `CLZ` opcode for the `delegated-owner`, `safe-9of12` and `fp4-bench` example builds. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py) · [Example runtime check](quorum/scripts/check_example_runtime.py)
 

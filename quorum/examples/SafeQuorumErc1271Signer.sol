@@ -11,8 +11,11 @@ interface IERC1271 {
     function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
 }
 
-/// @notice The consumer supplies a domain-separated digest and enforces replay protection.
-/// @dev Use ZeroDkgSafeTxSigner for Safe transactions or ZeroDkgErc1271DigestSigner for application hashes.
+/// @notice WARNING: This raw signer ignores validity windows. A valid proof keeps returning the ERC-1271 magic value
+///         after the `validUntil` in its preimage has passed. The consumer must supply a domain-separated digest,
+///         enforce `validAfter` and `validUntil`, and prevent replay.
+/// @dev The derived signers below check the window.
+///      Use ZeroDkgSafeTxSigner for Safe transactions or ZeroDkgErc1271DigestSigner for application hashes.
 contract SafeQuorumErc1271Signer is IERC1271 {
     error InvalidRoster();
     error InvalidPolicy();

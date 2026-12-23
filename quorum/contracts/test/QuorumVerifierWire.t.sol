@@ -507,6 +507,40 @@ contract QuorumControllerTest is QuorumTestBase {
         require(!_nonceUsed(controller, a.nonce), "nonce consumed on gas failure");
     }
 
+    function testExecuteRejectsCalldataToCodelessTarget() public {
+        Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, LO, POLICY);
+        address target = address(0x123456);
+        require(target.code.length == 0, "target has code");
+        vm.deal(address(controller), 1);
+        bytes memory data = hex"12345678";
+        Controller.Action memory a =
+            Controller.Action(4, target, 1, 100_000, keccak256(data), 0, type(uint64).max);
+
+        vm.expectRevert(Controller.TargetHasNoCode.selector);
+        controller.execute(a, data, "");
+        require(!_nonceUsed(controller, a.nonce), "nonce consumed without target code");
+        require(address(controller).balance == 1 && target.balance == 0, "value moved without target code");
+
+        // The same action succeeds once the target has code (STOP).
+        vm.etch(target, hex"00");
+        controller.execute(a, data, "");
+        require(_nonceUsed(controller, a.nonce), "nonce not consumed");
+        require(address(controller).balance == 0 && target.balance == 1, "call failed");
+    }
+
+    function testExecuteAllowsValueTransferToCodelessTarget() public {
+        Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, LO, POLICY);
+        address target = address(0x123456);
+        require(target.code.length == 0, "target has code");
+        vm.deal(address(controller), 1);
+        Controller.Action memory a =
+            Controller.Action(5, target, 1, 100_000, keccak256(""), 0, type(uint64).max);
+
+        controller.execute(a, "", "");
+        require(_nonceUsed(controller, a.nonce), "nonce not consumed");
+        require(address(controller).balance == 0 && target.balance == 1, "transfer failed");
+    }
+
     function testValueTransferToNewAccountRequiresGasHeadroom() public {
         Controller controller = new Controller(address(new ReturnWordVerifier(32, 1)), ROOT, LO, POLICY);
         address target = address(0x123456);

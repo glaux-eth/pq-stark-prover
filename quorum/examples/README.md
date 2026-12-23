@@ -25,9 +25,14 @@ tests each of these paths and the configuration check.
 All three signers take `(adapter, rosterRootHi, rosterRootLo, policy)` as immutable configuration.
 Use the full [policy word](../PROFILE.md#statement-and-policy), including the epoch. Rotate by
 replacing the signer in the consuming account. A successful [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271)
-check returns `0x1626ba7e`. Invalid proofs, failed verifier calls and expired or invalid validity
-windows return `0xffffffff`. The signers also reject rotation proofs (discriminant `2`).
+check returns `0x1626ba7e`. Invalid proofs and failed verifier calls return `0xffffffff`.
+The signers also reject rotation proofs (discriminant `2`).
 The ERC-8569 adapter still supports rotation for controller callers.
+
+Only the two windowed signers, `ZeroDkgSafeTxSigner` and `ZeroDkgErc1271DigestSigner`, check
+`validAfter` and `validUntil`. They return `0xffffffff` for expired, not-yet-valid or invalid windows.
+**The raw `SafeQuorumErc1271Signer` ignores validity windows.** It keeps returning `0x1626ba7e`
+for a valid proof after the `validUntil` in its preimage has passed, so its caller must enforce the window.
 
 ## Choosing direct or STARK verification
 
@@ -177,8 +182,27 @@ Signature validation alone neither executes an action nor prevents replay.
 Check the module's signature API, calldata limits and verification gas budget.
 Note that `ZeroDkgSafeTxSigner` and `ZeroDkgErc1271DigestSigner` read `block.timestamp`,
 which is disallowed under [ERC-7562](https://eips.ethereum.org/EIPS/eip-7562) `validateUserOp`
-validation rules; ERC-4337 accounts should use `SafeQuorumErc1271Signer` (which stays
-timestamp-free) and return packed validity bounds through `validationData`.
+validation rules. ERC-4337 accounts should use `SafeQuorumErc1271Signer`, which stays
+timestamp-free, and return the bounds committed in the signed digest through `validationData`.
+
+The signed bounds are `uint64`, but `validationData` packs them as `uint48`. Check them before packing.
+
+- **Reject `validUntil == 0`.** ERC-4337 reads zero as "never expires". The controller treats
+  it as already expired.
+- **Reject `validUntil > type(uint48).max`, or clamp it to `type(uint48).max`.** A bare
+  `uint48` cast turns `1 << 48` into `0`, which makes the approval permanent.
+- **Reject `validAfter > validUntil`.** With the checks above, this also keeps `validAfter`
+  from being truncated to an earlier time.
+
+```solidity
+// uint64 validAfter and validUntil come from the signed action.
+require(validUntil != 0 && validUntil <= type(uint48).max && validAfter <= validUntil, "invalid window");
+validationData = (uint256(validAfter) << 208) | (uint256(validUntil) << 160) | (signatureValid ? 0 : 1);
+```
+
+**Public mempool limit.** STARK verification uses about 3.1M gas and a 104 KB proof, well above the
+ERC-7562 limits on validation gas and UserOperation size. Do not expect public-mempool bundlers to accept
+these operations. Use a private bundler that accepts these sizes, or call the controller or Safe directly.
 
 The [end-to-end test](../contracts/test/SafeQuorumErc1271Signer.t.sol) uses the
 103,993-byte [controller proof](../vectors/quorum/controller-execute.bin) for
