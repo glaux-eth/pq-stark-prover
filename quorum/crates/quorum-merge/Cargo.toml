@@ -1,0 +1,15 @@
+[package]
+name = "quorum-merge"
+edition = "2024"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+air = { path = "../../../crates/air" }
+pq-field = { path = "../../../crates/pq-field" }
+pq-hash = { path = "../../../crates/pq-hash" }
+stark-core = { path = "../../../crates/stark-core", features = ["std"] }
+quorum-air = { path = "../quorum-air" }
