@@ -3,6 +3,7 @@
 
 pub mod checkpoint;
 pub mod codegen;
+pub mod codegen_fp4;
 pub mod fp4;
 pub mod keys;
 pub mod prove;

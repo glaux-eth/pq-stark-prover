@@ -592,3 +592,55 @@ fn proof_context(proof: &L1Proof) -> Result<[Fp; CONTEXT]> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "fixtures"))]
+// Only this distinct test domain accepts the reduced LDE. All trace rows,
+// AIR constraints, masking, queries and wire encoding are unchanged.
+struct Fixture(QuorumWrapAir<4>);
+#[cfg(any(test, feature = "fixtures"))]
+impl Air<Fp4> for Fixture {
+    const DOMAIN: &'static [u8] = b"glaux.test.fp4.wrap";
+    const MAIN_COLS: usize = WIDTH;
+    const PREP_COLS: usize = 0;
+    const AUX_COLS: usize = 0;
+    const NEXT_COLS: &'static [usize] = NEXT;
+    const NUM_CONSTRAINTS: usize = QuorumWrapAir::<4>::NUM_CONSTRAINTS;
+    const MAX_DEGREE: usize = 8;
+    const PUBLIC_INPUTS_LEN: usize = 12;
+    fn public_inputs_hash(&self) -> Option<Word> {
+        self.0.public_inputs_hash()
+    }
+    fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, emit: impl FnMut(F)) {
+        self.0.eval_constraints(f, emit)
+    }
+}
+
+/// Produce the reduced-domain C16 Solidity test vector after verifying L1b.
+#[cfg(feature = "fixtures")]
+pub fn fixture_wrap(
+    statement: &Statement,
+    hash: Word,
+    proof: &L1Proof,
+) -> Result<(Vec<u8>, [u8; 48])> {
+    verify_l1b::<4>(statement, proof)?;
+    let context = proof_context(proof)?;
+    let inner = L1Transcript::<4>::replay(&context, proof.nonce, statement)?;
+    let mut air = Fixture(inner.outer_air(hash)?);
+    let trace = air.0.witness(proof)?;
+    air.0.cache();
+    let cache = PreprocessedCommit::<K384>::new_ext::<Fixture, Fp4>(
+        ROWS,
+        quorum_zk::stark::fixture_params(),
+        vec![],
+    )?;
+    let key = cache.key();
+    let outer = prove_blinded_ext(&air, &cache, inner.public(), trace)?;
+    verify_blinded_ext(&air, &key, inner.public(), &outer)?;
+    let mut bytes = context
+        .iter()
+        .flat_map(|x| x.to_be_bytes())
+        .collect::<Vec<_>>();
+    bytes.extend(proof.nonce.to_be_bytes());
+    bytes.extend(outer.to_multiproof_bytes(&air, &key, inner.public())?);
+    Ok((bytes, key.prefix_ext::<Fixture, Fp4>()?.state()))
+}

@@ -299,3 +299,88 @@ fn child_codecs_preserve_high_limbs_and_reject_invalid_lengths() {
         }
     }
 }
+
+#[test]
+fn committed_solidity_fixture_replays_l1b_but_requires_test_l2_key() {
+    use air::wrap::{CONTEXT, L1Transcript};
+    let wire = std::fs::read("../../vectors/quorum/fp4-c16-test.bin").unwrap();
+    let stmt = ParentStatement::from_bytes(*wire.first_chunk().unwrap());
+    let (expected, action) = sample(stmt.roster_root);
+    let hash = statement_hash(&expected.to_bytes());
+    let prefix = fp4::encode_quorum_proof(&expected.to_bytes(), &action, &[]);
+    assert_eq!(&wire[..prefix.len()], prefix);
+    let body = &wire[prefix.len()..];
+    let (fields, nonce) = body[..CONTEXT_BYTES].split_at(8 * CONTEXT);
+    let ctx = core::array::from_fn(|i| {
+        Fp::from_be_bytes_checked(fields[i * 8..][..8].try_into().unwrap()).unwrap()
+    });
+    L1Transcript::<4>::replay(&ctx, u64::from_be_bytes(nonce.try_into().unwrap()), &stmt).unwrap();
+    assert!(matches!(
+        fp4::verify_quorum_proof(hash, stmt.policy_word, &wire),
+        Err(WireError::Grinding | WireError::Multiproof)
+    ));
+}
+
+#[cfg(feature = "fixtures")]
+#[test]
+#[ignore = "generates a fresh reduced L2 test vector with repeated inactive witnesses"]
+fn solidity_c16_fixture() {
+    use air::{
+        QuorumFoldAir, QuorumL1bAir, decode_l0, decode_l1a, preprocess_slh_l0, prove_l0_slot,
+        verify_l1b, verify_slh_l0,
+    };
+    use quorum_air::fold::Slot;
+    let (pk, sk) = slh_dsa::keygen_internal([11; 16], [12; 16], [13; 16]);
+    let pk = pk.to_bytes();
+    let roster = Roster::new(&[Member {
+        public_key: pk,
+        weight: 1,
+    }])
+    .unwrap();
+    let (stmt, action) = sample(encode_hash(roster.root()));
+    let msg = stmt.action_digest;
+    let sig = slh_dsa::sign_pure(&sk, &msg, None);
+    let p = prove_l0_slot(&preprocess_slh_l0().unwrap(), &pk, &msg, &sig, 0).unwrap();
+    let p = decode_l0(&p.to_bytes()).unwrap();
+    verify_slh_l0(&pk, &msg, &p).unwrap();
+    println!("L0 verified");
+    let air = QuorumFoldAir::new().unwrap();
+    let cache = air.preprocess().unwrap();
+    let mut slots = [Slot::default(); 4];
+    slots[0] = Slot::active(1, roster.path(&encode_hash(key_id(&pk))).unwrap());
+    let (group, a) = air
+        .prove_group(&cache, &stmt, [&p; 4], &[(pk, msg); 4], &slots, 0)
+        .unwrap();
+    let a = decode_l1a(&a.to_bytes()).unwrap();
+    println!("L1a active");
+    let (empty, b) = air
+        .prove_group(
+            &cache,
+            &stmt,
+            [&p; 4],
+            &[(pk, msg); 4],
+            &[Slot::default(); 4],
+            1,
+        )
+        .unwrap();
+    drop(cache);
+    println!("L1a empty");
+    let parent = QuorumL1bAir::<4>::new().unwrap();
+    let proof = parent
+        .prove(
+            &parent.preprocess().unwrap(),
+            &stmt,
+            [&a, &b, &b, &b],
+            &[group, empty, empty, empty],
+        )
+        .unwrap();
+    verify_l1b::<4>(&stmt, &proof).unwrap();
+    println!("L1b verified");
+
+    let hash = statement_hash(&stmt.to_bytes());
+    let (body, prefix) = air::wrap::fixture_wrap(&stmt, hash, &proof).unwrap();
+    let wire = fp4::encode_quorum_proof(&stmt.to_bytes(), &action, &body);
+    assert!(fp4::verify_quorum_proof(hash, stmt.policy_word, &wire).is_err());
+    println!("test prefix {prefix:02x?} wire {}", wire.len());
+    std::fs::write("../../vectors/quorum/fp4-c16-test.bin", wire).unwrap();
+}

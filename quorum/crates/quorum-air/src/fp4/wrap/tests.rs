@@ -114,26 +114,6 @@ fn quartic_wrap_paths_and_short_folds() {
     check::<32>();
 }
 
-// Only this distinct test domain accepts the reduced LDE. All trace rows,
-// AIR constraints, masking, queries and wire encoding are unchanged.
-struct Fixture(QuorumWrapAir<4>);
-impl Air<Fp4> for Fixture {
-    const DOMAIN: &'static [u8] = b"glaux.test.fp4.wrap";
-    const MAIN_COLS: usize = WIDTH;
-    const PREP_COLS: usize = 0;
-    const AUX_COLS: usize = 0;
-    const NEXT_COLS: &'static [usize] = NEXT;
-    const NUM_CONSTRAINTS: usize = QuorumWrapAir::<4>::NUM_CONSTRAINTS;
-    const MAX_DEGREE: usize = 8;
-    const PUBLIC_INPUTS_LEN: usize = 12;
-    fn public_inputs_hash(&self) -> Option<Word> {
-        self.0.public_inputs_hash()
-    }
-    fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, emit: impl FnMut(F)) {
-        self.0.eval_constraints(f, emit)
-    }
-}
-
 #[test]
 fn c16_blinded_wrap_roundtrip() {
     let (inner, proof) = sample::<4>();
@@ -228,4 +208,100 @@ fn production_inner() {
     let context = proof_context(&proof).unwrap();
     let inner = L1Transcript::<4>::replay(&context, proof.nonce, &stmt).unwrap();
     inner.outer_air([1; 32]).unwrap().witness(&proof).unwrap();
+}
+
+#[test]
+fn solidity_binding_vectors() {
+    fn check<const M: usize>(nonzero: bool) {
+        let ext = |v| Fp4([fp(v), fp(v + 1), fp(v + 2), fp(v + 3)]);
+        let mut roots = vec![[Fp::ZERO; 6]; 8];
+        if nonzero {
+            for (tree, digest) in roots
+                .iter_mut()
+                .enumerate()
+                .take(if M == 4 { 7 } else { 8 })
+            {
+                *digest = core::array::from_fn(|lane| fp((6 * tree + lane + 1) as u64));
+            }
+        }
+        roots[1] = l1b_key::<M>().unwrap().root.unwrap();
+        let inner = L1Transcript::<M> {
+            roots,
+            ood: (1..=307).map(ext).collect(),
+            z: ext(3),
+            rho: ext(11),
+            linear: ext(17),
+            eta: ext(23),
+            beta: (31..35).map(ext).collect(),
+            poly: (1..=129).map(ext).collect(),
+            draws: (0..49)
+                .map(|i| (i * 713_993 + 12345) % (M * 1048576))
+                .collect(),
+            public: [Fp::ZERO; 12],
+        };
+        let air = inner.outer_air([0; 32]).unwrap();
+        let (odd, q) = air.binding(ext(123));
+        let words = core::iter::once(odd)
+            .chain(q)
+            .flat_map(Fp4::to_be_bytes)
+            .collect::<Vec<_>>();
+        let hash = pq_hash::keccak256(&words);
+        use std::fmt::Write;
+        let mut hex = String::new();
+        for b in hash {
+            write!(hex, "{b:02x}").unwrap();
+        }
+        assert!(
+            include_str!("../../../../../contracts/test/QuorumFp4Verifier.t.sol").contains(&hex)
+        );
+    }
+    for nonzero in [false, true] {
+        check::<4>(nonzero);
+        check::<16>(nonzero);
+        check::<32>(nonzero);
+    }
+}
+
+#[test]
+fn solidity_identity_vectors() {
+    fn check<const M: usize>() {
+        let ext = |v| Fp4([fp(v), fp(v + 1), fp(v + 2), fp(v + 3)]);
+        let values = (1..=307).map(ext).collect::<Vec<_>>();
+        let mut residuals = Vec::new();
+        QuorumL1bAir::<M>::new().unwrap().eval_constraints(
+            Frame {
+                x: ext(3),
+                current: &values[..259],
+                next: &values[267..],
+                public: &[],
+                challenges: [ext(11), ext(17)],
+                public_eval: ext(31),
+            },
+            |v| residuals.push(v),
+        );
+        let compose = |terms: &[Fp4]| {
+            terms
+                .iter()
+                .rev()
+                .fold(Fp4::ZERO, |v, &term| v * ext(23) + term)
+        };
+        let mut zn = ext(3);
+        for _ in 0..(M * L1B_PERIOD).ilog2() {
+            zn = zn * zn;
+        }
+        let rhs = values[259..267]
+            .iter()
+            .rev()
+            .fold(Fp4::ZERO, |v, &term| v * zn + term)
+            * (zn - Fp4::ONE);
+        for v in [compose(&residuals[..253]), rhs, compose(&residuals)] {
+            let hex = v.to_be_bytes().map(|b| format!("{b:02x}")).concat();
+            assert!(
+                include_str!("../../../../../contracts/test/QuorumFp4Verifier.t.sol")
+                    .contains(&hex)
+            );
+        }
+    }
+    check::<16>();
+    check::<32>();
 }
