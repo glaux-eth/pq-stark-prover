@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*", "xtask"]
-exclude = ["fp4", "lean-sphincs"]
+exclude = ["fp4", "lean-sphincs", "crates/ml-dsa-65"]
 resolver = "3"
 
 [workspace.package]

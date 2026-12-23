@@ -1,0 +1,11 @@
+[package]
+name = "ml-dsa-65"
+version = "0.7.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(compare)'] }
