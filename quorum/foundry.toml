@@ -17,6 +17,7 @@ fs_permissions = [
     { access = "read", path = "./quorum/vectors/quorum" },
     { access = "read", path = "./quorum/examples/direct-slh/fixtures" },
     { access = "read", path = "./quorum/examples/direct-leansphincs/fixtures" },
+    { access = "read", path = "./crates/falcon-512/tests/vectors" },
 ]
 
 [profile.osaka]
