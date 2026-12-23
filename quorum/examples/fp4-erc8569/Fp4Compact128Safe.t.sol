@@ -271,7 +271,7 @@ contract Fp4Compact128SafeTest is QuorumTestBase {
         require(!adapter.supportsInterface(0x12345678), "rejects unknown id");
         require(adapter.PROGRAM_ID() == Wire.PROGRAM_ID, "program id");
         require(adapter.SELF() == address(adapter), "self");
-        require(adapter.VERIFIER() == address(verifier), "verifier");
+        require(adapter.PROOF_VERIFIER() == address(verifier), "verifier");
         require(adapter.VERIFIER_CODE_HASH() == address(verifier).codehash, "codehash pin");
 
         address eoa = address(0x2000);

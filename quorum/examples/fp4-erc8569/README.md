@@ -12,7 +12,7 @@ This standalone example wires [`QuorumCompact128RecursiveVerifier`](../../contra
 
 ## Design invariants
 
-- **Code-hash and program-ID pinning.** `Fp4Compact128Erc8569Adapter` rejects EOAs and `0xef01`-prefixed delegation indicators (including EIP-7702 `0xef0100 || address`), verifies `verifier.PROGRAM_ID() == QuorumCompact128Wire.PROGRAM_ID` at deployment, and rechecks `VERIFIER.codehash == VERIFIER_CODE_HASH` before every `STATICCALL`. `QuorumCompact128RecursiveVerifier` itself pins and rechecks all six helper code hashes on every call.
+- **Code-hash and program-ID pinning.** `Fp4Compact128Erc8569Adapter` rejects EOAs and `0xef01`-prefixed delegation indicators (including EIP-7702 `0xef0100 || address`), verifies `verifier.PROGRAM_ID() == QuorumCompact128Wire.PROGRAM_ID` at deployment, and rechecks `PROOF_VERIFIER.codehash == VERIFIER_CODE_HASH` before every `STATICCALL`. `QuorumCompact128RecursiveVerifier` itself pins and rechecks all six helper code hashes on every call.
 - **Revert isolation.** Both `Fp4Compact128Erc8569Adapter.verifyQuorum` and `SafeFp4Compact128Signer.isValidSignature` execute their downstream call through low-level `staticcall` and accept only a successful, canonical 32-byte ABI `true`. Reverts in the verifier or any helper, malformed/padded return data, code-hash drift, and delegated execution (`address(this) != SELF`) cleanly return `false` or `0xffffffff`.
 - **Statement and window binding.** `Fp4Compact128Erc8569Adapter` checks the 113-byte prefix, `Fp4Compact128` tag range (`0x90..0x92`), canonical 48-byte Poseidon2 roster root, `rosterRoot`, `actionDigest`, `policy`, and `QuorumCompact128Wire.PROGRAM_ID`. `SafeFp4Compact128Signer` accepts only `TAG_EXECUTE` (`0x90`), enforces a 16-byte big-endian `(validAfter, validUntil)` signature prefix with `validUntil != 0 && validAfter <= block.timestamp <= validUntil`, and binds `safeTxHash` inside the 448-byte `QuorumCompact128Wire` execute preimage.
 - **Safe 1.5.0 only.** Only `isValidSignature(bytes32,bytes)` (`0x1626ba7e`) is implemented; the legacy Safe 1.4.1 `isValidSignature(bytes,bytes)` (`0x20c13b0b`) overload is absent.
@@ -45,7 +45,7 @@ Built with `solc 0.8.30`, `via_ir = false`, `optimizer_runs = 10000`, `bytecode_
 
 | Contract | Runtime (B) | EIP-170 (`<= 24,576 B`) | Prague == Osaka | `CLZ` / `MODEXP` | Artifact runtime Keccak-256 |
 | --- | ---: | --- | --- | --- | --- |
-| `Fp4Compact128Erc8569Adapter` | 2,316 | Pass | Identical | 0 / 0 | `0xbd136c8ea24fe175413929fbad80d69cbe3f500b5c3b2cf82d9a30a5ec526521` |
+| `Fp4Compact128Erc8569Adapter` | 2,316 | Pass | Identical | 0 / 0 | `0xb04308b698c00ebf816093171023a97b35103896de4ee0808611aea62030e76b` |
 | `SafeFp4Compact128Signer` | 3,277 | Pass | Identical | 0 / 0 | `0x2234f1cda00856d1bd18391ef160546399d9aa2723f68559c50de988baef6292` |
 | `Fp4VerifierCall` (library stub) | 31 | Pass | Identical | 0 / 0 | `0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b` |
 

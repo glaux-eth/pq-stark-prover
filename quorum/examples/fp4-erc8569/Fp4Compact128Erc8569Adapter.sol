@@ -52,7 +52,7 @@ contract Fp4Compact128Erc8569Adapter is IQuorumVerifier {
     error InvalidProgramId();
 
     address public immutable SELF;
-    address public immutable VERIFIER;
+    address public immutable PROOF_VERIFIER;
     bytes32 public immutable VERIFIER_CODE_HASH;
 
     constructor(address verifier_) {
@@ -60,7 +60,7 @@ contract Fp4Compact128Erc8569Adapter is IQuorumVerifier {
         bytes32 codeHash = Fp4VerifierCall.pin(verifier_);
         bytes memory probe = abi.encodeCall(IFp4Compact128ProofVerifier.PROGRAM_ID, ());
         if (!Fp4VerifierCall.checkWord(verifier_, codeHash, probe, Wire.PROGRAM_ID)) revert InvalidProgramId();
-        VERIFIER = verifier_;
+        PROOF_VERIFIER = verifier_;
         VERIFIER_CODE_HASH = codeHash;
     }
 
@@ -92,6 +92,6 @@ contract Fp4Compact128Erc8569Adapter is IQuorumVerifier {
         bytes32 statementHash = keccak256(abi.encodePacked(Wire.PROGRAM_ID, proof[:48], actionDigest, policy));
         bytes memory input =
             abi.encodeCall(IFp4Compact128ProofVerifier.verifyQuorumProof, (statementHash, policy, proof));
-        return Fp4VerifierCall.check(VERIFIER, VERIFIER_CODE_HASH, input);
+        return Fp4VerifierCall.check(PROOF_VERIFIER, VERIFIER_CODE_HASH, input);
     }
 }
