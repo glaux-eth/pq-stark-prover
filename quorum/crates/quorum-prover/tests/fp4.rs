@@ -18,7 +18,16 @@ fn sample(root: [u8; 48]) -> (ParentStatement, ActionPreimage) {
     sample_for(root, PROGRAM_ID)
 }
 fn sample_for(root: [u8; 48], id: [u8; 32]) -> (ParentStatement, ActionPreimage) {
-    let policy = Policy::new(Mode::Unweighted, 16, 1, 1).unwrap().to_bytes();
+    sample_capacity(root, id, Capacity::C16)
+}
+fn sample_capacity(
+    root: [u8; 48],
+    id: [u8; 32],
+    capacity: Capacity,
+) -> (ParentStatement, ActionPreimage) {
+    let policy = Policy::new(Mode::Unweighted, capacity as u8, 1, 1)
+        .unwrap()
+        .to_bytes();
     let mut w = [[0; 32]; 14];
     w[0] = wire::ACTION_TAG;
     w[1][31] = 1;
@@ -325,13 +334,13 @@ fn committed_solidity_fixture_replays_l1b_but_requires_test_l2_key() {
 }
 
 #[cfg(feature = "fixtures")]
-fn fixture_groups(
+fn fixture_groups<const M: usize>(
     program: [u8; 32],
 ) -> (
     ParentStatement,
     ActionPreimage,
     [air::L1aProof; 2],
-    [quorum_air::fold::GroupSummary; 4],
+    [quorum_air::fold::GroupSummary; M],
 ) {
     use air::{
         QuorumFoldAir, decode_l0, decode_l1a, preprocess_slh_l0, prove_l0_slot, verify_slh_l0,
@@ -344,7 +353,11 @@ fn fixture_groups(
         weight: 1,
     }])
     .unwrap();
-    let (stmt, action) = sample_for(encode_hash(roster.root()), program);
+    let (stmt, action) = sample_capacity(
+        encode_hash(roster.root()),
+        program,
+        Capacity::from_m(M).unwrap(),
+    );
     let msg = stmt.action_digest;
     let sig = slh_dsa::sign_pure(&sk, &msg, None);
     let p = prove_l0_slot(&preprocess_slh_l0().unwrap(), &pk, &msg, &sig, 0).unwrap();
@@ -372,7 +385,9 @@ fn fixture_groups(
         .unwrap();
     drop(cache);
     println!("L1a empty");
-    (stmt, action, [a, b], [group, empty, empty, empty])
+    let mut groups = [empty; M];
+    groups[0] = group;
+    (stmt, action, [a, b], groups)
 }
 
 #[cfg(feature = "fixtures")]
@@ -551,17 +566,39 @@ use quorum_prover::single_l2 as single;
 #[test]
 #[ignore = "generates a deterministic single-statement vector with repeated inactive witnesses"]
 fn single_fixture() {
+    generate_single::<4>();
+}
+
+#[cfg(feature = "fixtures")]
+#[test]
+#[ignore = "generates production-key single-statement vectors with repeated inactive witnesses"]
+fn single_fixture_large() {
+    generate_single::<16>();
+    generate_single::<32>();
+}
+
+#[cfg(feature = "fixtures")]
+fn generate_single<const M: usize>() {
+    let cap = Capacity::from_m(M).unwrap();
+    println!("Generating {cap:?}");
     quorum_zk::ProofRng::with_fixture_seed([80; 32], || {
-        let (stmt, action, [a, b], summaries) = fixture_groups(single::PROGRAM_ID);
-        let parent = air::QuorumL1bAir::<4>::new().unwrap();
+        let (stmt, action, [a, b], summaries) = fixture_groups::<M>(single::PROGRAM_ID);
+        let parent = air::QuorumL1bAir::<M>::new().unwrap();
         let child = parent
-            .prove_single_child(&stmt, [&a, &b, &b, &b], &summaries)
+            .prove_single_child(
+                &stmt,
+                core::array::from_fn(|i| if i == 0 { &a } else { &b }),
+                &summaries,
+            )
             .unwrap();
-        let air = SingleStatementL2::new(single::statement_hash(&stmt.to_bytes())).unwrap();
+        println!("{cap:?} child proved");
+        let air =
+            air::single::SingleStatementL2For::<M>::new(single::statement_hash(&stmt.to_bytes()))
+                .unwrap();
         air.check_witness(&stmt, &child).unwrap();
         let bytes = child.to_bytes();
         for i in 0..5 {
-            let mut bad = air::single::decode_child(&bytes).unwrap();
+            let mut bad = air::single::decode_child_for::<M>(&bytes).unwrap();
             match i {
                 0 => bad.queries[0].main.row[0] += Fp::ONE,
                 1 => bad.ood[0].0[3] += Fp::ONE,
@@ -572,8 +609,14 @@ fn single_fixture() {
             assert!(single::verify_child(&stmt, &bad).is_err());
             assert!(air.check_witness(&stmt, &bad).is_err());
         }
+        println!("{cap:?} witness checked");
         let wire = single::wrap(&stmt, &action, &child).unwrap();
-        std::fs::write("../../vectors/quorum/fp4-single-l2-c16-test.bin", wire).unwrap();
+        println!("{cap:?} wire {} hash {:02x?}", wire.len(), keccak256(&wire));
+        std::fs::write(
+            format!("../../vectors/quorum/fp4-single-l2-c{}-test.bin", cap as u8),
+            wire,
+        )
+        .unwrap();
     });
 }
 
@@ -676,4 +719,62 @@ fn single_statement_and_openings() {
     let mut bad = wire;
     bad.push(0);
     assert!(verify(&bad).is_err());
+}
+
+#[test]
+fn single_capacity_binding() {
+    const OUTER: usize = 561;
+    let wires = Capacity::ALL.map(|cap| {
+        let wire = std::fs::read(format!(
+            "../../vectors/quorum/fp4-single-l2-c{}-test.bin",
+            cap as u8
+        ))
+        .unwrap();
+        let stmt = ParentStatement::from_bytes(*wire.first_chunk().unwrap());
+        let (expected, action) = sample_capacity(stmt.roster_root, single::PROGRAM_ID, cap);
+        assert_eq!(stmt.to_bytes(), expected.to_bytes());
+        assert!(wire.len() <= single::max_wire_size(&action));
+        let hash = single::statement_hash(&stmt.to_bytes());
+        single::verify_quorum_proof(hash, stmt.policy_word, &wire).unwrap();
+        (cap, stmt, hash, wire)
+    });
+    for (from, _, _, proof) in &wires {
+        for (to, stmt, hash, prefix) in &wires {
+            if from == to {
+                continue;
+            }
+            // Keep a valid destination statement, policy, digest and signed preimage.
+            let mut swapped = proof.clone();
+            swapped[..OUTER].copy_from_slice(&prefix[..OUTER]);
+            assert!(
+                matches!(
+                    single::verify_quorum_proof(*hash, stmt.policy_word, &swapped),
+                    Err(WireError::Grinding
+                        | WireError::Multiproof
+                        | WireError::OodL2
+                        | WireError::Fri)
+                ),
+                "{from:?} as {to:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn single_solidity_pins() {
+    fn check<const M: usize>() {
+        let key = air::single::key_for(Capacity::from_m(M).unwrap());
+        let prefix = key
+            .prefix_ext::<air::single::SingleStatementL2For<M>, pq_field::Fp4>()
+            .unwrap()
+            .state();
+        let contract = include_str!("../../../contracts/src/QuorumSingleL2RecursiveVerifier.sol");
+        let fri = include_str!("../../../contracts/src/QuorumSingleL2Fri.sol");
+        assert!(contract.contains(&prefix.map(|v| format!("{v:02x}")).concat()));
+        let root = key.root.unwrap().map(|v| format!("{v:02x}")).concat();
+        assert!(fri.contains(&root[..64]) && fri.contains(&root[64..]));
+    }
+    for cap in Capacity::ALL {
+        quorum_air::by_capacity!(cap, check());
+    }
 }

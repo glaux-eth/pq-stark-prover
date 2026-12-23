@@ -178,13 +178,16 @@ fn budget_projected<
 
 /// Include the single verifier slot's memory, range and public input checks.
 pub fn budget_single_l2() -> Budget {
+    budget_single_l2_for::<4>()
+}
+pub fn budget_single_l2_for<const M: usize>() -> Budget {
     use crate::fp4::*;
     budget_projected::<
-        4,
+        M,
         SlhAir,
         QuorumFoldAir,
-        QuorumL1bAir<4>,
-        single::SingleStatementL2,
+        QuorumL1bAir<M>,
+        single::SingleStatementL2For<M>,
         pq_field::Fp4,
         pq_field::Fp4,
     >(Layer::SingleStatementL2)

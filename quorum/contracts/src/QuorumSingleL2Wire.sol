@@ -35,7 +35,7 @@ library QuorumSingleL2Wire {
         if (keccak256(abi.encodePacked(PROGRAM_ID, proof[:STATEMENT_BYTES])) != statementHash) return (0, 0);
         if (uint256(bytes32(proof[80:112])) != policy) return (0, 0);
         uint256 c = Base.capacity(policy);
-        if (c != 16) return (0, 0);
+        if (c == 0) return (0, 0);
         if (!_checkPreimage(tag, proof[:STATEMENT_BYTES], proof[PREFIX_BYTES:preimageEnd])) return (0, 0);
         return (c / 4, preimageEnd);
     }

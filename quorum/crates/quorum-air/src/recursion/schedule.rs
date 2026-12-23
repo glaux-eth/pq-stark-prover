@@ -93,7 +93,7 @@ pub struct Inputs {
 }
 #[derive(Default)]
 pub struct Query {
-    pub bits: [usize; 23],
+    pub bits: [usize; 25],
     pub main: Vec<usize>,
     pub fixed: Vec<usize>,
     pub aux: Vec<usize>,
@@ -240,14 +240,7 @@ pub fn schedule<S: ChildSpec<E>, E: ExtField>() -> Result<(Vec<Step>, Inputs, us
                 group.resize(2, 0);
                 1
             } else {
-                let layer = if S::SINGLE {
-                    quorum_zk::Layer::L1b(quorum_zk::Capacity::C16)
-                } else if S::HORNER_PUBLIC {
-                    quorum_zk::Layer::L1a
-                } else {
-                    quorum_zk::Layer::L0
-                };
-                head.constant = Fp::from(crate::leaf_domain_ext::<E>(layer, tree)?.tag());
+                head.constant = Fp::from(crate::leaf_domain_ext::<E>(S::layer(), tree)?.tag());
                 head.offset = fp(len as u64);
                 head.weight = Fp::ONE;
                 head.data = Some(Block::Prefix(j, tree));

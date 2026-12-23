@@ -211,10 +211,7 @@ pub trait LeafHasher: StarkHasher {
 
 impl LeafHasher for Poseidon2W12 {
     fn supports(layer: Layer) -> bool {
-        matches!(
-            layer,
-            Layer::L0 | Layer::L1a | Layer::L1b(crate::Capacity::C16)
-        )
+        matches!(layer, Layer::L0 | Layer::L1a | Layer::L1b(_))
     }
 
     fn blinded_leaf(

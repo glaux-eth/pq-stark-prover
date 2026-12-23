@@ -1,17 +1,17 @@
-//! C16 single-statement profile. Only the outer proof follows the signed action.
+//! Single-statement profile. Only the outer proof follows the signed action.
 use super::{
     ActionPreimage, Body, Capacity, ParentStatement, Policy, Result, STATEMENT_BYTES, WireError,
     Word,
 };
 use crate::{
-    ProveError,
+    ProveError, by_capacity,
     fp4::{ProveRequest, prove_groups},
 };
 use pq_field::Fp4;
 pub use quorum_air::fp4::single::verify_child;
 use quorum_air::fp4::{
     QuorumL1bAir,
-    single::{ChildProof, SingleStatementL2, key},
+    single::{ChildProof, SingleStatementL2, SingleStatementL2For, key},
 };
 use stark_core::{Air, Error};
 
@@ -29,15 +29,15 @@ pub fn statement_hash(statement: &[u8; STATEMENT_BYTES]) -> Word {
 }
 pub fn verify_quorum_proof(hash: Word, policy: Word, proof: &[u8]) -> Result<()> {
     let body = Body::<0>::parse_for(hash, policy, proof, PROGRAM_ID, PROFILE, HEADER_BYTES)?;
-    if body.capacity != Capacity::C16 {
-        return Err(WireError::Capacity);
-    }
     for section in [120..OOD_END, OOD_END + 80..HEADER_BYTES - 8] {
         for &value in body.outer[section].as_chunks::<32>().0 {
             Fp4::from_be_bytes_checked(value).ok_or(WireError::Canonical)?;
         }
     }
-    SingleStatementL2::new(hash)
+    by_capacity!(body.capacity, verify_for(hash, body))
+}
+fn verify_for<const M: usize>(hash: Word, body: Body<'_, 0>) -> Result<()> {
+    SingleStatementL2For::<M>::new(hash)
         .map_err(super::transcript_error)?
         .verify(&body.statement, body.outer)
         .map_err(|e| match e {
@@ -49,13 +49,15 @@ pub fn verify_quorum_proof(hash: Word, policy: Word, proof: &[u8]) -> Result<()>
 }
 
 pub fn prove(request: ProveRequest) -> core::result::Result<ChildProof, ProveError> {
+    let policy = Policy::from_bytes(&request.stmt.policy_word).map_err(|_| ProveError::Policy)?;
+    by_capacity!(Capacity::from_policy(policy), prove_for(request))
+}
+fn prove_for<const M: usize>(
+    request: ProveRequest,
+) -> core::result::Result<ChildProof, ProveError> {
     let stmt = request.stmt;
-    let policy = Policy::from_bytes(&stmt.policy_word).map_err(|_| ProveError::Policy)?;
-    if Capacity::from_policy(policy) != Capacity::C16 {
-        return Err(ProveError::Capacity);
-    }
-    let (children, summaries) = prove_groups::<4>(request)?;
-    Ok(QuorumL1bAir::<4>::new()?.prove_single_child(
+    let (children, summaries) = prove_groups::<M>(request)?;
+    Ok(QuorumL1bAir::<M>::new()?.prove_single_child(
         &stmt,
         core::array::from_fn(|i| &children[i]),
         &summaries,
@@ -68,13 +70,21 @@ pub fn wrap(
     child: &ChildProof,
 ) -> Result<Vec<u8>> {
     let policy = Policy::from_bytes(&stmt.policy_word).map_err(|_| WireError::Policy)?;
-    if Capacity::from_policy(policy) != Capacity::C16 {
-        return Err(WireError::Capacity);
-    }
     super::check_preimage(PROGRAM_ID, action.tag(), stmt, policy, action.as_bytes())?;
     verify_child(stmt, child).map_err(super::transcript_error)?;
     let hash = statement_hash(&stmt.to_bytes());
-    let air = SingleStatementL2::new(hash).map_err(super::transcript_error)?;
+    by_capacity!(
+        Capacity::from_policy(policy),
+        wrap_for(hash, stmt, action, child)
+    )
+}
+fn wrap_for<const M: usize>(
+    hash: Word,
+    stmt: &ParentStatement,
+    action: &ActionPreimage,
+    child: &ChildProof,
+) -> Result<Vec<u8>> {
+    let air = SingleStatementL2For::<M>::new(hash).map_err(super::transcript_error)?;
     let cache = air.preprocess().map_err(super::transcript_error)?;
     let proof = air
         .prove(&cache, stmt, child)

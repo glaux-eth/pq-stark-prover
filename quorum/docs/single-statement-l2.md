@@ -1,4 +1,4 @@
-# Single-statement L2 for C16
+# Single-statement L2 for C16, C64 and C128
 
 This profile removes the 14,296-byte inner context and the on-chain window and
 binding evaluations. **It misses the 116 KB wire target.** The new proof opens
@@ -23,8 +23,8 @@ trace. The execute bound rises by 47,360 bytes relative to Compact128. Use the
 | Fixture key | Reduced test | Production | Production |
 | Fixture wire, B | 112,769 | 125,985 | 171,705 |
 | Direct ABI call, B | 112,932 | 126,148 | 171,844 |
-| Isolated verification gas | 13,927,265 | 14,138,612 | 5,600,303 |
-| Direct EIP-7623 gas | 15,743,201 | 16,165,848 | 8,352,975 |
+| Isolated verification gas | 13,927,265 | 14,138,612 | 5,600,830 |
+| Direct EIP-7623 gas | 15,743,201 | 16,165,848 | 8,353,502 |
 | Deployed contracts | 7 | 7 | 2 |
 
 The first column measures a 65,536-point, zero-grinding test vector. Its
@@ -43,7 +43,7 @@ DEEP coefficients and FRI evaluation points.
 
 [SingleStatementL2](../crates/quorum-air/src/fp4/single.rs) uses one slot of
 the repository's recursive engine. L0 and L1a are unchanged. The new private
-C16 L1b proof retains the quartic L1b AIR, fixed commitment and salted
+L1b proof retains the quartic L1b AIR, fixed commitment and salted
 Poseidon2 trees. It switches the L1b transcript from twin Keccak to
 Poseidon2-W12 so the recursive engine can evaluate it directly. Existing
 hybrid L1b certificates cannot be repackaged for this profile.
@@ -51,12 +51,19 @@ hybrid L1b certificates cannot be repackaged for this profile.
 The slot links three six-word blocks to their transcript copies and checks
 their public Horner accumulator against the 18 words of the statement. It
 derives the challenges, checks the L1b quotient identity, enforces the nonce
-predicate, derives 49 query positions, authenticates the seven inner trees
-and checks DEEP, all three folds and the final polynomial. The two arithmetic
-lanes and the hash schedule run concurrently. The schedule uses 10,982 rows
-and the arithmetic lanes use 12,863 and 12,990 instructions. The fixed
-program pins the five-word padding selector separately from the range table.
-The terminal row closes the accumulators. There is no group aggregation tail.
+predicate, derives 49 query positions, authenticates the inner trees and checks DEEP,
+every fold and the final polynomial. The two arithmetic lanes and hash
+schedule run concurrently. All three programs fit in 16,384 rows.
+
+| Capacity | L1b rows | Query bits | Inner folds | Hash rows | Instructions by lane |
+| --- | ---: | ---: | --- | ---: | ---: |
+| C16 | 65,536 | 22 | 8 × 8 × 8 | 10,982 | 12,863 / 12,990 |
+| C64 | 262,144 | 24 | 8 × 8 × 8 × 4 | 12,408 | 13,354 / 13,481 |
+| C128 | 524,288 | 25 | 8 × 8 × 8 × 8 | 12,849 | 13,874 / 13,746 |
+
+The fixed program pins the five-word padding selector separately from the
+range table. The terminal row closes the accumulators. There is no group
+aggregation tail.
 
 The native prover checks the child before wrapping. The AIR also enforces
 the relation independently. The fixture test changes the child witness and
@@ -70,7 +77,22 @@ Sign the action with ABI word 3 set to
 `keccak256("glaux.quorum.stark.zk.v1.fp4.single-l2")`. The external statement
 hash is `keccak256(PROGRAM_ID || stmt112)`. The wire begins with the statement,
 one of 0xa0, 0xa1, 0xa2 and the respective 448, 288 or 416 preimage bytes.
-The new verifier accepts capacity 16 only. The preimage remains public.
+The preimage remains public.
+
+Policy byte 3 selects 16, 64 or 128 slots. The parser requires identical
+policy words in the call, statement and signed preimage. Dividing the
+capacity by four gives the L1b group count M. The L1b relation checks the
+same byte against 4 × M. Rust uses M to select the child verification key,
+leaf tags, opening depths, fold schedule and compiled L2 program. Solidity
+selects the corresponding K320 transcript prefix and fixed root. Its AIR
+helper selects a generated constant table containing the child VK state,
+fixed root and query parameters. The generator checks that all three
+tables use identical instructions and output registers. No key material
+comes from the caller.
+
+Both test suites exercise all six ordered capacity swaps by attaching an
+unchanged proof to a different valid statement and action preimage.
+
 The Rust API is [quorum_prover::single_l2](../crates/quorum-prover/src/wire/single_l2.rs).
 Use `prove` to construct the inner proof, `wrap` for the wire and
 `verify_quorum_proof` for verification.
@@ -118,18 +140,18 @@ bytes offsets only part of that increase.
 The [Rust budget](../crates/quorum-air/src/security.rs) uses the same finite
 Johnson formulas and list parameter 4 as the compact report. The L2 mask
 dimension is 256, K is 16,640 and D is 16,777,216. The batch size is
-max(253, 307). The union includes 16 L0 proofs, four L1a proofs, one L1b and
+max(253, 307). For M groups, the union includes 4 × M L0 proofs, M L1a proofs, one L1b and
 one L2. It charges the inner lookup terms plus (60 × 16,384 + 18) / p⁴ for
 the additional L2 memory, range and public input checks.
 
 The [rational threshold test](../scripts/test_single_l2.py) bounds square
-roots on both sides and checks the union below 2⁻¹²⁹ with integer arithmetic.
+roots on both sides and checks each union below 2⁻¹²⁹ with integer arithmetic.
 It uses no capacity conjecture. This is a conditional classical bound under
 the repository's blinded batching and random-oracle work assumptions.
 The verified 28-bit nonce predicate discounts only the query term. Omitting
 that factor gives 101.196712932913 bits. The estimate excludes hash attacks,
 Fiat–Shamir reduction losses and implementation errors. It gives no
-unconditional privacy guarantee. The public deterministic fixture has no
+unconditional privacy guarantee. The public deterministic fixtures have no
 signer privacy. Production proving uses fresh randomness for physical slots,
 trace masks, quotient masks and the independent FRI input mask.
 
@@ -144,8 +166,8 @@ helper address.
 
 | Contract | Runtime B | Keccak-256 on both forks |
 | --- | ---: | --- |
-| QuorumSingleL2RecursiveVerifier | 16,707 | `0x2b8cddeb50e7e9df1051ae1a05255de52b5c8db8445ea175245de5fd376b5267` |
-| QuorumSingleL2AirEval | 14,819 | `0x8b8129b6418460fc0e209e916480acc160e1b63000065c6a170bb0f4a79b5c12` |
+| QuorumSingleL2RecursiveVerifier | 17,083 | `0xf756c8138d8891c35376beca717e8391765bd89b62c21939e3e01e5c1cf8f6e6` |
+| QuorumSingleL2AirEval | 15,466 | `0x17ce1f0270e3b5636e033d2500440f9ade2459e82f6c84477452b69457bcd850` |
 
 QuorumSingleL2Wire and QuorumSingleL2Fri inline into the verifier. Their
 31-byte library stubs require no deployment. The complete verifier fits
@@ -167,18 +189,19 @@ The [isolated test](../contracts/test/QuorumSingleL2Verifier.t.sol) reads
 `vm.lastCallGas()` immediately after successful verification, counts bytes
 in the actual ABI encoding and calculates the EIP-7623 charge for a direct
 transaction with no access list. Both forks give
-`21000 + max(5600303 + 4 × 682918, 10 × 682918) = 8352975`.
-That leaves 8,424,241 gas below 16,777,216. The same calculation saves
-7,812,873 gas relative to Compact128. No transaction was broadcast.
+`21000 + max(5600830 + 4 × 682918, 10 × 682918) = 8353502`.
+That leaves 8,423,714 gas below 16,777,216. The same calculation saves
+7,812,346 gas relative to Compact128. No transaction was broadcast.
 
 ## Reproduction
 
-Run from the repository root. The ignored generator builds a real signed
-witness and the production proof. Standard tests read the committed vector.
+Run from the repository root. The ignored generators build a signed witness
+and a production proof for each capacity. The filter below selects both
+generators. Standard tests read the binary vectors.
 
 ```sh
 cargo test --release --manifest-path quorum/Cargo.toml -p quorum-prover --locked --offline \
-  --features fixtures --test fp4 single_fixture -- --ignored --nocapture
+  --features fixtures --test fp4 single_fixture -- --ignored --nocapture --test-threads=1
 cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover --locked --offline -- \
   codegen --fp4 --out-dir quorum/target/generated
 export FOUNDRY_CONFIG=quorum/foundry.toml

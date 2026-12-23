@@ -11,7 +11,7 @@ import {QuorumSingleL2Wire as Wire} from "./QuorumSingleL2Wire.sol";
 import {QuorumFp4K384} from "./QuorumFp4TranscriptAndFri.sol";
 
 interface IQuorumSingleL2AirEval {
-    function evaluate(bytes calldata ood, uint256 z, uint256 gamma, uint256 beta, uint256 publicEval, uint256 alpha)
+    function evaluate(bytes calldata ood, uint256 m, uint256 z, uint256 gamma, uint256 beta, uint256 publicEval, uint256 alpha)
         external
         pure
         returns (bool);
@@ -19,12 +19,17 @@ interface IQuorumSingleL2AirEval {
 
 contract QuorumSingleL2RecursiveVerifier {
     error InvalidHelper();
-    bytes32 private constant AIR_HASH = 0x8b8129b6418460fc0e209e916480acc160e1b63000065c6a170bb0f4a79b5c12;
+    bytes32 private constant AIR_HASH = 0x17ce1f0270e3b5636e033d2500440f9ade2459e82f6c84477452b69457bcd850;
     address public immutable SINGLE_AIR;
     uint256 private constant FINAL = 10024;
     uint256 private constant NONCE = 12104;
-    bytes private constant PREFIX =
+    bytes private constant PREFIX_16 =
         hex"016229b61b508064c8d481ca582dfe5772aa149e7cf969c2721e58be93fbf5f404cee712bc073554c424033c03d2d593";
+
+    bytes private constant PREFIX_64 =
+        hex"94d1be8a14ca96a9c5b180f3cab23310d9de1fd3d976ec5f85d35e023f4e15aaae480dead3e131417368acd6eae804d7";
+    bytes private constant PREFIX_128 =
+        hex"88d404612bf236b9656bb93442dae801256514f271a067a014be98860d65672a7b939e4aa5b07d734328d30abf7c3809";
 
     constructor(address evaluator) {
         if (evaluator.codehash != AIR_HASH) revert InvalidHelper();
@@ -48,13 +53,13 @@ contract QuorumSingleL2RecursiveVerifier {
         returns (bool)
     {
         (uint256 m, uint256 start) = Wire.parse(statementHash, policyWord, proof);
-        if (m != 4 || SINGLE_AIR.codehash != AIR_HASH) return false;
+        if (m == 0 || SINGLE_AIR.codehash != AIR_HASH) return false;
         bytes calldata p = proof[start:];
         if (!Merkle.canonical(p[Wire.L2_OOD_START:Wire.L2_OOD_END]) || !Merkle.canonical(p[FINAL:NONCE])) return false;
         Replay memory r;
-        if (!_transcript(p, statementHash, _statementWords(proof[:112]), r) || !Fri.verify(p, r.c)) return false;
+        if (!_transcript(p, m, statementHash, _statementWords(proof[:112]), r) || !Fri.verify(p, r.c, m)) return false;
         return IQuorumSingleL2AirEval(SINGLE_AIR).evaluate(
-            p[Wire.L2_OOD_START:Wire.L2_OOD_END], r.c.z, r.gamma, r.beta, r.publicEval, r.c.alpha
+            p[Wire.L2_OOD_START:Wire.L2_OOD_END], m, r.c.z, r.gamma, r.beta, r.publicEval, r.c.alpha
         );
     }
 
@@ -87,7 +92,7 @@ contract QuorumSingleL2RecursiveVerifier {
         }
     }
 
-    function _transcript(bytes calldata p, bytes32 sh, bytes memory words, Replay memory r)
+    function _transcript(bytes calldata p, uint256 m, bytes32 sh, bytes memory words, Replay memory r)
         private
         pure
         returns (bool)
@@ -95,7 +100,7 @@ contract QuorumSingleL2RecursiveVerifier {
         Common.Challenges memory c = r.c;
         uint8 bits = 24;
         c.bits = bits;
-        K384.State memory state = K384.prefix(PREFIX);
+        K384.State memory state = K384.prefix(m == 4 ? PREFIX_16 : m == 16 ? PREFIX_64 : PREFIX_128);
         K384.absorb(state, abi.encodePacked(sh));
         K384.absorbFpSlice(state, words);
         K384.absorbCalldata(state, K384.ABSORB, p[:40]);

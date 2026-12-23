@@ -25,7 +25,7 @@ library QuorumSingleL2Fri {
         return ((i & 1023) << 14) | (i >> 10);
     }
 
-    function authenticate(bytes calldata p, Common.Challenges memory c, Merkle.Level[6] memory levels)
+    function authenticate(bytes calldata p, Common.Challenges memory c, Merkle.Level[6] memory levels, uint256 m)
         private
         pure
         returns (bool)
@@ -35,8 +35,9 @@ library QuorumSingleL2Fri {
             ids[i] = traceId(c.draws[i]);
         }
         uint256[6] memory widths = [uint256(1544), 472, 224, 288, 512, 512];
-        // Offset 1 denotes the pinned preprocessing commitment.
-        uint256[6] memory roots = [uint256(0), 1, 40, 80, 9944, 9984];
+        // For the fixed tree, m selects a pinned root. The other entries
+        // are proof offsets (none is 4, 16 or 32).
+        uint256[6] memory roots = [uint256(0), m, 40, 80, 9944, 9984];
         uint256 at = 12112;
         uint256 size = 1 << 24;
         for (uint256 j; j < 6; ++j) {
@@ -325,9 +326,9 @@ library QuorumSingleL2Fri {
         }
     }
 
-    function verify(bytes calldata p, Common.Challenges memory c) internal pure returns (bool) {
+    function verify(bytes calldata p, Common.Challenges memory c, uint256 m) internal pure returns (bool) {
         Merkle.Level[6] memory levels;
-        if (c.eta == 0 || !authenticate(p, c, levels)) return false;
+        if (c.eta == 0 || !authenticate(p, c, levels, m)) return false;
         Deep memory d = prepare(p, c);
         for (uint256 i; i < c.draws.length; ++i) {
             if (!check(p, c, d, levels, c.draws[i])) return false;
@@ -506,9 +507,18 @@ library QuorumSingleL2Fri {
             mstore(96, 0)
             let hi := calldataload(add(proof.offset, root))
             let lo := shr(192, calldataload(add(add(proof.offset, root), 32)))
-            if eq(root, 1) {
+            switch root
+            case 4 {
                 hi := 0x9b155bd96f2b7cef770b7e4aa2d8c3bbd70744de5d32aac863310d55b4c1ab88
                 lo := 0xde3d34fde3ee603d
+            }
+            case 16 {
+                hi := 0x895ff2a80acece0a9ab3f8dac4f7e31cb23afb7f7184eb3eeddf0fd9f041f1bf
+                lo := 0x99030b7978510e10
+            }
+            case 32 {
+                hi := 0xfe435e11ce8f6fec5530c60d184d1f58c94720120ce55f2131d5606f51f28282
+                lo := 0xb81d00132105d47a
             }
             if and(
                 and(eq(mload(add(base, 32)), hi), eq(shr(192, mload(add(base, 64))), lo)),

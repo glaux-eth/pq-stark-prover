@@ -15,7 +15,7 @@ The additive [Fp4Compact128 profile](docs/wire-pack-l2-compact128.md) uses
 Solidity verifier. Its execute wire is at most 128,225 bytes across capacities.
 See the report for the Safe envelope assumptions, grinding budget and privacy boundary.
 
-The [single-statement C16 profile](docs/single-statement-l2.md) verifies one
+The [single-statement profile](docs/single-statement-l2.md) supports C16, C64 and C128. It verifies one
 K320 proof with a single AIR helper. Its private L1b proof uses a field transcript.
 The six L2 opening trees raise the execute bound to 175,585 bytes, above 128 KiB.
 

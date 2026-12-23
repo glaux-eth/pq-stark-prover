@@ -419,17 +419,17 @@ impl<const M: usize> QuorumL1bAir<M> {
     }
 }
 
-impl QuorumL1bAir<4> {
+impl<const M: usize> QuorumL1bAir<M> {
     /// The single-statement profile reuses the L1b relation and fixed tree,
     /// with a field transcript for the private proof.
     pub fn prove_single_child(
         &self,
         statement: &Statement,
-        children: [&L1aProof; 4],
-        groups: &[GroupSummary; 4],
+        children: [&L1aProof; M],
+        groups: &[GroupSummary; M],
     ) -> Result<Proof<Poseidon2W12, Fp4>> {
         let main = self.parent_trace(statement, children, groups)?;
-        let key = l1b_key::<4>()?;
+        let key = l1b_key::<M>()?;
         let cache = Cache::new_ext::<Self, Fp4>(key.n, key.params, self.0.fixed_columns())?;
         if cache.key().root != key.root {
             return Err(Error::Parameters);

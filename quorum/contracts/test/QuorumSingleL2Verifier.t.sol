@@ -7,6 +7,8 @@ import {QuorumSingleL2Wire as Wire} from "../src/QuorumSingleL2Wire.sol";
 
 contract QuorumSingleL2VerifierTest is QuorumTestBase {
     string private constant FILE = "quorum/vectors/quorum/fp4-single-l2-c16-test.bin";
+    string private constant FILE64 = "quorum/vectors/quorum/fp4-single-l2-c64-test.bin";
+    string private constant FILE128 = "quorum/vectors/quorum/fp4-single-l2-c128-test.bin";
     uint256 private constant OUTER = 561;
     Verifier private verifier;
     event log_named_uint(string key, uint256 value);
@@ -23,12 +25,28 @@ contract QuorumSingleL2VerifierTest is QuorumTestBase {
 
     function testVerifyQuorumProofGas() public {
         bytes memory proof = vm.readFileBinary(FILE);
-        bytes32 sh = _hash(proof);
         require(proof.length == 171705, "wire");
         require(keccak256(proof) == 0x75770edb895ef85291cab9570b7b89e15004ca585d4aee441d23f601397ca417, "fixture");
-        require(verifier.verifyQuorumProof(sh, POLICY, proof), "single C16");
+        _measure(proof, 16);
+    }
+
+    function testVerifyQuorumProofGasC64() public {
+        bytes memory proof = vm.readFileBinary(FILE64);
+        _measure(proof, 64);
+    }
+
+    function testVerifyQuorumProofGasC128() public {
+        bytes memory proof = vm.readFileBinary(FILE128);
+        _measure(proof, 128);
+    }
+
+    function _measure(bytes memory proof, uint256 capacity) private {
+        bytes32 sh = _hash(proof);
+        (,,, uint256 policy) = _statement(proof);
+        require(policy == (POLICY ^ ((16 ^ capacity) << 224)), "capacity");
+        require(verifier.verifyQuorumProof(sh, policy, proof), "single L2");
         (, uint64 used,,,) = vm.lastCallGas();
-        bytes memory input = abi.encodeCall(verifier.verifyQuorumProof, (sh, POLICY, proof));
+        bytes memory input = abi.encodeCall(verifier.verifyQuorumProof, (sh, policy, proof));
         // Count one token per zero byte and four per nonzero byte in the direct call.
         uint256 units = input.length;
         assembly ("memory-safe") {
@@ -46,6 +64,25 @@ contract QuorumSingleL2VerifierTest is QuorumTestBase {
         emit log_named_uint("tokens", units);
         emit log_named_uint("EIP-7623 total", total);
         require(total <= 16777216, "Osaka cap");
+        emit log_named_uint("Osaka headroom", 16777216 - total);
+        emit log_named_uint("gas per capacity slot (floor)", total / capacity);
+    }
+
+    function testCapacitySwaps() public view {
+        string[3] memory files = [FILE, FILE64, FILE128];
+        for (uint256 i; i < files.length; ++i) {
+            bytes memory source = vm.readFileBinary(files[i]);
+            for (uint256 j; j < files.length; ++j) {
+                if (i == j) continue;
+                // Replace the entire prefix so the preimage, digest and policy agree.
+                bytes memory dest = vm.readFileBinary(files[j]);
+                (,,, uint256 policy) = _statement(dest);
+                assembly ("memory-safe") {
+                    mcopy(add(source, 32), add(dest, 32), OUTER)
+                }
+                require(!verifier.verifyQuorumProof(_hash(dest), policy, source), "capacity swap");
+            }
+        }
     }
 
     function testSingleRejections() public view {
