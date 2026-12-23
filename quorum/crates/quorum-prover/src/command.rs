@@ -18,7 +18,7 @@ use std::{collections::BTreeMap, ffi::OsString, fmt::Write, fs, process::ExitCod
 
 pub const USAGE: &str = "quorum-prover prove --preimage 0x<64 hex> \
     (--signer ADDRESS | --controller ADDRESS --nonce N --target ADDRESS --value N --gas-limit N) --chain-id N \
-    --valid-after N --valid-until N --capacity 16|64|128 --threshold N --epoch N --blinded [--fp4] \
+    --valid-after N --valid-until N --capacity 16|64|128 --threshold N --epoch N --blinded [--fp4|--fp4-compact128] \
     (--roster FILE | --test-roster-size N) (--inputs-only | --signers I,J,... [--signatures FILE] \
     [--out FILE] [--checkpoint-dir DIR] [--deterministic])";
 
@@ -52,7 +52,7 @@ fn parse(args: &[OsString]) -> Result<BTreeMap<&str, &str>, String> {
     while let Some(flag) = args.next() {
         let name = flag.to_str().ok_or("invalid flag")?;
         let value = match name {
-            "--inputs-only" | "--blinded" | "--deterministic" | "--fp4" => "",
+            "--inputs-only" | "--blinded" | "--deterministic" | "--fp4" | "--fp4-compact128" => "",
             "--controller" | "--nonce" | "--target" | "--value" | "--gas-limit" | "--preimage"
             | "--signer" | "--chain-id" | "--valid-after" | "--valid-until" | "--epoch"
             | "--threshold" | "--capacity" | "--roster" | "--signatures" | "--signers"
@@ -117,7 +117,11 @@ fn execute(args: &[OsString]) -> Result<(), String> {
     )
     .map_err(|e| format!("policy: {e:?}"))?;
     let capacity = Capacity::from_policy(policy);
-    let quartic = flags.contains_key("--fp4");
+    let compact = flags.contains_key("--fp4-compact128");
+    if compact && flags.contains_key("--fp4") {
+        return Err("choose one Fp4 profile".into());
+    }
+    let quartic = compact || flags.contains_key("--fp4");
     if quartic && flags.contains_key("--checkpoint-dir") {
         return Err("Fp4 does not use v0.5.1 checkpoints".into());
     }
@@ -177,7 +181,9 @@ fn execute(args: &[OsString]) -> Result<(), String> {
     let policy_word = policy.to_bytes();
     words[0] = ACTION_TAG;
     words[1][24..].copy_from_slice(&chain.to_be_bytes());
-    words[3] = if quartic {
+    words[3] = if compact {
+        quorum_prover::compact128::PROGRAM_ID
+    } else if quartic {
         quorum_prover::fp4::PROGRAM_ID
     } else {
         PROGRAM_ID
@@ -193,7 +199,9 @@ fn execute(args: &[OsString]) -> Result<(), String> {
         action_digest: keccak256(action.as_bytes()),
         policy_word,
     };
-    let hash = if quartic {
+    let hash = if compact {
+        quorum_prover::compact128::statement_hash(&stmt.to_bytes())
+    } else if quartic {
         quorum_prover::fp4::statement_hash(&stmt.to_bytes())
     } else {
         statement_hash(&stmt.to_bytes())
@@ -291,7 +299,12 @@ fn execute(args: &[OsString]) -> Result<(), String> {
                 approvals,
             })
             .map_err(|e| format!("fold: {e:?}"))?;
-            return fp4::wrap(&certificate, &action).map_err(|e| format!("wrap: {e:?}"));
+            let wrap = if compact {
+                quorum_prover::compact128::wrap
+            } else {
+                fp4::wrap
+            };
+            return wrap(&certificate, &action).map_err(|e| format!("wrap: {e:?}"));
         }
         let mut cache = None;
         let mut approvals = vec![];

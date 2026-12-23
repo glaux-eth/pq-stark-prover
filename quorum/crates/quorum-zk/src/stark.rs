@@ -4,7 +4,7 @@ use crate::{
 };
 use air::Field;
 use pq_field::{Fp, Fp3, W};
-use pq_hash::{GenericMerkleProof, GenericMerkleTree as Tree, StarkHasher, Transcript};
+use pq_hash::{GenericMerkleProof, GenericMerkleTree as Tree, Transcript};
 use stark_core::{
     Air, Columns, Error, ExtField, ExtTranscript, Fft, Frame, Params, Result, Scalar, root,
 };
@@ -19,6 +19,7 @@ mod multiproof;
 pub use algebra::check_identity;
 use algebra::*;
 use fft::{commit, interpolate, position};
+pub use multiproof::OuterHasher;
 fn invalid(_: crate::Error) -> Error {
     Error::Constraint
 }
@@ -28,6 +29,9 @@ fn profile<E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     #[cfg(feature = "fixtures")]
     if E::LIMBS == 4 && n == 32768 && p == fixture_params() {
         return Ok(Layer::L2);
+    }
+    if E::LIMBS == 4 && n == 32768 && p == Layer::Fp4Compact128.params_ext::<E>() {
+        return Ok(Layer::Fp4Compact128);
     }
     let layer = [
         Layer::L0,
@@ -156,7 +160,11 @@ impl<H: LeafHasher> Opening<H> {
                 d,
                 size,
                 i as u32,
-                self.salt.ok_or(Error::Shape)?,
+                match (l, self.salt) {
+                    (Layer::Fp4Compact128, None) => [0; 32],
+                    (Layer::Fp4Compact128, Some(_)) | (_, None) => return Err(Error::Shape),
+                    (_, Some(s)) => s,
+                },
                 &self.row,
                 &self.path,
             )
@@ -248,6 +256,9 @@ impl<H: LeafHasher> Key<H> {
         }
         let label: &[u8] = match E::FIELD {
             stark_core::security::ChallengeField::Cubic => b"glaux.quorum.stark.zk.v1",
+            stark_core::security::ChallengeField::Quartic if layer == Layer::Fp4Compact128 => {
+                b"glaux.quorum.stark.zk.v1.fp4.compact128"
+            }
             stark_core::security::ChallengeField::Quartic => b"glaux.quorum.stark.zk.v1.fp4",
             stark_core::security::ChallengeField::Base
             | stark_core::security::ChallengeField::Quadratic => return Err(Error::Parameters),

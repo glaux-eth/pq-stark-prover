@@ -58,6 +58,7 @@ contract QuorumFp4TranscriptAndFri is IQuorumFp4TranscriptAndFri {
     function run(bytes32 sh, bytes calldata stmt112, uint256 m, bytes calldata ctx14296, bytes calldata l2)
         external
         pure
+        virtual
         returns (QuorumFp4Transcript memory)
     {
         return _run(sh, stmt112, m, ctx14296, l2);
@@ -113,7 +114,7 @@ contract QuorumFp4TranscriptAndFri is IQuorumFp4TranscriptAndFri {
         }
     }
 
-    function _publicEval(bytes memory words, uint256 beta) private pure returns (uint256 value) {
+    function _publicEval(bytes memory words, uint256 beta) internal pure returns (uint256 value) {
         for (uint256 i; i < 144; i += 8) {
             uint256 k;
             assembly ("memory-safe") { k := and(mload(add(add(words, 8), i)), 0xffffffffffffffff) }

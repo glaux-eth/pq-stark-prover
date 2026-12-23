@@ -1,0 +1,12 @@
+[package]
+name = "falcon-512-air"
+version = "0.8.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+falcon-512 = { path = "../falcon-512" }
+pq-field = { path = "../pq-field" }
+pq-hash = { path = "../pq-hash" }
+stark-core = { path = "../stark-core", features = ["std"] }
