@@ -21,7 +21,9 @@ impl<S: ChildSpec<E>, const M: usize, const D: usize, E: ExtField> Engine<S, M, 
     pub fn new() -> Result<Self> {
         let (mut steps, mut inputs, verifier_end) = schedule::<S, E>()?;
         let mut program = Program::compile::<S, E>(&mut inputs);
-        let quorum_end = if !S::HORNER_PUBLIC {
+        let quorum_end = if S::SINGLE {
+            verifier_end
+        } else if !S::HORNER_PUBLIC {
             program::compile_quorum(&mut program, &mut steps, &inputs, S::QUORUM_START)?
         } else {
             super::parent::compile::<M>(&mut program, &mut steps, &inputs, S::QUORUM_START)?
@@ -75,6 +77,14 @@ impl<S: ChildSpec<E>, const M: usize, const D: usize, E: ExtField> Engine<S, M, 
                 } else {
                     RANGE13
                 }] = fp((r & 8191) as u64);
+            }
+            if S::SINGLE {
+                // Register the original public blocks, before their linked
+                // transcript copies. PAD5 shares its old column with RANGE13.
+                p[outer(true)] = fp(u64::from(
+                    (2..2 + S::Child::PUBLIC_INPUTS_LEN / 6).contains(&r),
+                ));
+                p[outer(true) + 1] = fp(u64::from(step.has(PAD5)));
             }
             if let Some(port) = step.quorum {
                 use super::parent::ParentPort;

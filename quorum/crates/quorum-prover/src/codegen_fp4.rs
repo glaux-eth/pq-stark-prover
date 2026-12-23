@@ -7,6 +7,7 @@ use pq_field::{Fp, Fp4};
 use pq_hash::poseidon2_w12 as p2;
 use quorum_air::fp4::{
     L1B_PERIOD, L1B_ROOTS, QuorumL1bAir, l1b_key,
+    single::SingleStatementL2For,
     wrap::{self, QuorumWrapAir},
 };
 use quorum_zk::stark::ood_len_ext;
@@ -27,10 +28,23 @@ fn last(m: usize) -> u64 {
 }
 
 fn trace<const M: usize>(dynamic: BTreeMap<usize, Reg>) -> Trace {
-    let air = QuorumL1bAir::<M>::new().unwrap();
+    trace_air(QuorumL1bAir::<M>::new().unwrap(), dynamic)
+}
+fn trace_air<A: Air<Fp4>>(air: A, dynamic: BTreeMap<usize, Reg>) -> Trace {
+    trace_with_literals(air, dynamic, Vec::new())
+}
+
+fn trace_with_literals<A: Air<Fp4>>(
+    air: A,
+    dynamic: BTreeMap<usize, Reg>,
+    nodes: Vec<Expr>,
+) -> Trace {
+    assert_eq!(A::NEXT_COLS, Inner::NEXT_COLS);
+    assert_eq!(ood_len_ext::<A, Fp4>(), OOD);
     TRACE.set(Trace {
         inputs: Some(INPUTS),
         dynamic,
+        nodes,
         ..Trace::default()
     });
     air.eval_constraints(
@@ -45,7 +59,7 @@ fn trace<const M: usize>(dynamic: BTreeMap<usize, Reg>) -> Trace {
         |v| TRACE.with_borrow_mut(|t| t.residuals.push(v)),
     );
     let t = TRACE.take();
-    assert_eq!(t.residuals.len(), Inner::NUM_CONSTRAINTS);
+    assert_eq!(t.residuals.len(), A::NUM_CONSTRAINTS);
     t
 }
 
@@ -234,8 +248,11 @@ impl Program {
         }
     }
     fn emit(&self, name: &str, entry: &str) -> String {
+        self.emit_contract(&format!("QuorumFp4{name}"), "", entry)
+    }
+    fn emit_contract(&self, name: &str, imports: &str, entry: &str) -> String {
         let mut s = format!(
-            "{HEADER}import {{QuorumFp4Air as A}} from \"../QuorumFp4Air.sol\";\n\ncontract QuorumFp4{name} {{\n    // forgefmt: disable-start\n"
+            "{HEADER}import {{QuorumFp4Air as A}} from \"../QuorumFp4Air.sol\";\n\n{imports}contract {name} {{\n    // forgefmt: disable-start\n"
         );
         data(
             &mut s,
@@ -365,6 +382,96 @@ const WRAP_ENTRY: &str = r#"    function evaluate(uint256[86] calldata binding, 
         return A.run(r, alpha, INPUTS, CONSTANTS, OPS, OUTPUTS) == A.quotient(r, 85, z, 32768);
     }"#;
 
+// A changing literal (child VK, fixed root or draw width) must not be
+// interned with an unrelated constant that happens to match at one capacity.
+fn single_programs() -> [Program; 3] {
+    fn build<const M: usize>(indices: &[usize], lifts: &[u64]) -> Program {
+        let dynamic = indices
+            .iter()
+            .enumerate()
+            .map(|(i, &j)| (j, Reg(INPUTS + i)))
+            .collect();
+        let nodes = indices.iter().map(|&j| Expr::Literal(lifts[j])).collect();
+        let t = trace_with_literals(
+            SingleStatementL2For::<M>::new([0; 32]).unwrap(),
+            dynamic,
+            nodes,
+        );
+        Program::compile(&t, &t.residuals)
+    }
+    let [a, b, c] = [
+        trace_air(
+            SingleStatementL2For::<4>::new([0; 32]).unwrap(),
+            BTreeMap::new(),
+        ),
+        trace_air(
+            SingleStatementL2For::<16>::new([0; 32]).unwrap(),
+            BTreeMap::new(),
+        ),
+        trace_air(
+            SingleStatementL2For::<32>::new([0; 32]).unwrap(),
+            BTreeMap::new(),
+        ),
+    ]
+    .map(|t| t.lifts);
+    assert_eq!(a.len(), b.len());
+    assert_eq!(a.len(), c.len());
+    let indices: Vec<_> = (0..a.len())
+        .filter(|&i| a[i] != b[i] || a[i] != c[i])
+        .collect();
+    let programs = [
+        build::<4>(&indices, &a),
+        build::<16>(&indices, &b),
+        build::<32>(&indices, &c),
+    ];
+    for other in &programs[1..] {
+        assert_eq!(other.constants.len(), programs[0].constants.len());
+        assert_eq!(other.ops, programs[0].ops);
+        assert_eq!(other.outputs, programs[0].outputs);
+    }
+    programs
+}
+
+fn single_air() -> String {
+    let [p, b, c] = single_programs();
+    let mut entry = String::new();
+    for (name, program) in [("CONSTANTS_64", b), ("CONSTANTS_128", c)] {
+        data(
+            &mut entry,
+            name,
+            &program
+                .constants
+                .into_iter()
+                .flat_map(u64::to_be_bytes)
+                .collect::<Vec<_>>(),
+        );
+    }
+    entry.push_str(SINGLE_ENTRY);
+    p.emit_contract(
+        "QuorumSingleL2AirEval",
+        r#"import {QuorumFp4Field as F} from "../QuorumFp4Field.sol";
+import {K384Multiproof as Merkle} from "stark-lib/K384Multiproof.sol";
+
+"#,
+        &entry,
+    )
+}
+const SINGLE_ENTRY: &str = r#"    function evaluate(bytes calldata ood, uint256 m, uint256 z, uint256 gamma, uint256 beta,
+        uint256 publicEval, uint256 alpha) external pure returns (bool) {
+        if ((m != 4 && m != 16 && m != 32) || ood.length != 9824 || !Merkle.canonical(ood) || uint64(z) == 0 || !F.isCanonical(z)
+            || !F.isCanonical(gamma) || !F.isCanonical(beta) || !F.isCanonical(publicEval)
+            || !F.isCanonical(alpha)) return false;
+        uint256[] memory r = new uint256[](WORDS);
+        assembly ("memory-safe") { calldatacopy(add(r, 32), ood.offset, 9824) }
+        r[307] = z;
+        r[308] = gamma;
+        r[309] = beta;
+        r[310] = publicEval;
+        A.poseidon(r, false);
+        bytes memory literals = m == 4 ? CONSTANTS : m == 16 ? CONSTANTS_64 : CONSTANTS_128;
+        return A.run(r, alpha, INPUTS, literals, OPS, OUTPUTS) == A.quotient(r, 259, z, 16384);
+    }"#;
+
 fn sources() -> Sources {
     // The Solidity streaming DEEP dot product uses these two runs.
     assert!(Outer::NEXT_COLS.iter().copied().eq((0..12).chain(71..85)));
@@ -378,6 +485,7 @@ fn sources() -> Sources {
     let fold = Program::compile(&t, &t.residuals[BASE..]);
     let wrap = Program::compile(&w, &w.residuals);
     vec![
+        ("QuorumSingleL2AirEval.sol", single_air()),
         ("QuorumFp4Precomputed.sol", precomputed()),
         ("QuorumFp4RecAirEval.sol", rec.emit("RecAirEval", REC_ENTRY)),
         ("QuorumFp4FoldEval.sol", fold.emit("FoldEval", FOLD_ENTRY)),
@@ -454,6 +562,48 @@ mod tests {
             let p = Program::compile(t, &t.residuals[range.clone()]);
             assert_eq!(execute(p, &inputs), expected[range]);
         }
+    }
+
+    #[test]
+    fn single_statement_degree_and_evaluator() {
+        let [a, b, c] = single_programs();
+        check_single::<4>(a);
+        check_single::<16>(b);
+        check_single::<32>(c);
+    }
+    fn check_single<const M: usize>(program: Program) {
+        let air = SingleStatementL2For::<M>::new([0; 32]).unwrap();
+        let trace = trace_air(
+            SingleStatementL2For::<M>::new([0; 32]).unwrap(),
+            BTreeMap::new(),
+        );
+        // Count every main, fixed, auxiliary and shifted tap as degree one.
+        // The evaluation point contributes one, challenges and public data zero.
+        let mut degree = vec![0usize; INPUTS];
+        degree[..=OOD].fill(1);
+        for node in &trace.nodes {
+            degree.push(match *node {
+                Expr::Literal(_) => 0,
+                Expr::Binary(Op::Mul, Reg(a), Reg(b)) => degree[a] + degree[b],
+                Expr::Binary(_, Reg(a), Reg(b)) => degree[a].max(degree[b]),
+            });
+        }
+        let max = trace.residuals.iter().map(|r| degree[r.0]).max().unwrap();
+        assert_eq!((trace.residuals.len(), max), (253, 8));
+        let inputs: [Fp4; INPUTS] = core::array::from_fn(sample);
+        let mut expected = Vec::new();
+        air.eval_constraints(
+            Frame {
+                x: inputs[OOD],
+                current: &inputs[..259],
+                next: &inputs[267..OOD],
+                public: &[],
+                challenges: [inputs[OOD + 1], inputs[OOD + 2]],
+                public_eval: inputs[OOD + 3],
+            },
+            |v| expected.push(v),
+        );
+        assert_eq!(execute(program, &inputs), expected);
     }
 
     #[test]

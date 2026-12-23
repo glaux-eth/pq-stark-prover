@@ -33,14 +33,14 @@ fn opening<E: ExtField>(
 fn check_shape<S: ChildSpec<E>, E: ExtField>(p: &SlhProof<E>) -> Result<()> {
     if p.aux.is_none()
         || p.ood.len() != quorum_zk::stark::ood_len_ext::<S::Child, E>()
-        || p.fri.len() != 4
+        || p.fri.len() != S::OPENINGS.len() - 4
         || p.final_poly.len() != S::PARAMS.final_len
         || p.queries.len() != S::PARAMS.queries
     {
         return Err(Error::Shape);
     }
     for (j, q) in p.queries.iter().enumerate() {
-        if q.aux.is_none() || q.fixed.is_none() || q.fri.len() != 4 {
+        if q.aux.is_none() || q.fixed.is_none() || q.fri.len() != S::OPENINGS.len() - 4 {
             return Err(Error::Shape);
         }
         for (t, (len, depth)) in S::OPENINGS.iter().copied().enumerate() {

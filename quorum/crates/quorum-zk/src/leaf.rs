@@ -46,14 +46,14 @@ impl LeafDomain {
     }
 
     pub fn new_ext<E: ExtField>(layer: Layer, tree: Tree) -> Result<Self, Error> {
-        if layer == Layer::Fp4Compact128 && E::LIMBS != 4 {
+        if matches!(layer, Layer::Fp4Compact128 | Layer::SingleStatementL2) && E::LIMBS != 4 {
             return Err(Error::Parameters);
         }
         let width = match tree {
             Tree::Main => layer.dimensions::<E>().0,
             Tree::Auxiliary => match layer {
                 Layer::L0 => 12 * E::LIMBS,
-                Layer::L1a | Layer::L1b(_) => 7 * E::LIMBS,
+                Layer::SingleStatementL2 | Layer::L1a | Layer::L1b(_) => 7 * E::LIMBS,
                 Layer::L2 | Layer::Fp4Compact128 => return Err(Error::Shape),
             },
             Tree::Quotient => (crate::CHUNKS + 1) * E::LIMBS,
@@ -148,11 +148,18 @@ impl LeafKey {
     }
 
     pub(crate) fn opening_salt(&self, index: u32) -> Option<LeafBlinding> {
-        (self.domain.layer != Layer::Fp4Compact128).then(|| self.blinding(index))
+        (!matches!(
+            self.domain.layer,
+            Layer::Fp4Compact128 | Layer::SingleStatementL2
+        ))
+        .then(|| self.blinding(index))
     }
 
     pub fn blinding(&self, index: u32) -> LeafBlinding {
-        if self.domain.layer == Layer::Fp4Compact128 {
+        if matches!(
+            self.domain.layer,
+            Layer::Fp4Compact128 | Layer::SingleStatementL2
+        ) {
             return [0; 32];
         }
         let mut rng = self.key.stream(index);
@@ -204,7 +211,7 @@ pub trait LeafHasher: StarkHasher {
 
 impl LeafHasher for Poseidon2W12 {
     fn supports(layer: Layer) -> bool {
-        matches!(layer, Layer::L0 | Layer::L1a)
+        matches!(layer, Layer::L0 | Layer::L1a | Layer::L1b(_))
     }
 
     fn blinded_leaf(
@@ -263,7 +270,7 @@ impl LeafHasher for K384 {
 
 impl LeafHasher for pq_hash::K320 {
     fn supports(layer: Layer) -> bool {
-        layer == Layer::Fp4Compact128
+        matches!(layer, Layer::Fp4Compact128 | Layer::SingleStatementL2)
     }
     fn blinded_leaf(
         tag: u32,

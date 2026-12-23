@@ -16,6 +16,9 @@ VERIFIERS = {
 }
 FP4_VERIFIERS = {name.replace("Quorum", "QuorumFp4") for name in VERIFIERS}
 FP4_VERIFIERS.add("QuorumFp4WindowEval")
+SINGLE_RECURSIVE = "QuorumSingleL2RecursiveVerifier"
+SINGLE_TARGETS = {"IQuorumSingleL2AirEval": ("SINGLE_AIR", "evaluate")}
+VERIFIERS.update({SINGLE_RECURSIVE, "QuorumSingleL2AirEval"})
 COMPACT_RECURSIVE = "QuorumCompact128RecursiveVerifier"
 VERIFIERS |= FP4_VERIFIERS | {COMPACT_RECURSIVE, "QuorumCompact128TranscriptAndFri"}
 # Only these remapped dependencies may produce library stubs.
@@ -27,13 +30,14 @@ REMAPPED_LIBS = {
 NO_CALL_LIBS = {"QuorumWire", "QuorumSaltedFri", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
 NO_CALL_LIBS.update({
     "QuorumFp4Wire", "QuorumFp4SaltedFri", "QuorumFp4Precomputed", "QuorumFp4Runtime",
+    "QuorumSingleL2Wire", "QuorumSingleL2Fri",
     "QuorumCompact128Wire", "QuorumCompact128Fri",
     "QuorumFp4Air", "QuorumFp4Field", "QuorumFp4K384",
 })
 CONTROLLER = "ZeroDkgQuorumController"
 RECURSIVE = "QuorumRecursiveVerifier"
 FP4_RECURSIVE = "QuorumFp4RecursiveVerifier"
-RECURSIVES = {RECURSIVE, FP4_RECURSIVE, COMPACT_RECURSIVE}
+RECURSIVES = {SINGLE_RECURSIVE, RECURSIVE, FP4_RECURSIVE, COMPACT_RECURSIVE}
 DISPATCH_TARGETS = {
     "IQuorumTranscriptAndFri": ("TRANSCRIPT", "run"),
     "IQuorumRecAirEval": ("REC", "evaluate"),
@@ -614,7 +618,7 @@ def immutable(project: Project, path: Path, body: tuple[int, int], name: bytes, 
 
 def check_protected_names(project: Project, allowed: set[Definition]) -> None:
     """Reserve dispatch and builtin names across all compilation units, including Yul."""
-    targets = {target.encode() for target, _ in FP4_TARGETS.values()} | {b"VERIFIER", b"WRAP_EVAL"}
+    targets = {target.encode() for target, _ in FP4_TARGETS.values()} | {b"VERIFIER", b"WRAP_EVAL", b"SINGLE_AIR"}
     builtins = {b"require", b"revert"}
     interfaces = {item.name for item in allowed if item.kind == "interface"}
     if interfaces & (targets | builtins):
@@ -1181,6 +1185,8 @@ def check_dispatch(
     allowed = set()
     dispatch = {}
     targets = FP4_TARGETS if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else DISPATCH_TARGETS
+    if name == SINGLE_RECURSIVE:
+        targets = SINGLE_TARGETS
     for interface, (target, method) in targets.items():
         member = immutable(project, source, body, target.encode(), interface.encode())
         helper = project.interface(source, interface.encode())
@@ -1206,6 +1212,8 @@ def check_dispatch(
         ast.reference(source, site.start + (len(helper.name) + 1 if helper else 0), state)
     if len(matched) != len(dispatch) or set(matched) != dispatch.keys():
         count = "six" if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else "five"
+        if name == SINGLE_RECURSIVE:
+            count = "one"
         raise ValueError(f"{name}: expected exactly {count} STATICCALLs to the verifier dispatch set")
 
     return allowed

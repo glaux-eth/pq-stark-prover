@@ -31,7 +31,8 @@ impl OuterHasher for K320 {
 }
 
 struct TreeSpec<H: OuterHasher> {
-    oracle: Oracle,
+    layer: Layer,
+    oracle: Option<Oracle>,
     root: H::Digest,
     width: usize,
     size: usize,
@@ -42,7 +43,11 @@ impl<H: OuterHasher> TreeSpec<H> {
     fn encode<E: ExtField>(&self, openings: &[&Opening<H>], out: &mut Vec<u8>) -> Result<()> {
         let mut layer = BTreeMap::new();
         for (&id, &o) in self.ids.iter().zip(openings) {
-            o.authenticate::<E>(H::LAYER, self.oracle, self.root, id, self.size)?;
+            if let Some(tree) = self.oracle {
+                o.authenticate::<E>(self.layer, tree, self.root, id, self.size)?;
+            } else {
+                o.check(self.root, self.width, id, self.size)?;
+            }
             if let Some(prev) = layer.insert(id, o)
                 && (prev.salt != o.salt
                     || prev.row != o.row
@@ -80,17 +85,21 @@ impl<H: OuterHasher> TreeSpec<H> {
         }
         let mut layer = BTreeMap::new();
         for (&i, o) in &mut leaves {
-            o.salt = (H::LAYER == Layer::L2).then(|| take(bytes)).transpose()?;
+            o.salt = (self.layer == Layer::L2).then(|| take(bytes)).transpose()?;
             for _ in 0..self.width {
                 o.row
                     .push(Fp::from_be_bytes_checked(take(bytes)?).ok_or(Error::Shape)?);
             }
             layer.insert(
                 i,
-                LeafDomain::new_ext::<E>(H::LAYER, self.oracle)
-                    .map_err(invalid)?
-                    .hash::<H>(i as u32, o.salt.unwrap_or_default(), &o.row)
-                    .map_err(invalid)?,
+                if let Some(tree) = self.oracle {
+                    LeafDomain::new_ext::<E>(self.layer, tree)
+                        .map_err(invalid)?
+                        .hash::<H>(i as u32, o.salt.unwrap_or_default(), &o.row)
+                        .map_err(invalid)?
+                } else {
+                    H::hash_leaf(&o.row)
+                },
             );
         }
         for h in 0..self.size.ilog2() {
@@ -120,11 +129,12 @@ where
 {
     fn trees<A: Air<E>>(&self, air: &A, key: &Key<H>, public: &[Fp]) -> Result<Vec<TreeSpec<H>>> {
         let p = key.params;
+        let layer = profile::<E>(key.n, p)?;
         let (mut t, _) = key.start::<A, E>(air, public, self.main)?;
         if !p.dedup_queries
             || self.aux.is_some() != (A::AUX_COLS != 0)
             || self.ood.len() != ood_len_ext::<A, E>()
-            || self.fri.len() != H::LAYER.folds().len()
+            || self.fri.len() != layer.folds().len()
             || self.final_poly.len() != p.final_len
         {
             return Err(Error::Shape);
@@ -133,7 +143,7 @@ where
             t.absorb_digest(d);
         }
         E::squeeze(&mut t);
-        Ood::<_, E>::draw(&mut t, H::LAYER, self.quotient).map_err(invalid)?;
+        Ood::<_, E>::draw(&mut t, layer, self.quotient).map_err(invalid)?;
         t.absorb_ext_slice(&self.ood);
         E::squeeze(&mut t);
         E::squeeze(&mut t);
@@ -145,6 +155,7 @@ where
         t.absorb_ext_slice(&self.final_poly);
         let ids = key.draws(&mut t, self.nonce)?;
         let trace = |oracle, root, width, n| TreeSpec {
+            layer,
             oracle,
             root,
             width,
@@ -155,20 +166,30 @@ where
                 .collect(),
         };
         let mut trees = vec![
-            trace(Oracle::Main, self.main, A::MAIN_COLS, key.n),
+            trace(Some(Oracle::Main), self.main, A::MAIN_COLS, key.n),
             trace(
-                Oracle::Quotient,
+                Some(Oracle::Quotient),
                 self.quotient,
                 (CHUNKS + 1) * E::LIMBS,
                 key.n,
             ),
         ];
+        if let Some(root) = self.aux {
+            trees.insert(
+                1,
+                trace(Some(Oracle::Auxiliary), root, A::AUX_COLS * E::LIMBS, key.n),
+            );
+        }
+        if let Some(root) = key.root {
+            trees.insert(1, trace(None, root, A::PREP_COLS, key.period));
+        }
         let mut size = key.n * p.blowup;
         for (j, &root) in self.fri.iter().enumerate() {
-            let k = H::LAYER.folds()[j];
+            let k = layer.folds()[j];
             size /= k;
             trees.push(TreeSpec {
-                oracle: Oracle::Fri(j as u8),
+                layer,
+                oracle: Some(Oracle::Fri(j as u8)),
 
                 root,
                 width: E::LIMBS * k,
@@ -226,7 +247,7 @@ where
             aux: (A::AUX_COLS > 0).then(|| H::read(&mut bytes)).transpose()?,
             quotient: H::read(&mut bytes)?,
             ood: extensions(&mut bytes, ood_len_ext::<A, E>())?,
-            fri: H::LAYER
+            fri: profile::<E>(key.n, key.params)?
                 .folds()
                 .iter()
                 .map(|_| H::read(&mut bytes))

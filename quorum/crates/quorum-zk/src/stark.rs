@@ -33,6 +33,9 @@ fn profile<E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     if E::LIMBS == 4 && n == 32768 && p == Layer::Fp4Compact128.params_ext::<E>() {
         return Ok(Layer::Fp4Compact128);
     }
+    if E::LIMBS == 4 && n == 16384 && p == Layer::SingleStatementL2.params_ext::<E>() {
+        return Ok(Layer::SingleStatementL2);
+    }
     let layer = [
         Layer::L0,
         Layer::L1a,
@@ -161,8 +164,10 @@ impl<H: LeafHasher> Opening<H> {
                 size,
                 i as u32,
                 match (l, self.salt) {
-                    (Layer::Fp4Compact128, None) => [0; 32],
-                    (Layer::Fp4Compact128, Some(_)) | (_, None) => return Err(Error::Shape),
+                    (Layer::Fp4Compact128 | Layer::SingleStatementL2, None) => [0; 32],
+                    (Layer::Fp4Compact128 | Layer::SingleStatementL2, Some(_)) | (_, None) => {
+                        return Err(Error::Shape);
+                    }
                     (_, Some(s)) => s,
                 },
                 &self.row,
@@ -256,6 +261,9 @@ impl<H: LeafHasher> Key<H> {
         }
         let label: &[u8] = match E::FIELD {
             stark_core::security::ChallengeField::Cubic => b"glaux.quorum.stark.zk.v1",
+            stark_core::security::ChallengeField::Quartic if layer == Layer::SingleStatementL2 => {
+                b"glaux.quorum.stark.zk.v1.fp4.single-l2"
+            }
             stark_core::security::ChallengeField::Quartic if layer == Layer::Fp4Compact128 => {
                 b"glaux.quorum.stark.zk.v1.fp4.compact128"
             }
