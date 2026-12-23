@@ -4,6 +4,10 @@ Optional stateful signer for Keccak-256 leanSPHINCS-160. The only dependency is
 the local [lean-sphincs-core](../../lean-sphincs/crates/lean-sphincs-core)
 verifier. The signer expands secrets with SHAKE256.
 
+**Experimental, unaudited research code.** The construction and this
+implementation have had no independent review. The signer allocates and makes
+no constant-time or secret-erasure guarantee. Do not use it for live keys.
+
 ## Signing
 
 Create one `ReplicaSet` for a fresh 32-byte seed. Give each worker a distinct
@@ -32,12 +36,13 @@ between independently created sets.
 
 A slot is a global hypertree index selecting a FORS key. Each shard stores
 one or two bits per local slot, low bits first. The signer starts at the
-vanilla randomizer and increments it modulo 2^160 until the index belongs to
+randomizer a stateless (vanilla) signer would use and increments it modulo 2^160 until the index belongs to
 the shard and has remaining capacity. Search stops after at most 2^32 trials.
 The signer verifies a fresh signature before counting it. A hit in the
 4,096-entry exact-message LRU returns the same signature with zero attempts,
-even after rotation. Eviction ends retry idempotency. `allocate_slot_only`
-consumes a use without signing or populating the cache.
+even after rotation. Eviction ends retry idempotency. A full cache holds
+about 28 MB per signer. `allocate_slot_only` consumes a use without signing
+or populating the cache.
 
 ## Capacity
 
@@ -47,9 +52,9 @@ STANDARD or 65,536 for AUTOMATED. Each replica owns a contiguous interval of
 rejects fresh allocations with `RotationRequired`. Only the first `L − 1`
 slots can reach the cap. The exact ceiling per replica is
 `(L − 1) × cap + 1`, hence **`2L − 1`** at cap two.
-`Layout::allocation_bound()` sums this ceiling over replicas. This bounds
-the signature count used in the DSPR analysis. The DSPR advantage itself
-is a separate quantity.
+`Layout::allocation_bound()` sums this ceiling over replicas. It bounds the
+number of signatures under one key. It is not a security estimate, and this
+crate provides no security analysis.
 
 The table uses one replica and compares allocation ceilings with vanilla
 budgets of 130,687 and 33,981,680. Actual counts at cap two depend on

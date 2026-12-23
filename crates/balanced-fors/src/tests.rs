@@ -115,6 +115,90 @@ fn retries_precede_rotation_and_full_bitmaps_fail_closed() {
 }
 
 #[test]
+fn cap_one_rotates_on_the_l_th_distinct_slot() {
+    let layout = Layout::new(Profile::Standard, Cap::One, 16).unwrap();
+    let limit = layout.rotation_limit();
+    assert_eq!(limit, 58_982);
+    assert_eq!(layout.allocation_bound(), 16 * limit);
+    let mut keys = ReplicaSet::new([0; 32], layout);
+    assert!(matches!(keys.take(16), Err(Error::InvalidReplicaId)));
+    let mut signer = keys.take(15).unwrap();
+    let range = layout.range(15).unwrap();
+    for i in 0..limit - 1 {
+        signer.bitmap.increment(i);
+    }
+    let allocation = signer.allocate_slot_only(&[0; 40]).unwrap();
+    assert!(range.contains(&allocation.index));
+    let local = allocation.index - range.start;
+    assert!(local >= limit - 1);
+    assert_eq!(signer.bitmap.count(local), 1);
+    assert_eq!(signer.occupied_slots(), limit);
+    let total: usize = (0..layout.slots_per_replica())
+        .map(|i| usize::from(signer.bitmap.count(i)))
+        .sum();
+    assert_eq!(total, limit);
+    let before = signer.bitmap().to_vec();
+    for message in [[0; 40], [1; 40]] {
+        assert_eq!(
+            signer.allocate_slot_only(&message),
+            Err(Error::RotationRequired)
+        );
+        assert_eq!(signer.sign(&message), Err(Error::RotationRequired));
+    }
+    assert_eq!(before, signer.bitmap());
+    drop(signer);
+    assert!(matches!(keys.take(15), Err(Error::ReplicaTaken)));
+}
+
+#[test]
+fn retry_cache_is_bounded_lru() {
+    let layout = Layout::new(Profile::Standard, Cap::One, 1).unwrap();
+    let mut keys = ReplicaSet::new([0; 32], layout);
+    let mut signer = keys.take(0).unwrap();
+    let fake = |n: u16| -> Message {
+        let mut m = [0xff; 40];
+        m[..2].copy_from_slice(&n.to_be_bytes());
+        m
+    };
+    // Placeholder entries are distinguishable from any real signature.
+    let placeholder = Signed {
+        signature: [0; SIG_LEN],
+        allocation: Allocation {
+            randomizer: [0; N],
+            index: 0,
+            attempts: 1,
+        },
+    };
+    for n in 0..CACHE_SIZE as u16 {
+        signer
+            .cache
+            .push_front((fake(n), Box::new(placeholder.clone())));
+    }
+
+    // A hit returns the stored entry, promotes it and spends nothing.
+    let hit = signer.sign(&fake(0)).unwrap();
+    assert_eq!(hit.signature, placeholder.signature);
+    assert_eq!(hit.allocation.attempts, 0);
+    assert_eq!(signer.cache.front().unwrap().0, fake(0));
+    assert_eq!(signer.cache.back().unwrap().0, fake(1));
+    assert_eq!(signer.occupied_slots(), 0);
+
+    // A fresh signature evicts the least recently used entry only.
+    let fresh = signer.sign(&[0; 40]).unwrap();
+    assert_eq!(signer.cache.len(), CACHE_SIZE);
+    assert_eq!(signer.cache.front().unwrap().0, [0; 40]);
+    assert_eq!(signer.cache.back().unwrap().0, fake(2));
+    assert!(signer.cache.iter().all(|(m, _)| *m != fake(1)));
+    assert!(signer.cache.iter().any(|(m, _)| *m == fake(0)));
+    assert_eq!(signer.occupied_slots(), 1);
+
+    let retry = signer.sign(&[0; 40]).unwrap();
+    assert_eq!(retry.signature, fresh.signature);
+    assert_eq!(retry.allocation.attempts, 0);
+    assert_eq!(signer.occupied_slots(), 1);
+}
+
+#[test]
 fn a_shard_skips_the_vanilla_index_outside_its_range() {
     let layout = Layout::new(Profile::Standard, Cap::One, 4).unwrap();
     let mut keys = ReplicaSet::new([0; 32], layout);
