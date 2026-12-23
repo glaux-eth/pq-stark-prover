@@ -32,6 +32,16 @@ name = "falcon-512"
 version = "0.7.0"
 
 [[package]]
+name = "falcon-512-air"
+version = "0.8.0"
+dependencies = [
+ "falcon-512",
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
 name = "fp4-goldilocks"
 version = "0.4.0"
 
