@@ -386,6 +386,15 @@ impl<const M: usize> QuorumL1bAir<M> {
         groups: &[GroupSummary; M],
     ) -> Result<L1Proof> {
         check_cache(cache, l1b_key::<M>()?)?;
+        let main = self.parent_trace(statement, children, groups)?;
+        prove_blinded_ext(self, cache, &statement.checked_words()?, main)
+    }
+    fn parent_trace(
+        &self,
+        statement: &Statement,
+        children: [&L1aProof; M],
+        groups: &[GroupSummary; M],
+    ) -> Result<Columns<Fp>> {
         summarize_parent(statement, groups).map_err(|_| Error::Witness)?;
         let child = QuorumFoldAir::new()?;
         let mut words = [[Fp::ZERO; 36]; M];
@@ -406,7 +415,26 @@ impl<const M: usize> QuorumL1bAir<M> {
                 _ => unreachable!(),
             })
             .map_err(replay_error)?;
-        prove_blinded_ext(self, cache, &statement.checked_words()?, main)
+        Ok(main)
+    }
+}
+
+impl QuorumL1bAir<4> {
+    /// The single-statement profile reuses the L1b relation and fixed tree,
+    /// with a field transcript for the private proof.
+    pub fn prove_single_child(
+        &self,
+        statement: &Statement,
+        children: [&L1aProof; 4],
+        groups: &[GroupSummary; 4],
+    ) -> Result<Proof<Poseidon2W12, Fp4>> {
+        let main = self.parent_trace(statement, children, groups)?;
+        let key = l1b_key::<4>()?;
+        let cache = Cache::new_ext::<Self, Fp4>(key.n, key.params, self.0.fixed_columns())?;
+        if cache.key().root != key.root {
+            return Err(Error::Parameters);
+        }
+        prove_blinded_ext(self, &cache, &statement.checked_words()?, main)
     }
 }
 pub fn verify_l1b<const M: usize>(statement: &Statement, proof: &L1Proof) -> Result<()> {
@@ -421,6 +449,8 @@ pub fn verify_l1b<const M: usize>(statement: &Statement, proof: &L1Proof) -> Res
         proof,
     )
 }
+
+pub mod single;
 
 /// Fixed child codecs. Authenticate the decoded proof against its public inputs before use.
 pub fn decode_l0(bytes: &[u8]) -> Result<SlhProof> {

@@ -20,7 +20,9 @@ VERIFIERS = (
 )
 FP4_VERIFIERS = tuple(name.replace("Quorum", "QuorumFp4") for name in VERIFIERS) + ("QuorumFp4WindowEval",)
 COMPACT = ("QuorumCompact128RecursiveVerifier", "QuorumCompact128TranscriptAndFri")
+SINGLE = ("QuorumSingleL2RecursiveVerifier", "QuorumSingleL2AirEval")
 LIBRARIES = (
+    "QuorumSingleL2Fri", "QuorumSingleL2Wire",
     "QuorumCompact128Fri", "QuorumCompact128Wire",
     "QuorumFp4Air", "QuorumFp4Field", "QuorumFp4K384", "QuorumFp4Precomputed",
     "QuorumFp4Wire", "QuorumFp4Runtime", "QuorumFp4SaltedFri",
@@ -102,7 +104,12 @@ class RuntimeChecks(unittest.TestCase):
         body = code[code.index("contract " + quartic):].replace(quartic, COMPACT[0])
         self.source(COMPACT[0], f'import "./{quartic}.sol";\n' + body)
         self.write_artifact(COMPACT[0], b"\xfa" * len(calls), self.locations(COMPACT[0], calls))
-        for name in (*VERIFIERS[1:], *FP4_VERIFIERS[1:], COMPACT[1], *LIBRARIES):
+        single_call = "IQuorumSingleL2AirEval(SINGLE_AIR).evaluate(ood, z, gamma, beta, publicEval, alpha)"
+        self.source(SINGLE[0], "interface IQuorumSingleL2AirEval {}\n"
+                    f"contract {SINGLE[0]} {{ address public immutable SINGLE_AIR; "
+                    f"function verify() external view {{ {single_call}; }} }}")
+        self.write_artifact(SINGLE[0], b"\xfa", self.locations(SINGLE[0], (single_call,)))
+        for name in (*VERIFIERS[1:], *FP4_VERIFIERS[1:], COMPACT[1], SINGLE[1], *LIBRARIES):
             self.source(name, f"contract {name} {{}}")
             self.write_artifact(name, b"\x60\x1e\x00", "0:1:0:-:0;")
 
@@ -278,7 +285,7 @@ class RuntimeChecks(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         self.assertEqual(
-            result.stdout, "36 identical, 0 CLZ, 0 MODEXP, 0 storage in 15 verifiers, 1 guarded CALL\n",
+            result.stdout, "40 identical, 0 CLZ, 0 MODEXP, 0 storage in 17 verifiers, 1 guarded CALL\n",
         )
 
     def test_prague_and_osaka_bytecode_mismatch(self) -> None:
@@ -346,7 +353,7 @@ class RuntimeChecks(unittest.TestCase):
         self.assert_rejected("source map does not cover runtime")
 
     def test_storage_in_verifiers_and_libraries(self) -> None:
-        for name in (*VERIFIERS, *FP4_VERIFIERS, *COMPACT, *LIBRARIES):
+        for name in (*VERIFIERS, *FP4_VERIFIERS, *COMPACT, *SINGLE, *LIBRARIES):
             original = [self.artifact_path(name, fork).read_bytes() for fork in ("prague", "osaka")]
             for op in (0x54, 0x55, 0x5C, 0x5D):
                 with self.subTest(name=name, op=op):

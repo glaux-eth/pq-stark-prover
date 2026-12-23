@@ -65,6 +65,8 @@ pub(crate) trait ChildSpec<E: ExtField = Fp3>: Sync {
     const QUORUM_START: usize = crate::l1a::QUORUM_START;
     const OPENINGS: &'static [(usize, usize)] = &crate::l0::OPENINGS_SLH_L0;
     const HORNER_PUBLIC: bool = false;
+    /// Bind one child directly to the statement without an aggregation tail.
+    const SINGLE: bool = false;
     fn fixed_root() -> Digest;
     fn vk() -> Digest;
     fn eval<F: Field>(frame: Frame<'_, F>, public: &[F], emit: impl FnMut(F));

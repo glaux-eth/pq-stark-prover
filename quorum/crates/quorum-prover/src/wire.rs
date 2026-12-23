@@ -1,6 +1,7 @@
 //! Canonical execute, cancel and rotate proofs for the quorum verifier.
 pub mod compact128;
 pub mod fp4;
+pub mod single_l2;
 use crate::{Capacity, ParentStatement, by_capacity};
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{K384, Transcript, keccak256};

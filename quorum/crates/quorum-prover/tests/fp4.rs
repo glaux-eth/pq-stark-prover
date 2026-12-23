@@ -325,10 +325,16 @@ fn committed_solidity_fixture_replays_l1b_but_requires_test_l2_key() {
 }
 
 #[cfg(feature = "fixtures")]
-fn fixture_inner(program: [u8; 32]) -> (ParentStatement, ActionPreimage, air::L1Proof) {
+fn fixture_groups(
+    program: [u8; 32],
+) -> (
+    ParentStatement,
+    ActionPreimage,
+    [air::L1aProof; 2],
+    [quorum_air::fold::GroupSummary; 4],
+) {
     use air::{
-        QuorumFoldAir, QuorumL1bAir, decode_l0, decode_l1a, preprocess_slh_l0, prove_l0_slot,
-        verify_l1b, verify_slh_l0,
+        QuorumFoldAir, decode_l0, decode_l1a, preprocess_slh_l0, prove_l0_slot, verify_slh_l0,
     };
     use quorum_air::fold::Slot;
     let (pk, sk) = slh_dsa::keygen_internal([11; 16], [12; 16], [13; 16]);
@@ -366,13 +372,20 @@ fn fixture_inner(program: [u8; 32]) -> (ParentStatement, ActionPreimage, air::L1
         .unwrap();
     drop(cache);
     println!("L1a empty");
+    (stmt, action, [a, b], [group, empty, empty, empty])
+}
+
+#[cfg(feature = "fixtures")]
+fn fixture_inner(program: [u8; 32]) -> (ParentStatement, ActionPreimage, air::L1Proof) {
+    use air::{QuorumL1bAir, verify_l1b};
+    let (stmt, action, [a, b], summaries) = fixture_groups(program);
     let parent = QuorumL1bAir::<4>::new().unwrap();
     let proof = parent
         .prove(
             &parent.preprocess().unwrap(),
             &stmt,
             [&a, &b, &b, &b],
-            &[group, empty, empty, empty],
+            &summaries,
         )
         .unwrap();
     verify_l1b::<4>(&stmt, &proof).unwrap();
@@ -524,6 +537,140 @@ fn compact128_c16_production_key_and_tampering() {
         let mut bad = wire.clone();
         bad[i] ^= 1;
         assert_eq!(verify(&bad), Err(WireError::Multiproof));
+    }
+    assert!(verify(&wire[..wire.len() - 1]).is_err());
+    let mut bad = wire;
+    bad.push(0);
+    assert!(verify(&bad).is_err());
+}
+
+use air::single::{SingleStatementL2, key};
+use quorum_prover::single_l2 as single;
+
+#[cfg(feature = "fixtures")]
+#[test]
+#[ignore = "generates a deterministic single-statement vector with repeated inactive witnesses"]
+fn single_fixture() {
+    quorum_zk::ProofRng::with_fixture_seed([80; 32], || {
+        let (stmt, action, [a, b], summaries) = fixture_groups(single::PROGRAM_ID);
+        let parent = air::QuorumL1bAir::<4>::new().unwrap();
+        let child = parent
+            .prove_single_child(&stmt, [&a, &b, &b, &b], &summaries)
+            .unwrap();
+        let air = SingleStatementL2::new(single::statement_hash(&stmt.to_bytes())).unwrap();
+        air.check_witness(&stmt, &child).unwrap();
+        let bytes = child.to_bytes();
+        for i in 0..5 {
+            let mut bad = air::single::decode_child(&bytes).unwrap();
+            match i {
+                0 => bad.queries[0].main.row[0] += Fp::ONE,
+                1 => bad.ood[0].0[3] += Fp::ONE,
+                2 => bad.queries[0].fri[2].row[9] += Fp::ONE,
+                3 => bad.queries[0].main.path.siblings[1][3] += Fp::ONE,
+                _ => bad.nonce ^= 1,
+            }
+            assert!(single::verify_child(&stmt, &bad).is_err());
+            assert!(air.check_witness(&stmt, &bad).is_err());
+        }
+        let wire = single::wrap(&stmt, &action, &child).unwrap();
+        std::fs::write("../../vectors/quorum/fp4-single-l2-c16-test.bin", wire).unwrap();
+    });
+}
+
+#[test]
+fn single_profile() {
+    assert_eq!(
+        single::PROGRAM_ID,
+        keccak256(b"glaux.quorum.stark.zk.v1.fp4.single-l2")
+    );
+    let prefix = key()
+        .prefix_ext::<SingleStatementL2, pq_field::Fp4>()
+        .unwrap()
+        .state();
+    let contract = include_str!("../../../contracts/src/QuorumSingleL2RecursiveVerifier.sol");
+    assert!(contract.contains(&prefix.map(|v| format!("{v:02x}")).concat()));
+    let (_, action) = sample_for([7; 48], single::PROGRAM_ID);
+    assert_eq!(single::HEADER_BYTES, 12112);
+    assert_eq!(single::max_wire_size(&action), 175585);
+}
+
+#[test]
+fn single_statement_and_openings() {
+    use quorum_zk::stark::Proof;
+    let wire = std::fs::read("../../vectors/quorum/fp4-single-l2-c16-test.bin").unwrap();
+    let stmt = ParentStatement::from_bytes(*wire.first_chunk().unwrap());
+    let hash = single::statement_hash(&stmt.to_bytes());
+    let verify = |w: &[u8]| single::verify_quorum_proof(hash, stmt.policy_word, w);
+    verify(&wire).unwrap();
+    let (_, action) = sample_for(stmt.roster_root, single::PROGRAM_ID);
+    assert!(wire.len() <= single::max_wire_size(&action));
+    let start = 561;
+    let air = SingleStatementL2::new(hash).unwrap();
+    let key = key();
+    let proof = Proof::from_multiproof_bytes(&air, &key, &stmt.words(), &wire[start..]).unwrap();
+    assert_eq!(
+        proof
+            .to_multiproof_bytes(&air, &key, &stmt.words())
+            .unwrap(),
+        wire[start..]
+    );
+    assert!(
+        SingleStatementL2::new([1; 32])
+            .unwrap()
+            .verify(&stmt, &wire[start..])
+            .is_err()
+    );
+    let mut other = stmt;
+    other.action_digest[0] ^= 1;
+    assert!(air.verify(&other, &wire[start..]).is_err());
+    for tag in [0, PROFILE, compact::PROFILE] {
+        let mut bad = wire.clone();
+        bad[112] = tag;
+        assert_eq!(verify(&bad), Err(WireError::Tag));
+    }
+    assert_eq!(
+        compact::verify_quorum_proof(hash, stmt.policy_word, &wire),
+        Err(WireError::Tag)
+    );
+    let leaves = start + single::HEADER_BYTES;
+    for offset in [start + 120, start + 10024, leaves] {
+        for limb in 0..4 {
+            let at = offset + 8 * limb;
+            let mut bad = wire.clone();
+            bad[at..at + 8].copy_from_slice(&P.to_be_bytes());
+            assert!(verify(&bad).is_err());
+        }
+    }
+    let mut offsets = vec![
+        48,
+        start + 151,
+        start + 9944,
+        start + 10055,
+        leaves - 1,
+        leaves + 21 * 1544 + 39,
+        wire.len() - 1,
+    ];
+    let q = &proof.queries[0];
+    for o in [
+        &q.main,
+        q.fixed.as_ref().unwrap(),
+        q.aux.as_ref().unwrap(),
+        &q.quotient,
+        &q.fri[0],
+        &q.fri[1],
+    ] {
+        let row = o
+            .row
+            .iter()
+            .flat_map(|x| x.to_be_bytes())
+            .collect::<Vec<_>>();
+        let at = wire.windows(row.len()).position(|v| v == row).unwrap();
+        offsets.push(at + row.len() - 1);
+    }
+    for i in offsets {
+        let mut bad = wire.clone();
+        bad[i] ^= 1;
+        assert!(verify(&bad).is_err(), "offset {i}");
     }
     assert!(verify(&wire[..wire.len() - 1]).is_err());
     let mut bad = wire;

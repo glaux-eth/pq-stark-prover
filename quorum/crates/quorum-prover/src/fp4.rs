@@ -22,6 +22,25 @@ pub fn prove(request: ProveRequest) -> Result<QuorumCertificate> {
 }
 fn prove_for<const M: usize>(request: ProveRequest) -> Result<QuorumCertificate> {
     let stmt = request.stmt;
+    let (proofs, summaries) = prove_groups::<M>(request)?;
+    let parent = QuorumL1bAir::<M>::new()?;
+    let l1b = parent.prove(
+        &parent.preprocess()?,
+        &stmt,
+        core::array::from_fn(|i| &proofs[i]),
+        &summaries,
+    )?;
+    Ok(QuorumCertificate {
+        capacity: Capacity::from_m(M)?,
+        statement: stmt.to_bytes(),
+        l1b,
+    })
+}
+
+pub(crate) fn prove_groups<const M: usize>(
+    request: ProveRequest,
+) -> Result<(Vec<air::L1aProof>, [GroupSummary; M])> {
+    let stmt = request.stmt;
     let policy = policy(&stmt)?;
     if request.approvals.is_empty() {
         return Err(ProveError::EmptyQuorum);
@@ -74,18 +93,7 @@ fn prove_for<const M: usize>(request: ProveRequest) -> Result<QuorumCertificate>
     }
     check_distinct(&proofs)?;
     drop((cache, air, request, padding));
-    let parent = QuorumL1bAir::<M>::new()?;
-    let l1b = parent.prove(
-        &parent.preprocess()?,
-        &stmt,
-        core::array::from_fn(|i| &proofs[i]),
-        &summaries,
-    )?;
-    Ok(QuorumCertificate {
-        capacity: Capacity::from_m(M)?,
-        statement: stmt.to_bytes(),
-        l1b,
-    })
+    Ok((proofs, summaries))
 }
 
 pub fn verify(certificate: &QuorumCertificate) -> Result<()> {

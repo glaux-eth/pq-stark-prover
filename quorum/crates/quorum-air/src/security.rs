@@ -94,7 +94,7 @@ pub struct Budget {
 impl Budget {
     pub fn meets_minimum(&self) -> bool {
         if self.layers[0].field == ChallengeField::Quartic {
-            let min = if self.outer == Layer::Fp4Compact128 {
+            let min = if matches!(self.outer, Layer::Fp4Compact128 | Layer::SingleStatementL2) {
                 128.0
             } else {
                 160.0
@@ -157,6 +157,13 @@ fn budget_projected<
         + slots * (lookup_degree * period_a as f64 + L1a::PUBLIC_INPUTS_LEN as f64)
         + groups * (lookup_degree * period_b as f64 + L1b::PUBLIC_INPUTS_LEN as f64))
         / E::FIELD.size();
+    let lookup = if outer == Layer::SingleStatementL2 {
+        lookup
+            + (lookup_degree * outer.degree_ext::<E>().n() as f64 + L2::PUBLIC_INPUTS_LEN as f64)
+                / E::FIELD.size()
+    } else {
+        lookup
+    };
     let error = slots * layers[0].total_error
         + groups * layers[1].total_error
         + layers[2].total_error
@@ -167,6 +174,20 @@ fn budget_projected<
         layers,
         union_bits: -error.log2(),
     }
+}
+
+/// Include the single verifier slot's memory, range and public input checks.
+pub fn budget_single_l2() -> Budget {
+    use crate::fp4::*;
+    budget_projected::<
+        4,
+        SlhAir,
+        QuorumFoldAir,
+        QuorumL1bAir<4>,
+        single::SingleStatementL2,
+        pq_field::Fp4,
+        pq_field::Fp4,
+    >(Layer::SingleStatementL2)
 }
 
 /// Budget for the live blinded quartic quorum.

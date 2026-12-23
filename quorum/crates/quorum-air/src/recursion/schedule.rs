@@ -193,7 +193,7 @@ pub fn schedule<S: ChildSpec<E>, E: ExtField>() -> Result<(Vec<Step>, Inputs, us
     t.linear = challenge::<E>(&mut s, &mut r);
     t.eta = challenge::<E>(&mut s, &mut r);
     s[r - 1].eta = true;
-    for j in 0..4 {
+    for j in 0..S::OPENINGS.len() - 4 {
         roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Fri(j)));
         t.betas.push(challenge::<E>(&mut s, &mut r));
     }
@@ -240,7 +240,9 @@ pub fn schedule<S: ChildSpec<E>, E: ExtField>() -> Result<(Vec<Step>, Inputs, us
                 group.resize(2, 0);
                 1
             } else {
-                let layer = if S::HORNER_PUBLIC {
+                let layer = if S::SINGLE {
+                    quorum_zk::Layer::L1b(quorum_zk::Capacity::C16)
+                } else if S::HORNER_PUBLIC {
                     quorum_zk::Layer::L1a
                 } else {
                     quorum_zk::Layer::L0
@@ -435,7 +437,12 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec<E>, F: Field, E: ExtFie
         emit(if E::LIMBS == 4 {
             // PAD3 selects a one- or four-word tail. PAD5 is
             // available for the doubled parent's range table.
-            base + s[PAD3] * (s[OFFSET] * pad(1) + (one - s[OFFSET]) * pad(4))
+            let tail = base + s[PAD3] * (s[OFFSET] * pad(1) + (one - s[OFFSET]) * pad(4));
+            if S::SINGLE {
+                tail + c[S::WIDTH + outer(true) + 1] * pad(5)
+            } else {
+                tail
+            }
         } else {
             base + s[PAD5]
                 * (if i == 5 {

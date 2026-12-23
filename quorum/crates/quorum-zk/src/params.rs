@@ -19,6 +19,7 @@ pub enum Layer {
     L1b(Capacity),
     L2,
     Fp4Compact128,
+    SingleStatementL2,
 }
 
 impl Layer {
@@ -31,12 +32,13 @@ impl Layer {
             Self::L1b(Capacity::C128) => 5,
             Self::L2 => 6,
             Self::Fp4Compact128 => 7,
+            Self::SingleStatementL2 => 8,
         }
     }
 
     pub fn folds(self) -> &'static [usize] {
         match self {
-            Self::Fp4Compact128 => &[16, 16],
+            Self::Fp4Compact128 | Self::SingleStatementL2 => &[16, 16],
             Self::L0 | Self::L1b(Capacity::C64) => &[8, 8, 8, 4],
             Self::L1a => &[8, 8, 8, 2],
             Self::L1b(Capacity::C16) | Self::L2 => &[8, 8, 8],
@@ -50,6 +52,17 @@ impl Layer {
             Self::L1a => 1,
             Self::L1b(_) => 2,
             Self::L2 => 3,
+            Self::SingleStatementL2 => {
+                return JohnsonLayer {
+                    rows: 16384,
+                    queries: 21,
+                    grinding: 28,
+                    constraints: 253,
+                    ood_openings: 307,
+                    final_len: 65,
+                    ..stark_core::security::FP4_COMPACT128_L2
+                };
+            }
             Self::Fp4Compact128 => return stark_core::security::FP4_COMPACT128_L2,
         }]
         .0
@@ -66,7 +79,7 @@ impl Layer {
         match self {
             Self::L0 => 16,
             Self::L1a | Self::L1b(_) => 64,
-            Self::L2 | Self::Fp4Compact128 => 512,
+            Self::L2 | Self::Fp4Compact128 | Self::SingleStatementL2 => 512,
         }
     }
 
@@ -75,7 +88,7 @@ impl Layer {
         match (self, E::LIMBS) {
             (Self::L0, _) => (216, 66, 12, 99),
             (Self::L1a, 4) => (193, 62, 7, 40),
-            (Self::L1b(_), 4) => (193, 59, 7, 40),
+            (Self::SingleStatementL2, _) | (Self::L1b(_), 4) => (193, 59, 7, 40),
             (Self::L2 | Self::Fp4Compact128, 4) => (85, 0, 0, 26),
             (Self::L1a, _) => (185, 62, 7, 38),
             (Self::L1b(_), _) => (185, 59, 7, 38),
@@ -100,7 +113,10 @@ impl Layer {
                 24
             },
             arity: self.folds()[0],
-            dedup_queries: matches!(self, Self::L2 | Self::Fp4Compact128),
+            dedup_queries: matches!(
+                self,
+                Self::L2 | Self::Fp4Compact128 | Self::SingleStatementL2
+            ),
             final_len: d.final_len(self.folds()).expect("aligned blinding degree"),
         }
     }
@@ -117,6 +133,7 @@ impl Layer {
                 },
                 28,
             ),
+            Self::SingleStatementL2 => (16384, 21),
             Self::L2 | Self::Fp4Compact128 => (32768, 17),
         };
         // Both recursive periods double to accommodate 80 and 51 child queries.
