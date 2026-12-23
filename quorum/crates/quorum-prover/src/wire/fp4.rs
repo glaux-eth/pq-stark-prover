@@ -9,7 +9,7 @@ use quorum_air::fp4::wrap::{
     CONTEXT, CONTEXT_BYTES, HEADER_BYTES, L1Transcript, QuorumWrapAir, l2_key,
 };
 use quorum_zk::{
-    stark::{Proof, ood_len_ext},
+    stark::{Key, OuterHasher, Proof, ood_len_ext},
     verify_blinded_ext,
 };
 use stark_core::{Air, Error};
@@ -46,6 +46,17 @@ pub fn verify_quorum_proof(hash: Word, policy: Word, proof: &[u8]) -> Result<()>
     by_capacity!(body.capacity, verify_body(hash, &body))
 }
 fn verify_body<const M: usize>(hash: Word, body: &QuarticBody<'_>) -> Result<()> {
+    verify_with::<M, K384>(hash, body, l2_key(), HEADER_BYTES)
+}
+pub(super) fn verify_with<const M: usize, H: OuterHasher>(
+    hash: Word,
+    body: &QuarticBody<'_>,
+    key: Key<H>,
+    header: usize,
+) -> Result<()>
+where
+    H::Transcript: stark_core::ExtTranscript<Fp4>,
+{
     let mut context = [Fp::ZERO; CONTEXT];
     let (words, nonce) = body.context.split_at(CONTEXT * 8);
     for (x, word) in context.iter_mut().zip(words.as_chunks().0) {
@@ -54,11 +65,11 @@ fn verify_body<const M: usize>(hash: Word, body: &QuarticBody<'_>) -> Result<()>
     if M == 4 && context[36..42] != [Fp::ZERO; 6] {
         return Err(WireError::UnusedRoot);
     }
-    let key = l2_key();
-    let end = 96 + 32 * ood_len_ext::<QuorumWrapAir<M>, Fp4>();
-    // Only the two polynomial vectors contain field elements. K384 roots,
-    // the nonce and the per-leaf 32-byte salts are unrestricted bytes.
-    for range in [96..end, end + 3 * 48..HEADER_BYTES - 8] {
+    let digest = core::mem::size_of::<H::Digest>();
+    let start = 2 * digest;
+    let end = start + 32 * ood_len_ext::<QuorumWrapAir<M>, Fp4>();
+    let final_start = end + H::LAYER.folds().len() * digest;
+    for range in [start..end, final_start..header - 8] {
         for &word in body.outer[range].as_chunks::<32>().0 {
             Fp4::from_be_bytes_checked(word).ok_or(WireError::Canonical)?;
         }
@@ -73,11 +84,11 @@ fn verify_body<const M: usize>(hash: Word, body: &QuarticBody<'_>) -> Result<()>
         _ => transcript_error(e),
     })?;
     let air = inner.outer_air(hash).map_err(transcript_error)?;
-    let proof = Proof::<K384, Fp4>::from_multiproof_bytes(&air, &key, inner.public(), body.outer)
+    let proof = Proof::<H, Fp4>::from_multiproof_bytes(&air, &key, inner.public(), body.outer)
         .map_err(|e| match e {
-        Error::Grinding => WireError::Grinding,
-        _ => WireError::Multiproof,
-    })?;
+            Error::Grinding => WireError::Grinding,
+            _ => WireError::Multiproof,
+        })?;
     verify_blinded_ext(&air, &key, inner.public(), &proof).map_err(|e| match e {
         Error::Constraint => WireError::OodL2,
         Error::Fri => WireError::Fri,
@@ -88,35 +99,43 @@ fn verify_body<const M: usize>(hash: Word, body: &QuarticBody<'_>) -> Result<()>
 
 /// Exact byte count for a given sequence of distinct natural L2 draws.
 pub fn wire_size(action: &ActionPreimage, draws: &[usize]) -> Result<usize> {
-    let key = l2_key();
-    let size = key.n * key.params.blowup;
-    if draws.len() != key.params.queries
-        || draws
-            .iter()
-            .enumerate()
-            .any(|(i, &d)| d >= size || draws[..i].contains(&d))
+    size_for(action, Some(draws), l2_key(), HEADER_BYTES)
+}
+pub fn max_wire_size(action: &ActionPreimage) -> usize {
+    size_for(action, None, l2_key(), HEADER_BYTES).unwrap()
+}
+pub(super) fn size_for<H: OuterHasher>(
+    action: &ActionPreimage,
+    draws: Option<&[usize]>,
+    key: Key<H>,
+    header: usize,
+) -> Result<usize> {
+    let domain = key.n * key.params.blowup;
+    if let Some(draws) = draws
+        && (draws.len() != key.params.queries
+            || draws
+                .iter()
+                .enumerate()
+                .any(|(i, &d)| d >= domain || draws[..i].contains(&d)))
     {
         return Err(WireError::Shape);
     }
-    Ok(size_for(action, Some(draws)))
-}
-/// Upper bound using the maximum number of distinct parents at each height.
-pub fn max_wire_size(action: &ActionPreimage) -> usize {
-    size_for(action, None)
-}
-fn size_for(action: &ActionPreimage, draws: Option<&[usize]>) -> usize {
-    let key = l2_key();
-    let domain = key.n * key.params.blowup;
-    let mut total = PREFIX_BYTES + action.as_bytes().len() + CONTEXT_BYTES + HEADER_BYTES;
-    let widths = [
-        QuorumWrapAir::<4>::MAIN_COLS,
-        4 * (quorum_zk::CHUNKS + 1),
-        32,
-        32,
-        32,
-    ];
-    for (tree, width) in widths.into_iter().enumerate() {
-        let size = domain >> (3 * tree.saturating_sub(1));
+    let mut total = PREFIX_BYTES + action.as_bytes().len() + CONTEXT_BYTES + header;
+    let widths = [QuorumWrapAir::<4>::MAIN_COLS, 4 * (quorum_zk::CHUNKS + 1)];
+    let mut size = domain;
+    let salt = if H::LAYER == quorum_zk::Layer::L2 {
+        32
+    } else {
+        0
+    };
+    for (tree, width) in widths
+        .into_iter()
+        .chain(H::LAYER.folds().iter().map(|k| 4 * k))
+        .enumerate()
+    {
+        if tree >= 2 {
+            size /= H::LAYER.folds()[tree - 2];
+        }
         let nodes = |height: u32| -> usize {
             if let Some(draws) = draws {
                 let mut ids = draws
@@ -138,12 +157,12 @@ fn size_for(action: &ActionPreimage, draws: Option<&[usize]>) -> usize {
             }
         };
         let mut count = nodes(0);
-        total += count * (32 + 8 * width);
+        total += count * (salt + 8 * width);
         for h in 1..=size.ilog2() {
             let parents = nodes(h);
-            total += 48 * (2 * parents - count);
+            total += core::mem::size_of::<H::Digest>() * (2 * parents - count);
             count = parents;
         }
     }
-    total
+    Ok(total)
 }

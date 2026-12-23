@@ -119,7 +119,7 @@ pub fn open<H: LeafHasher, F: Scalar>(
             .append(&mut row);
     }
     Opening {
-        salt: key.map(|k| k.blinding(position(i, n, b) as u32)),
+        salt: key.and_then(|k| k.opening_salt(position(i, n, b) as u32)),
         row,
         path: tree.open(position(i, n, b)).unwrap(),
     }

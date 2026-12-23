@@ -7,8 +7,10 @@ use quorum_air::security::budget;
 use quorum_prover::{Capacity, by_capacity, codegen};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-fn print_budget<const M: usize>(quartic: bool) -> bool {
-    let budget = if quartic {
+fn print_budget<const M: usize>(profile: &[OsString]) -> bool {
+    let budget = if profile == ["--fp4-compact128"] {
+        quorum_air::security::budget_compact128::<M>()
+    } else if profile == ["--fp4"] {
         quorum_air::security::budget_fp4::<M>()
     } else {
         budget::<M>()
@@ -31,13 +33,13 @@ fn main() -> ExitCode {
         [command, flag, extra @ ..]
             if command == "security"
                 && flag == "--all-capacities"
-                && (extra.is_empty() || extra == ["--fp4"]) =>
+                && (extra.is_empty() || extra == ["--fp4"] || extra == ["--fp4-compact128"]) =>
         {
             println!("Finite classical Johnson soundness (bits)");
             println!("  C          L0         L1a         L1b          L2       Union");
             let mut passes = true;
             for capacity in Capacity::ALL {
-                passes &= by_capacity!(capacity, print_budget(!extra.is_empty()));
+                passes &= by_capacity!(capacity, print_budget(extra));
             }
             if passes {
                 ExitCode::SUCCESS
@@ -58,7 +60,7 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         _ => {
-            eprintln!("Usage: quorum-prover security --all-capacities [--fp4]");
+            eprintln!("Usage: quorum-prover security --all-capacities [--fp4|--fp4-compact128]");
             eprintln!("       quorum-prover codegen --fp4 [--out-dir DIR] [--check]");
             eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");
             eprintln!("       {}", bench::USAGE);

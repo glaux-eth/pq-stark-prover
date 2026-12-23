@@ -13,6 +13,7 @@ mod extension;
 pub use extension::{ExtField, ExtTranscript};
 mod fft;
 mod fri;
+pub mod merkle_stream;
 pub mod multiproof;
 pub mod security;
 pub mod sig;
@@ -22,6 +23,7 @@ pub use algebra::check_identity;
 use algebra::*;
 pub use fft::{Columns, Fft, Scalar, root};
 use fft::{commit, interpolate, position};
+pub use pq_hash::StarkHasher as Hash;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {

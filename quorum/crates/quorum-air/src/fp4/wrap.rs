@@ -4,7 +4,7 @@
 use super::*;
 use crate::recursion::p2w12_chip::half;
 use pq_field::W;
-use pq_hash::{K384, Transcript};
+use pq_hash::{K320, K384, Transcript};
 use quorum_zk::stark::{check_identity, ood_len_ext};
 use stark_core::{Fft, root};
 
@@ -555,14 +555,44 @@ pub fn prove_wrap<const M: usize>(
     hash: Word,
     proof: &L1Proof,
 ) -> Result<Vec<u8>> {
+    prove_with::<M, K384>(statement, hash, proof, l2_key())
+}
+
+pub fn compact_key() -> Key<K320> {
+    Key {
+        n: ROWS,
+        period: ROWS,
+        params: Layer::Fp4Compact128.params_ext::<Fp4>(),
+        root: None,
+    }
+}
+
+pub fn prove_compact<const M: usize>(
+    statement: &Statement,
+    hash: Word,
+    proof: &L1Proof,
+) -> Result<Vec<u8>> {
+    prove_with::<M, K320>(statement, hash, proof, compact_key())
+}
+
+fn prove_with<const M: usize, H: quorum_zk::stark::OuterHasher>(
+    statement: &Statement,
+    hash: Word,
+    proof: &L1Proof,
+    key: Key<H>,
+) -> Result<Vec<u8>>
+where
+    H::Transcript: stark_core::ExtTranscript<Fp4>,
+{
     verify_l1b::<M>(statement, proof)?;
     let context = proof_context(proof)?;
     let inner = L1Transcript::<M>::replay(&context, proof.nonce, statement)?;
     let mut air = inner.outer_air(hash)?;
     let trace = air.witness(proof)?;
     air.cache();
-    let key = l2_key();
-    let cache = PreprocessedCommit::new_ext::<QuorumWrapAir<M>, Fp4>(ROWS, key.params, vec![])?;
+
+    let cache =
+        PreprocessedCommit::<H>::new_ext::<QuorumWrapAir<M>, Fp4>(ROWS, key.params, vec![])?;
     let outer = prove_blinded_ext(&air, &cache, inner.public(), trace)?;
     let mut bytes = context
         .iter()

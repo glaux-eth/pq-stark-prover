@@ -16,7 +16,8 @@ VERIFIERS = {
 }
 FP4_VERIFIERS = {name.replace("Quorum", "QuorumFp4") for name in VERIFIERS}
 FP4_VERIFIERS.add("QuorumFp4WindowEval")
-VERIFIERS |= FP4_VERIFIERS
+COMPACT_RECURSIVE = "QuorumCompact128RecursiveVerifier"
+VERIFIERS |= FP4_VERIFIERS | {COMPACT_RECURSIVE, "QuorumCompact128TranscriptAndFri"}
 # Only these remapped dependencies may produce library stubs.
 REMAPPED_LIBS = {
     "Cubic": "lib", "GoldilocksExt2": "lib", "GoldilocksExt3": "lib", "K384": "lib",
@@ -26,12 +27,13 @@ REMAPPED_LIBS = {
 NO_CALL_LIBS = {"QuorumWire", "QuorumSaltedFri", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
 NO_CALL_LIBS.update({
     "QuorumFp4Wire", "QuorumFp4SaltedFri", "QuorumFp4Precomputed", "QuorumFp4Runtime",
+    "QuorumCompact128Wire", "QuorumCompact128Fri",
     "QuorumFp4Air", "QuorumFp4Field", "QuorumFp4K384",
 })
 CONTROLLER = "ZeroDkgQuorumController"
 RECURSIVE = "QuorumRecursiveVerifier"
 FP4_RECURSIVE = "QuorumFp4RecursiveVerifier"
-RECURSIVES = {RECURSIVE, FP4_RECURSIVE}
+RECURSIVES = {RECURSIVE, FP4_RECURSIVE, COMPACT_RECURSIVE}
 DISPATCH_TARGETS = {
     "IQuorumTranscriptAndFri": ("TRANSCRIPT", "run"),
     "IQuorumRecAirEval": ("REC", "evaluate"),
@@ -1178,7 +1180,7 @@ def check_dispatch(
     body = contract_bodies(data)[name.encode()]
     allowed = set()
     dispatch = {}
-    targets = FP4_TARGETS if name == FP4_RECURSIVE else DISPATCH_TARGETS
+    targets = FP4_TARGETS if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else DISPATCH_TARGETS
     for interface, (target, method) in targets.items():
         member = immutable(project, source, body, target.encode(), interface.encode())
         helper = project.interface(source, interface.encode())
@@ -1203,7 +1205,7 @@ def check_dispatch(
             ast.reference(source, site.start, helper)
         ast.reference(source, site.start + (len(helper.name) + 1 if helper else 0), state)
     if len(matched) != len(dispatch) or set(matched) != dispatch.keys():
-        count = "six" if name == FP4_RECURSIVE else "five"
+        count = "six" if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else "five"
         raise ValueError(f"{name}: expected exactly {count} STATICCALLs to the verifier dispatch set")
 
     return allowed

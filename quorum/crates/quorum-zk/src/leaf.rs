@@ -46,12 +46,15 @@ impl LeafDomain {
     }
 
     pub fn new_ext<E: ExtField>(layer: Layer, tree: Tree) -> Result<Self, Error> {
+        if layer == Layer::Fp4Compact128 && E::LIMBS != 4 {
+            return Err(Error::Parameters);
+        }
         let width = match tree {
             Tree::Main => layer.dimensions::<E>().0,
             Tree::Auxiliary => match layer {
                 Layer::L0 => 12 * E::LIMBS,
                 Layer::L1a | Layer::L1b(_) => 7 * E::LIMBS,
-                Layer::L2 => return Err(Error::Shape),
+                Layer::L2 | Layer::Fp4Compact128 => return Err(Error::Shape),
             },
             Tree::Quotient => (crate::CHUNKS + 1) * E::LIMBS,
             Tree::Fri(round) => E::LIMBS * layer.folds().get(round as usize).ok_or(Error::Shape)?,
@@ -144,7 +147,14 @@ impl LeafKey {
         self.domain
     }
 
+    pub(crate) fn opening_salt(&self, index: u32) -> Option<LeafBlinding> {
+        (self.domain.layer != Layer::Fp4Compact128).then(|| self.blinding(index))
+    }
+
     pub fn blinding(&self, index: u32) -> LeafBlinding {
+        if self.domain.layer == Layer::Fp4Compact128 {
+            return [0; 32];
+        }
         let mut rng = self.key.stream(index);
         if self.domain.layer == Layer::L2 {
             return rng.block();
@@ -172,7 +182,9 @@ impl LeafKey {
             if row.len() != self.domain.width || group.iter().any(|&(_, other)| other != row) {
                 return Err(Error::Shape);
             }
-            out.extend(self.blinding(index));
+            if let Some(s) = self.opening_salt(index) {
+                out.extend(s);
+            }
             out.extend(row.iter().flat_map(|x| x.to_be_bytes()));
         }
         Ok(out)
@@ -247,4 +259,45 @@ impl LeafHasher for K384 {
         bytes.extend(payload.iter().flat_map(|x| x.to_be_bytes()));
         Ok(K384::hash(K384Tag::Leaf, &bytes))
     }
+}
+
+impl LeafHasher for pq_hash::K320 {
+    fn supports(layer: Layer) -> bool {
+        layer == Layer::Fp4Compact128
+    }
+    fn blinded_leaf(
+        tag: u32,
+        index: u32,
+        blinding: LeafBlinding,
+        payload: &[Fp],
+    ) -> Result<Self::Digest, Error> {
+        if blinding != [0; 32] {
+            return Err(Error::Salt);
+        }
+        let mut bytes = Vec::with_capacity(16 + 8 * payload.len());
+        bytes.extend(tag.to_be_bytes());
+        bytes.extend(index.to_be_bytes());
+        bytes.extend((payload.len() as u64).to_be_bytes());
+        bytes.extend(payload.iter().flat_map(|x| x.to_be_bytes()));
+        Ok(Self::hash(K384Tag::Leaf, &bytes))
+    }
+}
+
+#[test]
+fn compact_commitment_is_typed_and_unsalted() {
+    use pq_field::Fp4;
+    use pq_hash::K320;
+    let layer = Layer::Fp4Compact128;
+    let domain = LeafDomain::new_ext::<Fp4>(layer, Tree::Fri(1)).unwrap();
+    let row = [Fp::ONE; 64];
+    let mut bytes = 0x52070401u32.to_be_bytes().to_vec();
+    bytes.extend(9u32.to_be_bytes());
+    bytes.extend(64u64.to_be_bytes());
+    bytes.extend(row.map(Fp::to_be_bytes).as_flattened());
+    let digest = domain.hash::<K320>(9, [0; 32], &row).unwrap();
+    assert_eq!(digest, K384::hash(K384Tag::Leaf, &bytes)[..40]);
+    assert!(domain.hash::<K320>(9, [1; 32], &row).is_err());
+    assert!(domain.hash::<K384>(9, [0; 32], &row).is_err());
+    assert!(LeafDomain::new(layer, Tree::Main).is_err());
+    assert!(LeafDomain::new_ext::<Fp4>(layer, Tree::Fri(2)).is_err());
 }

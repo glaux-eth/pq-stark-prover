@@ -62,6 +62,7 @@ macro_rules! quartic_transcript {
 }
 quartic_transcript!(Poseidon2W12Transcript);
 quartic_transcript!(K384Transcript);
+quartic_transcript!(pq_hash::K320Transcript);
 quartic_transcript!(K384P2Transcript);
 
 /// Coefficients and wire limbs are ordered by increasing basis degree.

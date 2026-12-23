@@ -136,6 +136,81 @@ impl Transcript for K384Transcript {
             >= u32::from(bits)
     }
 }
+/// Compact outer Merkle commitments. Only the digest is truncated.
+/// Fiat-Shamir retains the full 48-byte state and absorbs exactly 40 bytes per root.
+pub type Digest320 = [u8; 40];
+#[derive(Clone, Copy, Debug)]
+pub struct K320;
+impl K320 {
+    pub fn hash(tag: K384Tag, bytes: &[u8]) -> Digest320 {
+        *K384::hash(tag, bytes).first_chunk().unwrap()
+    }
+}
+impl StarkHasher for K320 {
+    type Digest = Digest320;
+    type Transcript = K320Transcript;
+    fn hash_leaf(row: &[Fp]) -> Digest320 {
+        Self::hash(Leaf, &words(row))
+    }
+    fn hash_pair(l: Digest320, r: Digest320) -> Digest320 {
+        Self::hash(Inner, [l, r].as_flattened())
+    }
+    fn encode(d: Digest320, out: &mut Vec<u8>) {
+        out.extend(d)
+    }
+}
+#[derive(Clone)]
+pub struct K320Transcript(K384Transcript);
+impl K320Transcript {
+    pub fn state(&self) -> Digest384 {
+        self.0.state()
+    }
+
+    pub fn absorb_fp4(&mut self, x: Fp4) {
+        self.0.absorb_fp4(x)
+    }
+
+    pub fn absorb_fp4_slice(&mut self, xs: &[Fp4]) {
+        self.0.absorb_fp4_slice(xs)
+    }
+
+    pub fn squeeze_fp4(&mut self) -> Fp4 {
+        self.0.squeeze_fp4()
+    }
+}
+impl Transcript for K320Transcript {
+    type Digest = Digest320;
+    fn init(d: &[u8]) -> Self {
+        Self(K384Transcript::init(d))
+    }
+    fn absorb_bytes(&mut self, b: &[u8]) {
+        self.0.absorb_bytes(b)
+    }
+    fn absorb_fp(&mut self, x: Fp) {
+        self.0.absorb_fp(x)
+    }
+    fn absorb_fp3(&mut self, x: Fp3) {
+        self.0.absorb_fp3(x)
+    }
+    fn absorb_fp_slice(&mut self, xs: &[Fp]) {
+        self.0.absorb_fp_slice(xs)
+    }
+    fn absorb_fp3_slice(&mut self, xs: &[Fp3]) {
+        self.0.absorb_fp3_slice(xs)
+    }
+    fn absorb_digest(&mut self, d: Digest320) {
+        self.0.absorb_bytes(&d)
+    }
+    fn squeeze_fp(&mut self) -> Fp {
+        self.0.squeeze_fp()
+    }
+    fn squeeze_bits(&mut self, bits: u8) -> u32 {
+        self.0.squeeze_bits(bits)
+    }
+    fn valid_nonce(&self, n: u64, bits: u8) -> bool {
+        self.0.valid_nonce(n, bits)
+    }
+}
 /// Layer one keeps the Poseidon2 Merkle tree and uses K384 for Fiat-Shamir.
 #[derive(Clone, Copy, Debug)]
 pub struct Poseidon2K384;
