@@ -18,8 +18,8 @@ use summary::{BLOCKS, TAG, WORDS};
 pub use summary::{MembershipPath, MergeNode, MergeSummary};
 pub use tree::TreePlan;
 pub use wrap::{
-    HEADER_BYTES, MergeL2, MergeWrapAir, OuterProof, PROGRAM_LABEL, STATEMENT_BYTES, decode_node,
-    encode_node, program_id, public_inputs_hash,
+    HEADER_BYTES, K320_HEADER_BYTES, MergeL2, MergeL2K320, MergeWrapAir, OuterProof, PROGRAM_LABEL,
+    STATEMENT_BYTES, WrapKey, decode_node, encode_node, program_id,
 };
 
 // The permutation, ALU and verifier compiler are adapted from the MIT
@@ -311,7 +311,7 @@ impl<E: ExtField> Merge4Air<E> {
     /// The trusted transcript prefix and child root are parameters so that
     /// a code generator can keep them symbolic.
     fn evaluate_slot<F: Field>(
-        &self,
+        geometry: Geometry<F>,
         f: &Frame<'_, F>,
         vk: &[F; 6],
         child_root: &[F; 6],
@@ -325,14 +325,15 @@ impl<E: ExtField> Merge4Air<E> {
             c[i]
         });
         let s = &fixed[CONTROL..OPCODE];
-        schedule::eval(self, vk, child_root, f, s, &mut *emit);
+        schedule::eval::<E, _>(geometry, vk, child_root, f, s, &mut *emit);
         for (j, flags) in ops.iter().enumerate() {
             alu::eval::<F, E>(c, f.next, j, flags, fixed[LITERAL + j], &mut *emit);
         }
         logup::eval::<E, _>(f, &ops, &mut *emit);
     }
     fn evaluate<F: Field>(&self, f: Frame<'_, F>, public: &[F], mut emit: impl FnMut(F)) {
-        self.evaluate_slot(
+        Self::evaluate_slot(
+            Geometry::new(self),
             &f,
             &self.vk.map(F::lift),
             &self.child_root.map(F::lift),

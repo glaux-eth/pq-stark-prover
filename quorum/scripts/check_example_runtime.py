@@ -5,7 +5,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from check_runtime import ADAPTER_SOURCE, EXAMPLE_CONTRACTS, artifacts, code, instructions
+from check_runtime import ADAPTER_SOURCE, CALL_OPS, EXAMPLE_CONTRACTS, NEVER, STORAGE, artifacts, code, instructions
 
 # Pin concrete contracts by source and name. The delegated-owner, direct-slh and
 # direct-leansphincs directories contain only tests, and GoldilocksExt4.sol also
@@ -20,6 +20,10 @@ EXAMPLES = {
     "direct-slh": {"DirectSlhQuorumErc8569Verifier": "DirectSlhQuorumErc8569Verifier.sol"},
     "direct-leansphincs": {
         "DirectLeanSphincsQuorumErc8569Verifier": "DirectLeanSphincsQuorumErc8569Verifier.sol",
+    },
+    "merge-tree-l2": {
+        "MergeTreeL2Verifier": "MergeTreeL2Verifier.sol",
+        "MergeTreeL2AirEval": "MergeTreeL2AirEval.sol",
     },
 }
 EIP170_LIMIT = 24_576
@@ -43,6 +47,26 @@ def executable(name: str, artifact: dict, runtime: bytes) -> Iterator[tuple[int,
         return
     for pc, op, _ in instructions(name, runtime, source_map):
         yield pc, op
+
+
+def check_merge_runtime(name: str, artifact: dict, runtime: bytes, fork: str, source: Path) -> None:
+    """The verifier may only dispatch to the pinned evaluator. Neither contract uses storage."""
+    settings = artifact["metadata"]["settings"]
+    if settings.get("viaIR", False) is not False or settings["evmVersion"] != fork:
+        raise ValueError(f"{name}: wrong compiler settings for {fork}")
+    calls = []
+    for pc, op, location in instructions(name, runtime, artifact["deployedBytecode"]["sourceMap"]):
+        if op in STORAGE | NEVER:
+            raise ValueError(f"{name}: forbidden opcode {op:#x} at {pc}")
+        if op in CALL_OPS:
+            start, length = map(int, location[:2])
+            expression = b"".join(source.read_bytes()[start:start + length].split())
+            if (op != 0xFA or int(location[2]) != artifact["id"]
+                    or not expression.startswith(b"MergeTreeL2AirEval(AIR).evaluate(")):
+                raise ValueError(f"{name}: unexpected call at {pc}")
+            calls.append(pc)
+    if len(calls) != int(name == "MergeTreeL2Verifier"):
+        raise ValueError(f"{name}: wrong number of helper calls")
 
 
 def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
@@ -79,6 +103,10 @@ def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
             for pc, op in executable(path.stem, built, runtime):
                 if op == CLZ:
                     raise ValueError(f"{path}: CLZ opcode at {pc}")
+        if example_dir.name == "merge-tree-l2" and path in required:
+            for fork, built in [("prague", artifact), ("osaka", osaka[path])]:
+                check_merge_runtime(path.stem, built, runtime, fork, example_dir / path.parent.name)
+            print(f"{path.stem}: {len(runtime)} B, 0 storage, 0 MODEXP")
         expected.discard(path.parent.name)
         required.discard(path)
         checked += 1

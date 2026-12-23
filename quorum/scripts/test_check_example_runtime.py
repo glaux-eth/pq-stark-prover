@@ -150,6 +150,27 @@ class ExampleRuntimeChecks(unittest.TestCase):
         )
         self.assertEqual(self.check(example.name), 2)
 
+    def test_merge_dispatch_and_storage(self):
+        source = self.examples / "demo" / "Demo.sol"
+        source.write_text("MergeTreeL2AirEval(AIR).evaluate(args)")
+        artifact = {
+            "id": 0,
+            "metadata": {"settings": {"evmVersion": "prague"}},
+            "deployedBytecode": {"sourceMap": f"0:{source.stat().st_size}:0"},
+        }
+
+        def check(name: str, op: int) -> None:
+            checker.check_merge_runtime(name, artifact, bytes([op]), "prague", source)
+
+        check("MergeTreeL2Verifier", 0xFA)
+        check("MergeTreeL2AirEval", 0)
+        for opcode in (0x54, 0x55, 0x5C, 0x5D, 0xFA, 0xF1):
+            with self.subTest(opcode=opcode), self.assertRaises(ValueError):
+                check("MergeTreeL2AirEval", opcode)
+        source.write_text("staticcall(gas(),5,0,0,0,0)")
+        with self.assertRaisesRegex(ValueError, "unexpected call"):
+            check("MergeTreeL2Verifier", 0xFA)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]

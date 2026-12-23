@@ -346,8 +346,33 @@ pub fn schedule<E: ExtField>(
     Ok((s, Program::compile(&mut t, child, params, &openings)))
 }
 
+/// Keep packing at its original position in the child compiler's instruction stream.
+/// Solidity can provide this value in a register to share code across profiles.
+pub enum LowBits<F> {
+    Pack(usize),
+    Register(F),
+}
+
+/// Geometry-dependent values for native replay and the shared Solidity program.
+pub struct Geometry<F> {
+    pub last_x: F,
+    pub slots: F,
+    pub child_bits: F,
+    pub low: LowBits<F>,
+}
+impl<F: Field> Geometry<F> {
+    pub fn new<E: ExtField>(air: &Merge4Air<E>) -> Self {
+        Self {
+            last_x: F::lift(root(air.slots * air.steps.len()).inv().unwrap()),
+            slots: F::lift(fp(air.slots as u64)),
+            child_bits: F::lift(fp(air.child_bits as u64)),
+            low: LowBits::Pack(air.child_bits),
+        }
+    }
+}
+
 pub fn eval<E: ExtField, F: Field>(
-    air: &Merge4Air<E>,
+    geometry: Geometry<F>,
     vk: &[F; 6],
     child_root: &[F; 6],
     f: &Frame<'_, F>,
@@ -359,13 +384,13 @@ pub fn eval<E: ExtField, F: Field>(
     let k = |v| F::lift(fp(v));
     let one = k(1);
     let a = f.x - one;
-    let b = f.x - F::lift(root(air.slots * air.steps.len()).inv().unwrap());
+    let b = f.x - geometry.last_x;
     let first = one - a * c[175];
     let last = one - b * c[176];
     emit(a * first);
     emit(b * last);
     emit(first * c[174]);
-    emit(n[26] - c[174] - s[END] + last * k(air.slots as u64));
+    emit(n[26] - c[174] - s[END] + last * geometry.slots);
     let out = &c[118..130];
     let absorb = &c[130..136];
     let state = &c[139..145];
@@ -390,7 +415,7 @@ pub fn eval<E: ExtField, F: Field>(
             padding = padding + s[PAD + j] * (absorb[i] - delta(i, j));
         }
         emit(padding);
-        emit(s[DRAW] * (absorb[i] - delta(i, 0) * k(air.child_bits as u64) - delta(i, 1)));
+        emit(s[DRAW] * (absorb[i] - delta(i, 0) * geometry.child_bits - delta(i, 1)));
         emit(
             s[NONCE] * (absorb[i] - delta(i, 0) * k(1 << 56) - delta(i, 1) * k(256) - delta(i, 2)),
         );
@@ -411,7 +436,10 @@ pub fn eval<E: ExtField, F: Field>(
     emit(s[PATH] * (n[13] - c[138] * (one + bit * (c[MAIN_WIDTH + CONSTANT] - one))));
     emit(s[Z] * (out[E::LIMBS - 1] * c[173] - one));
     // Reject the incomplete final interval of the Goldilocks sampler.
-    let low = pack(&c[BITS..BITS + air.child_bits]);
+    let low = match geometry.low {
+        LowBits::Pack(width) => pack(&c[BITS..BITS + width]),
+        LowBits::Register(value) => value,
+    };
     let high = pack(&c[BITS + 32..BITS + 64]);
     emit(s[INDEX] * (out[0] - pack(&c[BITS..BITS + 64])));
     emit(s[INDEX] * (c[137] - low));

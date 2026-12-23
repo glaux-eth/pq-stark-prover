@@ -1,7 +1,7 @@
 //! L2 wrap of a merge-tree root proof for the EVM.
 //!
 //! One verifier slot replays the transparent Poseidon2 root proof. The outer
-//! STARK is the transparent stark-core protocol over twin-Keccak K384, so an
+//! STARK is the transparent stark-core protocol over twin-Keccak K384 or K320, so an
 //! EVM verifier needs only Keccak and Goldilocks arithmetic. The statement is
 //! the root [`MergeNode`]. Its 102 public words are absorbed by both
 //! transcripts and its byte encoding is bound by `publicInputsHash`.
@@ -10,7 +10,7 @@
 //! Like the tree below it, it does not prove signatures or roster membership.
 use super::*;
 use pq_field::Fp4;
-use pq_hash::{K384, keccak256};
+use pq_hash::{K320, K384, StarkHasher, keccak256};
 use quorum_air::encoding::{decode_hash, encode_hash};
 use stark_core::Key;
 
@@ -18,10 +18,11 @@ pub const PROGRAM_LABEL: &[u8] = b"glaux.quorum.merge.l2.v1";
 /// Roster root, action digest, policy word, scheme, count, weight, depth,
 /// both key IDs and the chain value.
 pub const STATEMENT_BYTES: usize = 48 + 32 + 32 + 4 + 4 + 8 + 1 + 48 + 48 + 48;
-/// The statement is followed by the trusted outer fixed root. A verifier
+/// K384 header. The statement is followed by the trusted outer fixed root. A verifier
 /// compares it with its own key before using it as a Merkle root.
 pub const HEADER_BYTES: usize = STATEMENT_BYTES + 48;
-pub type OuterProof = stark_core::Proof<K384, Fp4>;
+pub const K320_HEADER_BYTES: usize = STATEMENT_BYTES + 40;
+pub type OuterProof<H = K384> = stark_core::Proof<H, Fp4>;
 
 /// Booleanity of the 64 shared bit columns and one binding per public word.
 pub(crate) const BINDINGS: usize = 64 + WORDS;
@@ -73,13 +74,14 @@ pub fn decode_node(bytes: &[u8]) -> Result<MergeNode> {
     })
 }
 
-/// keccak256(PROGRAM_ID || statement), absorbed after the outer key prefix.
-pub fn public_inputs_hash(node: &MergeNode) -> [u8; 32] {
-    keccak256(&[&program_id()[..], &encode_node(node)[..]].concat())
+/// Absorbed immediately after the outer prefix. Only the trusted level supplies the key.
+fn public_inputs_hash(node: &MergeNode, child: [Digest; 2]) -> [u8; 32] {
+    let [vk, root] = child.map(encode_hash);
+    keccak256(&[&program_id()[..], &encode_node(node)[..], &vk, &root].concat())
 }
 
 impl Profile {
-    /// Outer K384 parameters. Every profile has exactly three arity-eight
+    /// Outer K384 and K320 parameters. Every profile has exactly three arity-eight
     /// FRI rounds, which the Solidity verifier relies on. Smoke exists only
     /// to exercise the wire and the on-chain replay. See scaling::l2_bits.
     pub(crate) fn outer(self) -> Params {
@@ -125,14 +127,14 @@ impl MergeWrapAir<'_> {
     /// The trusted child prefix, child fixed root and statement words are
     /// parameters so that the code generator can keep them symbolic.
     pub(crate) fn evaluate<F: Field>(
-        inner: &Merge4Air<Fp4>,
+        geometry: Geometry<F>,
         f: &Frame<'_, F>,
         public: &[F],
         vk: &[F; 6],
         child_root: &[F; 6],
         emit: &mut impl FnMut(F),
     ) {
-        inner.evaluate_slot(f, vk, child_root, &mut *emit);
+        Slot::evaluate_slot(geometry, f, vk, child_root, &mut *emit);
         let c = f.current;
         let one = F::lift(Fp::ONE);
         for &bit in &c[BITS..MAIN_WIDTH] {
@@ -160,7 +162,7 @@ impl Air<Fp4> for MergeWrapAir<'_> {
     fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, mut emit: impl FnMut(F)) {
         let public: [F; WORDS] = core::array::from_fn(|i| F::lift(f.public[i]));
         Self::evaluate(
-            self.inner,
+            Geometry::new(self.inner),
             &f,
             &public,
             &self.inner.vk.map(F::lift),
@@ -184,12 +186,44 @@ impl Air<Fp4> for MergeWrapAir<'_> {
 /// Trusted L2 key for one root depth. It is derived from the root level,
 /// never from a proof. A different depth has a different fixed root, outer
 /// transcript prefix, child prefix and child fixed root.
-pub struct MergeL2 {
+pub type MergeL2 = WrapKey<K384>;
+pub type MergeL2K320 = WrapKey<K320>;
+
+pub struct WrapKey<H: StarkHasher> {
     pub(crate) inner: Merge4Air<Fp4>,
-    pub(crate) cache: PreprocessedCommit<K384>,
+    pub(crate) cache: PreprocessedCommit<H>,
 }
 
-impl MergeL2 {
+macro_rules! deployment {
+    ($key:ty) => {
+        impl $key {
+            /// Outer state immediately before publicInputsHash.
+            pub fn prefix(&self) -> Result<[u8; 48]> {
+                Ok(self.key().prefix_ext::<MergeWrapAir<'_>, Fp4>()?.state())
+            }
+
+            /// Immutable constructor input for MergeTreeL2Verifier, separate from the wire.
+            pub fn deployment_key(&self) -> Result<Vec<u8>> {
+                let mut out = vec![
+                    self.depth(),
+                    (self.rows() * self.key().params.blowup).ilog2() as u8,
+                    self.fixed_root().len() as u8,
+                ];
+                out.extend(self.prefix()?);
+                out.extend(self.fixed_root());
+                out.extend(self.child_key().map(encode_hash).concat());
+                Ok(out)
+            }
+        }
+    };
+}
+deployment!(MergeL2);
+deployment!(MergeL2K320);
+
+impl<const N: usize, H: StarkHasher<Digest = [u8; N]>> WrapKey<H>
+where
+    H::Transcript: ExtTranscript<Fp4>,
+{
     /// Mirror [`Level::parent`] with a single slot and the outer hash.
     pub fn new(root: &Level<Fp4>) -> Result<Self> {
         let child = &root.air;
@@ -200,7 +234,7 @@ impl MergeL2 {
         let (steps, program) = schedule(profile.period(), key, child)?;
         let depth = child.depth + 1;
         let fixed = fixed_table(depth, vk, child_root, &steps, &program)?;
-        let cache = PreprocessedCommit::<K384>::new_ext::<MergeWrapAir<'_>, Fp4>(
+        let cache = PreprocessedCommit::<H>::new_ext::<MergeWrapAir<'_>, Fp4>(
             steps.len(),
             profile.outer(),
             columns(&fixed),
@@ -220,15 +254,27 @@ impl MergeL2 {
         Ok(Self { inner, cache })
     }
 
+    /// Hash the independently expected statement with this trusted specialization.
+    pub fn public_inputs_hash(&self, node: &MergeNode) -> [u8; 32] {
+        public_inputs_hash(node, self.child_key())
+    }
+
     fn air(&self, node: &MergeNode) -> MergeWrapAir<'_> {
         MergeWrapAir {
             inner: &self.inner,
-            hash: public_inputs_hash(node),
+            hash: self.public_inputs_hash(node),
         }
     }
-    /// The merge levels reject a zero scheme identifier natively.
+    /// The L2 verifier accepts full four-way trees. Padded trees stay native.
     fn check(&self, node: &MergeNode) -> Result<()> {
-        if node.summary.depth != self.depth() || node.summary.scheme_id == 0 {
+        let s = &node.summary;
+        let count = 4u32.pow(self.depth().into());
+        if s.depth != self.depth()
+            || s.scheme_id == 0
+            || s.signer_count != count
+            || !(u64::from(count)..=u64::from(count) * u64::from(u32::MAX))
+                .contains(&s.total_weight)
+        {
             return Err(Error::Shape);
         }
         Ok(())
@@ -241,17 +287,13 @@ impl MergeL2 {
     pub fn profile(&self) -> Profile {
         self.inner.profile
     }
-    pub fn key(&self) -> Key<K384> {
+    pub fn key(&self) -> Key<H> {
         self.cache.key()
     }
     pub fn rows(&self) -> usize {
         self.cache.key().n
     }
-    /// Outer transcript state immediately before `publicInputsHash`.
-    pub fn prefix(&self) -> Result<[u8; 48]> {
-        Ok(self.cache.key().prefix_ext::<MergeWrapAir<'_>, Fp4>()?.state())
-    }
-    pub fn fixed_root(&self) -> [u8; 48] {
+    pub fn fixed_root(&self) -> [u8; N] {
         self.cache.key().root.unwrap()
     }
     /// Transcript prefix and fixed root of the wrapped root level.
@@ -261,15 +303,15 @@ impl MergeL2 {
 
     /// Replay one root proof. An invalid proof or a different statement
     /// yields an unsatisfied trace and a constraint error.
-    pub fn prove(&self, node: &MergeNode, proof: &MergeProof<Fp4>) -> Result<OuterProof> {
+    pub fn prove(&self, node: &MergeNode, proof: &MergeProof<Fp4>) -> Result<OuterProof<H>> {
         self.check(node)?;
         let trace = self.inner.trace([*node; 4], Some([proof; 4]))?;
-        stark_core::prove_ext::<_, K384, Fp4>(&self.air(node), &self.cache, &node.public()?, trace)
+        stark_core::prove_ext::<_, H, Fp4>(&self.air(node), &self.cache, &node.public()?, trace)
     }
     /// Supply the independently expected statement.
-    pub fn verify(&self, node: &MergeNode, proof: &OuterProof) -> Result<()> {
+    pub fn verify(&self, node: &MergeNode, proof: &OuterProof<H>) -> Result<()> {
         self.check(node)?;
-        stark_core::verify_ext::<_, K384, Fp4>(
+        stark_core::verify_ext::<_, H, Fp4>(
             &self.air(node),
             &self.cache.key(),
             &node.public()?,
@@ -277,8 +319,8 @@ impl MergeL2 {
         )
     }
 
-    /// Statement, fixed root, then the stark-core K384 multiproof.
-    pub fn to_evm_wire(&self, node: &MergeNode, proof: &OuterProof) -> Result<Vec<u8>> {
+    /// Statement, fixed root, then the stark-core multiproof.
+    pub fn to_evm_wire(&self, node: &MergeNode, proof: &OuterProof<H>) -> Result<Vec<u8>> {
         self.check(node)?;
         let key = self.cache.key();
         let mut out = encode_node(node).to_vec();
@@ -288,15 +330,17 @@ impl MergeL2 {
     }
     /// Checks the layout, canonical limbs, nonce and commitments. Call
     /// [`Self::verify`] for the AIR and FRI checks.
-    pub fn from_evm_wire(&self, bytes: &[u8]) -> Result<(MergeNode, OuterProof)> {
-        let (statement, rest) = bytes.split_at_checked(STATEMENT_BYTES).ok_or(Error::Shape)?;
-        let (root, body) = rest.split_at_checked(48).ok_or(Error::Shape)?;
+    pub fn from_evm_wire(&self, bytes: &[u8]) -> Result<(MergeNode, OuterProof<H>)> {
+        let (statement, rest) = bytes
+            .split_at_checked(STATEMENT_BYTES)
+            .ok_or(Error::Shape)?;
+        let (root, body) = rest.split_at_checked(N).ok_or(Error::Shape)?;
         let node = decode_node(statement)?;
         self.check(&node)?;
         if root != self.fixed_root() {
             return Err(Error::Shape);
         }
-        let proof = OuterProof::from_multiproof_bytes(
+        let proof = OuterProof::<H>::from_multiproof_bytes(
             &self.air(&node),
             &self.cache.key(),
             &node.public()?,
@@ -345,7 +389,10 @@ mod tests {
         assert_eq!(count, <MergeWrapAir<'_> as Air<Fp4>>::NUM_CONSTRAINTS);
         assert_eq!(count, 403);
         assert_eq!(ood_len_ext::<MergeWrapAir<'_>, Fp4>(), 412);
-        assert_eq!(l2.air(&node).public_inputs_hash(), Some(public_inputs_hash(&node)));
+        assert_eq!(
+            l2.air(&node).public_inputs_hash(),
+            Some(public_inputs_hash(&node, l2.child_key()))
+        );
         for profile in [Profile::Smoke, Profile::Compact, Profile::Research] {
             let p = profile.outer();
             // Three arity-eight rounds, deduplicated draws and a query
@@ -376,9 +423,55 @@ mod tests {
         }
         let mut other = node;
         other.summary.signer_count += 1;
-        assert_ne!(public_inputs_hash(&node), public_inputs_hash(&other));
-        let preimage = [&program_id()[..], &bytes[..]].concat();
-        assert_eq!(public_inputs_hash(&node), keccak256(&preimage));
+        let mut key = [[Fp::ZERO; 6]; 2];
+        let hash = public_inputs_hash(&node, key);
+        assert_ne!(hash, public_inputs_hash(&other, key));
+        for i in 0..2 {
+            key[i][0] = Fp::ONE;
+            assert_ne!(hash, public_inputs_hash(&node, key));
+            key[i][0] = Fp::ZERO;
+        }
+        let preimage = [&program_id()[..], &bytes[..], &[0; 96]].concat();
+        assert_eq!(hash, keccak256(&preimage));
+    }
+
+    /// Rebuild the deployment inputs from the Rust levels. A fixture and
+    /// its own saved key alone cannot detect compiler scheduling drift.
+    #[test]
+    fn deployed_fixtures() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/quorum");
+        for (profile, count) in [
+            (Profile::Smoke, 16),
+            (Profile::Smoke, 64),
+            (Profile::Compact, 16),
+        ] {
+            let level = TreePlan::new(count)
+                .unwrap()
+                .verifier::<Fp4>(profile)
+                .unwrap();
+            macro_rules! check {
+                ($key:ty) => {{
+                    let key = <$key>::new(&level).unwrap();
+                    let stem = format!(
+                        "merge-{}-c{count}-k{}",
+                        profile.name(),
+                        8 * key.fixed_root().len()
+                    );
+                    let read =
+                        |ext: &str| std::fs::read(dir.join(format!("{stem}.{ext}"))).unwrap();
+                    assert_eq!(key.deployment_key().unwrap(), read("vk"), "{stem}");
+                    let bytes = read("bin");
+                    let node = key.verify_wire(&bytes).unwrap();
+                    assert_eq!(node.summary.signer_count as usize, count);
+                    let (_, proof) = key.from_evm_wire(&bytes).unwrap();
+                    assert_eq!(key.to_evm_wire(&node, &proof).unwrap(), bytes);
+                }};
+            }
+            check!(MergeL2K320);
+            if profile == Profile::Smoke && count == 16 {
+                check!(MergeL2);
+            }
+        }
     }
 
     /// A real C16 tree under the Smoke profile. This exercises the replay
@@ -451,6 +544,18 @@ mod tests {
         let mut bad = wire.clone();
         bad[ood..ood + 8].fill(0xff);
         assert_eq!(l2.verify_wire(&bad).unwrap_err(), Error::Shape);
+
+        let k320 = MergeL2K320::new(&level).unwrap();
+        let short = k320.prove(&node, &proof).unwrap();
+        let short_wire = k320.to_evm_wire(&node, &short).unwrap();
+        assert_eq!(k320.verify_wire(&short_wire).unwrap(), node);
+        assert!(short_wire.len() as u64 <= scaling::l2_k320_wire_bound(Profile::Smoke));
+        assert_eq!(
+            short_wire[STATEMENT_BYTES..K320_HEADER_BYTES],
+            k320.fixed_root()
+        );
+        assert!(l2.verify_wire(&short_wire).is_err());
+        assert!(k320.verify_wire(&wire).is_err());
 
         // A key for another depth rejects the same wire.
         let base = Level::<Fp4>::base(Profile::Smoke).unwrap();

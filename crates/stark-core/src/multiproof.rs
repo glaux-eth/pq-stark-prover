@@ -1,9 +1,10 @@
-//! K384 wire codec. Transcript order is restored after expanding each tree.
+//! Wire codec for fixed byte digests (K384 and K320). Transcript order is restored after expanding each tree.
 //! Positions and lengths are implicit. Sorting occurs after the coset rotation
 //! or FRI reduction, so two draws can share a leaf in a later round.
 use super::*;
 use alloc::collections::BTreeMap;
-use pq_hash::{K384, k384::Digest384};
+#[cfg(test)]
+use pq_hash::K384;
 
 fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
     let (v, rest) = bytes.split_first_chunk().ok_or(Error::Shape)?;
@@ -13,8 +14,8 @@ fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
 fn extensions<E: ExtField>(bytes: &mut &[u8], len: usize) -> Result<Vec<E>> {
     (0..len).map(|_| E::read(bytes)).collect()
 }
-struct TreeSpec {
-    root: Digest384,
+struct TreeSpec<const N: usize> {
+    root: [u8; N],
     width: usize,
     size: usize,
     ids: Vec<usize>,
@@ -41,9 +42,13 @@ pub(crate) fn encode_layer<H: StarkHasher>(
     }
 }
 
-impl TreeSpec {
+impl<const N: usize> TreeSpec<N> {
     // Encode leaves followed by only missing siblings, in ascending order at each level.
-    fn encode(&self, openings: &[&Opening<K384>], out: &mut Vec<u8>) -> Result<()> {
+    fn encode<H: StarkHasher<Digest = [u8; N]>>(
+        &self,
+        openings: &[&Opening<H>],
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
         let mut layer = BTreeMap::new();
         for (&id, &o) in self.ids.iter().zip(openings) {
             o.check(self.root, self.width, id, self.size)?;
@@ -56,7 +61,10 @@ impl TreeSpec {
         encode_layer(self.size.ilog2(), layer, out);
         Ok(())
     }
-    fn decode(&self, bytes: &mut &[u8]) -> Result<Vec<Opening<K384>>> {
+    fn decode<H: StarkHasher<Digest = [u8; N]>>(
+        &self,
+        bytes: &mut &[u8],
+    ) -> Result<Vec<Opening<H>>> {
         let mut leaves = BTreeMap::new();
         for &i in &self.ids {
             leaves.entry(i).or_insert_with(|| Opening {
@@ -70,7 +78,7 @@ impl TreeSpec {
                 o.row
                     .push(Fp::from_be_bytes_checked(take(bytes)?).ok_or(Error::Shape)?);
             }
-            layer.insert(i, K384::hash_leaf(&o.row));
+            layer.insert(i, H::hash_leaf(&o.row));
         }
         for h in 0..self.size.ilog2() {
             let mut next = BTreeMap::new();
@@ -79,7 +87,7 @@ impl TreeSpec {
                     e.insert(take(bytes)?);
                 }
                 if i & 1 == 0 || !next.contains_key(&(i / 2)) {
-                    next.insert(i / 2, K384::hash_pair(layer[&(i & !1)], layer[&(i | 1)]));
+                    next.insert(i / 2, H::hash_pair(layer[&(i & !1)], layer[&(i | 1)]));
                 }
             }
             for (&i, o) in &mut leaves {
@@ -119,7 +127,7 @@ fn streamed_payload_matches_k384_codec() {
     let payload = stream.multiproof(&spec.ids, |i| &rows[i]).unwrap();
     assert_eq!(payload, expected);
     let mut input = payload.as_slice();
-    let decoded = spec.decode(&mut input).unwrap();
+    let decoded = spec.decode::<K384>(&mut input).unwrap();
     assert!(input.is_empty());
     for (got, want) in decoded.iter().zip(openings) {
         assert_eq!(got.row, want.row);
@@ -127,11 +135,11 @@ fn streamed_payload_matches_k384_codec() {
     }
 }
 
-impl<E: ExtField> Proof<K384, E>
+impl<const N: usize, H: StarkHasher<Digest = [u8; N]>, E: ExtField> Proof<H, E>
 where
-    pq_hash::K384Transcript: ExtTranscript<E>,
+    H::Transcript: ExtTranscript<E>,
 {
-    fn trees<A: Air<E>>(&self, air: &A, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
+    fn trees<A: Air<E>>(&self, air: &A, key: &Key<H>, public: &[Fp]) -> Result<Vec<TreeSpec<N>>> {
         let p = key.params;
         let (mut t, _) = key.start::<A, E>(air, public, self.main)?;
         if !p.dedup_queries
@@ -190,7 +198,7 @@ where
     pub fn to_multiproof_bytes<A: Air<E>>(
         &self,
         air: &A,
-        key: &Key<K384>,
+        key: &Key<H>,
         public: &[Fp],
     ) -> Result<Vec<u8>> {
         let trees = self.trees(air, key, public)?;
@@ -225,7 +233,7 @@ where
     /// Checks the wire, nonce and commitments. Call verify for the AIR and FRI checks.
     pub fn from_multiproof_bytes<A: Air<E>>(
         air: &A,
-        key: &Key<K384>,
+        key: &Key<H>,
         public: &[Fp],
         mut bytes: &[u8],
     ) -> Result<Self> {
@@ -246,7 +254,7 @@ where
         let mut cols = proof
             .trees(air, key, public)?
             .iter()
-            .map(|t| t.decode(&mut bytes).map(Vec::into_iter))
+            .map(|t| t.decode::<H>(&mut bytes).map(Vec::into_iter))
             .collect::<Result<Vec<_>>>()?;
         if !bytes.is_empty() {
             return Err(Error::Shape);

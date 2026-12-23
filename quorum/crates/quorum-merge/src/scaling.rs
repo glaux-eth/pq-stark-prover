@@ -209,6 +209,67 @@ pub fn merge_bits(profile: Profile, depth: u32) -> Option<f64> {
     Some(soundness_bits_johnson(&layers, lookup))
 }
 
+type L2 = crate::MergeWrapAir<'static>;
+
+/// Transparent tree plus one actual wrap, excluding signature authentication.
+pub fn l2_bits(profile: Profile, depth: u32) -> Option<f64> {
+    if !(1..=7).contains(&depth) {
+        return None;
+    }
+    let p = profile.outer();
+    let outer = JohnsonLayer {
+        rows: profile.period() as u64,
+        blowup: p.blowup as u64,
+        queries: p.queries as u32,
+        grinding: p.grinding.into(),
+        max_degree: L2::MAX_DEGREE as u64,
+        constraints: L2::NUM_CONSTRAINTS as u64,
+        ood_openings: ood_len_ext::<L2, Fp4>() as u64,
+        final_len: p.final_len as u64,
+        fri_arity: p.arity as u64,
+    };
+    let mut layers = vec![(outer, 1)];
+    for height in 1..=depth {
+        layers.push((merge_layer(profile, height == 1), 4u64.pow(depth - height)));
+    }
+    let lookup = layers
+        .iter()
+        .map(|(l, n)| u128::from(64 * l.rows * n))
+        .sum();
+    Some(soundness_bits_johnson(&layers, lookup))
+}
+
+/// Seven sorted multiproofs including the statement and fixed root.
+/// At most min(q, 2^h) prefixes are occupied at distance h from the root.
+pub fn l2_wire_bound(profile: Profile) -> u64 {
+    wrap_bound(profile, 48)
+}
+
+pub fn l2_k320_wire_bound(profile: Profile) -> u64 {
+    wrap_bound(profile, 40)
+}
+
+fn wrap_bound(profile: Profile, digest: usize) -> u64 {
+    let p = profile.outer();
+    let d = (profile.period() * p.blowup).ilog2();
+    let mut bytes =
+        crate::STATEMENT_BYTES + 7 * digest + 32 * (ood_len_ext::<L2, Fp4>() + p.final_len) + 8;
+    for (depth, width) in [
+        (d, L2::MAIN_COLS),
+        (d, L2::PREP_COLS),
+        (d, 4 * L2::AUX_COLS),
+        (d, 4 * (L2::MAX_DEGREE - 1)),
+        (d - 3, 32),
+        (d - 6, 32),
+        (d - 9, 32),
+    ] {
+        let occupied = |h: u32| p.queries.min(1 << h);
+        let siblings: usize = (0..depth).map(|h| 2 * occupied(h) - occupied(h + 1)).sum();
+        bytes += 8 * width * p.queries + digest * siblings;
+    }
+    bytes as u64
+}
+
 /// Planning allowance for streamed cosets. Two working matrices, resident
 /// commitment trees and space for FRI data, trees and folding scratch.
 fn memory(l: JohnsonLayer, main: u64, aux: u64, trees: u64) -> u64 {
@@ -331,6 +392,9 @@ mod tests {
             assert!(merge_bits(Profile::Compact, d).unwrap() >= 128.);
             assert!(merge_bits(Profile::Research, d).unwrap() >= 160.);
             assert!(merge_bits(Profile::Smoke, d).unwrap() < 128.);
+            assert!(l2_bits(Profile::Smoke, d).unwrap() < 128.);
+            assert!(l2_bits(Profile::Compact, d).unwrap() >= 128.);
+            assert!(l2_bits(Profile::Research, d).unwrap() >= 160.);
         }
     }
     #[test]
