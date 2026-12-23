@@ -46,6 +46,13 @@ pub(crate) const TOTAL: usize = keccak::CONSTRAINTS
 #[cfg(test)]
 pub(crate) const DIGIT_SUM: usize =
     keccak::CONSTRAINTS + REGISTERS + PADDING + SEED + ADDRESS + STEP + 1;
+/// Position of the first public digest word.
+#[cfg(test)]
+pub(crate) const DIGEST_AT: usize = TOTAL - BINDING - INDEX - 8;
+/// Position of the first output word. Output word `w` sits at `OUTPUT_AT + 2 * w` and the
+/// calendar seed word `w` right after it.
+#[cfg(test)]
+pub(crate) const OUTPUT_AT: usize = TOTAL - BINDING;
 
 const fn le_words<const N: usize>(bytes: &[u8]) -> [u64; N] {
     let mut out = [0; N];

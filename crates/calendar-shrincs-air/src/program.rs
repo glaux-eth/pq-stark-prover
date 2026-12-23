@@ -111,21 +111,39 @@ pub(crate) enum Op {
     /// `keccak256(r || fallback_pk || FRAME || "CALSHR01" || digest)`.
     Message,
     /// WOTS+C digit hash over the public digest or over the previous output.
-    Digit { adrs: Adrs, public: bool },
+    Digit {
+        adrs: Adrs,
+        public: bool,
+    },
     /// One of the 250 chain slots of a WOTS+C proof.
-    Chain { adrs: Adrs, first: bool },
+    Chain {
+        adrs: Adrs,
+        first: bool,
+    },
     /// One of the seven blocks compressing the 40 chain tips.
-    Compress { adrs: Adrs, block: usize },
+    Compress {
+        adrs: Adrs,
+        block: usize,
+    },
     /// Merkle parent at level `z`. The first level loads the leaf index.
     Climb {
         adrs: Adrs,
         z: u64,
         load: Option<[u64; 5]>,
     },
-    ForsLeaf { adrs: Adrs, tree: u64 },
-    ForsNode { adrs: Adrs, z: u64 },
+    ForsLeaf {
+        adrs: Adrs,
+        tree: u64,
+    },
+    ForsNode {
+        adrs: Adrs,
+        z: u64,
+    },
     /// One of the three blocks compressing the 17 FORS roots.
-    ForsRoots { adrs: Adrs, block: usize },
+    ForsRoots {
+        adrs: Adrs,
+        block: usize,
+    },
 }
 
 fn climb(ops: &mut Vec<Op>, adrs: Adrs, index: [u64; 5], height: u64) {

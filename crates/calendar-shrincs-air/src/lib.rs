@@ -40,7 +40,10 @@
 //!
 //! This is an unaudited research prototype of a non-NIST scheme. The fast path is
 //! stateful: the proof shows that one signature verifies and says nothing about one-time
-//! leaf reuse, which the signer and the consuming contract must still prevent.
+//! leaf reuse, which the signer and the consuming contract must still prevent. The epoch,
+//! replica and leaf are witness bits, so a proof does not reveal them.
+//!
+//! `docs/calendar-shrincs-l0-air.md` gives the column and constraint breakdown.
 #![forbid(unsafe_code)]
 
 use air::Field;
@@ -274,10 +277,13 @@ impl<A: CalendarPath> Program<A> {
         self.cache.key()
     }
 
-    /// Algebraic witness of an envelope that the reference verifier accepts.
+    /// Algebraic witness of an envelope of this path that the reference verifier accepts.
     pub fn trace(&self, instance: &Instance, signature: &[u8]) -> Result<Columns<Fp>> {
         if instance.mode != A::MODE {
             return Err(Error::Shape);
+        }
+        if signature.first() != Some(&A::MODE) {
+            return Err(Error::Witness);
         }
         verify_envelope(&instance.public_key(), &instance.digest, signature)
             .map_err(|_| Error::Witness)?;
