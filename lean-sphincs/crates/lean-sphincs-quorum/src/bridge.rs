@@ -68,6 +68,11 @@ pub enum QuorumError {
         signer_index: u8,
         error: stark_core::Error,
     },
+    /// The submitted L0 proof does not use `Profile::Recursive`.
+    UnsupportedL0Profile {
+        signer_index: u8,
+        profile: Profile,
+    },
     L0PublicInputsMismatch,
     BridgeDigestMismatch,
     ThresholdNotMet {
@@ -330,6 +335,9 @@ impl SignerBinding {
 
     /// Generate a real `lean-sphincs-air` L0 STARK proof for this bound signer
     /// (`Profile::Initial` 72 queries or `Profile::Recursive` 84 queries).
+    ///
+    /// `QuorumBridgeVerifier` accepts only `Profile::Recursive`. The initial
+    /// profile is for standalone L0 measurements.
     pub fn prove_l0(
         &self,
         signature: &[u8; LEAN_SIG_LEN],
@@ -375,6 +383,8 @@ pub enum SignatureClaim {
     /// Raw 6,772-byte `leanSPHINCS-160` signature verified via `lean-sphincs-core`.
     RawSignature(Box<[u8; LEAN_SIG_LEN]>),
     /// Real `lean-sphincs-air` L0 STARK proof verified via `LeanSphincsL0Transcript::replay_profile`.
+    /// The submitter declares `profile`, so the verifier rejects anything but
+    /// `Profile::Recursive`, the only profile `L1a` can fold.
     L0Proof {
         profile: Profile,
         proof: Box<LeanSphincsProof>,
@@ -610,6 +620,15 @@ impl QuorumBridgeVerifier {
                     }
                 }
                 SignatureClaim::L0Proof { profile, proof } => {
+                    // An untrusted submitter must not select the query budget.
+                    // The 72-query initial profile gives a four-layer union
+                    // below 96 bits, and L1a verifies only 84-query proofs.
+                    if *profile != Profile::Recursive {
+                        return Err(QuorumError::UnsupportedL0Profile {
+                            signer_index: binding.signer_index,
+                            profile: *profile,
+                        });
+                    }
                     LeanSphincsL0Transcript::replay_profile(*profile, &binding.l0_statement, proof)
                         .map_err(|error| QuorumError::L0ProofFailed {
                             signer_index: binding.signer_index,
@@ -677,6 +696,10 @@ impl QuorumBridgeVerifier {
 
     /// Re-verify all structural, membership, strict ordering, L1a group summary,
     /// threshold, and digest invariants of a `QuorumCertificate`.
+    ///
+    /// **This does not authorize anything.** A certificate carries no signatures
+    /// or L0 proofs, and anyone who knows the roster can build one that passes.
+    /// For an untrusted source, call [`Self::build_and_verify`] on the approvals.
     pub fn verify_certificate(certificate: &QuorumCertificate) -> Result<(), QuorumError> {
         let (roster_root, policy) = certificate.statement.validate()?;
         if certificate.bindings.is_empty() {

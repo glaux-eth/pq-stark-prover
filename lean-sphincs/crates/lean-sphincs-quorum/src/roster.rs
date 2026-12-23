@@ -1,10 +1,10 @@
 //! Deterministic Poseidon2-W12 sorted roster tree for 40-byte `leanSPHINCS-160`
 //! public keys (`SCHEME_ID = 0x02`).
 //!
-//! Every sponge invocation uses dedicated `0x514c020*` domain tags and absorbs
-//! `SCHEME_ID_LEAN_SPHINCS` (`0x02`) explicitly, guaranteeing algebraic domain
-//! separation from the `SLH-DSA-SHA2-128s` (`SCHEME_ID = 0x01`, `0x514b020*`)
-//! 32-byte roster tree in `quorum-air`.
+//! Every sponge invocation places a dedicated `0x514c020*` domain tag in the
+//! capacity, separating it from the `SLH-DSA-SHA2-128s` (`SCHEME_ID = 0x01`,
+//! `0x514b020*`) 32-byte roster tree in `quorum-air`. Key IDs and leaves also
+//! absorb `SCHEME_ID_LEAN_SPHINCS` (`0x02`). Internal nodes rely on the tag.
 
 use alloc::vec::Vec;
 use pq_field::Fp;

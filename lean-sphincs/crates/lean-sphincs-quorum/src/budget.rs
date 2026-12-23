@@ -41,7 +41,32 @@ pub const DIRECT_RAW_SIG_EXEC_GAS: u64 = 91_330;
 pub const DIRECT_WRAPPER_FIXED_GAS: u64 = 1_200;
 pub const DIRECT_WRAPPER_PER_SIGNER_GAS: u64 = 102_084;
 
-/// Measured blinded `Fp3` `Zero-DKG Quorum` (`v0.5.1`) EVM execution & wire figures.
+/// Static `KECCAK256` opcode gas, excluding memory expansion.
+const fn keccak256_gas(input_bytes: u64) -> u64 {
+    30 + 6 * input_bytes.div_ceil(32)
+}
+
+/// Modeled `KECCAK256` opcode gas behind the 928 permutations per direct signer:
+/// the 900 signature hashes of `lean_sphincs_core::verify` by input length, then
+/// the 41-byte roster leaf and seven 64-byte roster nodes.
+pub const DIRECT_KECCAK256_GAS_PER_SIGNER: u64 = keccak256_gas(120)
+    + 17 * keccak256_gas(62)
+    + 170 * keccak256_gas(82)
+    + keccak256_gas(382)
+    + 3 * keccak256_gas(66)
+    + 675 * keccak256_gas(62)
+    + 3 * keccak256_gas(842)
+    + 30 * keccak256_gas(82)
+    + keccak256_gas(41)
+    + 7 * keccak256_gas(64);
+
+/// Worst-case `Fp3` L2 multiproof hashing (`quorum/docs/soundness-128bit-under-128kib.md`).
+pub const STARK_FP3_MERKLE_PERMUTATIONS: u64 = 3_370;
+pub const STARK_FP3_MERKLE_KECCAK256_GAS: u64 = 174_024;
+
+/// Blinded `Fp3` `Zero-DKG Quorum` (`v0.5.1`) EVM execution & wire figures, measured
+/// on the `SLH-DSA` (`SCHEME_ID = 0x01`) capacity-16 fixture. `leanSPHINCS-160` has no
+/// L2 wrapper or EVM verifier yet, so its budgets reuse them as projections.
 pub const STARK_FP3_WIRE_BYTES: usize = 103_993;
 pub const STARK_FP3_EXECUTE_CALLDATA_BYTES: usize = 104_388;
 pub const STARK_FP3_VERIFY_EXEC_GAS: u64 = 3_110_749;
@@ -115,11 +140,12 @@ pub struct RecursionBudget {
     pub controller_calldata_bytes: usize,
     pub signed_rlp_tx_bytes: usize,
     pub fits_128kib_gossip: bool,
-    /// Measured EVM verification gas (`None` where an `Fp4` EVM verifier is not yet deployed).
+    /// EVM verification gas projected from the `SLH-DSA` `Fp3` fixture (`None` for `Fp4`,
+    /// which has no EVM verifier).
     pub verify_execution_gas: Option<u64>,
-    /// Measured controller `execute` gas including verification (`None` for unbuilt `Fp4`).
+    /// Controller `execute` gas including verification, projected from the same fixture.
     pub controller_execution_gas: Option<u64>,
-    /// Worst-case total tx gas (exact for measured `Fp3`; EIP-7623 calldata floor lower bound for `Fp4`).
+    /// Projected worst-case total tx gas (EIP-7623 calldata floor lower bound for `Fp4`).
     pub worst_case_tx_gas: u64,
 }
 
@@ -484,6 +510,9 @@ pub struct Eip8563Projection {
 ///
 /// Each signature runs exactly `VERIFY_PERMUTATIONS = 920` Keccak-f[1600]
 /// permutations, plus 8 Merkle Keccak hashes per signer in the direct wrapper.
+/// The model replaces `DIRECT_KECCAK256_GAS_PER_SIGNER` and holds all other
+/// execution gas at its Prague value. Above about 43 gas per permutation the
+/// contract is better off keeping `KECCAK256`, so the projection stops there.
 /// Because Prague/Osaka direct execution is already below 24 gas per calldata
 /// byte, lowering execution gas via `EIP-8563` leaves the EIP-7623 worst-case
 /// transaction gas unchanged.
@@ -492,11 +521,11 @@ pub fn eip8563_direct_projection(k: usize, keccak_f_gas_per_perm: u64) -> Eip856
     // 920 permutations per signature + 8 Merkle-tree Keccak calls per signer.
     let perms_per_signer = (VERIFY_PERMUTATIONS as u64) + 8;
     let total_perms = (k as u64) * perms_per_signer;
-    // Non-Keccak EVM glue (control flow, WOTS/FORS indexing, ABI decode) bounded below by
-    // the measured Prague execution gas when keccak_f_gas_per_perm is high.
-    let glue_gas = DIRECT_WRAPPER_FIXED_GAS + (k as u64) * 20_000;
-    let projected_execution_gas =
-        (total_perms * keccak_f_gas_per_perm + glue_gas).min(base.execution_gas);
+    let keccak256_gas = (k as u64) * DIRECT_KECCAK256_GAS_PER_SIGNER;
+    let hashing_gas = total_perms
+        .saturating_mul(keccak_f_gas_per_perm)
+        .min(keccak256_gas);
+    let projected_execution_gas = base.execution_gas - keccak256_gas + hashing_gas;
     let standard = BASE_TX_GAS
         + COLD_VERIFIER_ACCESS_GAS
         + STANDARD_GAS_PER_NONZERO_BYTE * (base.calldata_bytes as u64)
@@ -512,4 +541,17 @@ pub fn eip8563_direct_projection(k: usize, keccak_f_gas_per_perm: u64) -> Eip856
         prague_worst_case_tx_gas: base.worst_case_tx_gas,
         floor_still_binds: base.eip7623_floor_gas >= standard,
     }
+}
+
+/// Project the `Fp3` STARK `execute` transaction gas when a hypothetical
+/// `KECCAKF1600` opcode replaces `KECCAK256` in L2 multiproof authentication.
+pub fn eip8563_stark_fp3_tx_gas(keccak_f_gas_per_perm: u64) -> u64 {
+    let hashing_gas = STARK_FP3_MERKLE_PERMUTATIONS
+        .saturating_mul(keccak_f_gas_per_perm)
+        .min(STARK_FP3_MERKLE_KECCAK256_GAS);
+    let execution_gas = STARK_FP3_EXECUTE_EXEC_GAS - STARK_FP3_MERKLE_KECCAK256_GAS + hashing_gas;
+    let calldata = STARK_FP3_EXECUTE_CALLDATA_BYTES as u64;
+    let standard = BASE_TX_GAS + STANDARD_GAS_PER_NONZERO_BYTE * calldata + execution_gas;
+    let floor = BASE_TX_GAS + EIP7623_FLOOR_GAS_PER_NONZERO_BYTE * calldata;
+    standard.max(floor)
 }

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use lean_sphincs_air::{DomainPad, PUBLIC_INPUTS_LEN, public_words};
+use lean_sphincs_air::{DomainPad, LeanSphincsProof, PUBLIC_INPUTS_LEN, public_words};
 use lean_sphincs_core::{
     LAYERS, MSG_LEN, N, PK_LEN, SIG_LEN, T, V, keccak, verify, verify_with_pad,
 };
@@ -876,14 +876,134 @@ fn recursion_budgets_fp3_vs_fp4_and_direct_breakeven() {
 
     // EIP-8563 (KECCAKF1600 opcode) drops execution gas on direct leanSPHINCS-160
     // but leaves worst-case EIP-7623 tx gas completely unchanged!
-    for keccak_f_gas in [10u64, 20, 30, 50] {
+    assert_eq!(DIRECT_KECCAK256_GAS_PER_SIGNER, 39_876);
+    for (keccak_f_gas, execution_gas) in [
+        (10u64, 644_665u64),
+        (20, 728_185),
+        (40, 895_225),
+        // Dearer than KECCAK256, so the measured contract stays unchanged.
+        (50, 920_029),
+        (u64::MAX, 920_029),
+    ] {
         let proj = eip8563_direct_projection(9, keccak_f_gas);
         assert_eq!(proj.keccak_f_permutations, 9 * (920 + 8));
-        assert!(proj.projected_execution_gas < direct_leansphincs_tx(9).execution_gas);
+        assert_eq!(proj.projected_execution_gas, execution_gas);
         assert!(proj.floor_still_binds);
         assert_eq!(
             proj.projected_worst_case_tx_gas,
             proj.prague_worst_case_tx_gas
         );
     }
+
+    // The STARK side is not floor-bound, so a cheap opcode moves its gas t*.
+    for (keccak_f_gas, tx_gas, t_star) in [
+        (20u64, 4_809_232u64, 17usize),
+        (21, 4_812_602, 17),
+        (22, 4_815_972, 18),
+        (u64::MAX, fp3.worst_case_tx_gas, 18),
+    ] {
+        let projected = eip8563_stark_fp3_tx_gas(keccak_f_gas);
+        assert_eq!(projected, tx_gas);
+        let be = break_even_vs_direct(fp3.controller_calldata_bytes, projected);
+        assert_eq!(be.gas_t_star, t_star);
+    }
+}
+
+/// Depth-7 path for a lone leaf at index 0, under the given scheme's node hash.
+fn lone_leaf_path(
+    leaf: Hash,
+    empty: Hash,
+    parent: fn(Hash, Hash) -> Hash,
+) -> (Hash, MembershipPath) {
+    let mut path = MembershipPath::default();
+    let (mut digest, mut sibling) = (leaf, empty);
+    for slot in &mut path.siblings {
+        *slot = sibling;
+        digest = parent(digest, sibling);
+        sibling = parent(sibling, sibling);
+    }
+    (digest, path)
+}
+
+fn ef_statement(root: Hash, msg: &[u8; MSG_LEN]) -> QuorumStatement {
+    QuorumStatement::from_message_40(
+        encode_hash(root),
+        msg,
+        Policy::new(Mode::Unweighted, 16, 1, 1).unwrap().to_bytes(),
+        DomainPad::Keccak256,
+    )
+}
+
+#[test]
+fn ef_raw_signature_binding_and_cross_scheme_root_rejection() {
+    let (pk, msg, sig) = split_ef(EF_KEY0_0);
+    let id = key_id(pk);
+
+    let (root, path) = lone_leaf_path(occupied_leaf(id, 1), empty_leaf(), node);
+    let statement = ef_statement(root, msg);
+    let approval = QuorumApproval::from_raw(0, *pk, 1, path, *sig);
+    let cert = QuorumBridgeVerifier::build_and_verify(statement, &[approval]).unwrap();
+    assert_eq!(cert.bindings[0].l0_public_words, public_words(pk, msg));
+
+    // The same key ID and shape under the SLH-DSA tags is not a 0x02 roster.
+    let (slh_root, slh_path) = lone_leaf_path(
+        slh_dsa_occupied_leaf_v1(id, 1),
+        slh_dsa_empty_leaf_v1(),
+        slh_dsa_node_v1,
+    );
+    let replayed = QuorumApproval::from_raw(0, *pk, 1, slh_path, *sig);
+    assert_eq!(
+        QuorumBridgeVerifier::build_and_verify(ef_statement(slh_root, msg), &[replayed])
+            .unwrap_err(),
+        QuorumError::UnenrolledSigner { signer_index: 0 }
+    );
+
+    assert_eq!(
+        SignerBinding::bind(&statement, 0, DUMMY_PK_40, 1, path).unwrap_err(),
+        QuorumError::DummyKeyRejected
+    );
+    let mut aliased = path;
+    aliased.index = 128;
+    assert_eq!(
+        SignerBinding::bind(&statement, 128, *pk, 1, aliased).unwrap_err(),
+        QuorumError::SignerIndexOutOfRange(128)
+    );
+}
+
+#[test]
+fn l0_claims_reject_initial_profile_and_malformed_proofs() {
+    let (pk, msg, _) = split_ef(EF_KEY0_0);
+    let (root, path) = lone_leaf_path(occupied_leaf(key_id(pk), 1), empty_leaf(), node);
+    let statement = ef_statement(root, msg);
+    let empty: LeanSphincsProof = stark_core::Proof {
+        main: [Fp::ZERO; 6],
+        aux: None,
+        quotient: [Fp::ZERO; 6],
+        ood: Vec::new(),
+        fri: Vec::new(),
+        final_poly: Vec::new(),
+        nonce: 0,
+        queries: Vec::new(),
+    };
+    let submit = |profile| {
+        let approval = QuorumApproval::from_l0_proof(0, *pk, 1, path, profile, empty.clone());
+        QuorumBridgeVerifier::build_and_verify(statement, &[approval]).unwrap_err()
+    };
+
+    // The submitter cannot select the weaker 72-query profile.
+    assert_eq!(
+        submit(Profile::Initial),
+        QuorumError::UnsupportedL0Profile {
+            signer_index: 0,
+            profile: Profile::Initial,
+        }
+    );
+    // A malformed recursive proof returns an error without panicking.
+    assert_eq!(
+        submit(Profile::Recursive),
+        QuorumError::L0ProofFailed {
+            signer_index: 0,
+            error: stark_core::Error::Shape,
+        }
+    );
 }
