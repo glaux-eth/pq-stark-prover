@@ -14,7 +14,11 @@ impl From<Error> for ReplayError {
     }
 }
 
-fn opening(p: &SlhProof, q: usize, t: usize) -> &quorum_zk::stark::Opening<Poseidon2W12> {
+fn opening<E: ExtField>(
+    p: &SlhProof<E>,
+    q: usize,
+    t: usize,
+) -> &quorum_zk::stark::Opening<Poseidon2W12> {
     let query = &p.queries[q];
     match t {
         0 => &query.main,
@@ -26,9 +30,9 @@ fn opening(p: &SlhProof, q: usize, t: usize) -> &quorum_zk::stark::Opening<Posei
         },
     }
 }
-fn check_shape<S: ChildSpec>(p: &SlhProof) -> Result<()> {
+fn check_shape<S: ChildSpec<E>, E: ExtField>(p: &SlhProof<E>) -> Result<()> {
     if p.aux.is_none()
-        || p.ood.len() != quorum_zk::stark::ood_len::<S::Child>()
+        || p.ood.len() != quorum_zk::stark::ood_len_ext::<S::Child, E>()
         || p.fri.len() != 4
         || p.final_poly.len() != S::PARAMS.final_len
         || p.queries.len() != S::PARAMS.queries
@@ -49,10 +53,13 @@ fn check_shape<S: ChildSpec>(p: &SlhProof) -> Result<()> {
     Ok(())
 }
 
-fn block(data: Block, p: &SlhProof, words: &[Fp]) -> Digest {
+fn block<E: ExtField>(data: Block, p: &SlhProof<E>, words: &[Fp]) -> Digest {
     let chunk = |v: &[Fp]| core::array::from_fn(|i| v.get(i).copied().unwrap_or(Fp::ZERO));
-    let ext = |v: &[Fp3], j: usize| {
-        core::array::from_fn(|i| v.get((j + i) / 3).map_or(Fp::ZERO, |x| x.0[i % 3]))
+    let ext = |v: &[E], j: usize| {
+        core::array::from_fn(|i| {
+            v.get((j + i) / E::LIMBS)
+                .map_or(Fp::ZERO, |x| x.limbs()[(j + i) % E::LIMBS])
+        })
     };
     match data {
         Block::Public(j) => chunk(&words[j..]),
@@ -73,10 +80,10 @@ fn limbs(x: u64) -> [Fp; 3] {
 fn inverse(x: Fp) -> Fp {
     x.inv().unwrap_or_default()
 }
-impl<S: ChildSpec> Engine<S> {
+impl<S: ChildSpec<E>, E: ExtField> Engine<S, 4, FIXED_WIDTH, E> {
     pub(crate) fn build_trace(
         &self,
-        children: [&SlhProof; SLOT_COUNT],
+        children: [&SlhProof<E>; SLOT_COUNT],
         pairs: &[(Word, Word); SLOT_COUNT],
         slots: &[Slot; SLOT_COUNT],
         statement: &Statement,
@@ -96,26 +103,26 @@ impl<S: ChildSpec> Engine<S> {
     }
 }
 
-impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
+impl<S: ChildSpec<E>, E: ExtField, const M: usize, const D: usize> Engine<S, M, D, E> {
     pub(crate) fn build_trace_words<const N: usize>(
         &self,
-        children: [&SlhProof; M],
+        children: [&SlhProof<E>; M],
         words: &[[Fp; N]; M],
         carries: &[[Fp; 8]; M],
         values: impl Fn(usize, Port) -> [Fp; 6],
     ) -> core::result::Result<Columns<Fp>, ReplayError> {
         let shift = 32 - S::PARAMS.grinding;
         let n = M * S::PERIOD;
-        let mut cols = (0..MAIN_WIDTH)
+        let mut cols = (0..S::WIDTH)
             .map(|_| Vec::with_capacity(n))
             .collect::<Vec<_>>();
         let g = root(n);
         let last = inverse(g);
         let mut x = Fp::ONE;
         for (slot, p) in children.into_iter().enumerate() {
-            check_shape::<S>(p)?;
-            let mut rows = vec![[Fp::ZERO; MAIN_WIDTH]; S::PERIOD];
-            let mut memory = vec![Fp3::ZERO; 4 * S::PERIOD + 1];
+            check_shape::<S, E>(p)?;
+            let mut rows = vec![[Fp::ZERO; MAIN_WIDTH + 8]; S::PERIOD];
+            let mut memory = vec![E::ZERO; 4 * S::PERIOD + 1];
             let mut state = self.vk;
             let mut input = [Fp::ZERO; 12];
             let mut idx = Fp::ZERO;
@@ -124,8 +131,8 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
             let mut pow = 0;
             for (r, step) in self.steps.iter().enumerate() {
                 let has = |k| step.has(k);
-                let mut row = [Fp::ZERO; MAIN_WIDTH];
-                row[BASE_MAIN..].copy_from_slice(&carries[slot]);
+                let mut row = [Fp::ZERO; MAIN_WIDTH + 8];
+                row[BASE_MAIN..MAIN_WIDTH].copy_from_slice(&carries[slot]);
                 if r == S::PERIOD - 1 {
                     row[183..185].copy_from_slice(&rows[r - 1][130..132]);
                 }
@@ -153,13 +160,25 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                     Some(d) => block(d, p, &words[slot]),
                     None => Default::default(),
                 };
-                for (flag, pos) in [(PAD0, 0), (PAD2, 2), (PAD3, 3), (PAD5, 5)] {
+                for (flag, pos) in [
+                    (PAD0, 0),
+                    (PAD2, 2),
+                    (
+                        PAD3,
+                        if E::LIMBS == 4 {
+                            if step.offset == Fp::ONE { 1 } else { 4 }
+                        } else {
+                            3
+                        },
+                    ),
+                    (PAD5, 5),
+                ] {
                     if has(flag) {
                         data[pos] = Fp::ONE;
                     }
                 }
                 if has(DRAW) {
-                    data[0] = fp(22);
+                    data[0] = fp(S::BITS as u64);
                     data[1] = Fp::ONE;
                 }
                 if has(NONCE) {
@@ -214,12 +233,12 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                 }
                 row[137] = idx;
                 row[138] = point;
-                if step.eta && out[..3] == [Fp::ZERO; 3] {
+                if step.eta && out[..E::LIMBS].iter().all(|&x| x == Fp::ZERO) {
                     return Err(ReplayError::Sampling);
                 }
                 if has(Z) {
-                    check_first_sample(Z, out[2])?;
-                    row[173] = inverse(out[2]);
+                    check_first_sample(Z, out[E::LIMBS - 1])?;
+                    row[173] = inverse(out[E::LIMBS - 1]);
                 }
                 if has(HIGH) {
                     idx = fp(p.nonce >> 32);
@@ -245,12 +264,12 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                     row[173] = inverse(fp(top) - fp(0xffffffff));
                     if has(INDEX) {
                         check_first_sample(INDEX, out[0])?;
-                        draws.push(v & 0x3fffff);
-                        row[137] = fp(v & 0x3fffff);
-                        row[138] = fp((v >> 22) & 1023);
+                        draws.push(v & ((1 << S::BITS) - 1));
+                        row[137] = fp(v & ((1 << S::BITS) - 1));
+                        row[138] = fp((v >> S::BITS) & ((1 << (32 - S::BITS)) - 1));
                         rows[r - 1][170..173].copy_from_slice(&[
                             fp(v & 8191),
-                            fp((v >> 13) & 511),
+                            fp((v >> 13) & ((1 << (S::BITS - 13)) - 1)),
                             row[138],
                         ]);
                     }
@@ -278,13 +297,14 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
             }
             for r in 0..S::PERIOD {
                 if self.steps[r].has(SHORT) {
-                    rows[r][170..173].copy_from_slice(&memory[self.steps[r].links[1]].0);
+                    rows[r][170..173].copy_from_slice(&memory[self.steps[r].links[1]].limbs()[..3]);
                 }
                 let mut next = [Fp::ZERO; 14];
                 next[13] = rows[(r + 1) % S::PERIOD][138];
-                let pair = logup::bridge::<S, _>(&rows[r], &next, &self.fixed[r][CONTROL..OPCODE]);
+                let pair =
+                    logup::bridge::<S, E, _>(&rows[r], &next, &self.fixed[r][CONTROL..OPCODE]);
                 for (j, v) in pair.into_iter().enumerate() {
-                    memory[port(S::PERIOD, r, j)] = Fp3(v);
+                    memory[port(S::PERIOD, r, j)] = E::from_fn(|i| v[i]);
                 }
                 for i in 170..173 {
                     let value = rows[r][i].as_u64() as usize;
@@ -293,7 +313,7 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                     }
                 }
             }
-            let mut acc = [Fp3::ZERO; 2];
+            let mut acc = [E::ZERO; 2];
             for &id in &self.program.order {
                 let l = (id - 1) % 2;
                 let r = (id - 1) / 2;
@@ -303,14 +323,22 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                 let v = ins.execute(a, b, acc[l]);
                 memory[id] = v;
                 let i = 145 + 12 * l;
-                rows[r][i..i + 12].copy_from_slice([a.0, b.0, v.0, acc[l].0].as_flattened());
+                for (j, x) in [a, b, v, acc[l]].into_iter().enumerate() {
+                    rows[r][i + 3 * j..i + 3 * j + 3].copy_from_slice(&x.limbs()[..3]);
+                    if E::LIMBS == 4 {
+                        rows[r][185 + 4 * l + j] = x.limbs()[3]
+                    }
+                }
                 if !ins.keep() {
                     acc[l] = v;
                 }
             }
             for (j, lane) in self.program.lanes.iter().enumerate() {
                 let i = 154 + 12 * j;
-                rows[lane.len()][i..i + 3].copy_from_slice(&acc[j].0);
+                rows[lane.len()][i..i + 3].copy_from_slice(&acc[j].limbs()[..3]);
+                if E::LIMBS == 4 {
+                    rows[lane.len()][188 + 4 * j] = acc[j].limbs()[3]
+                }
             }
             for (i, col) in cols.iter_mut().enumerate() {
                 col.extend(rows.iter().map(|row| row[i]));

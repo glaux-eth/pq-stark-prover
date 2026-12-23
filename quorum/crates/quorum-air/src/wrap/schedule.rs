@@ -31,7 +31,7 @@ enum LeafHead {
     CapacityLane6,
 }
 
-/// Static L2 opening geometry. Only Fp3 v0.5.1 drives the live AIR and witness.
+/// Static L2 opening geometry. Shared by the cubic and quartic verifiers.
 #[derive(Clone, Copy, Debug)]
 pub struct L1bSchedule {
     pub period: usize,
@@ -50,10 +50,8 @@ impl L1bSchedule {
         head: LeafHead::SaltedPrefix,
     };
 
-    /// Pre-flight only. Widen four registers in each of two arithmetic lanes
-    /// (docs/fp4-profile-spec.md). The domain tag initializes capacity lane 6
-    /// on the first payload block. This assumes a future binding of index,
-    /// width and salt without the separate six-word Fp3 prefix permutation.
+    /// Each non-fixed head initializes lane six and still absorbs the full
+    /// salted prefix. Its routing shares the preceding root check or start.
     pub const FP4_V060: Self = Self {
         period: 16_384,
         params: Params {
@@ -69,7 +67,7 @@ impl L1bSchedule {
         head: LeafHead::CapacityLane6,
     };
 
-    pub(super) fn layout(self, capacity: Capacity) -> Vec<(usize, usize)> {
+    pub(crate) fn layout(self, capacity: Capacity) -> Vec<(usize, usize)> {
         // Doubling the period and the unmasked final length together retains
         // the pinned fold product. C128 ends at 128 rows without a fifth tree.
         self.layout_with_folds(capacity, Layer::L1b(capacity.zk_capacity()).folds())

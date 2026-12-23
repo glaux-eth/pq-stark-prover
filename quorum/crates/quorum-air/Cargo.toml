@@ -17,5 +17,6 @@ recursion = { path = "../../../crates/recursion" }
 
 slh-dsa = { path = "../../../crates/slh-dsa" }
 [dev-dependencies]
+quorum-zk = { path = "../quorum-zk", features = ["fixtures"] }
 stark-core = { path = "../../../crates/stark-core", features = ["negative-tests", "std"] }
 wrap = { path = "../../../crates/wrap" }

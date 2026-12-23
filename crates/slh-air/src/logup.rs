@@ -140,33 +140,40 @@ pub(crate) fn eval<F: Field>(
 }
 
 pub fn auxiliary(main: &Columns<Fp>, _public: &[Fp], challenges: [Fp3; 2]) -> Result<Columns<Fp3>> {
+    auxiliary_ext(main, challenges)
+}
+
+pub fn auxiliary_ext<E: stark_core::ExtField>(
+    main: &Columns<Fp>,
+    challenges: [E; 2],
+) -> Result<Columns<E>> {
     if main.len() != MAIN_COLS || main.iter().any(|c| c.len() != SLH_L0_ROWS) {
         return Err(Error::Shape);
     }
-    let mut cols = vec![vec![Fp3::ZERO; SLH_L0_ROWS]; 12];
+    let mut cols = vec![vec![E::ZERO; SLH_L0_ROWS]; 12];
     let mut products = Vec::with_capacity(SLH_L0_ROWS * 11);
-    let mut prod = Fp3::ONE;
-    let mut c = [Fp3::ZERO; MAIN_COLS];
+    let mut prod = E::ONE;
+    let mut c = [E::ZERO; MAIN_COLS];
     for i in 0..SLH_L0_ROWS {
-        let p = schedule::row(i).map(Fp3::from_base);
+        let p = schedule::row(i).map(E::lift);
         for (v, col) in c.iter_mut().zip(main) {
-            *v = Fp3::from_base(col[i])
+            *v = E::lift(col[i])
         }
         for (col, (num, den)) in cols.iter_mut().zip(fractions(&c, &p, challenges)) {
             col[i] = num * prod;
             products.push(den);
-            prod *= den;
+            prod = prod * den;
         }
     }
     // Montgomery's trick. In reverse order the running inverse cancels each prefix.
     let mut inv = prod.inv().ok_or(Error::Witness)?;
     for i in (0..SLH_L0_ROWS).rev() {
         for col in cols[..11].iter_mut().rev() {
-            col[i] *= inv;
-            inv *= products.pop().unwrap()
+            col[i] = col[i] * inv;
+            inv = inv * products.pop().unwrap()
         }
     }
-    let mut acc = Fp3::ZERO;
+    let mut acc = E::ZERO;
     for i in 0..SLH_L0_ROWS {
         cols[11][i] = acc;
         for col in &cols[..11] {

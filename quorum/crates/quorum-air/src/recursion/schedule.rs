@@ -93,7 +93,7 @@ pub struct Inputs {
 }
 #[derive(Default)]
 pub struct Query {
-    pub bits: [usize; 22],
+    pub bits: [usize; 23],
     pub main: Vec<usize>,
     pub fixed: Vec<usize>,
     pub aux: Vec<usize>,
@@ -131,7 +131,11 @@ fn duplex(
             }
         }
         if i == n / 6 {
-            s[j].set(if n.is_multiple_of(6) { PAD0 } else { PAD3 });
+            s[j].set(match n % 6 {
+                0 => PAD0,
+                2 => PAD2,
+                _ => PAD3,
+            });
         }
         *r += 1;
     }
@@ -139,13 +143,19 @@ fn duplex(
     *r += 1;
     ids
 }
-fn challenge(s: &mut [Step], r: &mut usize) -> usize {
-    duplex(s, r, 8, 0, |_| unreachable!());
+fn challenge<E: ExtField>(s: &mut [Step], r: &mut usize) -> usize {
+    duplex(
+        s,
+        r,
+        if E::LIMBS == 4 { 15 } else { 8 },
+        0,
+        |_| unreachable!(),
+    );
     s[*r - 1].set(CHALLENGE);
     port(s.len(), *r - 1, 0)
 }
 
-pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
+pub fn schedule<S: ChildSpec<E>, E: ExtField>() -> Result<(Vec<Step>, Inputs, usize)> {
     let port = |r, j| self::port(S::PERIOD, r, j);
     let ports = |r| [port(r, 0), port(r, 1)];
     let mut s = vec![Step::default(); S::PERIOD];
@@ -166,28 +176,34 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
         s[absorb_start + i].links = ports(2 + i);
     }
     let mut roots = vec![duplex(&mut s, &mut r, 6, 6, |_| Block::Main), vec![]];
-    t.challenges = core::array::from_fn(|_| challenge(&mut s, &mut r));
+    t.challenges = core::array::from_fn(|_| challenge::<E>(&mut s, &mut r));
     roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Aux));
-    t.alpha = challenge(&mut s, &mut r);
+    t.alpha = challenge::<E>(&mut s, &mut r);
     roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Quotient));
-    t.z = challenge(&mut s, &mut r);
+    t.z = challenge::<E>(&mut s, &mut r);
     s[r - 1].set(Z);
     t.ood = duplex(
         &mut s,
         &mut r,
-        12,
-        quorum_zk::stark::ood_len::<S::Child>() * 3,
+        if E::LIMBS == 4 { 14 } else { 12 },
+        quorum_zk::stark::ood_len_ext::<S::Child, E>() * E::LIMBS,
         Block::Ood,
     );
-    t.rho = challenge(&mut s, &mut r);
-    t.linear = challenge(&mut s, &mut r);
-    t.eta = challenge(&mut s, &mut r);
+    t.rho = challenge::<E>(&mut s, &mut r);
+    t.linear = challenge::<E>(&mut s, &mut r);
+    t.eta = challenge::<E>(&mut s, &mut r);
     s[r - 1].eta = true;
     for j in 0..4 {
         roots.push(duplex(&mut s, &mut r, 6, 6, |_| Block::Fri(j)));
-        t.betas.push(challenge(&mut s, &mut r));
+        t.betas.push(challenge::<E>(&mut s, &mut r));
     }
-    t.poly = duplex(&mut s, &mut r, 12, S::PARAMS.final_len * 3, Block::Poly);
+    t.poly = duplex(
+        &mut s,
+        &mut r,
+        if E::LIMBS == 4 { 14 } else { 12 },
+        S::PARAMS.final_len * E::LIMBS,
+        Block::Poly,
+    );
     let high = r - 1;
     s[high].set(HIGH);
     s[r].set(POW);
@@ -229,7 +245,7 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
                 } else {
                     quorum_zk::Layer::L0
                 };
-                head.constant = Fp::from(crate::leaf_domain(layer, tree)?.tag());
+                head.constant = Fp::from(crate::leaf_domain_ext::<E>(layer, tree)?.tag());
                 head.offset = fp(len as u64);
                 head.weight = Fp::ONE;
                 head.data = Some(Block::Prefix(j, tree));
@@ -245,20 +261,26 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
                     }
                 }
                 if k == len / 6 {
-                    s[r].set(match len % 6 {
+                    let pad = match len % 6 {
                         0 => PAD0,
+                        1 => {
+                            s[r].offset = Fp::ONE;
+                            PAD3
+                        }
+                        4 => PAD3,
                         2 => PAD2,
                         3 => PAD3,
                         5 => PAD5,
                         _ => return Err(Error::Parameters),
-                    });
+                    };
+                    s[r].set(pad);
                 }
                 r += 1;
             }
             let size = if tree < fri_start {
-                22
+                S::BITS
             } else {
-                depth + (len / 3).ilog2() as usize
+                depth + (len / E::LIMBS).ilog2() as usize
             };
             let g = if tree < fri_start {
                 root(1 << size)
@@ -357,7 +379,7 @@ pub fn schedule<S: ChildSpec>() -> Result<(Vec<Step>, Inputs, usize)> {
     Ok((s, t, verifier_end))
 }
 
-pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
+pub fn eval<const M: usize, const D: usize, S: ChildSpec<E>, F: Field, E: ExtField>(
     vk: &Digest,
     child_root: &Digest,
     f: &Frame<'_, F>,
@@ -368,7 +390,7 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
     let n = f.next;
     let k = |v| F::lift(fp(v));
     let one = k(1);
-    let [first, last] = boundaries::<M, S, _>(f);
+    let [first, last] = boundaries::<M, S, _, E>(f);
     emit((f.x - one) * first);
     emit((f.x - F::lift(root(M * S::PERIOD).inv().unwrap())) * last);
     emit(first * c[174]);
@@ -390,7 +412,7 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
                 + delta(i, 0) * (s[FIRST] * (one - s[ZERO_INDEX]) + s[DM] * s[OFFSET]) * bit,
         );
         emit((s[HEAD] + s[POW]) * (c[i] - state[i]));
-        emit(s[HEAD] * (c[6 + i] - delta(i, 0) * c[MAIN_WIDTH + CONSTANT]));
+        emit(s[HEAD] * (c[6 + i] - delta(i, 0) * c[S::WIDTH + CONSTANT]));
         emit(
             s[POW]
                 * (c[6 + i]
@@ -400,29 +422,30 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
                     - delta(i, 2) * c[172]),
         );
         emit(s[LEAF] * (n[i] - absorb[i]));
-        emit(s[LEAF] * (n[6 + i] - delta(i, 0) * c[MAIN_WIDTH + CONSTANT]));
-        emit(
-            s[PAD0] * (absorb[i] - delta(i, 0))
-                + s[PAD2]
-                    * (if i >= 2 {
-                        absorb[i] - delta(i, 2)
-                    } else {
-                        F::default()
-                    })
-                + s[PAD5]
-                    * (if i == 5 {
-                        absorb[i] - one
-                    } else {
-                        F::default()
-                    })
-                + s[PAD3]
-                    * (if i >= 3 {
-                        absorb[i] - delta(i, 3)
-                    } else {
-                        F::default()
-                    }),
-        );
-        emit(s[DRAW] * (absorb[i] - delta(i, 0) * k(22) - delta(i, 1)));
+        emit(s[LEAF] * (n[6 + i] - delta(i, 0) * c[S::WIDTH + CONSTANT]));
+        let pad = |j| {
+            if i >= j {
+                absorb[i] - delta(i, j)
+            } else {
+                F::default()
+            }
+        };
+        let base = s[PAD0] * (absorb[i] - delta(i, 0)) + s[PAD2] * pad(2);
+        // Keep the cubic expression order: it determines the compiled parent key.
+        emit(if E::LIMBS == 4 {
+            // PAD3 selects a one- or four-word tail. PAD5 is
+            // available for the doubled parent's range table.
+            base + s[PAD3] * (s[OFFSET] * pad(1) + (one - s[OFFSET]) * pad(4))
+        } else {
+            base + s[PAD5]
+                * (if i == 5 {
+                    absorb[i] - one
+                } else {
+                    F::default()
+                })
+                + s[PAD3] * pad(3)
+        });
+        emit(s[DRAW] * (absorb[i] - delta(i, 0) * k(S::BITS as u64) - delta(i, 1)));
         emit(s[NONCE] * (absorb[i] - delta(i, 0) * c[137] - delta(i, 1) * c[138] - delta(i, 2)));
         emit(s[PATH] * (n[i] - digest[i] - bit * (absorb[i] - digest[i])));
         emit(s[PATH] * (n[6 + i] - absorb[i] - bit * (digest[i] - absorb[i])));
@@ -441,12 +464,12 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
     let block = absorb
         .iter()
         .fold(F::default(), |acc, &word| acc * beta + word);
-    let acc = c[MAIN_WIDTH + D + 6];
+    let acc = c[S::WIDTH + D + 6];
     emit(first * acc);
     emit(
-        n[NEXT_AUX + 2]
+        n[(NEXT_AUX + 2 * (E::LIMBS - 3)) + 2]
             - acc
-            - c[MAIN_WIDTH + outer(S::PERIOD)] * ((beta3 * beta3 - one) * acc + block)
+            - c[S::WIDTH + outer(S::HORNER_PUBLIC)] * ((beta3 * beta3 - one) * acc + block)
             + s[END] * f.public_eval,
     );
     emit(bit * (one - bit));
@@ -455,8 +478,8 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
     emit(s[PATH] * (n[12] - c[137] + s[WEIGHT] * bit));
     emit((s[FIRST] - s[MAIN]) * c[137]);
     emit(s[FIRST] * (c[138] - s[OFFSET]));
-    emit(s[PATH] * (n[13] - c[138] * (one + bit * (c[MAIN_WIDTH + CONSTANT] - one))));
-    emit(s[Z] * (out[2] * c[173] - one));
+    emit(s[PATH] * (n[13] - c[138] * (one + bit * (c[S::WIDTH + CONSTANT] - one))));
+    emit(s[Z] * (out[E::LIMBS - 1] * c[173] - one));
     let top = logup::top(c);
     emit(s[HIGH] * (n[12] - top));
     // Byte transcript uses one sentinel per seven bytes and one per final byte.
@@ -465,11 +488,13 @@ pub fn eval<const M: usize, const D: usize, S: ChildSpec, F: Field>(
     emit(s[NONCE] * (n[12] - c[170]));
     emit(s[DRAW] * (n[12] - c[170] - k(8192) * c[171]));
     emit(s[DRAW] * (n[13] - c[172]));
-    emit(s[INDEX] * (out[0] - c[137] - k(1 << 22) * c[138] - k(1 << 32) * top));
+    emit(s[INDEX] * (out[0] - c[137] - k(1 << S::BITS) * c[138] - k(1 << 32) * top));
     emit((s[INDEX] + s[POW_END]) * ((top - k(0xffff_ffff)) * c[173] - one));
 }
 
-pub fn boundaries<const M: usize, S: ChildSpec, F: Field>(f: &Frame<'_, F>) -> [F; 2] {
+pub fn boundaries<const M: usize, S: ChildSpec<E>, F: Field, E: ExtField>(
+    f: &Frame<'_, F>,
+) -> [F; 2] {
     let one = F::lift(Fp::ONE);
     let last_x = F::lift(root(M * S::PERIOD).inv().unwrap());
     [

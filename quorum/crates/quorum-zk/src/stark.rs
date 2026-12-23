@@ -23,18 +23,23 @@ fn invalid(_: crate::Error) -> Error {
     Error::Constraint
 }
 fn profile<E: ExtField>(n: usize, p: Params) -> Result<Layer> {
-    let layer = match (n, p.blowup) {
-        (262144, 16) => Layer::L0,
-        (65536, 64) => Layer::L1a,
-        (32768, 64) => Layer::L1b(Capacity::C16),
-        (131072, 64) => Layer::L1b(Capacity::C64),
-        (262144, 64) => Layer::L1b(Capacity::C128),
-        (32768, b) if b == Layer::L2.blowup_ext::<E>() => Layer::L2,
-        _ => return Err(Error::Parameters),
-    };
-    if p != layer.params_ext::<E>() {
-        return Err(Error::Parameters);
+    // A reduced LDE only for the isolated fixture AIR below. The verifier
+    // always supplies its own key and the production AIR cannot use this key.
+    #[cfg(feature = "fixtures")]
+    if E::LIMBS == 4 && n == 32768 && p == fixture_params() {
+        return Ok(Layer::L2);
     }
+    let layer = [
+        Layer::L0,
+        Layer::L1a,
+        Layer::L1b(Capacity::C16),
+        Layer::L1b(Capacity::C64),
+        Layer::L1b(Capacity::C128),
+        Layer::L2,
+    ]
+    .into_iter()
+    .find(|l| l.degree_ext::<E>().n() == n && l.params_ext::<E>() == p)
+    .ok_or(Error::Parameters)?;
     Ok(layer)
 }
 const fn width<A: Air<E>, E: ExtField>() -> usize {
@@ -48,14 +53,21 @@ pub const fn ood_len_ext<A: Air<E>, E: ExtField>() -> usize {
     width::<A, E>() + CHUNKS + A::NEXT_COLS.len()
 }
 
+#[cfg(feature = "fixtures")]
+pub fn fixture_params() -> Params {
+    Params {
+        blowup: 2,
+        grinding: 0,
+        ..Layer::L2.params_ext::<pq_field::Fp4>()
+    }
+}
 fn check<A: Air<E>, H: LeafHasher, E: ExtField>(n: usize, p: Params) -> Result<Layer> {
+    #[cfg(feature = "fixtures")]
+    if p == fixture_params() && A::DOMAIN != b"glaux.test.fp4.wrap" {
+        return Err(Error::Parameters);
+    }
     let l = profile::<E>(n, p)?;
-    let (fixed, next) = match l {
-        Layer::L0 => (66, 99),
-        Layer::L1a => (62, 38),
-        Layer::L1b(_) => (59, 38),
-        Layer::L2 => (0, 45),
-    };
+    let (_, fixed, _, next) = l.dimensions::<E>();
     if A::PREP_COLS != fixed
         || A::NEXT_COLS.len() != next
         || !H::supports(l)
@@ -549,9 +561,9 @@ mod tests {
     use pq_field::Fp4;
     use pq_hash::{K384, K384Transcript, Poseidon2K384, Poseidon2W12};
 
-    const L1B_NEXT: [usize; 38] = [
-        244, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+    const L1B_NEXT: [usize; 40] = [
+        252, 37, 38, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+        22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
     ];
     const L2_NEXT: [usize; 45] = [
         0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
@@ -561,7 +573,7 @@ mod tests {
     struct QuarticL1bAir;
     impl Air<Fp4> for QuarticL1bAir {
         const DOMAIN: &'static [u8] = b"glaux.test.quartic.l1b";
-        const MAIN_COLS: usize = 185;
+        const MAIN_COLS: usize = 193;
         const PREP_COLS: usize = 59;
         const AUX_COLS: usize = 7;
         const NEXT_COLS: &'static [usize] = &L1B_NEXT;
@@ -604,10 +616,17 @@ mod tests {
     struct L2TestAir;
     impl<E: ExtField> Air<E> for L2TestAir {
         const DOMAIN: &'static [u8] = b"glaux.test.quartic.l2";
-        const MAIN_COLS: usize = 70;
+        const MAIN_COLS: usize = if E::LIMBS == 4 { 85 } else { 70 };
         const PREP_COLS: usize = 0;
         const AUX_COLS: usize = 0;
-        const NEXT_COLS: &'static [usize] = &L2_NEXT;
+        const NEXT_COLS: &'static [usize] = if E::LIMBS == 4 {
+            &[
+                0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+                23, 24, 25,
+            ]
+        } else {
+            &L2_NEXT
+        };
         const NUM_CONSTRAINTS: usize = 2;
         const PUBLIC_INPUTS_LEN: usize = 1;
         const MAX_DEGREE: usize = 8;
@@ -693,7 +712,7 @@ mod tests {
         let layer = Layer::L1b(Capacity::C16);
         let p = layer.params_ext::<Fp4>();
         let n = layer.degree_ext::<Fp4>().n();
-        assert_eq!((n, p.blowup, p.queries, p.final_len), (32768, 64, 49, 65));
+        assert_eq!((n, p.blowup, p.queries, p.final_len), (65536, 64, 49, 129));
 
         let period = 4;
         let fixed_pattern = [Fp::from(1), Fp::from(2), Fp::from(3), Fp::from(4)];
@@ -715,7 +734,7 @@ mod tests {
         let key = cache.key();
         verify_blinded_ext(&QuarticL1bAir, &key, &public, &proof).unwrap();
 
-        assert_eq!(proof.final_poly.len(), 65);
+        assert_eq!(proof.final_poly.len(), 129);
         assert_eq!(proof.queries.len(), 49);
         assert_eq!(proof.fri.len(), 3);
         assert_eq!(proof.ood.len(), ood_len_ext::<QuarticL1bAir, Fp4>());

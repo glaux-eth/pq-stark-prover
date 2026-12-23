@@ -214,12 +214,8 @@ impl<'a, E: ExtField, T: ExtTranscript<E>> Ood<'a, T, E> {
         chunks: &ChunkValues<E>,
         next: &[E],
     ) -> Result<DeepChallenges<E>, Error> {
-        let widths = match self.layer {
-            Layer::L0 => (216 + 66 + 12, 99),
-            Layer::L1a => (185 + 62 + 7, 38),
-            Layer::L1b(_) => (185 + 59 + 7, 38),
-            Layer::L2 => (70, 45),
-        };
+        let (main, fixed, aux, shifted) = self.layer.dimensions::<E>();
+        let widths = (main + fixed + aux, shifted);
         if (current.len(), next.len()) != widths {
             return Err(Error::Shape);
         }

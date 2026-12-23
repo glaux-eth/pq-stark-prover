@@ -141,9 +141,13 @@ fn budget_projected<
     let groups = M as f64;
     let slots = (l1a::SLOT_COUNT * M) as f64;
     // Include cleared-denominator degrees, lookup poles and public Horner batching.
+    let period_a = Layer::L1a.degree_ext::<E>().n() / 4;
+    let period_b = Layer::L1b(cap).degree_ext::<E>().n() / M;
+    // The quartic memory bus has one extra challenge power per tuple.
+    let lookup_degree = if E::LIMBS == 4 { 60.0 } else { 48.0 };
     let lookup = (slots * 276.0 * slh_air::SLH_L0_ROWS as f64
-        + slots * (48.0 * l1a::PERIOD as f64 + L1a::PUBLIC_INPUTS_LEN as f64)
-        + groups * (48.0 * l1b::L1B_PERIOD as f64 + L1b::PUBLIC_INPUTS_LEN as f64))
+        + slots * (lookup_degree * period_a as f64 + L1a::PUBLIC_INPUTS_LEN as f64)
+        + groups * (lookup_degree * period_b as f64 + L1b::PUBLIC_INPUTS_LEN as f64))
         / E::FIELD.size();
     let error = slots * layers[0].total_error
         + groups * layers[1].total_error
@@ -156,9 +160,20 @@ fn budget_projected<
     }
 }
 
-/// Projection at the current cubic AIR dimensions, including the blinded rate
-/// (n+r)/(nB), affine mask and lookup terms. Switch to [budget_for_airs] once
-/// the layer AIRs implement `Air<Fp4>`.
+/// Budget for the live blinded quartic quorum.
+pub fn budget_fp4<const M: usize>() -> Budget {
+    use crate::fp4::*;
+    budget_for_airs::<
+        M,
+        SlhAir,
+        QuorumFoldAir,
+        QuorumL1bAir<M>,
+        wrap::QuorumWrapAir<M>,
+        pq_field::Fp4,
+    >()
+}
+
+/// Field projection using cubic column counts. Use [budget_fp4] for v0.6.0.
 pub fn budget_ext<const M: usize, E: ExtField>() -> Budget {
     budget_projected::<
         M,
@@ -178,7 +193,7 @@ pub fn union_bits<const M: usize>() -> f64 {
 #[test]
 fn quartic_masking_and_full_capacity_union() {
     use pq_field::Fp4;
-    let mut budget = budget_ext::<32, Fp4>();
+    let mut budget = budget_fp4::<32>();
     let size = (P as f64).powi(4);
     for (r, layer) in
         budget
@@ -196,7 +211,7 @@ fn quartic_masking_and_full_capacity_union() {
     }
     assert!(budget.meets_minimum());
     assert!(
-        (160.95..160.97).contains(&budget.union_bits),
+        (budget.union_bits - 161.157386).abs() < 5e-7,
         "{}",
         budget.union_bits
     );

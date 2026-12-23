@@ -1,4 +1,4 @@
-//! Two independent cubic arithmetic lanes. The accumulator is local to a lane.
+//! Two independent extension arithmetic lanes. The accumulator is local to a lane.
 use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[repr(usize)]
@@ -51,29 +51,42 @@ pub struct Inst {
     pub k: Fp,
 }
 impl Inst {
-    pub fn execute(self, a: Fp3, b: Fp3, acc: Fp3) -> Fp3 {
-        let lift = Fp3::from_base;
+    pub fn execute<E: ExtField>(self, a: E, b: E, acc: E) -> E {
+        let lift = E::lift;
         match self.op {
             Literal => lift(self.k),
             Add => a + b,
             Sub => a - b,
             Mul => a * b,
             Inv => a.inv().unwrap_or_default(),
-            Scale => a.mul_base(self.k),
+            Scale => a.scale(self.k),
             Equal => a,
             Mac => acc + a * b,
             Horner => acc * a + b,
             Pack3 | Pack2 => {
                 let t = if self.op == Pack3 {
-                    acc * b + lift(a.0[2])
+                    acc * b + lift(a.limbs()[2])
                 } else {
                     acc
                 };
-                (t * b + lift(a.0[1])) * b + lift(a.0[0])
+                (t * b + lift(a.limbs()[1])) * b + lift(a.limbs()[0])
             }
-            Butterfly => a + b + (acc * (a - b)).mul_base(self.k),
+            Butterfly => a + b + (acc * (a - b)).scale(self.k),
             Mux => a + acc * (b - a),
-            Word0 | Word1 | Word2 => lift(a.0[self.op as usize - Word0 as usize]),
+            Word0 | Word1 | Word2 => {
+                let j = self.op as usize - Word0 as usize;
+                if E::LIMBS == 4 && self.k == Fp::ONE {
+                    E::from_fn(|i| {
+                        if j + i < 3 {
+                            a.limbs()[j + i]
+                        } else {
+                            b.limbs()[j + i - 3]
+                        }
+                    })
+                } else {
+                    lift(a.limbs()[j])
+                }
+            }
         }
     }
     pub fn keep(self) -> bool {
@@ -81,23 +94,65 @@ impl Inst {
     }
 }
 
-type Triple<F> = [F; 3];
-fn mul<F: Field>([a, b, c]: Triple<F>, [x, y, z]: Triple<F>) -> Triple<F> {
-    let t = b * z + c * y;
+// Keep the cubic column order. The extra columns store the high
+// coefficients of a, b, result and accumulator for each lane.
+pub fn register<F: Field, E: ExtField>(row: &[F], lane: usize, reg: usize) -> [F; 4] {
+    let i = 145 + 12 * lane + 3 * reg;
     [
-        a * x + t + t,
-        a * y + b * x + c * z + c * z,
-        a * z + b * y + c * x,
+        row[i],
+        row[i + 1],
+        row[i + 2],
+        if E::LIMBS == 4 {
+            row[185 + 4 * lane + reg]
+        } else {
+            F::default()
+        },
     ]
 }
-fn add<F: Field>(a: Triple<F>, b: Triple<F>) -> Triple<F> {
+
+fn add<F: Field>(a: [F; 4], b: [F; 4]) -> [F; 4] {
     core::array::from_fn(|i| a[i] + b[i])
 }
-pub fn eval<F: Field>(row: &[F], next: &[F], flags: &[F], k: F, emit: &mut impl FnMut(F)) {
-    let [a, b, c, acc]: [[F; 3]; 4] = row.as_chunks::<3>().0.try_into().unwrap();
+pub fn eval<F: Field, E: ExtField>(
+    row: &[F],
+    next: &[F],
+    lane: usize,
+    flags: &[F],
+    k: F,
+    emit: &mut impl FnMut(F),
+) {
+    let [a, b, c, acc] = core::array::from_fn(|i| register::<F, E>(row, lane, i));
+    let mul = |a: [F; 4], b: [F; 4]| {
+        if E::LIMBS == 3 {
+            let [x, y, z, _] = b;
+            let [a, b, c, _] = a;
+            let t = b * z + c * y;
+            return [
+                a * x + t + t,
+                a * y + b * x + c * z + c * z,
+                a * z + b * y + c * x,
+                F::default(),
+            ];
+        }
+        let mut v = [F::default(); 4];
+        let nonresidue = F::lift(W);
+        for (i, &x) in a[..E::LIMBS].iter().enumerate() {
+            for (j, &y) in b[..E::LIMBS].iter().enumerate() {
+                let pos = (i + j) % E::LIMBS;
+                let xy = x * y;
+                v[pos] = v[pos]
+                    + if i + j < E::LIMBS {
+                        xy
+                    } else {
+                        xy * nonresidue
+                    };
+            }
+        }
+        v
+    };
     let s = |op: Op| flags[op as usize];
     let one = F::lift(Fp::ONE);
-    let lift = |a| [a, F::default(), F::default()];
+    let lift = |a| [a, F::default(), F::default(), F::default()];
     let ab = mul(a, b);
     let ac = mul(a, c);
     let horner = add(mul(acc, a), b);
@@ -108,7 +163,12 @@ pub fn eval<F: Field>(row: &[F], next: &[F], flags: &[F], k: F, emit: &mut impl 
     let p3 = pack(add(mul(acc, b), lift(a[2])));
     let p2 = pack(acc);
     let keep = s(Butterfly) + s(Mux);
-    for i in 0..3 {
+    for i in 0..E::LIMBS {
+        let shifted = if i == 3 {
+            next[35 + lane]
+        } else {
+            next[20 + 3 * lane + i]
+        };
         let target = s(Literal) * lift(k)[i]
             + s(Add) * (a[i] + b[i])
             + s(Sub) * diff[i]
@@ -120,12 +180,23 @@ pub fn eval<F: Field>(row: &[F], next: &[F], flags: &[F], k: F, emit: &mut impl 
             + s(Pack2) * p2[i]
             + s(Butterfly) * (a[i] + b[i] + k * t[i])
             + s(Mux) * (a[i] - t[i])
-            + lift(s(Word0) * a[0] + s(Word1) * a[1] + s(Word2) * a[2])[i];
+            + if E::LIMBS == 3 {
+                lift(s(Word0) * a[0] + s(Word1) * a[1] + s(Word2) * a[2])[i]
+            } else {
+                [Word0, Word1, Word2]
+                    .into_iter()
+                    .enumerate()
+                    .fold(F::default(), |v, (j, op)| {
+                        let scalar = lift(a[j])[i];
+                        let joined = if i + j < 3 { a[i + j] } else { b[i + j - 3] };
+                        v + s(op) * (scalar + k * (joined - scalar))
+                    })
+            };
         emit(
             (one - s(Inv) - s(Equal)) * c[i] - target
                 + s(Inv) * (ac[i] - lift(one)[i])
                 + s(Equal) * (a[i] - b[i]),
         );
-        emit(next[i] - c[i] - keep * (acc[i] - c[i]));
+        emit(shifted - c[i] - keep * (acc[i] - c[i]));
     }
 }

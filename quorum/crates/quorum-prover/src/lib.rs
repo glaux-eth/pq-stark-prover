@@ -3,6 +3,7 @@
 
 pub mod checkpoint;
 pub mod codegen;
+pub mod fp4;
 pub mod keys;
 pub mod prove;
 pub mod wire;
@@ -18,24 +19,24 @@ pub use wire::{
     encode_quorum_proof, verify_quorum_proof,
 };
 
-pub struct Approval {
+pub struct Approval<E = pq_field::Fp3> {
     pub public_key: Word,
     pub weight: u32,
     pub index: u8,
     pub path: [[Fp; 6]; TREE_DEPTH],
-    pub l0: SlhProof,
+    pub l0: SlhProof<E>,
 }
 
-pub struct ProveRequest {
+pub struct ProveRequest<E = pq_field::Fp3> {
     pub stmt: ParentStatement,
     pub roster: Roster,
-    pub approvals: Vec<Approval>,
+    pub approvals: Vec<Approval<E>>,
 }
 
-pub struct QuorumCertificate {
+pub struct QuorumCertificate<E = pq_field::Fp3> {
     pub capacity: Capacity,
     pub statement: [u8; 112],
-    pub l1b: L1Proof,
+    pub l1b: L1Proof<E>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

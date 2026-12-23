@@ -1,4 +1,5 @@
 //! Canonical execute, cancel and rotate proofs for the quorum verifier.
+pub mod fp4;
 use crate::{Capacity, ParentStatement, by_capacity};
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{K384, Transcript, keccak256};
@@ -75,7 +76,7 @@ impl ActionPreimage {
         }
     }
 
-    fn tag(&self) -> u8 {
+    pub(crate) fn tag(&self) -> u8 {
         match self {
             Self::Execute(_) => EXECUTE,
             Self::Cancel(_) => CANCEL,
@@ -124,6 +125,14 @@ pub fn build_rotate_preimage(
     successor: &Roster,
     new_policy: Policy,
 ) -> Result<ActionPreimage> {
+    rotate_for(PROGRAM_ID, context, successor, new_policy)
+}
+fn rotate_for(
+    program: Word,
+    context: RotationContext,
+    successor: &Roster,
+    new_policy: Policy,
+) -> Result<ActionPreimage> {
     if !successor.meets_policy(new_policy) {
         return Err(WireError::UnreachableThreshold);
     }
@@ -131,7 +140,7 @@ pub fn build_rotate_preimage(
     words[0] = ROTATE_TAG;
     words[1] = context.chain_id;
     words[2][12..].copy_from_slice(&context.controller);
-    words[3] = PROGRAM_ID;
+    words[3] = program;
     check_root(&context.old_root)?;
     words[4..6].as_flattened_mut()[..48].copy_from_slice(&context.old_root);
     words[6] = context.old_policy.to_bytes();
@@ -145,8 +154,11 @@ pub fn build_rotate_preimage(
 }
 
 pub fn statement_hash(statement: &[u8; STATEMENT_BYTES]) -> Word {
+    hash_for(PROGRAM_ID, statement)
+}
+fn hash_for(program: Word, statement: &[u8; STATEMENT_BYTES]) -> Word {
     let mut preimage = [0; 32 + STATEMENT_BYTES];
-    preimage[..32].copy_from_slice(&PROGRAM_ID);
+    preimage[..32].copy_from_slice(&program);
     preimage[32..].copy_from_slice(statement);
     keccak256(&preimage)
 }
@@ -158,10 +170,18 @@ pub fn encode_quorum_proof(
     preimage: &ActionPreimage,
     wrapped_proof: &[u8],
 ) -> Vec<u8> {
+    encode_for(0, statement, preimage, wrapped_proof)
+}
+fn encode_for(
+    profile: u8,
+    statement: &[u8; STATEMENT_BYTES],
+    preimage: &ActionPreimage,
+    wrapped_proof: &[u8],
+) -> Vec<u8> {
     let mut wire =
         Vec::with_capacity(PREFIX_BYTES + preimage.as_bytes().len() + wrapped_proof.len());
     wire.extend_from_slice(statement);
-    wire.push(preimage.tag());
+    wire.push(profile | preimage.tag());
     wire.extend_from_slice(preimage.as_bytes());
     wire.extend_from_slice(wrapped_proof);
     wire
@@ -172,16 +192,35 @@ pub fn verify_quorum_proof(expected_hash: Word, policy_word: Word, proof: &[u8])
     by_capacity!(body.capacity, verify_body(expected_hash, &body))
 }
 
-struct Body<'a> {
+struct Body<'a, const N: usize = CONTEXT_BYTES> {
     capacity: Capacity,
     statement: ParentStatement,
-    context: &'a [u8; CONTEXT_BYTES],
+    context: &'a [u8; N],
     outer: &'a [u8],
 }
 
 impl<'a> Body<'a> {
     fn parse(expected_hash: Word, policy_word: Word, proof: &'a [u8]) -> Result<Self> {
-        let tag = *proof.get(STATEMENT_BYTES).ok_or(WireError::Shape)?;
+        Self::parse_for(
+            expected_hash,
+            policy_word,
+            proof,
+            PROGRAM_ID,
+            0,
+            L2_HEADER_BYTES,
+        )
+    }
+}
+impl<'a, const N: usize> Body<'a, N> {
+    fn parse_for(
+        expected_hash: Word,
+        policy_word: Word,
+        proof: &'a [u8],
+        program: Word,
+        profile: u8,
+        header: usize,
+    ) -> Result<Self> {
+        let tag = *proof.get(STATEMENT_BYTES).ok_or(WireError::Shape)? ^ profile;
         let words = match tag {
             EXECUTE => EXECUTE_WORDS,
             CANCEL => CANCEL_WORDS,
@@ -189,11 +228,11 @@ impl<'a> Body<'a> {
             _ => return Err(WireError::Tag),
         };
         let preimage_end = PREFIX_BYTES + words * 32;
-        if proof.len() < preimage_end + CONTEXT_BYTES + L2_HEADER_BYTES {
+        if proof.len() < preimage_end + N + header {
             return Err(WireError::Shape);
         }
         let (statement, _) = proof.split_first_chunk().unwrap();
-        if statement_hash(statement) != expected_hash {
+        if hash_for(program, statement) != expected_hash {
             return Err(WireError::Statement);
         }
         let statement = ParentStatement::from_bytes(*statement);
@@ -208,7 +247,13 @@ impl<'a> Body<'a> {
             .find(|&capacity| capacity as u8 == policy_word[3])
             .ok_or(WireError::Capacity)?;
         let policy = Policy::from_bytes(&policy_word).map_err(|_| WireError::Policy)?;
-        check_preimage(tag, &statement, policy, &proof[PREFIX_BYTES..preimage_end])?;
+        check_preimage(
+            program,
+            tag,
+            &statement,
+            policy,
+            &proof[PREFIX_BYTES..preimage_end],
+        )?;
         let (context, outer) = proof[preimage_end..].split_first_chunk().unwrap();
         Ok(Self {
             capacity,
@@ -239,7 +284,8 @@ fn check_rotation(words: &[Word], current: Policy) -> Result<()> {
     Ok(())
 }
 
-fn check_preimage(
+pub(crate) fn check_preimage(
+    program: Word,
     tag: u8,
     statement: &ParentStatement,
     policy: Policy,
@@ -257,7 +303,7 @@ fn check_preimage(
         || words[2][..12] != [0; 12]
         || words[7][..24] != [0; 24]
         || words.last().unwrap()[..24] != [0; 24]
-        || words[3] != PROGRAM_ID
+        || words[3] != program
         || words[4..6].as_flattened()[..48] != statement.roster_root
         || words[5][16..] != [0; 16]
         || words[6] != statement.policy_word

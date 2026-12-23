@@ -1,0 +1,301 @@
+#![forbid(unsafe_code)]
+use pq_field::{Fp, P};
+use pq_hash::keccak256;
+use quorum_air::{
+    encoding::{Mode, Policy, encode_hash},
+    fp4::{
+        self as air,
+        wrap::{CONTEXT_BYTES, HEADER_BYTES},
+    },
+    roster::{Member, Roster, key_id},
+};
+use quorum_prover::{
+    ActionPreimage, Capacity, ParentStatement, ProveError, WireError, fp4,
+    wire::{self, fp4::*},
+};
+
+fn sample(root: [u8; 48]) -> (ParentStatement, ActionPreimage) {
+    let policy = Policy::new(Mode::Unweighted, 16, 1, 1).unwrap().to_bytes();
+    let mut w = [[0; 32]; 14];
+    w[0] = wire::ACTION_TAG;
+    w[1][31] = 1;
+    w[2][31] = 17;
+    w[3] = PROGRAM_ID;
+    w[4..6].as_flattened_mut()[..48].copy_from_slice(&root);
+    w[6] = policy;
+    w[8][31] = 34;
+    w[13][31] = 2;
+    let action = ActionPreimage::Execute(w);
+    (
+        ParentStatement {
+            roster_root: root,
+            policy_word: policy,
+            action_digest: keccak256(action.as_bytes()),
+        },
+        action,
+    )
+}
+
+#[test]
+fn quartic_wire_domains_and_canonical_limbs() {
+    assert_eq!(PROGRAM_ID, keccak256(b"glaux.quorum.stark.zk.v1.fp4"));
+    let (stmt, action) = sample([7; 48]);
+    let hash = statement_hash(&stmt.to_bytes());
+    assert_ne!(hash, wire::statement_hash(&stmt.to_bytes()));
+    let wire = encode_quorum_proof(
+        &stmt.to_bytes(),
+        &action,
+        &[0; CONTEXT_BYTES + HEADER_BYTES],
+    );
+    assert_eq!(wire[112], PROFILE);
+    let verify = |w: &[u8]| verify_quorum_proof(hash, stmt.policy_word, w);
+    assert_eq!(verify(&wire[..wire.len() - 1]), Err(WireError::Shape));
+    assert_eq!(
+        wire::verify_quorum_proof(hash, stmt.policy_word, &wire),
+        Err(WireError::Tag)
+    );
+    let mut bad = wire.clone();
+    bad[112] = 0;
+    assert_eq!(verify(&bad), Err(WireError::Tag));
+    bad = wire.clone();
+    bad[48] ^= 1;
+    assert_eq!(verify(&bad), Err(WireError::Statement));
+    assert_eq!(
+        verify_quorum_proof([1; 32], stmt.policy_word, &wire),
+        Err(WireError::Statement)
+    );
+    for word in [0, 3] {
+        let mut bad = wire.clone();
+        bad[113 + word * 32] ^= 1;
+        let digest = keccak256(&bad[113..561]);
+        bad[48..80].copy_from_slice(&digest);
+        let fresh = statement_hash(bad.first_chunk().unwrap());
+        assert_eq!(
+            verify_quorum_proof(fresh, stmt.policy_word, &bad),
+            Err(WireError::Preimage)
+        );
+    }
+    let outer = 561 + CONTEXT_BYTES;
+    for offset in [561, 561 + 42 * 8, outer - 40, outer + 96, wire.len() - 40] {
+        for limb in 0..4 {
+            let mut bad = wire.clone();
+            let start = offset + 8 * limb;
+            bad[start..start + 8].copy_from_slice(&P.to_be_bytes());
+            assert_eq!(verify(&bad), Err(WireError::Canonical));
+        }
+    }
+    let mut bad = wire.clone();
+    bad[561 + 36 * 8 + 7] = 1;
+    assert_eq!(verify(&bad), Err(WireError::UnusedRoot));
+    assert!(verify(&wire).is_err());
+}
+
+// Every rejection below fires before padding, folding or wrapping.
+#[test]
+fn quartic_api_rejects_unenrolled_forged_and_cross_profile_inputs() {
+    let public_key = [5; 32];
+    let roster = || {
+        Roster::new(&[Member {
+            public_key,
+            weight: 1,
+        }])
+        .unwrap()
+    };
+    let path = roster().path(&encode_hash(key_id(&public_key))).unwrap();
+    let (stmt, action) = sample(encode_hash(roster().root()));
+    // Canonical all-zero L0 bytes decode but must not authenticate.
+    let zero = vec![0; 905_624];
+    let approval = |public_key: [u8; 32]| fp4::Approval {
+        public_key,
+        weight: 1,
+        index: path.index,
+        path: path.siblings,
+        l0: air::decode_l0(&zero).unwrap(),
+    };
+    let prove = |stmt: ParentStatement, approvals: Vec<fp4::Approval>| {
+        fp4::prove(fp4::ProveRequest {
+            stmt,
+            roster: roster(),
+            approvals,
+        })
+        .err()
+    };
+    assert_eq!(prove(stmt, vec![]), Some(ProveError::EmptyQuorum));
+    assert_eq!(
+        prove(stmt, vec![approval([6; 32])]),
+        Some(ProveError::NotEnrolled)
+    );
+    let (foreign, _) = sample([7; 48]);
+    assert_eq!(
+        prove(foreign, vec![approval(public_key)]),
+        Some(ProveError::NotEnrolled)
+    );
+    assert_eq!(
+        prove(stmt, vec![approval(public_key)]),
+        Some(ProveError::BadSignature)
+    );
+
+    let l1b = air::L1Proof {
+        main: [Fp::ZERO; 6],
+        aux: None,
+        quotient: [Fp::ZERO; 6],
+        ood: vec![],
+        fri: vec![],
+        final_poly: vec![],
+        nonce: 0,
+        queries: vec![],
+    };
+    let certificate = |capacity| fp4::QuorumCertificate {
+        capacity,
+        statement: stmt.to_bytes(),
+        l1b: l1b.clone(),
+    };
+    assert_eq!(
+        fp4::verify(&certificate(Capacity::C64)).err(),
+        Some(ProveError::Capacity)
+    );
+    assert!(matches!(
+        fp4::verify(&certificate(Capacity::C16)),
+        Err(ProveError::Proof(_))
+    ));
+
+    // An action bound to the cubic program ID cannot be wrapped as quartic.
+    let ActionPreimage::Execute(mut words) = action.clone() else {
+        unreachable!()
+    };
+    words[3] = wire::PROGRAM_ID;
+    let cubic = ActionPreimage::Execute(words);
+    let cubic_stmt = ParentStatement {
+        action_digest: keccak256(cubic.as_bytes()),
+        ..stmt
+    };
+    let cubic_certificate = fp4::QuorumCertificate {
+        capacity: Capacity::C16,
+        statement: cubic_stmt.to_bytes(),
+        l1b: l1b.clone(),
+    };
+    assert_eq!(
+        fp4::wrap(&cubic_certificate, &cubic).err(),
+        Some(WireError::Preimage)
+    );
+    assert_eq!(
+        fp4::wrap(&certificate(Capacity::C16), &cubic).err(),
+        Some(WireError::Preimage)
+    );
+    assert_eq!(
+        fp4::wrap(&certificate(Capacity::C16), &action).err(),
+        Some(WireError::Transcript)
+    );
+}
+
+#[test]
+fn type_two_envelope() {
+    let (_, action) = sample([7; 48]);
+    let wire = max_wire_size(&action);
+    let controller = 504 + wire.next_multiple_of(32);
+    let safe = 536 + (wire + 113).next_multiple_of(32);
+    assert_eq!((CONTEXT_BYTES, HEADER_BYTES), (14296, 6136));
+    assert_eq!((wire, controller, safe), (180305, 180824, 180984));
+    assert!(controller > 131072 && safe > 131072);
+    assert_eq!(wire_size(&action, &[0; 26]), Err(WireError::Shape));
+    let draws = (0..26).collect::<Vec<_>>();
+    let compact = wire_size(&action, &draws).unwrap();
+    assert_eq!(compact, 110_945);
+    assert_eq!(wire_size(&action, &[1 << 26; 26]), Err(WireError::Shape));
+    let mut reversed = draws;
+    reversed.reverse();
+    assert_eq!(wire_size(&action, &reversed), Ok(compact));
+    assert_eq!(
+        max_wire_size(&ActionPreimage::Cancel([[0; 32]; 9])),
+        wire - 160
+    );
+    println!("execute {wire} controller {controller} Safe {safe} sequential draws {compact}");
+}
+
+#[test]
+#[ignore = "16 independent SLH proofs, four groups, one parent and a 2^26-point K384 wrap"]
+fn production_c16_wire() {
+    let (pk, sk) = slh_dsa::keygen_internal([11; 16], [12; 16], [13; 16]);
+    let public_key = pk.to_bytes();
+    let roster = Roster::new(&[Member {
+        public_key,
+        weight: 1,
+    }])
+    .unwrap();
+    let path = roster.path(&encode_hash(key_id(&public_key))).unwrap();
+    let (stmt, action) = sample(encode_hash(roster.root()));
+    let sig = slh_dsa::sign_pure(&sk, &stmt.action_digest, None);
+    let proof = air::prove_l0_slot(
+        &air::preprocess_slh_l0().unwrap(),
+        &public_key,
+        &stmt.action_digest,
+        &sig,
+        0,
+    )
+    .unwrap();
+    let l0 = air::decode_l0(&proof.to_bytes()).unwrap();
+    let approval = fp4::Approval {
+        public_key,
+        weight: 1,
+        index: path.index,
+        path: path.siblings,
+        l0,
+    };
+    let certificate = fp4::prove(fp4::ProveRequest {
+        stmt,
+        roster,
+        approvals: vec![approval],
+    })
+    .unwrap();
+    fp4::verify(&certificate).unwrap();
+    let wire = fp4::wrap(&certificate, &action).unwrap();
+    let hash = statement_hash(&stmt.to_bytes());
+    verify_quorum_proof(hash, stmt.policy_word, &wire).unwrap();
+    println!("production wire {}", wire.len());
+    assert!(wire.len() <= max_wire_size(&action));
+    for i in [
+        561 + 42 * 8 + 31,
+        561 + CONTEXT_BYTES + 96 + 31,
+        561 + CONTEXT_BYTES + HEADER_BYTES,
+        wire.len() - 1,
+    ] {
+        let mut bad = wire.clone();
+        bad[i] ^= 1;
+        assert!(verify_quorum_proof(hash, stmt.policy_word, &bad).is_err());
+    }
+    let mut trailing = wire;
+    trailing.push(0);
+    assert!(verify_quorum_proof(hash, stmt.policy_word, &trailing).is_err());
+}
+
+#[test]
+fn child_codecs_preserve_high_limbs_and_reject_invalid_lengths() {
+    // All-zero paths are syntactic fixtures. Authentication is a separate step.
+    for (len, header, parent) in [(905_624, 17_304, false), (575_392, 14_392, true)] {
+        let decode = if parent {
+            air::decode_l1a
+        } else {
+            air::decode_l0
+        };
+        let cubic = if parent {
+            quorum_air::l1a::decode_l1a
+        } else {
+            quorum_air::l0::decode_l0
+        };
+        let mut bytes = vec![0; len];
+        bytes[144 + 31] = 7;
+        let parsed = decode(&bytes).unwrap();
+        assert_eq!(parsed.ood[0].0[3].as_u64(), 7);
+        assert_eq!(parsed.to_bytes(), bytes);
+        assert!(cubic(&bytes).is_err());
+        assert!(decode(&bytes[1..]).is_err());
+        bytes.push(0);
+        assert!(decode(&bytes).is_err());
+        bytes.pop();
+        for offset in [144 + 24, header - 16, header + 24, header + 32, len - 8] {
+            let mut bad = bytes.clone();
+            bad[offset..offset + 8].copy_from_slice(&P.to_be_bytes());
+            assert!(decode(&bad).is_err());
+        }
+    }
+}

@@ -50,14 +50,18 @@ fn prepare_l1b<const M: usize>() -> Result<L1Cache> {
     Ok(cache)
 }
 
-fn policy(statement: &ParentStatement) -> Result<Policy> {
+pub(crate) fn policy(statement: &ParentStatement) -> Result<Policy> {
     Policy::from_bytes(&statement.policy_word).map_err(|error| match error {
         PolicyError::Capacity => ProveError::Capacity,
         _ => ProveError::Policy,
     })
 }
 
-fn validate_approvals(request: &ProveRequest, policy: Policy) -> Result<Vec<&Approval>> {
+pub(crate) fn validate_approvals<E>(
+    request: &ProveRequest<E>,
+    policy: Policy,
+    verify: impl Fn(&Word, &Word, &l0::SlhProof<E>) -> stark_core::Result<()>,
+) -> Result<Vec<&Approval<E>>> {
     let root = request.roster.root();
     if request.stmt.roster_root != encode_hash(root) {
         return Err(ProveError::NotEnrolled);
@@ -74,7 +78,6 @@ fn validate_approvals(request: &ProveRequest, policy: Policy) -> Result<Vec<&App
     if approvals.windows(2).any(|p| p[0].0 == p[1].0) {
         return Err(ProveError::DuplicateKey);
     }
-    let key = slh_l0_key();
     for &(encoded, id, approval) in &approvals {
         let path = MembershipPath {
             index: approval.index,
@@ -86,8 +89,7 @@ fn validate_approvals(request: &ProveRequest, policy: Policy) -> Result<Vec<&App
         if request.roster.path(&encoded) != Some(path) || !path.verify(root, id, approval.weight) {
             return Err(ProveError::NotEnrolled);
         }
-        verify_slh_l0(
-            &key,
+        verify(
             &approval.public_key,
             &request.stmt.action_digest,
             &approval.l0,
@@ -133,14 +135,14 @@ pub fn prove_streaming(
     by_capacity!(capacity, prove_for(request, None, checkpoints))
 }
 
-struct Group<'a> {
-    approvals: &'a [&'a Approval],
-    pairs: [(Word, Word); SLOT_COUNT],
-    slots: [Slot; SLOT_COUNT],
+pub(crate) struct Group<'a, E = pq_field::Fp3> {
+    pub(crate) approvals: &'a [&'a Approval<E>],
+    pub(crate) pairs: [(Word, Word); SLOT_COUNT],
+    pub(crate) slots: [Slot; SLOT_COUNT],
 }
 
-impl<'a> Group<'a> {
-    fn new(digest: Word, approvals: &'a [&'a Approval]) -> Self {
+impl<'a, E> Group<'a, E> {
+    pub(crate) fn new(digest: Word, approvals: &'a [&'a Approval<E>]) -> Self {
         let mut group = Self {
             approvals,
             pairs: [(keys::DUMMY_PK, keys::DUMMY_MSG); SLOT_COUNT],
@@ -158,7 +160,8 @@ impl<'a> Group<'a> {
         }
         group
     }
-
+}
+impl Group<'_> {
     fn prove(
         &self,
         air: &QuorumFoldAir,
@@ -194,7 +197,7 @@ impl<'a> Group<'a> {
 
 // Dummy slots and empty groups share public inputs. A copied checkpoint
 // would verify in another position but reuse the same blinded commitment.
-fn check_distinct(proofs: &[l0::SlhProof]) -> Result<()> {
+pub(crate) fn check_distinct<E>(proofs: &[l0::SlhProof<E>]) -> Result<()> {
     for (i, proof) in proofs.iter().enumerate() {
         if proofs[..i].iter().any(|other| other.main == proof.main) {
             return Err(ProveError::Checkpoint("repeated proof commitment".into()));
@@ -224,13 +227,8 @@ fn padding_proofs(
                     }
                 };
                 let begin = Instant::now();
-                let proof = l0::prove_l0_slot(
-                    cache,
-                    &keys::DUMMY_PK,
-                    &keys::DUMMY_MSG,
-                    sig,
-                    slot as u32,
-                )?;
+                let proof =
+                    l0::prove_l0_slot(cache, &keys::DUMMY_PK, &keys::DUMMY_MSG, sig, slot as u32)?;
                 times.padding_l0 += begin.elapsed();
                 times.padding_l0_proved += 1;
                 Ok(proof)
@@ -253,7 +251,10 @@ fn fold_groups<const M: usize>(
     if request.approvals.is_empty() {
         return Err(ProveError::EmptyQuorum);
     }
-    let approvals = validate_approvals(request, policy)?;
+    let key = slh_l0_key();
+    let approvals = validate_approvals(request, policy, |pk, msg, p| {
+        verify_slh_l0(&key, pk, msg, p)
+    })?;
     let groups: Vec<_> = (0..M)
         .map(|i| {
             let start = (i * SLOT_COUNT).min(approvals.len());
@@ -336,7 +337,7 @@ fn prove_for<const M: usize>(
     Ok((certificate, times))
 }
 
-fn fold_error(error: ParentFoldError) -> ProveError {
+pub(crate) fn fold_error(error: ParentFoldError) -> ProveError {
     match error {
         ParentFoldError::Policy => ProveError::Policy,
         ParentFoldError::Capacity => ProveError::Capacity,

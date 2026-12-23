@@ -137,9 +137,7 @@ fn parse(args: &[OsString]) -> Result<Options, &'static str> {
             }
             Some("--approvals") if approvals.is_none() => approvals = Some(number()?),
             Some("--roster-size") if roster_size.is_none() => roster_size = Some(number()?),
-            Some("--distinct-keys") if distinct_keys.is_none() => {
-                distinct_keys = Some(number()?)
-            }
+            Some("--distinct-keys") if distinct_keys.is_none() => distinct_keys = Some(number()?),
             Some("--preset") if preset.is_none() => {
                 let name = args.next().and_then(|v| v.to_str());
                 preset = Some(
@@ -848,16 +846,22 @@ mod tests {
         let mut m = sample_measurements();
         m.l0_padding_proved = 7;
         let report = m.report(&text, None, None);
-        assert!(report.contains("Distinct keys      9 public keys and 9 signatures pairwise distinct"));
+        assert!(
+            report.contains("Distinct keys      9 public keys and 9 signatures pairwise distinct")
+        );
         assert!(report.contains("L0 signing         1.000 ms"));
-        assert!(report.contains("L0 real signers    4.000 ms proving, 2 of 9 proved (2.000 ms/slot)"));
+        assert!(
+            report.contains("L0 real signers    4.000 ms proving, 2 of 9 proved (2.000 ms/slot)")
+        );
         assert!(report.contains(
             "L0 padding slots   1.750 ms proving, 0.500 ms setup, 7 of 7 proved (0.250 ms/slot, inside L1a)"
         ));
         let plain = options("--capacity 16 --approvals 2").unwrap();
-        assert!(sample_measurements()
-            .report(&plain, None, None)
-            .contains("Distinct keys      not checked"));
+        assert!(
+            sample_measurements()
+                .report(&plain, None, None)
+                .contains("Distinct keys      not checked")
+        );
     }
 
     #[test]
@@ -907,7 +911,12 @@ mod tests {
         let opts = options("--capacity 64 --approvals 33 --distinct-keys 33").unwrap();
         assert_eq!((opts.approvals, opts.roster_size), (33, 64));
         assert_eq!(opts.distinct_keys, Some(33));
-        assert_eq!(options("--capacity 16 --approvals 2").unwrap().distinct_keys, None);
+        assert_eq!(
+            options("--capacity 16 --approvals 2")
+                .unwrap()
+                .distinct_keys,
+            None
+        );
         for line in [
             "--distinct-keys 9",
             "--capacity 16 --distinct-keys",

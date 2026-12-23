@@ -14,7 +14,7 @@ pub const OPENINGS_SLH_L0: [(usize, usize); 8] = {
     v[3].0 = 27;
     v
 };
-pub type SlhProof = Proof<Poseidon2W12>;
+pub type SlhProof<E = Fp3> = Proof<Poseidon2W12, E>;
 pub type SlhCache = PreprocessedCommit<Poseidon2W12>;
 pub type SlhKey = Key<Poseidon2W12>;
 pub fn preprocess_slh_l0() -> Result<SlhCache> {
@@ -72,26 +72,26 @@ pub fn verify_slh_l0(key: &SlhKey, pk: &[u8; 32], msg: &[u8; 32], proof: &SlhPro
 }
 use pq_field::{Fp, Fp3};
 use pq_hash::GenericMerkleProof;
-use quorum_zk::stark::{Opening, Query, ood_len};
+use quorum_zk::stark::{Opening, Query, ood_len_ext};
 use stark_core::Error;
 /// Parse the fixed L0 layout. Call verify_slh_l0 before using a proof.
 pub fn decode_l0(bytes: &[u8]) -> Result<SlhProof> {
-    decode_fixed::<SlhAir>(bytes, SLH_L0_PARAMS, &OPENINGS_SLH_L0)
+    decode_fixed::<SlhAir, Fp3>(bytes, SLH_L0_PARAMS, &OPENINGS_SLH_L0)
 }
 
 // L0 and L1a use the same salted Poseidon layout. All lengths come from the AIR.
-pub(crate) fn decode_fixed<A: stark_core::Air>(
+pub(crate) fn decode_fixed<A: stark_core::Air<E>, E: stark_core::ExtField>(
     mut bytes: &[u8],
     params: stark_core::Params,
-    openings: &[(usize, usize); 8],
-) -> Result<Proof<Poseidon2W12>> {
+    openings: &[(usize, usize)],
+) -> Result<Proof<Poseidon2W12, E>> {
     let main = read_digest(&mut bytes)?;
     let aux = Some(read_digest(&mut bytes)?);
     let quotient = read_digest(&mut bytes)?;
-    let ood = read_many(ood_len::<A>(), || read_cubic(&mut bytes))?;
+    let ood = read_many(ood_len_ext::<A, E>(), || E::read(&mut bytes))?;
     let rounds = openings.len() - 4;
     let fri = read_many(rounds, || read_digest(&mut bytes))?;
-    let final_poly = read_many(params.final_len, || read_cubic(&mut bytes))?;
+    let final_poly = read_many(params.final_len, || E::read(&mut bytes))?;
     let nonce = u64::from_be_bytes(take(&mut bytes)?);
     let queries = read_many(params.queries, || {
         let mut openings = openings
@@ -103,6 +103,14 @@ pub(crate) fn decode_fixed<A: stark_core::Air>(
                     None
                 } else {
                     let (v, tail) = bytes.split_first_chunk::<32>().ok_or(Error::Shape)?;
+                    if E::LIMBS == 4
+                        && v.as_chunks::<8>()
+                            .0
+                            .iter()
+                            .any(|&limb| Fp::from_be_bytes_checked(limb).is_none())
+                    {
+                        return Err(Error::Shape);
+                    }
                     bytes = tail;
                     Some(*v)
                 };
@@ -149,14 +157,6 @@ fn take(bytes: &mut &[u8]) -> Result<[u8; 8]> {
 
 fn read_field(bytes: &mut &[u8]) -> Result<Fp> {
     Fp::from_be_bytes_checked(take(bytes)?).ok_or(Error::Shape)
-}
-
-fn read_cubic(bytes: &mut &[u8]) -> Result<Fp3> {
-    Ok(Fp3([
-        read_field(bytes)?,
-        read_field(bytes)?,
-        read_field(bytes)?,
-    ]))
 }
 
 fn read_digest(bytes: &mut &[u8]) -> Result<[Fp; 6]> {
