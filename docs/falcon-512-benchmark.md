@@ -65,7 +65,7 @@ The width starts from the [Keccak AIR](../lean-sphincs/crates/keccak-air/src/col
 | ML-DSA-65 projection | 16,384 | 3,690 / 128 / 64 | 6,564 | 107,544,576 |
 | Falcon-512 projection | 4,096 | 3,682 / 128 / 64 | 5,796 | 23,740,416 |
 
-The alternative **360,448-row** lean comparison is 88 times the proposed Falcon row count. The [implemented lean layout](../lean-sphincs/docs/lean-sphincs-air-spec.md) uses 22,080 permutation rows, 2,145 semantic rows and 8,543 padding rows, or eight times the Falcon estimate in total. SLH reserves 4,096 SHA-256 compression slots. The companion ML model uses 10,407 active rows with eight arithmetic lanes. Dense constraint counts omit degree, blowup, FFTs, commitment work and recursion. No Falcon proof size, proving latency or memory use was measured.
+The alternative **360,448-row** lean comparison is an assumed input. No AIR or measurement in this repository derives it. It is 88 times the proposed Falcon row count. The [implemented lean layout](../lean-sphincs/docs/lean-sphincs-air-spec.md) uses 22,080 permutation rows, 2,145 semantic rows and 8,543 padding rows, or eight times the Falcon estimate in total. SLH reserves 4,096 SHA-256 compression slots. The companion ML model uses 10,407 active rows with eight arithmetic lanes. Dense constraint counts omit degree, blowup, FFTs, commitment work and recursion. No Falcon proof size, proving latency or memory use was measured.
 
 ## Direct EVM gas and ERC-8569
 

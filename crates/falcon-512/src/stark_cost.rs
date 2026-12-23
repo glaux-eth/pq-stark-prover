@@ -55,6 +55,7 @@ pub const LEAN: Geometry = Geometry {
     auxiliary: 9,
     constraints: 5729,
 };
+/// Assumed comparison input, not derived from the implemented lean AIR above.
 pub const LEAN_COMPARISON_ROWS: usize = 360_448;
 pub const ML_DSA_65: Geometry = Geometry {
     rows: 16_384,
