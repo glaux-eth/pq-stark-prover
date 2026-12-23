@@ -47,7 +47,7 @@ jobs:
       - run: cargo clippy --manifest-path quorum/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-air
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-zk
-      - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-prover --lib --bins --test cli
+      - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-prover --lib --bins --test cli --test fp4
       - run: cargo test --release --manifest-path quorum/Cargo.toml --test quorum_e2e verify_committed_controller_fixture
 
   solidity:
@@ -70,6 +70,8 @@ jobs:
         run: |
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- generate --out-dir quorum/target/generated
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- generate --check
+          cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --fp4 --out-dir quorum/target/generated
+          cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --fp4 --check
           diff -ru quorum/target/generated quorum/contracts/src/generated
       - name: Build both forks before running the bytecode parity test
         run: |

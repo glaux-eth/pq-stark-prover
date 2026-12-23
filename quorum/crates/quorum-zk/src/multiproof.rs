@@ -1,8 +1,8 @@
-//! K384 wire codec. Transcript order is restored after expanding each tree.
+//! K384 and K320 wire codec. Transcript order is restored after expanding each tree.
 //! Positions and lengths are implicit. Sorting occurs after the coset rotation
 //! or FRI reduction, so two draws can share a leaf in a later round.
 use super::*;
-use pq_hash::{K384, k384::Digest384};
+use pq_hash::{K320, K384};
 use std::collections::BTreeMap;
 
 fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
@@ -13,19 +13,36 @@ fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
 fn extensions<E: ExtField>(bytes: &mut &[u8], len: usize) -> Result<Vec<E>> {
     (0..len).map(|_| E::read(bytes)).collect()
 }
-struct TreeSpec {
+pub trait OuterHasher: LeafHasher {
+    const LAYER: Layer;
+    fn read(bytes: &mut &[u8]) -> Result<Self::Digest>;
+}
+impl OuterHasher for K384 {
+    const LAYER: Layer = Layer::L2;
+    fn read(bytes: &mut &[u8]) -> Result<Self::Digest> {
+        take(bytes)
+    }
+}
+impl OuterHasher for K320 {
+    const LAYER: Layer = Layer::Fp4Compact128;
+    fn read(bytes: &mut &[u8]) -> Result<Self::Digest> {
+        take(bytes)
+    }
+}
+
+struct TreeSpec<H: OuterHasher> {
     oracle: Oracle,
-    root: Digest384,
+    root: H::Digest,
     width: usize,
     size: usize,
     ids: Vec<usize>,
 }
-impl TreeSpec {
+impl<H: OuterHasher> TreeSpec<H> {
     // Encode leaves followed by only missing siblings, in ascending order at each level.
-    fn encode<E: ExtField>(&self, openings: &[&Opening<K384>], out: &mut Vec<u8>) -> Result<()> {
+    fn encode<E: ExtField>(&self, openings: &[&Opening<H>], out: &mut Vec<u8>) -> Result<()> {
         let mut layer = BTreeMap::new();
         for (&id, &o) in self.ids.iter().zip(openings) {
-            o.authenticate::<E>(Layer::L2, self.oracle, self.root, id, self.size)?;
+            o.authenticate::<E>(H::LAYER, self.oracle, self.root, id, self.size)?;
             if let Some(prev) = layer.insert(id, o)
                 && (prev.salt != o.salt
                     || prev.row != o.row
@@ -35,14 +52,16 @@ impl TreeSpec {
             }
         }
         for o in layer.values() {
-            out.extend(o.salt.ok_or(Error::Shape)?);
+            if let Some(s) = o.salt {
+                out.extend(s);
+            }
             out.extend(o.row.iter().flat_map(|x| x.to_be_bytes()));
         }
         for h in 0..self.size.ilog2() as usize {
             let mut next = BTreeMap::new();
             for (&i, &o) in &layer {
                 if !layer.contains_key(&(i ^ 1)) {
-                    out.extend(o.path.siblings[h]);
+                    H::encode(o.path.siblings[h], out);
                 }
                 next.insert(i / 2, o);
             }
@@ -50,7 +69,7 @@ impl TreeSpec {
         }
         Ok(())
     }
-    fn decode<E: ExtField>(&self, bytes: &mut &[u8]) -> Result<Vec<Opening<K384>>> {
+    fn decode<E: ExtField>(&self, bytes: &mut &[u8]) -> Result<Vec<Opening<H>>> {
         let mut leaves = BTreeMap::new();
         for &i in &self.ids {
             leaves.entry(i).or_insert_with(|| Opening {
@@ -61,17 +80,16 @@ impl TreeSpec {
         }
         let mut layer = BTreeMap::new();
         for (&i, o) in &mut leaves {
-            let salt = take(bytes)?;
-            o.salt = Some(salt);
+            o.salt = (H::LAYER == Layer::L2).then(|| take(bytes)).transpose()?;
             for _ in 0..self.width {
                 o.row
                     .push(Fp::from_be_bytes_checked(take(bytes)?).ok_or(Error::Shape)?);
             }
             layer.insert(
                 i,
-                LeafDomain::new_ext::<E>(Layer::L2, self.oracle)
+                LeafDomain::new_ext::<E>(H::LAYER, self.oracle)
                     .map_err(invalid)?
-                    .hash::<K384>(i as u32, salt, &o.row)
+                    .hash::<H>(i as u32, o.salt.unwrap_or_default(), &o.row)
                     .map_err(invalid)?,
             );
         }
@@ -79,10 +97,10 @@ impl TreeSpec {
             let mut next = BTreeMap::new();
             for i in layer.keys().copied().collect::<Vec<_>>() {
                 if let std::collections::btree_map::Entry::Vacant(e) = layer.entry(i ^ 1) {
-                    e.insert(take(bytes)?);
+                    e.insert(H::read(bytes)?);
                 }
                 if i & 1 == 0 || !next.contains_key(&(i / 2)) {
-                    next.insert(i / 2, K384::hash_pair(layer[&(i & !1)], layer[&(i | 1)]));
+                    next.insert(i / 2, H::hash_pair(layer[&(i & !1)], layer[&(i | 1)]));
                 }
             }
             for (&i, o) in &mut leaves {
@@ -96,17 +114,17 @@ impl TreeSpec {
         Ok(self.ids.iter().map(|i| leaves[i].clone()).collect())
     }
 }
-impl<E: ExtField> Proof<K384, E>
+impl<H: OuterHasher, E: ExtField> Proof<H, E>
 where
-    pq_hash::K384Transcript: ExtTranscript<E>,
+    H::Transcript: ExtTranscript<E>,
 {
-    fn trees<A: Air<E>>(&self, air: &A, key: &Key<K384>, public: &[Fp]) -> Result<Vec<TreeSpec>> {
+    fn trees<A: Air<E>>(&self, air: &A, key: &Key<H>, public: &[Fp]) -> Result<Vec<TreeSpec<H>>> {
         let p = key.params;
         let (mut t, _) = key.start::<A, E>(air, public, self.main)?;
         if !p.dedup_queries
             || self.aux.is_some() != (A::AUX_COLS != 0)
             || self.ood.len() != ood_len_ext::<A, E>()
-            || self.fri.len() != Layer::L2.folds().len()
+            || self.fri.len() != H::LAYER.folds().len()
             || self.final_poly.len() != p.final_len
         {
             return Err(Error::Shape);
@@ -115,7 +133,7 @@ where
             t.absorb_digest(d);
         }
         E::squeeze(&mut t);
-        Ood::<_, E>::draw(&mut t, Layer::L2, self.quotient).map_err(invalid)?;
+        Ood::<_, E>::draw(&mut t, H::LAYER, self.quotient).map_err(invalid)?;
         t.absorb_ext_slice(&self.ood);
         E::squeeze(&mut t);
         E::squeeze(&mut t);
@@ -147,7 +165,7 @@ where
         ];
         let mut size = key.n * p.blowup;
         for (j, &root) in self.fri.iter().enumerate() {
-            let k = Layer::L2.folds()[j];
+            let k = H::LAYER.folds()[j];
             size /= k;
             trees.push(TreeSpec {
                 oracle: Oracle::Fri(j as u8),
@@ -163,7 +181,7 @@ where
     pub fn to_multiproof_bytes<A: Air<E>>(
         &self,
         air: &A,
-        key: &Key<K384>,
+        key: &Key<H>,
         public: &[Fp],
     ) -> Result<Vec<u8>> {
         let trees = self.trees(air, key, public)?;
@@ -198,20 +216,20 @@ where
     /// Checks the wire, nonce and commitments. Call verify for the AIR and FRI checks.
     pub fn from_multiproof_bytes<A: Air<E>>(
         air: &A,
-        key: &Key<K384>,
+        key: &Key<H>,
         public: &[Fp],
         mut bytes: &[u8],
     ) -> Result<Self> {
         key.prefix_ext::<A, E>()?;
         let mut proof = Self {
-            main: take(&mut bytes)?,
-            aux: (A::AUX_COLS > 0).then(|| take(&mut bytes)).transpose()?,
-            quotient: take(&mut bytes)?,
+            main: H::read(&mut bytes)?,
+            aux: (A::AUX_COLS > 0).then(|| H::read(&mut bytes)).transpose()?,
+            quotient: H::read(&mut bytes)?,
             ood: extensions(&mut bytes, ood_len_ext::<A, E>())?,
-            fri: Layer::L2
+            fri: H::LAYER
                 .folds()
                 .iter()
-                .map(|_| take(&mut bytes))
+                .map(|_| H::read(&mut bytes))
                 .collect::<Result<_>>()?,
             final_poly: extensions(&mut bytes, key.params.final_len)?,
             nonce: u64::from_be_bytes(take(&mut bytes)?),

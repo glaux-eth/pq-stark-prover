@@ -19,6 +19,28 @@ struct TreeSpec {
     size: usize,
     ids: Vec<usize>,
 }
+
+/// Shared tree payload for authenticated openings in ascending leaf order.
+pub(crate) fn encode_layer<H: StarkHasher>(
+    depth: u32,
+    mut layer: BTreeMap<usize, &Opening<H>>,
+    out: &mut Vec<u8>,
+) {
+    for o in layer.values() {
+        out.extend(o.row.iter().flat_map(|x| x.to_be_bytes()));
+    }
+    for h in 0..depth as usize {
+        let mut next = BTreeMap::new();
+        for (&i, &o) in &layer {
+            if !layer.contains_key(&(i ^ 1)) {
+                H::encode(o.path.siblings[h], out);
+            }
+            next.insert(i / 2, o);
+        }
+        layer = next;
+    }
+}
+
 impl TreeSpec {
     // Encode leaves followed by only missing siblings, in ascending order at each level.
     fn encode(&self, openings: &[&Opening<K384>], out: &mut Vec<u8>) -> Result<()> {
@@ -31,19 +53,7 @@ impl TreeSpec {
                 return Err(Error::Merkle);
             }
         }
-        for o in layer.values() {
-            out.extend(o.row.iter().flat_map(|x| x.to_be_bytes()));
-        }
-        for h in 0..self.size.ilog2() as usize {
-            let mut next = BTreeMap::new();
-            for (&i, &o) in &layer {
-                if !layer.contains_key(&(i ^ 1)) {
-                    out.extend(o.path.siblings[h]);
-                }
-                next.insert(i / 2, o);
-            }
-            layer = next;
-        }
+        encode_layer(self.size.ilog2(), layer, out);
         Ok(())
     }
     fn decode(&self, bytes: &mut &[u8]) -> Result<Vec<Opening<K384>>> {
@@ -83,6 +93,40 @@ impl TreeSpec {
         Ok(self.ids.iter().map(|i| leaves[i].clone()).collect())
     }
 }
+#[test]
+fn streamed_payload_matches_k384_codec() {
+    let rows: Vec<_> = (0..64u32).map(|i| vec![Fp::from(i), W]).collect();
+    let full = Tree::<K384>::new(&rows).unwrap();
+    let spec = TreeSpec {
+        root: full.root(),
+        width: 2,
+        size: rows.len(),
+        ids: vec![63, 23, 0, 1, 23, 8, 24, 7],
+    };
+    let openings: Vec<_> = spec
+        .ids
+        .iter()
+        .map(|&i| Opening {
+            row: rows[i].clone(),
+            path: full.open(i).unwrap(),
+        })
+        .collect();
+    let mut expected = Vec::new();
+    spec.encode(&openings.iter().collect::<Vec<_>>(), &mut expected)
+        .unwrap();
+    let stream =
+        merkle_stream::StreamingMerkleTree::<K384>::commit(spec.size, 3, |i| &rows[i]).unwrap();
+    let payload = stream.multiproof(&spec.ids, |i| &rows[i]).unwrap();
+    assert_eq!(payload, expected);
+    let mut input = payload.as_slice();
+    let decoded = spec.decode(&mut input).unwrap();
+    assert!(input.is_empty());
+    for (got, want) in decoded.iter().zip(openings) {
+        assert_eq!(got.row, want.row);
+        assert_eq!(got.path.siblings, want.path.siblings);
+    }
+}
+
 impl<E: ExtField> Proof<K384, E>
 where
     pq_hash::K384Transcript: ExtTranscript<E>,

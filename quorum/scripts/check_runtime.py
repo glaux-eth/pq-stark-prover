@@ -14,6 +14,10 @@ VERIFIERS = {
     "QuorumRecursiveVerifier", "QuorumTranscriptAndFri", "QuorumWrapBinding",
     "QuorumWrapAirEval", "QuorumRecAirEval", "QuorumFoldEval",
 }
+FP4_VERIFIERS = {name.replace("Quorum", "QuorumFp4") for name in VERIFIERS}
+FP4_VERIFIERS.add("QuorumFp4WindowEval")
+COMPACT_RECURSIVE = "QuorumCompact128RecursiveVerifier"
+VERIFIERS |= FP4_VERIFIERS | {COMPACT_RECURSIVE, "QuorumCompact128TranscriptAndFri"}
 # Only these remapped dependencies may produce library stubs.
 REMAPPED_LIBS = {
     "Cubic": "lib", "GoldilocksExt2": "lib", "GoldilocksExt3": "lib", "K384": "lib",
@@ -21,8 +25,15 @@ REMAPPED_LIBS = {
     "P2SpxRecursivePrecomputed": "generated",
 }
 NO_CALL_LIBS = {"QuorumWire", "QuorumSaltedFri", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
+NO_CALL_LIBS.update({
+    "QuorumFp4Wire", "QuorumFp4SaltedFri", "QuorumFp4Precomputed", "QuorumFp4Runtime",
+    "QuorumCompact128Wire", "QuorumCompact128Fri",
+    "QuorumFp4Air", "QuorumFp4Field", "QuorumFp4K384",
+})
 CONTROLLER = "ZeroDkgQuorumController"
 RECURSIVE = "QuorumRecursiveVerifier"
+FP4_RECURSIVE = "QuorumFp4RecursiveVerifier"
+RECURSIVES = {RECURSIVE, FP4_RECURSIVE, COMPACT_RECURSIVE}
 DISPATCH_TARGETS = {
     "IQuorumTranscriptAndFri": ("TRANSCRIPT", "run"),
     "IQuorumRecAirEval": ("REC", "evaluate"),
@@ -30,6 +41,8 @@ DISPATCH_TARGETS = {
     "IQuorumWrapBinding": ("WRAP_BINDING", "evaluate"),
     "IQuorumWrapAirEval": ("WRAP_AIR", "evaluate"),
 }
+FP4_TARGETS = {interface.replace("IQuorum", "IQuorumFp4"): target for interface, target in DISPATCH_TARGETS.items()}
+FP4_TARGETS["IQuorumFp4WindowEval"] = ("WINDOW_EVAL", "evaluate")
 # Solidity maps a call instruction to the whole call expression, so these are prefixes.
 DISPATCH = {f"{interface}({target}).{method}(" for interface, (target, method) in DISPATCH_TARGETS.items()}
 CTRL_STATIC = "staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)"
@@ -78,7 +91,7 @@ STORAGE = {0x54, 0x55, 0x5C, 0x5D}
 NEVER = {0x1E, 0xF0, 0xF2, 0xF4, 0xF5, 0xFF}
 CALL_OPS = {0xF1, 0xF2, 0xF4, 0xFA}
 STORAGE_FREE = VERIFIERS | NO_CALL_LIBS
-CALL_FREE = STORAGE_FREE - {RECURSIVE}
+CALL_FREE = STORAGE_FREE - RECURSIVES
 # Comments and string literals may hold delimiters and identifiers that are not code.
 MASKED = re.compile(rb"""//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.DOTALL)
 # A member call, a call with options, or a call on a parenthesized or indexed callee.
@@ -346,6 +359,29 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "RecAirEval(REC).evaluate(", "WrapBindingAndAir(WRAP).evaluate(",
             "staticcall(gas(), verifier,", "verifier.verifyQuorumProof(",
         ))
+    if name == "Fp4FixtureVerifier" and site.path.name == "QuorumFp4RecursiveVerifier.sol" and op == 0xFA:
+        prefixes = {f"{i}({t}).{m}(" for i, (t, m) in FP4_TARGETS.items()}
+        if dispatch_prefix(expression, prefixes):
+            return
+    if (site.path.name == "QuorumFp4Verifier.t.sol" and op == 0xFA
+            and name in {"QuorumFp4VerifierTest", "QuorumFp4EvaluatorTest"}
+            and expression.startswith(("IQuorumFp4WindowEval(windows).evaluate(", "binding.evaluate("))):
+        return
+    if site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4VerifierTest" and op == 0xFA:
+        if expression.startswith((
+            "this.absorptions(", "probe.replay(", "production.verifyQuorumProof(",
+            "production.PROGRAM_ID(", "verifier.PROGRAM_ID(", "this.parseCapacity(", "cubic.verifyQuorumProof(",
+        )):
+            return
+    if site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4EvaluatorTest" and op == 0xFA:
+        if expression.startswith((
+            "this.checkEvaluators(", "Fp4FixtureTranscript(fixtureTranscript).run(",
+            "IQuorumFp4RecAirEval(rec).evaluate(", "IQuorumFp4FoldEval(fold).evaluate(",
+        )):
+            return
+    if site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4CanonicalTest" and op == 0xFA:
+        if expression.startswith("this.canonicalLeaf("):
+            return
     if site.path.name == "QuorumVerifierWire.t.sol" and name == "QuorumControllerTest" and op == 0xF1:
         if expression in {
             "vm.deal(address(controller), 1)",
@@ -578,7 +614,7 @@ def immutable(project: Project, path: Path, body: tuple[int, int], name: bytes, 
 
 def check_protected_names(project: Project, allowed: set[Definition]) -> None:
     """Reserve dispatch and builtin names across all compilation units, including Yul."""
-    targets = {target.encode() for target, _ in DISPATCH_TARGETS.values()} | {b"VERIFIER", b"WRAP_EVAL"}
+    targets = {target.encode() for target, _ in FP4_TARGETS.values()} | {b"VERIFIER", b"WRAP_EVAL"}
     builtins = {b"require", b"revert"}
     interfaces = {item.name for item in allowed if item.kind == "interface"}
     if interfaces & (targets | builtins):
@@ -1058,7 +1094,7 @@ def check_instructions(
             raise ValueError(f"{name}: storage opcode 0x{op:02x} at {pc}")
         if op not in CALL_OPS:
             continue
-        if name in CALL_FREE or (production_source is not None and name not in {RECURSIVE, CONTROLLER}):
+        if name in CALL_FREE or (production_source is not None and name not in {*RECURSIVES, CONTROLLER}):
             raise ValueError(f"{name}: disallowed call opcode 0x{op:02x} at {pc}")
         site = call_site(name, pc, op, location, sources)
         if harness:
@@ -1135,16 +1171,17 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
         ast.reference(source, offset, Definition(source, member.start("name"), field, "VariableDeclaration"))
 
 
-def check_bindings(
-    project: Project, ast: Ast, recursive: tuple[Path, list[CallSite]], controller: tuple[Path, list[CallSite]],
-) -> tuple[set[Definition], set[int]]:
+def check_dispatch(
+    project: Project, ast: Ast, recursive: tuple[Path, list[CallSite]], name: str,
+) -> set[Definition]:
     """Bind the mapped calls to their source declarations and, when available, solc IDs."""
     source, calls = recursive
     data = project.data[source]
-    body = contract_bodies(data)[RECURSIVE.encode()]
+    body = contract_bodies(data)[name.encode()]
     allowed = set()
     dispatch = {}
-    for interface, (target, method) in DISPATCH_TARGETS.items():
+    targets = FP4_TARGETS if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else DISPATCH_TARGETS
+    for interface, (target, method) in targets.items():
         member = immutable(project, source, body, target.encode(), interface.encode())
         helper = project.interface(source, interface.encode())
         state = Definition(source, member.start("name"), target.encode(), "VariableDeclaration")
@@ -1161,15 +1198,23 @@ def check_bindings(
         prefix = dispatch_prefix(site.expression, set(dispatch))
         if (site.op != 0xFA or site.path != source or not body[0] < site.start < body[1]
                 or prefix is None or not data.startswith(prefix.encode(), site.start)):
-            raise ValueError(f"{RECURSIVE}: call 0x{site.op:02x} is not a verifier dispatch: {site.expression}")
+            raise ValueError(f"{name}: call 0x{site.op:02x} is not a verifier dispatch: {site.expression}")
         matched.append(prefix)
         state, helper = dispatch[prefix]
         if helper:
             ast.reference(source, site.start, helper)
         ast.reference(source, site.start + (len(helper.name) + 1 if helper else 0), state)
     if len(matched) != len(dispatch) or set(matched) != dispatch.keys():
-        raise ValueError(f"{RECURSIVE}: expected exactly five STATICCALLs to the verifier dispatch set")
+        count = "six" if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else "five"
+        raise ValueError(f"{name}: expected exactly {count} STATICCALLs to the verifier dispatch set")
 
+    return allowed
+
+
+def check_controller_bindings(
+    project: Project, ast: Ast, controller: tuple[Path, list[CallSite]],
+) -> tuple[set[Definition], set[int]]:
+    allowed = set()
     source, calls = controller
     static = [site for site in calls if site.op == 0xFA]
     outbound = [site for site in calls if site.op == 0xF1]
@@ -1267,7 +1312,7 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
                                        fork_sources, production_source, harness)
             if dependency:
                 check_remapped_library(name, dependency, built, build)
-            if production and name in {RECURSIVE, CONTROLLER}:
+            if production and name in {*RECURSIVES, CONTROLLER}:
                 checked[fork, name] = source, calls
 
     if missing := required - present:
@@ -1284,7 +1329,9 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
     for fork, units in trees.items():
         ast = Ast(units)
         check_example_bindings(project, ast, example_calls[fork])
-        names, offsets = check_bindings(project, ast, checked[fork, RECURSIVE], checked[fork, CONTROLLER])
+        for name in sorted(RECURSIVES):
+            allowed.update(check_dispatch(project, ast, checked[fork, name], name))
+        names, offsets = check_controller_bindings(project, ast, checked[fork, CONTROLLER])
         allowed.update(names)
         invocations.append((ast, offsets))
     check_protected_names(project, allowed)
@@ -1309,7 +1356,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"runtime check failed: {error}", file=sys.stderr)
         return 1
-    print(f"{count} identical, 0 CLZ, 0 MODEXP, 0 storage in 6 verifiers, 1 guarded CALL")
+    print(f"{count} identical, 0 CLZ, 0 MODEXP, 0 storage in {len(VERIFIERS)} verifiers, 1 guarded CALL")
     return 0
 
 
