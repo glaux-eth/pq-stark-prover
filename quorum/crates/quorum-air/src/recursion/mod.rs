@@ -2,12 +2,12 @@
 use air::Field;
 use pq_field::{Fp, Fp3, W};
 use pq_hash::{Poseidon2W12, poseidon2_w12::Digest};
-use stark_core::{Air, Columns, Error, Frame, Params, Result, root};
+use stark_core::{Air, Columns, Error, ExtField, Frame, Params, Result, root};
 
 mod engine;
 mod fp3_alu;
 mod logup;
-mod p2w12_chip;
+pub(crate) mod p2w12_chip;
 pub(crate) mod parent;
 mod program;
 mod schedule;
@@ -47,16 +47,18 @@ pub(crate) const FIXED_WIDTH: usize = HASH_OUT + 1;
 const AUX_START: usize = MAIN_WIDTH + FIXED_WIDTH;
 const NEXT_AUX: usize = 35;
 
-const fn outer(period: usize) -> usize {
-    if period > 8192 { OUTER } else { RANGE13 }
+const fn outer(parent: bool) -> usize {
+    if parent { RANGE13 } else { OUTER }
 }
 
 pub(crate) fn fp(x: u64) -> Fp {
     Fp::from_canonical_checked(x).unwrap()
 }
 
-pub(crate) trait ChildSpec: Sync {
-    type Child: Air;
+pub(crate) trait ChildSpec<E: ExtField = Fp3>: Sync {
+    type Child: Air<E>;
+    const WIDTH: usize = MAIN_WIDTH + 8 * (E::LIMBS - 3);
+    const BITS: usize = (Self::ROWS * Self::PARAMS.blowup).ilog2() as usize;
     const PARAMS: Params;
     const PERIOD: usize = PERIOD;
     const ROWS: usize = slh_air::SLH_L0_ROWS;

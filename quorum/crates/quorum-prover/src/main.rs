@@ -7,8 +7,12 @@ use quorum_air::security::budget;
 use quorum_prover::{Capacity, by_capacity, codegen};
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 
-fn print_budget<const M: usize>() -> bool {
-    let budget = budget::<M>();
+fn print_budget<const M: usize>(quartic: bool) -> bool {
+    let budget = if quartic {
+        quorum_air::security::budget_fp4::<M>()
+    } else {
+        budget::<M>()
+    };
     let [l0, l1a, l1b, l2] = budget
         .layers
         .each_ref()
@@ -24,12 +28,16 @@ fn print_budget<const M: usize>() -> bool {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
-        [command, flag] if command == "security" && flag == "--all-capacities" => {
+        [command, flag, extra @ ..]
+            if command == "security"
+                && flag == "--all-capacities"
+                && (extra.is_empty() || extra == ["--fp4"]) =>
+        {
             println!("Finite classical Johnson soundness (bits)");
             println!("  C          L0         L1a         L1b          L2       Union");
             let mut passes = true;
             for capacity in Capacity::ALL {
-                passes &= by_capacity!(capacity, print_budget());
+                passes &= by_capacity!(capacity, print_budget(!extra.is_empty()));
             }
             if passes {
                 ExitCode::SUCCESS
@@ -45,7 +53,7 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         _ => {
-            eprintln!("Usage: quorum-prover security --all-capacities");
+            eprintln!("Usage: quorum-prover security --all-capacities [--fp4]");
             eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");
             eprintln!("       {}", bench::USAGE);
             eprintln!("       {}", command::USAGE);

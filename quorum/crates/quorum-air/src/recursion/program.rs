@@ -77,7 +77,7 @@ impl Program {
 
     // Extract every scalar before starting the accumulator. An intervening
     // Word instruction would overwrite the preceding partial polynomial.
-    fn horner_next<A: Air>(&mut self, rho: usize, q: &Query) -> usize {
+    fn horner_next<A: Air<E>, E: ExtField>(&mut self, rho: usize, q: &Query) -> usize {
         let mut cols = A::NEXT_COLS;
         let mut terms = Vec::new();
         while let Some((&i, tail)) = cols.split_first() {
@@ -107,7 +107,7 @@ impl Program {
         }
         a
     }
-    fn child_identity<S: ChildSpec>(&mut self, t: &Inputs) {
+    fn child_identity<S: ChildSpec<E>, E: ExtField>(&mut self, t: &Inputs) {
         let words: Vec<_> = (0..S::Child::PUBLIC_INPUTS_LEN)
             .map(|i| self.word(&t.public, i))
             .collect();
@@ -195,9 +195,36 @@ impl Program {
         }
         values[0]
     }
-    pub fn compile<S: ChildSpec>(t: &Inputs) -> Self {
+    // The sponge exports two triples per rate block. A quartic word
+    // spans two triples, starting at offset 0, 1 or 2. Word instructions
+    // with k=1 join the consecutive triples instead of extracting a scalar.
+    fn quartics(&mut self, words: &mut Vec<usize>, len: usize) {
+        *words = (0..len)
+            .map(|i| {
+                let j = 4 * i / 3;
+                self.ins(
+                    [Word0, Word1, Word2][i % 3],
+                    words[j],
+                    words[j + 1],
+                    Fp::ONE,
+                )
+            })
+            .collect()
+    }
+    pub fn compile<S: ChildSpec<E>, E: ExtField>(t: &mut Inputs) -> Self {
         let mut p = Self::default();
-        p.child_identity::<S>(t);
+        if E::LIMBS == 4 {
+            p.quartics(&mut t.ood, quorum_zk::stark::ood_len_ext::<S::Child, E>());
+            p.quartics(&mut t.poly, S::PARAMS.final_len);
+            for q in &mut t.queries {
+                p.quartics(&mut q.aux, S::Child::AUX_COLS);
+                p.quartics(&mut q.quotient, 9);
+                for (fold, &(len, _)) in q.fri.iter_mut().zip(&S::OPENINGS[4..]) {
+                    p.quartics(&mut fold.group, len / 4);
+                }
+            }
+        }
+        p.child_identity::<S, E>(t);
         p.binary(Inv, t.eta, 0);
         let r = t.rho;
         let fixed_start = S::Child::MAIN_COLS;
@@ -221,7 +248,7 @@ impl Program {
             p.push(l, Mac, fixed, powers[fixed_start], Fp::ZERO);
             p.push(l, Mac, aux, powers[aux_start], Fp::ZERO);
             let current = p.push(l, Mac, quotient, powers[width], Fp::ZERO);
-            let shifted = p.horner_next::<S::Child>(r, q);
+            let shifted = p.horner_next::<S::Child, E>(r, q);
             let eval = |p: &mut Self, row, at, z| {
                 let d = p.binary(Sub, q.x, z);
                 let inv = p.binary(Inv, d, 0);
@@ -303,25 +330,32 @@ impl Mul for Reg<'_> {
 
 use crate::encoding::{TREE_DEPTH, VERSION};
 use crate::fold::{Bytes, Port};
+#[cfg(test)]
 use crate::l1a::QUORUM_START;
 use crate::roster::{KEY_ID_TAG, NODE_TAG, OCCUPIED_LEAF_TAG};
 
 /// Quorum rows and arithmetic lanes are sized independently. Port addresses
 /// depend only on their fixed row and the child period.
-pub fn compile_quorum(program: &mut Program, steps: &mut [Step], t: &Inputs) -> Result<usize> {
+pub fn compile_quorum(
+    program: &mut Program,
+    steps: &mut [Step],
+    t: &Inputs,
+    start: usize,
+) -> Result<usize> {
     let arena = RefCell::new(program);
     let mut relation = Relation {
         arena: &arena,
         ports: Vec::new(),
-        period: PERIOD,
-        start: QUORUM_START,
+        period: steps.len(),
+        start,
     };
     relation.compile(&t.public);
-    let end = QUORUM_START + relation.ports.len();
-    if end > PERIOD - 2 {
+    let end = start + relation.ports.len();
+    let period = steps.len();
+    if end > period - 2 {
         return Err(Error::Parameters);
     }
-    for (step, port) in steps[QUORUM_START..end].iter_mut().zip(relation.ports) {
+    for (step, port) in steps[start..end].iter_mut().zip(relation.ports) {
         step.quorum = Some(port);
         step.set(ABS);
         if matches!(port, Port::HashTail(_) | Port::Padding) {
@@ -331,10 +365,10 @@ pub fn compile_quorum(program: &mut Program, steps: &mut [Step], t: &Inputs) -> 
             step.constant = Fp::from(tag);
         }
     }
-    steps[PERIOD - 2].quorum = Some(Port::End(true));
-    steps[PERIOD - 2].set(ABS);
-    steps[PERIOD - 1].quorum = Some(Port::End(false));
-    steps[PERIOD - 1].set(ABS);
+    steps[period - 2].quorum = Some(Port::End(true));
+    steps[period - 2].set(ABS);
+    steps[period - 1].quorum = Some(Port::End(false));
+    steps[period - 1].set(ABS);
     Ok(end)
 }
 

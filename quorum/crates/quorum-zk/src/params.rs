@@ -66,6 +66,19 @@ impl Layer {
         }
     }
 
+    /// Main, fixed, auxiliary and shifted columns of the blinded AIR.
+    pub fn dimensions<E: ExtField>(self) -> (usize, usize, usize, usize) {
+        match (self, E::LIMBS) {
+            (Self::L0, _) => (216, 66, 12, 99),
+            (Self::L1a, 4) => (193, 62, 7, 40),
+            (Self::L1b(_), 4) => (193, 59, 7, 40),
+            (Self::L2, 4) => (85, 0, 0, 26),
+            (Self::L1a, _) => (185, 62, 7, 38),
+            (Self::L1b(_), _) => (185, 59, 7, 38),
+            (Self::L2, _) => (70, 0, 0, 45),
+        }
+    }
+
     pub fn degree(self) -> Degree {
         self.degree_ext::<Fp3>()
     }
@@ -101,6 +114,12 @@ impl Layer {
                 28,
             ),
             Self::L2 => (32768, 17),
+        };
+        // Both recursive periods double to accommodate 80 and 51 child queries.
+        let n = if E::LIMBS == 4 && matches!(self, Self::L1a | Self::L1b(_)) {
+            2 * n
+        } else {
+            n
         };
         let q = if E::FIELD == ChallengeField::Quartic {
             self.quartic_schedule().queries as usize

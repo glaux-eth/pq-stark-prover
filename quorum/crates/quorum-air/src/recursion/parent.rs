@@ -4,7 +4,7 @@ use super::{ABS, Inputs, Step, fp};
 use crate::{
     encoding::{DigestBytes, Hash, Word, encode_hash},
     fold::{GroupSummary, Port, Statement},
-    l1b::{L1B_AUX_START, L1B_MAIN, L1B_PERIOD, L1B_QUORUM_ROWS, L1bSpec},
+    l1b::L1bSpec,
 };
 use air::Field;
 use core::cell::RefCell;
@@ -12,10 +12,22 @@ use pq_field::Fp;
 use stark_core::{Error, Frame, Result};
 
 pub(crate) fn evaluate_parent<const M: usize, F: Field>(f: &Frame<'_, F>, mut emit: impl FnMut(F)) {
+    evaluate_parent_ext::<M, L1bSpec, F, pq_field::Fp3>(f, &mut emit)
+}
+
+pub(crate) fn evaluate_parent_ext<
+    const M: usize,
+    S: super::ChildSpec<E>,
+    F: Field,
+    E: stark_core::ExtField,
+>(
+    f: &Frame<'_, F>,
+    mut emit: impl FnMut(F),
+) {
     let c = f.current;
-    let fixed = &c[L1B_MAIN..L1B_AUX_START];
+    let fixed = &c[S::WIDTH..S::WIDTH + 59];
     let v = &c[130..136];
-    super::engine::evaluate_carry::<M, L1bSpec, _>(f, fixed, &mut emit);
+    super::engine::evaluate_carry::<M, S, _, E>(f, fixed, &mut emit);
     let range = fixed[58];
     let mut byte = F::default();
     for (i, &bit) in c[..8].iter().enumerate() {
@@ -72,16 +84,17 @@ pub(super) fn compile<const M: usize>(
     program: &mut Program,
     steps: &mut [Step],
     input: &Inputs,
+    start: usize,
 ) -> Result<usize> {
     let arena = RefCell::new(program);
     let mut relation = Relation {
         arena: &arena,
         ports: Vec::new(),
-        period: L1B_PERIOD,
-        start: L1B_QUORUM_ROWS.start,
+        period: steps.len(),
+        start,
     };
     compile_fold::<M>(&mut relation, &input.public);
-    let end_row = L1B_PERIOD - 1;
+    let end_row = steps.len() - 1;
     let end = relation.start + relation.ports.len();
     if end >= end_row {
         return Err(Error::Parameters);

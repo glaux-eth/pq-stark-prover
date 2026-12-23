@@ -1,6 +1,6 @@
 # Quartic Goldilocks (`Fp4`) and K384 Profile Specification
 
-**Proposed profile.** Target at least 128 classical Johnson bits per padded batch.
+**Profile and design projections.** Target at least 128 classical Johnson bits per padded batch.
 Use `Fp4 = Goldilocks^4` for challenges and openings throughout L0 → L1a → L1b → L2.
 Keep Goldilocks traces and 48-byte commitments. The 128-bit candidates clear
 the projected soundness target. They require a new L2 schedule and exceed
@@ -14,8 +14,8 @@ For a quartic AIR, implement `Air<Fp4>`, preprocess with
 `verify_ext` with `Proof<H, Fp4>`. The quartic transcript domains are
 `glaux.stark.v2.fp4` and `glaux.quorum.stark.zk.v1.fp4`.
 The blinded protocol uses `Layer::params_ext::<Fp4>()`,
-`prove_blinded_ext` and `verify_blinded_ext`. The recursive AIRs and
-existing quorum wire codecs still use their cubic profiles.
+`prove_blinded_ext` and `verify_blinded_ext`. See the [quartic quorum wire format](../quorum/docs/fp4-wire.md)
+for the recursive AIRs, profile selection, sizes and transaction limits.
 
 At 128 slots, [the transparent estimator](../crates/stark-core/src/security.rs)
 and [the blinded estimator](../quorum/crates/quorum-air/src/security.rs)
@@ -25,16 +25,16 @@ multiplicity. Both unions include lookup errors.
 | Layer | (B, q, g) | Proofs | Transparent bits | Blinded bits |
 | --- | --- | ---: | ---: | ---: |
 | L0 | (16, 80, 24) | 128 | 163.4059 | 162.9568 |
-| L1a | (64, 51, 24) | 32 | 163.3336 | 162.7633 |
-| L1b | (64, 49, 24) | 1 | 162.6736 | 162.1256 |
+| L1a | (64, 51, 24) | 32 | 163.3336 | 163.0469 |
+| L1b | (64, 49, 24) | 1 | 162.6736 | 162.3984 |
 | L2 Squeeze | (2048, 26, 32) | 1 | 166.7312 | 166.8211 |
-| **Union** | | | **161.4752** | **160.9599** |
+| **Union** | | | **161.4752** | **161.1574** |
 
 `v060_union_bits()` uses the standalone reference geometry with a projected
 L2 cap of 132 batched terms. The original 120 terms give 166.8572 L2 bits.
-`budget_ext::<32, Fp4>()` uses current blinded AIR counts (123 L2 openings),
+`budget_fp4::<32>()` uses the quartic AIRs (119 L2 openings, 123 constraints),
 rate `(n+r)/(nB)` and the extra masking error `gap/3 + list²/(P⁴−1)`.
-Recount these dimensions after implementing the quartic recursive AIRs.
+The earlier 160.9599-bit projection used the cubic recursive dimensions.
 The projections exclude hash security and reduction losses.
 
 ## Why the challenge field must grow

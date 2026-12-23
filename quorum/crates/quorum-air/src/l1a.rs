@@ -25,7 +25,7 @@ pub type L1aProof = quorum_zk::BlindedProof<Poseidon2W12>;
 
 /// Decode the fixed L1a layout. Verify the statement and group before reuse.
 pub fn decode_l1a(bytes: &[u8]) -> Result<L1aProof> {
-    crate::l0::decode_fixed::<QuorumFoldAir>(bytes, PARAMS, &crate::l1b::OPENINGS_QUORUM_L1A)
+    crate::l0::decode_fixed::<QuorumFoldAir, Fp3>(bytes, PARAMS, &crate::l1b::OPENINGS_QUORUM_L1A)
 }
 
 #[derive(Debug, PartialEq, Eq)]

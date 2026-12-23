@@ -37,6 +37,7 @@ pub struct LeafDomain {
     layer: Layer,
     tree: Tree,
     width: usize,
+    version: u8,
 }
 
 impl LeafDomain {
@@ -46,11 +47,7 @@ impl LeafDomain {
 
     pub fn new_ext<E: ExtField>(layer: Layer, tree: Tree) -> Result<Self, Error> {
         let width = match tree {
-            Tree::Main => match layer {
-                Layer::L0 => 216,
-                Layer::L1a | Layer::L1b(_) => 185,
-                Layer::L2 => 70,
-            },
+            Tree::Main => layer.dimensions::<E>().0,
             Tree::Auxiliary => match layer {
                 Layer::L0 => 12 * E::LIMBS,
                 Layer::L1a | Layer::L1b(_) => 7 * E::LIMBS,
@@ -59,17 +56,22 @@ impl LeafDomain {
             Tree::Quotient => (crate::CHUNKS + 1) * E::LIMBS,
             Tree::Fri(round) => E::LIMBS * layer.folds().get(round as usize).ok_or(Error::Shape)?,
         };
-        Ok(Self { layer, tree, width })
+        Ok(Self {
+            layer,
+            tree,
+            width,
+            version: if E::LIMBS == 4 { 0x52 } else { 0x51 },
+        })
     }
 
     pub fn width(self) -> usize {
         self.width
     }
 
-    /// Blinding format version 1, layer (including capacity), oracle and zero-based round.
+    /// Blinding format version, layer (including capacity), oracle and zero-based round.
     pub fn tag(self) -> u32 {
         let [tree, round] = self.tree.tag();
-        u32::from_be_bytes([0x51, self.layer.tag(), tree, round])
+        u32::from_be_bytes([self.version, self.layer.tag(), tree, round])
     }
 
     pub fn hash<H: LeafHasher>(

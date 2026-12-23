@@ -18,7 +18,7 @@ use std::{collections::BTreeMap, ffi::OsString, fmt::Write, fs, process::ExitCod
 
 pub const USAGE: &str = "quorum-prover prove --preimage 0x<64 hex> \
     (--signer ADDRESS | --controller ADDRESS --nonce N --target ADDRESS --value N --gas-limit N) --chain-id N \
-    --valid-after N --valid-until N --capacity 16|64|128 --threshold N --epoch N --blinded \
+    --valid-after N --valid-until N --capacity 16|64|128 --threshold N --epoch N --blinded [--fp4] \
     (--roster FILE | --test-roster-size N) (--inputs-only | --signers I,J,... [--signatures FILE] \
     [--out FILE] [--checkpoint-dir DIR] [--deterministic])";
 
@@ -52,7 +52,7 @@ fn parse(args: &[OsString]) -> Result<BTreeMap<&str, &str>, String> {
     while let Some(flag) = args.next() {
         let name = flag.to_str().ok_or("invalid flag")?;
         let value = match name {
-            "--inputs-only" | "--blinded" | "--deterministic" => "",
+            "--inputs-only" | "--blinded" | "--deterministic" | "--fp4" => "",
             "--controller" | "--nonce" | "--target" | "--value" | "--gas-limit" | "--preimage"
             | "--signer" | "--chain-id" | "--valid-after" | "--valid-until" | "--epoch"
             | "--threshold" | "--capacity" | "--roster" | "--signatures" | "--signers"
@@ -117,6 +117,10 @@ fn execute(args: &[OsString]) -> Result<(), String> {
     )
     .map_err(|e| format!("policy: {e:?}"))?;
     let capacity = Capacity::from_policy(policy);
+    let quartic = flags.contains_key("--fp4");
+    if quartic && flags.contains_key("--checkpoint-dir") {
+        return Err("Fp4 does not use v0.5.1 checkpoints".into());
+    }
     let deterministic = flags.contains_key("--deterministic");
     if flags.contains_key("--inputs-only")
         && [
@@ -173,7 +177,11 @@ fn execute(args: &[OsString]) -> Result<(), String> {
     let policy_word = policy.to_bytes();
     words[0] = ACTION_TAG;
     words[1][24..].copy_from_slice(&chain.to_be_bytes());
-    words[3] = PROGRAM_ID;
+    words[3] = if quartic {
+        quorum_prover::fp4::PROGRAM_ID
+    } else {
+        PROGRAM_ID
+    };
     words[4..6].as_flattened_mut()[..48].copy_from_slice(&roster_root);
     words[6] = policy_word;
     words[11] = digest;
@@ -185,7 +193,11 @@ fn execute(args: &[OsString]) -> Result<(), String> {
         action_digest: keccak256(action.as_bytes()),
         policy_word,
     };
-    let hash = statement_hash(&stmt.to_bytes());
+    let hash = if quartic {
+        quorum_prover::fp4::statement_hash(&stmt.to_bytes())
+    } else {
+        statement_hash(&stmt.to_bytes())
+    };
     let inputs = format!(
         r#""preimage":"{}","roster_root":"{}","policy_word":"{}","action_digest":"{}","statement_hash":"{}","action_preimage":"{}""#,
         encode(&digest),
@@ -251,6 +263,36 @@ fn execute(args: &[OsString]) -> Result<(), String> {
         .transpose()
         .map_err(|e| format!("{e:?}"))?;
     let prove = || -> Result<Vec<u8>, String> {
+        if quartic {
+            use quorum_air::fp4 as air;
+            use quorum_prover::fp4;
+            let cache = air::preprocess_slh_l0().map_err(|e| format!("L0: {e:?}"))?;
+            let mut approvals = Vec::new();
+            for (slot, (&i, sig)) in indices.iter().zip(&sigs).enumerate() {
+                let public_key = members[i].public_key;
+                let path = roster
+                    .path(&encode_hash(key_id(&public_key)))
+                    .ok_or("missing roster path")?;
+                let l0 =
+                    air::prove_l0_slot(&cache, &public_key, &stmt.action_digest, sig, slot as u32)
+                        .map_err(|e| format!("L0: {e:?}"))?;
+                approvals.push(fp4::Approval {
+                    public_key,
+                    weight: 1,
+                    index: path.index,
+                    path: path.siblings,
+                    l0,
+                });
+            }
+            drop(cache);
+            let certificate = fp4::prove(fp4::ProveRequest {
+                stmt,
+                roster,
+                approvals,
+            })
+            .map_err(|e| format!("fold: {e:?}"))?;
+            return fp4::wrap(&certificate, &action).map_err(|e| format!("wrap: {e:?}"));
+        }
         let mut cache = None;
         let mut approvals = vec![];
         for (slot, (&i, sig)) in indices.iter().zip(&sigs).enumerate() {

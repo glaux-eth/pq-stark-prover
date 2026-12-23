@@ -7,6 +7,10 @@ pub use quorum_air::{
     roster::{DUMMY_KEY_ID, DUMMY_PK},
 };
 
+pub mod fp4 {
+    pub use quorum_air::fp4::{L1A_ROOT, L1B_ROOTS, l1a_key, l1b_key, slh_l0_key, wrap::l2_key};
+}
+
 pub const DUMMY_MSG: [u8; 32] = [
     1, 233, 138, 182, 61, 68, 120, 250, 113, 134, 245, 254, 248, 92, 117, 167, 112, 166, 82, 232,
     15, 46, 167, 181, 184, 109, 81, 235, 95, 134, 69, 215,

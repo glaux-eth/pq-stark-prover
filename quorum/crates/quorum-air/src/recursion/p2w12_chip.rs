@@ -20,7 +20,17 @@ fn seventh<F: Field>(x: F) -> F {
 
 /// Each tap returns the stored wire, breaking the degree chain after each S-box.
 pub fn run<F: Field>(input: [F; 12], mut tap: impl FnMut(usize, F) -> F) -> [F; 12] {
-    let mut s = external(input);
+    let mid = half(input, false, &mut tap);
+    half(mid, true, |i, v| tap(i + 59, v))
+}
+
+/// Split after eleven partial rounds, with 59 taps in each half.
+pub(crate) fn half<F: Field>(
+    input: [F; 12],
+    second: bool,
+    mut tap: impl FnMut(usize, F) -> F,
+) -> [F; 12] {
+    let mut s = input;
     let full =
         |s: [F; 12], constants: [[u64; 12]; 4], base: usize, tap: &mut dyn FnMut(usize, F) -> F| {
             let mut state = s;
@@ -34,13 +44,23 @@ pub fn run<F: Field>(input: [F; 12], mut tap: impl FnMut(usize, F) -> F) -> [F; 
             }
             state
         };
-    s = full(s, EXTERNAL_INITIAL, 12, &mut tap);
-    for (r, c) in INTERNAL.into_iter().enumerate() {
-        s[0] = tap(60 + r, seventh(s[0] + F::lift(fp(c))));
+    if !second {
+        s = full(external(s), EXTERNAL_INITIAL, 12, &mut tap);
+    }
+    let start = if second { 11 } else { 0 };
+    for (r, &c) in INTERNAL[start..start + 11].iter().enumerate() {
+        s[0] = tap(
+            if second { 12 + r } else { 60 + r },
+            seventh(s[0] + F::lift(fp(c))),
+        );
         let sum = s.into_iter().fold(F::default(), |a, b| a + b);
         s = core::array::from_fn(|i| sum + s[i] * F::lift(fp(DIAG[i])));
     }
-    full(s, EXTERNAL_FINAL, 82, &mut tap)
+    if second {
+        full(s, EXTERNAL_FINAL, 23, &mut tap)
+    } else {
+        s
+    }
 }
 
 pub fn digest<F: Field>(row: &[F], dm: F) -> [F; 6] {

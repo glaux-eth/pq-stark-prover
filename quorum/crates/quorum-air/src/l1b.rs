@@ -21,7 +21,7 @@ pub const L1_PARAMS: Params = Params {
 };
 pub type L1Cache = PreprocessedCommit<pq_hash::Poseidon2K384>;
 pub type L1Key = Key<pq_hash::Poseidon2K384>;
-pub type L1Proof = quorum_zk::BlindedProof<pq_hash::Poseidon2K384>;
+pub type L1Proof<E = Fp3> = quorum_zk::BlindedProof<pq_hash::Poseidon2K384, E>;
 
 pub const L1B_PERIOD: usize = 8_192;
 pub const L1B_MAIN: usize = 185;

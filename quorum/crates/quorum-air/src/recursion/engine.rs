@@ -2,8 +2,13 @@ use super::*;
 use crate::{fold::Port, l1a::ScheduleGeometry};
 use core::marker::PhantomData;
 
-pub(crate) struct Engine<S: ChildSpec, const M: usize = 4, const D: usize = FIXED_WIDTH> {
-    marker: PhantomData<S>,
+pub(crate) struct Engine<
+    S: ChildSpec<E>,
+    const M: usize = 4,
+    const D: usize = FIXED_WIDTH,
+    E: ExtField = Fp3,
+> {
+    marker: PhantomData<(S, E)>,
     pub vk: Digest,
     child_root: Digest,
     pub steps: Vec<Step>,
@@ -12,14 +17,14 @@ pub(crate) struct Engine<S: ChildSpec, const M: usize = 4, const D: usize = FIXE
     pub geometry: ScheduleGeometry,
 }
 
-impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
+impl<S: ChildSpec<E>, const M: usize, const D: usize, E: ExtField> Engine<S, M, D, E> {
     pub fn new() -> Result<Self> {
-        let (mut steps, inputs, verifier_end) = schedule::<S>()?;
-        let mut program = Program::compile::<S>(&inputs);
-        let quorum_end = if S::PERIOD == crate::l1a::PERIOD {
-            program::compile_quorum(&mut program, &mut steps, &inputs)?
+        let (mut steps, mut inputs, verifier_end) = schedule::<S, E>()?;
+        let mut program = Program::compile::<S, E>(&mut inputs);
+        let quorum_end = if !S::HORNER_PUBLIC {
+            program::compile_quorum(&mut program, &mut steps, &inputs, S::QUORUM_START)?
         } else {
-            super::parent::compile::<M>(&mut program, &mut steps, &inputs)?
+            super::parent::compile::<M>(&mut program, &mut steps, &inputs, S::QUORUM_START)?
         };
         let alu_lanes = program.lanes.each_ref().map(Vec::len);
         if alu_lanes.iter().any(|&len| len >= S::PERIOD) {
@@ -65,7 +70,11 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
             p[CONSTANT] = step.constant;
             p[RANGE] = fp(r as u64);
             if S::PERIOD > 8192 {
-                p[RANGE13] = fp((r & 8191) as u64);
+                p[if S::HORNER_PUBLIC {
+                    CONTROL + PAD5
+                } else {
+                    RANGE13
+                }] = fp((r & 8191) as u64);
             }
             if let Some(port) = step.quorum {
                 use super::parent::ParentPort;
@@ -84,7 +93,9 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
                     Port::Byte(..) => Some(RANGE8),
                     Port::HashIn(..) => Some(HASH_INIT),
                     Port::HashOut(_) => Some(HASH_OUT),
-                    Port::Parent(port) => port.selector().map(|offset| outer(S::PERIOD) + offset),
+                    Port::Parent(port) => port
+                        .selector()
+                        .map(|offset| outer(S::HORNER_PUBLIC) + offset),
                     _ => None,
                 };
                 if let Some(flag) = flag {
@@ -132,24 +143,17 @@ impl<S: ChildSpec, const M: usize, const D: usize> Engine<S, M, D> {
         mut emit: impl FnMut(F),
     ) {
         let c = f.current;
-        let fixed = &c[MAIN_WIDTH..MAIN_WIDTH + D];
+        let fixed = &c[S::WIDTH..S::WIDTH + D];
         let ops = fp3_alu::decode(fixed);
         p2w12_chip::run(c[..12].try_into().unwrap(), |i, v| {
             emit(c[i] - v);
             c[i]
         });
-        schedule::eval::<M, D, S, _>(vk, child_root, f, &fixed[CONTROL..OPCODE], &mut emit);
+        schedule::eval::<M, D, S, _, E>(vk, child_root, f, &fixed[CONTROL..OPCODE], &mut emit);
         for (j, flags) in ops.iter().enumerate() {
-            let b = 145 + j * 12;
-            fp3_alu::eval(
-                &c[b..b + 12],
-                &f.next[20 + 3 * j..23 + 3 * j],
-                flags,
-                fixed[LITERAL + j],
-                &mut emit,
-            );
+            fp3_alu::eval::<F, E>(c, f.next, j, flags, fixed[LITERAL + j], &mut emit);
         }
-        logup::eval::<S, _, D>(f, &ops, &mut emit);
+        logup::eval::<S, E, _, D>(f, &ops, &mut emit);
     }
 
     pub fn fixed_columns(&self) -> Columns<Fp> {
@@ -199,7 +203,7 @@ impl<S: ChildSpec> Air for Engine<S> {
     }
 }
 
-impl<S: ChildSpec> Engine<S> {
+impl<S: ChildSpec<E>, E: ExtField> Engine<S, 4, FIXED_WIDTH, E> {
     pub(crate) fn evaluate_l1a<F: Field>(
         vk: &Digest,
         child_root: &Digest,
@@ -208,9 +212,9 @@ impl<S: ChildSpec> Engine<S> {
     ) {
         Self::evaluate(vk, child_root, &f, &mut emit);
         let c = f.current;
-        let fixed = &c[MAIN_WIDTH..AUX_START];
+        let fixed = &c[S::WIDTH..S::WIDTH + FIXED_WIDTH];
         let one = F::lift(Fp::ONE);
-        evaluate_carry::<4, S, _>(&f, fixed, &mut emit);
+        evaluate_carry::<4, S, _, E>(&f, fixed, &mut emit);
         let v = &c[130..136];
         let mut byte = F::default();
         for (i, &bit) in c[..8].iter().enumerate() {
@@ -238,20 +242,20 @@ impl<S: ChildSpec> Engine<S> {
 
 // ABS rows expose six words at a time. CONSTANT selects the second carry
 // read and repurposes the index port for the high-word write before END.
-pub(super) fn evaluate_carry<const M: usize, S: ChildSpec, F: Field>(
+pub(super) fn evaluate_carry<const M: usize, S: ChildSpec<E>, F: Field, E: ExtField>(
     f: &Frame<'_, F>,
     fixed: &[F],
     mut emit: impl FnMut(F),
 ) {
     let c = f.current;
     let v = &c[130..136];
-    let [first, last] = boundaries::<M, S, _>(f);
+    let [first, last] = boundaries::<M, S, _, E>(f);
     let end = fixed[CONTROL + END];
     let high = fixed[CONSTANT];
-    let read = fixed[outer(S::PERIOD) + 1];
-    let idx = fixed[outer(S::PERIOD) + 2];
+    let read = fixed[outer(S::HORNER_PUBLIC) + 1];
+    let idx = fixed[outer(S::HORNER_PUBLIC) + 2];
     let pre_end = idx * high;
-    emit(end * (c[MAIN_WIDTH + fixed.len() + 6] - f.public_eval));
+    emit(end * (c[S::WIDTH + fixed.len() + 6] - f.public_eval));
     for (i, &word) in v.iter().enumerate() {
         let carry = c[BASE_MAIN + i];
         emit(first * carry);

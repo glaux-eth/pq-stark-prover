@@ -5,6 +5,7 @@
 extern crate self as quorum_air;
 pub mod encoding;
 pub mod fold;
+pub mod fp4;
 pub mod l0;
 pub mod l1a;
 pub mod l1b;
@@ -19,6 +20,12 @@ pub use l1a::QuorumFoldAir;
 pub use l1b::QuorumL1bAir;
 
 fn leaf_domain(layer: quorum_zk::Layer, tree: usize) -> stark_core::Result<quorum_zk::LeafDomain> {
+    leaf_domain_ext::<pq_field::Fp3>(layer, tree)
+}
+fn leaf_domain_ext<E: stark_core::ExtField>(
+    layer: quorum_zk::Layer,
+    tree: usize,
+) -> stark_core::Result<quorum_zk::LeafDomain> {
     use quorum_zk::Tree::*;
     let oracle = match tree {
         0 => Main,
@@ -27,7 +34,7 @@ fn leaf_domain(layer: quorum_zk::Layer, tree: usize) -> stark_core::Result<quoru
         4.. => Fri((tree - 4) as u8),
         _ => return Err(stark_core::Error::Shape),
     };
-    quorum_zk::LeafDomain::new(layer, oracle).map_err(|_| stark_core::Error::Shape)
+    quorum_zk::LeafDomain::new_ext::<E>(layer, oracle).map_err(|_| stark_core::Error::Shape)
 }
 fn prefix(
     salt: Option<[u8; 32]>,
