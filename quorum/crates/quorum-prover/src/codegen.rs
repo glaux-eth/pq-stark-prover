@@ -26,7 +26,7 @@ use std::{
 };
 
 const SOLC_VERSION: &str = "0.8.30";
-const HEADER: &str = "// SPDX-License-Identifier: MIT\npragma solidity =0.8.30;\n\n";
+pub(crate) const HEADER: &str = "// SPDX-License-Identifier: MIT\npragma solidity =0.8.30;\n\n";
 const CUBIC: &str = include_str!("../../../../xtask/src/cubic.yul");
 const POSEIDON: &str = include_str!("../../../../xtask/src/poseidon.yul");
 const HORNER: &str = include_str!("../../../../xtask/src/residuals.yul");
@@ -140,45 +140,50 @@ const PRECOMPUTED: &str = "QuorumPrecomputed.sol";
 const RUNTIME: &str = "QuorumRuntime.sol";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct Reg(usize);
+pub(crate) struct Reg(pub(crate) usize);
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Op {
+pub(crate) enum Op {
     Add,
     Sub,
     Mul,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Expr {
+pub(crate) enum Expr {
     Literal(u64),
     Binary(Op, Reg, Reg),
 }
 
 #[derive(Default)]
-struct Trace {
-    nodes: Vec<Expr>,
-    ids: BTreeMap<Expr, Reg>,
-    lifts: Vec<u64>,
-    dynamic: BTreeMap<usize, Reg>,
-    residuals: Vec<Reg>,
+pub(crate) struct Trace {
+    pub(crate) inputs: Option<usize>,
+    pub(crate) nodes: Vec<Expr>,
+    pub(crate) ids: BTreeMap<Expr, Reg>,
+    pub(crate) lifts: Vec<u64>,
+    pub(crate) dynamic: BTreeMap<usize, Reg>,
+    pub(crate) residuals: Vec<Reg>,
 }
 
 thread_local! {
-    static TRACE: RefCell<Trace> = RefCell::default();
+    pub(crate) static TRACE: RefCell<Trace> = RefCell::default();
 }
 
 impl Trace {
     fn intern(&mut self, expr: Expr) -> Reg {
         *self.ids.entry(expr).or_insert_with(|| {
-            let reg = Reg(INPUTS + self.nodes.len());
+            let reg = Reg(self.inputs.unwrap_or(INPUTS) + self.nodes.len());
             self.nodes.push(expr);
             reg
         })
     }
 
     fn literal(&self, reg: Reg) -> Option<u64> {
-        match reg.0.checked_sub(INPUTS).map(|i| self.nodes[i]) {
+        match reg
+            .0
+            .checked_sub(self.inputs.unwrap_or(INPUTS))
+            .map(|i| self.nodes[i])
+        {
             Some(Expr::Literal(value)) => Some(value),
             _ => None,
         }
@@ -900,7 +905,7 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-fn data(out: &mut String, name: &str, bytes: &[u8]) {
+pub(crate) fn data(out: &mut String, name: &str, bytes: &[u8]) {
     writeln!(out, "    bytes internal constant {name} =").unwrap();
     for line in bytes.chunks(48) {
         writeln!(out, "        hex\"{}\"", hex(line)).unwrap();
@@ -1059,7 +1064,7 @@ fn precomputed() -> String {
     out
 }
 
-type Sources = Vec<(&'static str, String)>;
+pub(crate) type Sources = Vec<(&'static str, String)>;
 
 fn sources() -> Sources {
     assert_eq!(quorum_zk::stark::ood_len::<QuorumL1bAir<4>>(), L1B_OOD);
@@ -1076,7 +1081,7 @@ fn sources() -> Sources {
     ]
 }
 
-fn output(dir: &Path, sources: &Sources, check: bool) -> io::Result<()> {
+pub(crate) fn output(dir: &Path, sources: &Sources, check: bool) -> io::Result<()> {
     if !check {
         fs::create_dir_all(dir)?;
     }
@@ -1100,13 +1105,13 @@ fn output(dir: &Path, sources: &Sources, check: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn quorum_dir() -> io::Result<PathBuf> {
+pub(crate) fn quorum_dir() -> io::Result<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
 }
 
-fn dependencies(quorum: &Path, destination: &Path) -> io::Result<()> {
+pub(crate) fn dependencies(quorum: &Path, destination: &Path) -> io::Result<()> {
     let baseline = quorum.parent().unwrap().join("contracts/src");
     for (directory, files) in [
         (
@@ -1169,7 +1174,19 @@ impl Drop for Scratch {
     }
 }
 
-fn runtime(sources: &Sources) -> io::Result<String> {
+pub(crate) fn runtime(sources: &Sources, quartic: bool) -> io::Result<String> {
+    let profile = |name: &str| {
+        if quartic {
+            name.replace("Quorum", "QuorumFp4")
+        } else {
+            name.to_string()
+        }
+    };
+    let program = if quartic {
+        crate::wire::fp4::PROGRAM_ID
+    } else {
+        PROGRAM_ID
+    };
     let scratch = Scratch::new()?;
     let quorum = quorum_dir()?;
     dependencies(&quorum, &scratch.0.join("dependencies"))?;
@@ -1183,7 +1200,17 @@ fn runtime(sources: &Sources) -> io::Result<String> {
         "QuorumWrapBinding.sol",
         "QuorumSaltedFri.sol",
     ] {
-        fs::copy(quorum.join("contracts/src").join(source), src.join(source))?;
+        let source = profile(source);
+        fs::copy(quorum.join("contracts/src").join(&source), src.join(source))?;
+    }
+    if quartic {
+        for source in [
+            "QuorumFp4Field.sol",
+            "QuorumFp4Air.sol",
+            "QuorumFp4WindowEval.sol",
+        ] {
+            fs::copy(quorum.join("contracts/src").join(source), src.join(source))?;
+        }
     }
     fs::write(
         scratch.0.join("foundry.toml"),
@@ -1191,21 +1218,25 @@ fn runtime(sources: &Sources) -> io::Result<String> {
             "[profile.default]\nsolc = \"{SOLC_VERSION}\"\nevm_version = \"prague\"\nvia_ir = false\noptimizer = true\noptimizer_runs = 10000\nbytecode_hash = \"none\"\ncbor_metadata = false\nremappings = [\"stark-lib/=dependencies/lib/\", \"stark-generated/=dependencies/generated/\"]\n",
         ),
     )?;
-    let mut out = format!("{HEADER}library QuorumRuntime {{\n");
+    let mut out = format!("{HEADER}library {} {{\n", profile("QuorumRuntime"));
     writeln!(
         out,
         "    bytes32 internal constant PROGRAM_ID = 0x{};\n",
-        hex(&PROGRAM_ID)
+        hex(&program)
     )
     .unwrap();
-    fs::write(generated.join(RUNTIME), format!("{out}}}\n"))?;
+    fs::write(generated.join(profile(RUNTIME)), format!("{out}}}\n"))?;
     for (name, constant) in [
         ("QuorumTranscriptAndFri", "TRANSCRIPT_HASH"),
         ("QuorumWrapBinding", "WRAP_BINDING_HASH"),
         ("QuorumWrapAirEval", "WRAP_AIR_HASH"),
         (REC, "REC_HASH"),
         (FOLD, "FOLD_HASH"),
-    ] {
+    ]
+    .into_iter()
+    .chain(quartic.then_some(("QuorumWindowEval", "WINDOW_EVAL_HASH")))
+    {
+        let name = profile(name);
         let result = Command::new("forge")
             .current_dir(&scratch.0)
             .env("FOUNDRY_CONFIG", "foundry.toml")
@@ -1215,7 +1246,7 @@ fn runtime(sources: &Sources) -> io::Result<String> {
                 "--root",
                 ".",
                 "--offline",
-                name,
+                &name,
                 "deployedBytecode",
             ])
             .output()
@@ -1258,7 +1289,7 @@ pub fn generate(dir: &Path, check: bool) -> io::Result<()> {
     if check {
         output(dir, &sources, true)?;
     }
-    sources.push((RUNTIME, runtime(&sources)?));
+    sources.push((RUNTIME, runtime(&sources, false)?));
     if !check {
         let quorum = quorum_dir()?;
         dependencies(&quorum, &quorum.join("target/solidity-deps"))?;

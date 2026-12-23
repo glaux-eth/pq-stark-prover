@@ -17,4 +17,4 @@ slh-dsa = { path = "../../../crates/slh-dsa" }
 quorum-air = { path = "../quorum-air" }
 
 [features]
-fixtures = ["quorum-zk/fixtures"]
+fixtures = ["quorum-zk/fixtures", "quorum-air/fixtures"]

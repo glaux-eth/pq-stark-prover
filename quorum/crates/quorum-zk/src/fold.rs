@@ -21,8 +21,8 @@ impl Round {
     fn count(self) -> usize {
         self.size / self.k
     }
-    fn group<E: ExtField>(self, data: &[E], i: usize) -> [E; 8] {
-        let mut group = [E::ZERO; 8];
+    fn group<E: ExtField>(self, data: &[E], i: usize) -> [E; 16] {
+        let mut group = [E::ZERO; 16];
         for (j, v) in group[..self.k].iter_mut().enumerate() {
             *v = data[i + j * self.count()];
         }
@@ -38,7 +38,7 @@ impl Round {
     fn point(self, i: usize) -> Fp {
         self.offset * root(self.size).pow(i as u64)
     }
-    fn fold<E: ExtField>(self, inv: &Fft, mut group: [E; 8], beta: E, inverse_x: Fp) -> E {
+    fn fold<E: ExtField>(self, inv: &Fft, mut group: [E; 16], beta: E, inverse_x: Fp) -> E {
         inv.apply(&mut group[..self.k]);
         horner(&group[..self.k], beta.scale(inverse_x))
     }
@@ -56,7 +56,7 @@ impl<H: LeafHasher, E: ExtField> Layer<H, E> {
     pub fn open(&self, i: usize) -> Opening<H> {
         let base = i % self.round.count();
         Opening {
-            salt: Some(self.key.blinding(base as u32)),
+            salt: self.key.opening_salt(base as u32),
             row: self.round.row(&self.data, base),
             path: self.tree.open(base).unwrap(),
         }
@@ -130,7 +130,7 @@ pub fn verify<H: LeafHasher, E: ExtField>(
     for (j, ((&(r, beta), &d), opening)) in steps.iter().zip(&proof.fri).zip(&q.fri).enumerate() {
         let base = i % r.count();
         opening.authenticate::<E>(layer, Oracle::Fri(j as u8), d, base, r.count())?;
-        let mut group = [E::ZERO; 8];
+        let mut group = [E::ZERO; 16];
         for (dst, v) in group.iter_mut().zip(opening.row.chunks_exact(E::LIMBS)) {
             *dst = E::from_row(v);
         }

@@ -50,6 +50,20 @@ pub const V060_LAYERS: [(JohnsonLayer, u64); 4] = [
     ),
 ];
 
+/// Compact quartic outer schedule. The blinded report in quorum-air
+/// evaluates the effective dimension 32768 + 256 and the two radix-16 rounds.
+pub const FP4_COMPACT128_L2: JohnsonLayer = JohnsonLayer {
+    rows: 32768,
+    blowup: 1024,
+    queries: 22,
+    grinding: 24,
+    max_degree: 8,
+    constraints: 123,
+    ood_openings: 119,
+    final_len: 129,
+    fri_arity: 16,
+};
+
 /// Weighted finite Johnson lower bound including the SLH lookup numerator.
 pub fn v060_union_bits() -> f64 {
     soundness_bits_johnson(&V060_LAYERS, V040_LOOKUP_NUMERATOR)
