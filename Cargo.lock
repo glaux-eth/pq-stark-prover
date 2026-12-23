@@ -28,6 +28,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "calendar-shrincs-bench"
+version = "0.1.0"
+
+[[package]]
 name = "fp4-goldilocks"
 version = "0.4.0"
 
