@@ -4,9 +4,10 @@ use crate::{
 };
 use air::Field;
 use pq_field::{Fp, Fp3, W};
-use pq_hash::{GenericMerkleProof, GenericMerkleTree as Tree, Transcript};
+use pq_hash::{GenericMerkleProof, Transcript};
 use stark_core::{
-    Air, Columns, Error, ExtField, ExtTranscript, Fft, Frame, Params, Result, Scalar, root,
+    Air, Columns, Error, ExtField, ExtTranscript, Fft, Frame, Params, Result, Scalar,
+    merkle_stream::StreamingMerkleTree, root,
 };
 #[path = "algebra.rs"]
 mod algebra;
@@ -102,7 +103,7 @@ pub struct Key<H: LeafHasher> {
 pub struct PreprocessedCommit<H: LeafHasher> {
     key: Key<H>,
     fixed: Columns<Fp>,
-    tree: Option<Tree<H>>,
+    tree: Option<StreamingMerkleTree<H>>,
 }
 impl<H: LeafHasher> PreprocessedCommit<H> {
     pub fn new<A: Air>(n: usize, params: Params, fixed: Columns<Fp>) -> Result<Self> {
@@ -128,13 +129,13 @@ impl<H: LeafHasher> PreprocessedCommit<H> {
                 params.blowup,
                 W.pow((n / period) as u64),
                 None,
-            ))
+            )?)
         };
         let key = Key {
             n,
             params,
             period,
-            root: tree.as_ref().map(Tree::root),
+            root: tree.as_ref().map(StreamingMerkleTree::root),
         };
         Ok(Self { key, fixed, tree })
     }
@@ -406,7 +407,7 @@ where
         *col = d.blind_main(col, i as u32, &mut rng).map_err(invalid)?;
     }
     let mk = rng.leaves_ext::<E>(Oracle::Main).map_err(invalid)?;
-    let tree = commit::<H, _>(&main, n, b, W, Some(&mk));
+    let tree = commit::<H, _>(&main, n, b, W, Some(&mk))?;
     let (mut t, challenges) = key.start::<A, E>(air, public, tree.root())?;
     let mut aux = if let Some(cols) = original {
         air.auxiliary(&cols, public, challenges)?
@@ -426,7 +427,7 @@ where
                 .map_err(invalid)?;
         }
         let ak = rng.leaves_ext::<E>(Oracle::Auxiliary).map_err(invalid)?;
-        Some((commit::<H, _>(&aux, n, b, W, Some(&ak)), ak))
+        Some((commit::<H, _>(&aux, n, b, W, Some(&ak))?, ak))
     };
     let aux_root = aux_tree.as_ref().map(|(tr, _)| tr.root());
     let composition = Composition::new(air, public, challenges, &mut t, aux_root)?;
@@ -444,7 +445,7 @@ where
     joint.push(masked.mask);
     trace.q = &joint[..CHUNKS];
     let qk = rng.leaves_ext::<E>(Oracle::Quotient).map_err(invalid)?;
-    let quotient = commit::<H, _>(&joint, n, b, W, Some(&qk));
+    let quotient = commit::<H, _>(&joint, n, b, W, Some(&qk))?;
     let stage = Ood::<_, E>::draw(&mut t, layer, quotient.root()).map_err(invalid)?;
     let z = stage.point();
     let ood = trace.ood::<A>(z);
@@ -454,27 +455,40 @@ where
     let (layers, final_poly) = fri::commit::<H, E>(&mut t, word, p, &mut rng)?;
     let nonce = t.grind(p.grinding);
     let ids = key.draws(&mut t, nonce)?;
-    let queries = ids
+    // Open by oracle so repeated draws and projected indices share a replay.
+    // Every batch is returned in transcript order, including duplicates.
+    let main_openings = fft::open_many(&tree, &main, &ids, b, W, Some(&mk))?;
+    let quotient_openings = fft::open_many(&quotient, &joint, &ids, b, W, Some(&qk))?;
+    let mut queries: Vec<_> = main_openings
         .into_iter()
-        .map(|i| Query {
-            main: fft::open(&tree, &main, i, b, W, Some(&mk)),
-            fixed: cache.tree.as_ref().map(|tr| {
-                fft::open(
-                    tr,
-                    &cache.fixed,
-                    i % (key.period * b),
-                    b,
-                    W.pow((n / key.period) as u64),
-                    None,
-                )
-            }),
-            aux: aux_tree
-                .as_ref()
-                .map(|(tr, k)| fft::open(tr, &aux, i, b, W, Some(k))),
-            quotient: fft::open(&quotient, &joint, i, b, W, Some(&qk)),
-            fri: layers.iter().map(|layer| layer.open(i)).collect(),
+        .zip(quotient_openings)
+        .map(|(main, quotient)| Query {
+            main,
+            fixed: None,
+            aux: None,
+            quotient,
+            fri: Vec::with_capacity(layers.len()),
         })
         .collect();
+    if let Some(tr) = &cache.tree {
+        let fixed_ids: Vec<_> = ids.iter().map(|i| i % (key.period * b)).collect();
+        let offset = W.pow((n / key.period) as u64);
+        let openings = fft::open_many(tr, &cache.fixed, &fixed_ids, b, offset, None)?;
+        for (q, opening) in queries.iter_mut().zip(openings) {
+            q.fixed = Some(opening);
+        }
+    }
+    if let Some((tr, k)) = &aux_tree {
+        let openings = fft::open_many(tr, &aux, &ids, b, W, Some(k))?;
+        for (q, opening) in queries.iter_mut().zip(openings) {
+            q.aux = Some(opening);
+        }
+    }
+    for layer in &layers {
+        for (q, opening) in queries.iter_mut().zip(layer.open_many(&ids)?) {
+            q.fri.push(opening);
+        }
+    }
     Ok(Proof {
         main: tree.root(),
         aux: aux_root,
@@ -579,6 +593,71 @@ mod tests {
     use super::*;
     use pq_field::Fp4;
     use pq_hash::{K384, K384Transcript, Poseidon2K384, Poseidon2W12};
+
+    #[test]
+    fn streaming_l2_retained_bytes() {
+        use pq_hash::{K320, StarkHasher};
+        // Exercise the real allocations at full geometry without performing
+        // millions of permutations. Only the digest type matters for layout.
+        #[derive(Clone, Copy, Debug)]
+        struct Layout<H>(core::marker::PhantomData<H>);
+        impl<H: StarkHasher> StarkHasher for Layout<H> {
+            type Digest = H::Digest;
+            type Transcript = H::Transcript;
+            fn hash_leaf(row: &[Fp]) -> Self::Digest {
+                H::hash_leaf(row)
+            }
+            fn hash_pair(left: Self::Digest, _: Self::Digest) -> Self::Digest {
+                left
+            }
+            fn encode(d: Self::Digest, out: &mut Vec<u8>) {
+                H::encode(d, out)
+            }
+        }
+
+        fn measure<H: LeafHasher, E: ExtField>(profile: Layer) {
+            let n = profile.degree_ext::<E>().n();
+            let b = profile.blowup_ext::<E>();
+            let (_, fixed, aux, _) = profile.dimensions::<E>();
+            let trees = 2 + usize::from(fixed > 0) + usize::from(aux > 0);
+            let digest = H::hash_leaf(&[]);
+            let build = |size, bits| {
+                StreamingMerkleTree::<Layout<H>>::commit_from_hashes(size, bits, |_| digest)
+                    .unwrap()
+            };
+            let tree = build(n * b, n.ilog2());
+            let bytes = size_of::<H::Digest>();
+            assert_eq!(tree.retained_bytes(), (2 * b - 1) * bytes);
+            assert_eq!(tree.scratch_bytes(), n * bytes);
+            assert_eq!(tree.full_tree_bytes(), (2 * n * b - 1) * bytes);
+            assert!(100 * tree.retained_bytes() < tree.full_tree_bytes());
+
+            let mut count = n * b;
+            let mut full = trees * tree.full_tree_bytes();
+            let mut retained = trees * tree.retained_bytes();
+            for k in profile.folds() {
+                count /= k;
+                let round = build(count, fri::chunk_bits(count));
+                assert!(round.scratch_bytes() <= tree.scratch_bytes());
+                assert!(100 * round.retained_bytes() < round.full_tree_bytes());
+                full += round.full_tree_bytes();
+                retained += round.retained_bytes();
+            }
+            let peak = retained + tree.scratch_bytes();
+            assert!(100 * peak < full);
+            println!(
+                "{profile:?} Fp{} n={n} b={b} trees={trees} full/tree={} retained/tree={} scratch={} full={full} retained={retained} peak={peak}",
+                E::LIMBS,
+                tree.full_tree_bytes(),
+                tree.retained_bytes(),
+                tree.scratch_bytes()
+            );
+        }
+        measure::<K384, Fp3>(Layer::L2);
+        measure::<K384, Fp4>(Layer::L2);
+        measure::<K320, Fp4>(Layer::Fp4Compact128);
+        measure::<K320, Fp4>(Layer::SingleStatementL2);
+    }
 
     const L1B_NEXT: [usize; 40] = [
         252, 37, 38, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
@@ -810,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "full quartic L2 (n=32768, B=2048, g=32) requires ~15 GiB RAM"]
+    #[ignore = "full quartic L2 (n=32768, B=2048, g=32) is computationally expensive"]
     fn quartic_blinded_l2_full_profile_roundtrip() {
         let p = Layer::L2.params_ext::<Fp4>();
         let n = Layer::L2.degree_ext::<Fp4>().n();

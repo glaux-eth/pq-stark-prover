@@ -1,5 +1,5 @@
 use super::*;
-use fft::{horner, parallel, unshift};
+use fft::{horner, unshift};
 
 #[derive(Clone, Copy)]
 pub struct Round {
@@ -35,6 +35,10 @@ impl Round {
         }
         row
     }
+    fn hash<H: LeafHasher, E: ExtField>(self, key: &LeafKey, data: &[E], i: usize) -> H::Digest {
+        key.hash::<H>(i as u32, &self.row(data, i))
+            .expect("checked profile")
+    }
     fn point(self, i: usize) -> Fp {
         self.offset * root(self.size).pow(i as u64)
     }
@@ -44,7 +48,7 @@ impl Round {
     }
 }
 pub struct Layer<H: LeafHasher, E: ExtField> {
-    tree: Tree<H>,
+    tree: StreamingMerkleTree<H>,
     key: LeafKey,
     data: Vec<E>,
     round: Round,
@@ -53,15 +57,27 @@ impl<H: LeafHasher, E: ExtField> Layer<H, E> {
     pub fn root(&self) -> H::Digest {
         self.tree.root()
     }
-    pub fn open(&self, i: usize) -> Opening<H> {
-        let base = i % self.round.count();
-        Opening {
-            salt: self.key.opening_salt(base as u32),
-            row: self.round.row(&self.data, base),
-            path: self.tree.open(base).unwrap(),
-        }
+    pub fn open_many(&self, ids: &[usize]) -> Result<Vec<Opening<H>>> {
+        let bases: Vec<_> = ids.iter().map(|i| i % self.round.count()).collect();
+        let paths = self.tree.open_hashes(&bases, |i| {
+            self.round.hash::<H, E>(&self.key, &self.data, i)
+        })?;
+        Ok(bases
+            .into_iter()
+            .zip(paths)
+            .map(|(base, path)| Opening {
+                salt: self.key.opening_salt(base as u32),
+                row: self.round.row(&self.data, base),
+                path,
+            })
+            .collect())
     }
 }
+// Bound scratch and replay work even for the first, multi-million-leaf round.
+pub(super) fn chunk_bits(count: usize) -> u32 {
+    count.ilog2().min(12)
+}
+
 type Commitment<H, E> = (Vec<Layer<H, E>>, Vec<E>);
 
 pub fn commit<H: LeafHasher, E: ExtField>(
@@ -79,11 +95,10 @@ where
         let key = rng
             .leaves_ext::<E>(Oracle::Fri(layers.len() as u8))
             .map_err(invalid)?;
-        let mut hashes = vec![H::hash_leaf(&[]); r.count()];
-        parallel(&mut hashes, |i, d| {
-            *d = key.hash::<H>(i as u32, &r.row(&data, i)).unwrap()
-        });
-        let tree = Tree::<H>::from_hashes(hashes).unwrap();
+        let tree =
+            StreamingMerkleTree::<H>::commit_from_hashes(r.count(), chunk_bits(r.count()), |i| {
+                r.hash::<H, E>(&key, &data, i)
+            })?;
         t.absorb_digest(tree.root());
         let beta = E::squeeze(t);
         let inv = Fft::new(r.k, true);
@@ -229,12 +244,16 @@ fn quartic_masked_fri_matches_authenticated_inputs() {
         .collect();
     replay.absorb_fp4_slice(&final_poly);
     assert_eq!(t.state(), replay.state());
+    let fri: Vec<_> = layers
+        .iter()
+        .map(|l| l.open_many(&[i]).unwrap().remove(0))
+        .collect();
     let mut q = Query {
-        main: layers[0].open(i),
+        main: fri[0].clone(),
         fixed: None,
         aux: None,
-        quotient: layers[0].open(i),
-        fri: layers.iter().map(|l| l.open(i)).collect(),
+        quotient: fri[0].clone(),
+        fri,
     };
     let proof = Proof {
         main: joint.root(),
@@ -256,4 +275,57 @@ fn quartic_masked_fri_matches_authenticated_inputs() {
         verify(layer, &proof, &steps, &q, i, input),
         Err(Error::Merkle)
     );
+}
+
+#[test]
+fn streaming_fri_matches_full_layers() {
+    use pq_field::Fp4;
+    use pq_hash::{GenericMerkleTree, K320, K384};
+
+    fn check<H: LeafHasher, E: ExtField>(profile: crate::Layer)
+    where
+        H::Transcript: ExtTranscript<E>,
+    {
+        let mut rng = ProofRng::from_seed(profile, 1, [9; 32]);
+        let mut t = H::Transcript::init(b"fri-parity");
+        let size = 1 << 17;
+        let mut word = vec![E::ZERO; size];
+        for (i, v) in word[..40].iter_mut().enumerate() {
+            *v = E::from_fn(|j| Fp::from((4 * i + j + 1) as u32));
+        }
+        Fft::new(size, false).apply(&mut word);
+        let (mut layers, _) =
+            commit::<H, E>(&mut t, word, profile.params_ext::<E>(), &mut rng).unwrap();
+        for layer in &mut layers {
+            let count = layer.round.count();
+            let ids = [size - 1, 0, count + 1, count - 1, 1, 0];
+            let row = |i: usize| {
+                (0..layer.round.k)
+                    .flat_map(|j| layer.data[i + j * count].limbs().iter().copied())
+                    .collect::<Vec<_>>()
+            };
+            let full = GenericMerkleTree::<H>::from_hashes(
+                (0..count)
+                    .map(|i| layer.key.hash::<H>(i as u32, &row(i)).unwrap())
+                    .collect(),
+            )
+            .unwrap();
+            assert_eq!(layer.root(), full.root());
+            let openings = layer.open_many(&ids).unwrap();
+            assert_eq!(openings.len(), ids.len());
+            for (id, opening) in ids.into_iter().zip(openings) {
+                let i = id % count;
+                assert_eq!(opening.salt, layer.key.opening_salt(i as u32));
+                assert_eq!(opening.row, row(i));
+                assert_eq!(opening.path.siblings, full.open(i).unwrap().siblings);
+            }
+            layer.data[2] += E::ONE;
+            assert_eq!(layer.open_many(&[0]).unwrap_err(), Error::Merkle);
+        }
+    }
+
+    check::<K384, Fp3>(crate::Layer::L2);
+    check::<K384, Fp4>(crate::Layer::L2);
+    check::<K320, Fp4>(crate::Layer::Fp4Compact128);
+    check::<K320, Fp4>(crate::Layer::SingleStatementL2);
 }

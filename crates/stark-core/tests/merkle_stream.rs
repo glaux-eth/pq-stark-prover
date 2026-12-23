@@ -167,3 +167,41 @@ fn reject_mixed_width_payloads_and_inconsistent_rows() {
     assert_eq!(tree.multiproof(&[1, 0], |i| &rows[i]), Err(Error::Shape));
     assert_eq!(tree.multiproof(&[0], row), Err(Error::Merkle));
 }
+
+#[test]
+fn bulk_generators_visit_each_chunk_once_and_check_lengths() {
+    type Tree = StreamingMerkleTree<K384>;
+    let mut starts = Vec::new();
+    let mut fill = |start, buf: &mut Vec<_>| {
+        starts.push(start);
+        assert!(buf.is_empty());
+        buf.extend((start..start + 8).map(|i| K384::hash_leaf(&row(i))));
+        Ok(())
+    };
+    let tree = Tree::commit_from_chunks(32, 3, &mut fill).unwrap();
+    let ids = [31, 8, 31, 11];
+    let mut visits = Vec::new();
+    let paths = tree
+        .open_chunks(&ids, |start, buf, slots| {
+            for &slot in slots {
+                assert_eq!(ids[slot] / 8, start / 8);
+                visits.push(slot);
+            }
+            fill(start, buf)
+        })
+        .unwrap();
+    assert_eq!(starts, [0, 8, 16, 24, 8, 24]);
+    visits.sort_unstable();
+    assert_eq!(visits, [0, 1, 2, 3]);
+    for (&i, path) in ids.iter().zip(paths) {
+        assert!(path.verify(tree.root(), 32, i, &row(i)));
+    }
+    assert!(matches!(
+        Tree::commit_from_chunks(32, 3, |_, _| Ok(())),
+        Err(Error::Shape)
+    ));
+    assert_eq!(
+        tree.open_chunks(&ids, |_, _, _| Ok(())).unwrap_err(),
+        Error::Shape
+    );
+}

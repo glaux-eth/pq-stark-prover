@@ -28,6 +28,31 @@ fn reduce<H: Hash>(mut level: &mut [H::Digest], mut visit: impl FnMut(&[H::Diges
     level[0]
 }
 
+// Reduce independent power-of-two subtrees in place before combining their
+// roots. Opening needs a visit at every height, so only use this on pass one.
+fn chunk_root<H: Hash>(level: &mut [H::Digest]) -> H::Digest {
+    #[cfg(feature = "std")]
+    if level.len() >= 4096 {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(16);
+        let count = (1 << workers.ilog2()).min(level.len() / 1024);
+        let block = level.len() / count;
+        std::thread::scope(|scope| {
+            for part in level.chunks_mut(block) {
+                scope.spawn(move || {
+                    reduce::<H>(part, |_| {});
+                });
+            }
+        });
+        for i in 1..count {
+            level[i] = level[i * block];
+        }
+        return reduce::<H>(&mut level[..count], |_| {});
+    }
+    reduce::<H>(level, |_| {})
+}
+
 impl<H: Hash> StreamingMerkleTree<H> {
     /// Commit to a nonzero power of two rows, in increasing index order.
     /// Zero chunk bits retains the full tree. log2(size) retains just the root.
@@ -45,6 +70,19 @@ impl<H: Hash> StreamingMerkleTree<H> {
         chunk_bits: u32,
         mut leaf: impl FnMut(usize) -> H::Digest,
     ) -> Result<Self> {
+        Self::commit_from_chunks(size, chunk_bits, |start, buf| {
+            buf.extend((start..start + (1 << chunk_bits)).map(&mut leaf));
+            Ok(())
+        })
+    }
+
+    /// Append exactly one chunk's digests to the empty, reusable buffer at
+    /// each physical start index. Allows bulk generators such as coset FFTs.
+    pub fn commit_from_chunks(
+        size: usize,
+        chunk_bits: u32,
+        mut fill: impl FnMut(usize, &mut Vec<H::Digest>) -> Result<()>,
+    ) -> Result<Self> {
         if !size.is_power_of_two() || chunk_bits > size.ilog2() {
             return Err(Error::Parameters);
         }
@@ -60,8 +98,11 @@ impl<H: Hash> StreamingMerkleTree<H> {
         let mut buf = Vec::with_capacity(chunk);
         for start in (0..size).step_by(chunk) {
             buf.clear();
-            buf.extend((start..start + chunk).map(&mut leaf));
-            upper.push(reduce::<H>(&mut buf, |_| {}));
+            fill(start, &mut buf)?;
+            if buf.len() != chunk {
+                return Err(Error::Shape);
+            }
+            upper.push(chunk_root::<H>(&mut buf));
         }
         let mut start = 0;
         while upper.len() - start > 1 {
@@ -122,6 +163,19 @@ impl<H: Hash> StreamingMerkleTree<H> {
         indices: &[usize],
         mut leaf: impl FnMut(usize) -> H::Digest,
     ) -> Result<Vec<GenericMerkleProof<H>>> {
+        self.open_chunks(indices, |start, buf, _| {
+            buf.extend((start..start + self.chunk).map(&mut leaf));
+            Ok(())
+        })
+    }
+
+    /// Like `commit_from_chunks`, once per touched chunk. The last argument
+    /// gives slots into `indices` for capturing payloads during regeneration.
+    pub fn open_chunks(
+        &self,
+        indices: &[usize],
+        mut fill: impl FnMut(usize, &mut Vec<H::Digest>, &[usize]) -> Result<()>,
+    ) -> Result<Vec<GenericMerkleProof<H>>> {
         if indices.is_empty() || indices.iter().any(|&i| i >= self.size) {
             return Err(Error::Shape);
         }
@@ -139,7 +193,10 @@ impl<H: Hash> StreamingMerkleTree<H> {
             let id = chunk_id(group[0]);
             let start = id * self.chunk;
             buf.clear();
-            buf.extend((start..start + self.chunk).map(&mut leaf));
+            fill(start, &mut buf, group)?;
+            if buf.len() != self.chunk {
+                return Err(Error::Shape);
+            }
             let root = reduce::<H>(&mut buf, |level| {
                 for &slot in group {
                     let path = &mut paths[slot].siblings;
