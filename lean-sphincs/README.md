@@ -7,7 +7,7 @@ concerns the hash suffix. The pinned verifier uses `DomainPad::Keccak256` (`0x01
 `verify_with_pad` and `verify_with_trace_and_pad` can select `DomainPad::Shake256`
 (`0x1f`) for every verifier hash. Both use a 136-byte rate.
 
-All four crates use `no_std`, forbid unsafe code and have no registry dependencies.
+All five crates use `no_std`, forbid unsafe code and have no registry dependencies.
 The workspace has its own lockfile. Tests enable the local STARK backend's
 `std` feature for parallel execution.
 
@@ -112,6 +112,14 @@ LEAN_SPHINCS_FULL_REPLAY=1 cargo test --release --manifest-path lean-sphincs/Car
 cargo test --release --manifest-path lean-sphincs/Cargo.toml \
   -p lean-sphincs-recursion --test pins recompute_recursive_keys -- --ignored
 ```
+
+## Quorum bridge
+
+`lean-sphincs-quorum` binds 40-byte keys into a scheme-2 roster, checks approvals
+against a quorum policy and arranges them into L1a groups. It accepts raw
+signatures or 84-query L0 proofs. The roster and policy checks run natively,
+outside the L1a and L1b AIRs. See the
+[bridge specification](../quorum/docs/leansphincs-stark-quorum.md).
 
 ## Standalone Keccak proof
 

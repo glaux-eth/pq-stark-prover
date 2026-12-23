@@ -30,3 +30,5 @@ jobs:
       - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-air --test profile
       - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-air --test constraints -- --skip all_rows_both_profiles
       - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-recursion --lib --test batch --test domain --test geometry --test pins --test schedule
+      # The skipped test generates a full 84-query L0 proof and needs several GiB of memory.
+      - run: cargo test --release --manifest-path lean-sphincs/Cargo.toml -p lean-sphincs-quorum -- --skip live_ef_vector_end_to_end_l0_stark_quorum_binding
