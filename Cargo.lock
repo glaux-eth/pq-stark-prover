@@ -40,6 +40,20 @@ name = "lean-sphincs-core"
 version = "0.1.0"
 
 [[package]]
+name = "ml-dsa-65"
+version = "0.7.0"
+
+[[package]]
+name = "ml-dsa-65-air"
+version = "0.8.0"
+dependencies = [
+ "ml-dsa-65",
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
 name = "pq-field"
 version = "0.1.0"
 
