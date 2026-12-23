@@ -28,6 +28,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "falcon-512"
+version = "0.7.0"
+
+[[package]]
 name = "fp4-goldilocks"
 version = "0.4.0"
 
