@@ -1,4 +1,4 @@
-# ML-DSA-65 L0 proof measurements · v0.8.0
+# ML-DSA-65 L0 proof measurements · v0.7.0
 
 The [workspace crate](../crates/ml-dsa-65-air) proves one pure-mode FIPS 204 verification over Goldilocks. The key, signature, message and context are public. The verifier derives a statement-specific fixed commitment from them. A digest alone is insufficient to reconstruct this key.
 

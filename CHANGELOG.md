@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.7.0] - 2026-12-23
+
+Everything here is unaudited research code.
+
+- Added the [`Fp4Compact128` profile](quorum/docs/wire-pack-l2-compact128.md) with a production-key `Fp4` Solidity verifier ([#68](https://github.com/glaux-eth/pq-stark-prover/pull/68)). The execute wire is bounded at `128,225 B` for C16, C64 and C128, and the C16 fixture is `125,985 B`. Finite classical Johnson soundness is `130.14` bits, including 24 bits of grinding. A direct `verifyQuorumProof` call uses `14,138,612` gas, or `16,165,848` gas as an EIP-7623 transaction, below Osaka's `16,777,216` cap.
+- Added the [single-statement L2 verifier](quorum/docs/single-statement-l2.md) for C16, C64 and C128, deployed as two contracts, `QuorumSingleL2RecursiveVerifier` and `QuorumSingleL2AirEval` ([#73](https://github.com/glaux-eth/pq-stark-prover/pull/73)). Finite classical Johnson soundness is `129.20` bits, including 28 bits of grinding.
+
+  | Capacity | Wire (B) | Verification gas | Direct EIP-7623 tx gas |
+  | --- | ---: | ---: | ---: |
+  | C16 | 171,705 | 5,600,830 | 8,353,502 |
+  | C64 | 171,545 | 5,601,289 | 8,351,185 |
+  | C128 | 172,105 | 5,622,626 | 8,380,454 |
+
+  The smallest headroom under Osaka's cap is `8,396,762` gas. **The wire exceeds Geth's default 128 KiB transaction pool limit.** The gas figures cover a direct verifier call, with no Safe, controller or target action.
+- Added [`quorum-merge`](quorum/crates/quorum-merge/), a transparent four-way recursive merge tree prototype with `Merge4Air<Fp4>` ([#67](https://github.com/glaux-eth/pq-stark-prover/pull/67)). Geometry and verifier-key setup cover C128 to C16384, through merge depth 7. A real three-level, 64-record compact tree verified in Rust: prove and verify times for its 21 proofs summed to `487.14 s`, excluding key setup, with `1.871 GiB` peak RSS. The [conditional scaling model](quorum/docs/merge-tree-scaling.md) gives `131.38` classical Johnson bits at C16384, where its modeled wire exceeds 128 KiB. The records are synthetic, signature verification is the caller's responsibility, and there is no Solidity verifier.
+- Added the opt-in [`StreamingMerkleTree`](crates/stark-core/src/merkle_stream.rs) with streaming construction and multiproof replay ([#63](https://github.com/glaux-eth/pq-stark-prover/pull/63)). At `2^20` K384 leaves it retains `98,256 B` with 1,024-leaf chunks or `6,096 B` with 16,384-leaf chunks, against `100,663,248 B` (96.0 MiB) for the full tree, excluding scratch buffers. Existing provers still use the full tree. [Benchmark](docs/streaming-merkle-benchmark.md)
+- Added an [ERC-8569 adapter and Safe 1.5.0 signer for `Fp4Compact128`](quorum/examples/fp4-erc8569/README.md), with interface ID `0xcf61b5e4` ([#72](https://github.com/glaux-eth/pq-stark-prover/pull/72)). The adapter and ERC-1271 calls fit under Osaka's cap as estimated transactions. **A real Safe 1.5.0 `execTransaction` does not: it measured `16.84M` to `16.87M` gas against the `16.78M` cap.** Single-statement L2 lowers verifier gas, but it has no Safe or ERC-8569 adapter yet.
+- Added Goldilocks L0 STARK AIRs for two lattice schemes. Neither has recursion, an on-chain verifier or trace blinding. Timings are medians of three runs on Darwin arm64.
+  - [`falcon-512-air`](crates/falcon-512-air/) for Round-3 padded Falcon-512 ([#70](https://github.com/glaux-eth/pq-stark-prover/pull/70)): `512` rows, `3,046 / 25 / 0` main, fixed and auxiliary columns, `3,085` constraints, `2,914,680 B` proof, `5.357 s` prove and `184.87 ms` verify. All 16 reference fixtures satisfy the constraints on every row. The timed proof covers the first fixture. [Measurements](docs/falcon-512-l0-air.md)
+  - [`ml-dsa-65-air`](crates/ml-dsa-65-air/) for pure-mode FIPS 204 ML-DSA-65 ([#71](https://github.com/glaux-eth/pq-stark-prover/pull/71)): `1,024` rows, `4,761 / 272 / 15` columns, `6,814` constraints, `5,394,464 B` proof, `25.131 s` prove and `64.91 ms` verify, excluding verifier setup (`392.53 ms` median with setup). [Measurements](docs/ml-dsa-65-l0-air.md)
+- Added the experimental [`calendar-shrincs-bench`](crates/calendar-shrincs-bench/) crate, with `498` Keccak-f permutations on the stateful fast path and `922` on the stateless fallback, and a [five-scheme signature comparison](docs/pq-signature-comparison.md) ([#64](https://github.com/glaux-eth/pq-stark-prover/pull/64)).
+- Bumped the `quorum/` workspace version to `0.7.0`.
+
 ## [0.6.0] - 2026-12-23
 
 - Added quartic Goldilocks (`Fp4`, `u^4 = 7`) domain-separated `K384` transcripts (`0x0f` `SqueezeFp4`), generalized FRI/blinding, compact `253 <= 256` L1b query windows, blinded recursive AIRs, wire codec and standalone prover ([#52](https://github.com/glaux-eth/pq-stark-prover/pull/52), [#55](https://github.com/glaux-eth/pq-stark-prover/pull/55), [#56](https://github.com/glaux-eth/pq-stark-prover/pull/56), [#59](https://github.com/glaux-eth/pq-stark-prover/pull/59)). Finite classical Johnson soundness is **162.12 / 161.63 / 161.16 bits** at capacities `16 / 64 / 128` (excluding hash attacks and Fiat–Shamir reduction losses).
@@ -58,6 +81,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[0.7.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.4.0...v0.5.0
