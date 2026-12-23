@@ -78,8 +78,8 @@ const CAL_TREE_FLAG: u64 = 1 << 63;
 const CALENDAR_SLOTS: usize = 65_536;
 
 /// Precomputed domain-separated nonzero sentinel (`keccak256("CALSHRINCS:DISABLED:CALENDAR:v1")[..20]`)
-/// used when the stateful calendar mode is permanently closed (matches `CalendarShrincsVerifier.sol`
-/// compile-time constant `DISABLED_CALENDAR_ROOT`).
+/// used when the stateful calendar mode is permanently closed (intended to match the constant
+/// `DISABLED_CALENDAR_ROOT` in the companion `CalendarShrincsVerifier.sol`, outside this repository).
 pub const DISABLED_CALENDAR_ROOT: Node = [
     0x84, 0x12, 0xe0, 0x6e, 0x51, 0x98, 0x05, 0x58, 0x4a, 0x16, 0xf2, 0x2a, 0x97, 0x46, 0xcc, 0xcf,
     0xa2, 0x7e, 0x5f, 0xf4,
@@ -494,7 +494,8 @@ pub fn verify_fallback_inner_counted(
 }
 
 /// Verify an outer Calendar-SHRINCS envelope (`0x01` `2,261 B` fast or `0x02` `6,834 B` fallback)
-/// matching `CapabilityFragmentCalendarAccount.sol::authenticate` (uninstrumented hot path).
+/// using the envelope framing of the companion `CapabilityFragmentCalendarAccount.sol::authenticate`,
+/// which is outside this repository (uninstrumented hot path).
 pub fn verify_envelope(
     pk: &[u8; PUBLIC_KEY_LEN],
     digest: &[u8; 32],

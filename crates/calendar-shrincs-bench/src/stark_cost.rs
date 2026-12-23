@@ -5,8 +5,10 @@
 //!
 //! No Calendar-SHRINCS AIR, recursive STARK proof, or L2 EVM verifier is implemented in
 //! this crate. All L0 STARK rows/witness figures for Calendar-SHRINCS, ML-DSA-65, and
-//! Falcon-512 are explicit projections derived from the implemented `LeanSphincsAir`
-//! Keccak-f[1600] bit-unpacked core (`3,618` main / `90` fixed / `9` aux / `5,729` constraints).
+//! Falcon-512 are explicit projections. Calendar-SHRINCS reuses the implemented `LeanSphincsAir`
+//! geometry (`3,618` main / `90` fixed / `9` aux / `5,729` constraints). ML-DSA-65 starts from the
+//! narrower `keccak-air` core (`docs/ml-dsa-65-benchmark.md`). The Falcon-512 inputs and the
+//! Calendar-SHRINCS `validateUserOp` gas are imported from companion suites outside this repository.
 
 use crate::{
     FALLBACK_ENVELOPE_SIG_LEN, FAST_ENVELOPE_SIG_LEN, PUBLIC_KEY_LEN, keccak::HashCounter,
@@ -163,7 +165,7 @@ pub const ML_DSA_65_GEOM: Geometry = Geometry {
     constraints: 6_564,
 };
 
-/// Projected `Falcon-512` L0 geometry (`docs/falcon-512-benchmark.md`, unimplemented AIR).
+/// Projected `Falcon-512` L0 geometry (companion benchmark outside this repository, unimplemented AIR).
 pub const FALCON_512_GEOM: Geometry = Geometry {
     rows: 4_096,
     main: 3_682,
@@ -210,11 +212,11 @@ pub const fn entrypoint_v07_erc20_calldata(sig_len: usize) -> usize {
     ENTRYPOINT_V07_ERC20_FIXED_BYTES + sig_len.next_multiple_of(32)
 }
 
-/// Measured EntryPoint v0.7 single-op ERC-20 `handleOps` calldata for Calendar-SHRINCS fast path (`0x01`).
+/// Computed EntryPoint v0.7 single-op ERC-20 `handleOps` calldata for Calendar-SHRINCS fast path (`0x01`).
 pub const ENTRYPOINT_V07_FAST_CALLDATA: usize =
     entrypoint_v07_erc20_calldata(FAST_ENVELOPE_SIG_LEN);
 
-/// Measured EntryPoint v0.7 single-op ERC-20 `handleOps` calldata for Calendar-SHRINCS fallback path (`0x02`).
+/// Computed EntryPoint v0.7 single-op ERC-20 `handleOps` calldata for Calendar-SHRINCS fallback path (`0x02`).
 pub const ENTRYPOINT_V07_FALLBACK_CALLDATA: usize =
     entrypoint_v07_erc20_calldata(FALLBACK_ENVELOPE_SIG_LEN);
 
@@ -306,7 +308,7 @@ pub const DIRECT_CALENDAR_FAST_STEADY_PK_SIG: DirectCost = DirectCost {
     execution: 84_926,
 };
 
-/// `Calendar-SHRINCS` fast path (`0x01`, `2,301 B`) using pure-verify scaled lower bound
+/// `Calendar-SHRINCS` fast path (`0x01`, `2,301 B`) using an unmeasured pure-verify estimate
 /// (`498 / 920 * 91,330 ≈ 49,437` gas, where EIP-7623 `40 gas/B` floor binds at `92,040` gas).
 pub const DIRECT_CALENDAR_FAST_FLOOR_PK_SIG: DirectCost = DirectCost {
     bytes: (PUBLIC_KEY_LEN + FAST_ENVELOPE_SIG_LEN) as u64,

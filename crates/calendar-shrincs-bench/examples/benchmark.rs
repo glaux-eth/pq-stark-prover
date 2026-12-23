@@ -4,7 +4,7 @@
 //! Benchmark harness measuring Calendar-SHRINCS fast path (`0x01`, `2,261 B` sig /
 //! `3,268 B` EntryPoint v0.7 bundle calldata) and stateless `leanSPHINCS-160` fallback
 //! (`0x02`, `6,834 B` sig / `7,844 B` EntryPoint v0.7 bundle calldata) using the same
-//! protocol as `crates/ml-dsa-65` and `crates/falcon-512` (10 warmups + 11 batches × 100 calls).
+//! protocol as `crates/ml-dsa-65` (10 warmups + 11 batches × 100 calls).
 
 #![forbid(unsafe_code)]
 
