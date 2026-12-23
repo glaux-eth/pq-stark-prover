@@ -186,3 +186,30 @@ fn supplied_roster_requires_matching_approvals() {
     std::fs::remove_file(roster).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn compact128_signed_domain() {
+    let args = [
+        "--preimage",
+        HASH,
+        "--signer",
+        SIGNER,
+        "--valid-after",
+        "1",
+        "--valid-until",
+        "3600",
+        "--threshold",
+        "9",
+        "--test-roster-size",
+        "12",
+        "--inputs-only",
+        "--fp4-compact128",
+    ];
+    let result = run(&args);
+    assert!(result.status.success());
+    let json = String::from_utf8(result.stdout).unwrap();
+    assert!(json.contains("3ea2414156bed8fda3921e958bbc78c8493ea0879974963407feee703ef31949"));
+    let mut both = args.to_vec();
+    both.push("--fp4");
+    rejected(&both, "choose one Fp4 profile");
+}

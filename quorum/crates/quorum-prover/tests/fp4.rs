@@ -10,17 +10,20 @@ use quorum_air::{
     roster::{Member, Roster, key_id},
 };
 use quorum_prover::{
-    ActionPreimage, Capacity, ParentStatement, ProveError, WireError, fp4,
+    ActionPreimage, Capacity, ParentStatement, ProveError, WireError, compact128 as compact, fp4,
     wire::{self, fp4::*},
 };
 
 fn sample(root: [u8; 48]) -> (ParentStatement, ActionPreimage) {
+    sample_for(root, PROGRAM_ID)
+}
+fn sample_for(root: [u8; 48], id: [u8; 32]) -> (ParentStatement, ActionPreimage) {
     let policy = Policy::new(Mode::Unweighted, 16, 1, 1).unwrap().to_bytes();
     let mut w = [[0; 32]; 14];
     w[0] = wire::ACTION_TAG;
     w[1][31] = 1;
     w[2][31] = 17;
-    w[3] = PROGRAM_ID;
+    w[3] = id;
     w[4..6].as_flattened_mut()[..48].copy_from_slice(&root);
     w[6] = policy;
     w[8][31] = 34;
@@ -322,9 +325,7 @@ fn committed_solidity_fixture_replays_l1b_but_requires_test_l2_key() {
 }
 
 #[cfg(feature = "fixtures")]
-#[test]
-#[ignore = "generates a fresh reduced L2 test vector with repeated inactive witnesses"]
-fn solidity_c16_fixture() {
+fn fixture_inner(program: [u8; 32]) -> (ParentStatement, ActionPreimage, air::L1Proof) {
     use air::{
         QuorumFoldAir, QuorumL1bAir, decode_l0, decode_l1a, preprocess_slh_l0, prove_l0_slot,
         verify_l1b, verify_slh_l0,
@@ -337,7 +338,7 @@ fn solidity_c16_fixture() {
         weight: 1,
     }])
     .unwrap();
-    let (stmt, action) = sample(encode_hash(roster.root()));
+    let (stmt, action) = sample_for(encode_hash(roster.root()), program);
     let msg = stmt.action_digest;
     let sig = slh_dsa::sign_pure(&sk, &msg, None);
     let p = prove_l0_slot(&preprocess_slh_l0().unwrap(), &pk, &msg, &sig, 0).unwrap();
@@ -377,10 +378,155 @@ fn solidity_c16_fixture() {
     verify_l1b::<4>(&stmt, &proof).unwrap();
     println!("L1b verified");
 
+    (stmt, action, proof)
+}
+
+#[cfg(feature = "fixtures")]
+#[test]
+#[ignore = "generates a fresh reduced L2 test vector with repeated inactive witnesses"]
+fn solidity_c16_fixture() {
+    let (stmt, action, proof) = fixture_inner(PROGRAM_ID);
     let hash = statement_hash(&stmt.to_bytes());
     let (body, prefix) = air::wrap::fixture_wrap(&stmt, hash, &proof).unwrap();
     let wire = fp4::encode_quorum_proof(&stmt.to_bytes(), &action, &body);
     assert!(fp4::verify_quorum_proof(hash, stmt.policy_word, &wire).is_err());
     println!("test prefix {prefix:02x?} wire {}", wire.len());
     std::fs::write("../../vectors/quorum/fp4-c16-test.bin", wire).unwrap();
+}
+
+#[test]
+fn compact128_profile() {
+    use air::wrap::{QuorumWrapAir, compact_key};
+    let key = compact_key();
+    let prefix = key
+        .prefix_ext::<QuorumWrapAir<4>, pq_field::Fp4>()
+        .unwrap()
+        .state();
+    let contract = include_str!("../../../contracts/src/QuorumCompact128TranscriptAndFri.sol");
+    assert!(contract.contains(&prefix.map(|v| format!("{v:02x}")).concat()));
+    let mut switched = key;
+    switched.params = air::wrap::l2_key().params;
+    assert!(
+        switched
+            .prefix_ext::<QuorumWrapAir<4>, pq_field::Fp4>()
+            .is_err()
+    );
+    assert_eq!(
+        compact::PROGRAM_ID,
+        keccak256(b"glaux.quorum.stark.zk.v1.fp4.compact128")
+    );
+    let (_, action) = sample_for([7; 48], compact::PROGRAM_ID);
+    let wire = compact::max_wire_size(&action);
+    println!(
+        "wire {wire} safe {}",
+        536 + (wire + 113).next_multiple_of(32)
+    );
+    assert_eq!(wire, 128225);
+    assert_eq!(compact::wire_size(&action, &[0; 22]), Err(WireError::Shape));
+    // Later rounds may project distinct draws to the same leaf.
+    let draws: Vec<usize> = (0usize..22).map(|i| (i << 17) | (i % 3)).collect();
+    assert!(compact::wire_size(&action, &draws).unwrap() < wire);
+    assert!(536 + (wire + 113).next_multiple_of(32) < 131072);
+}
+
+#[cfg(feature = "fixtures")]
+#[test]
+#[ignore = "generates a deterministic compact C16 wire with repeated inactive witnesses"]
+fn compact128_fixture() {
+    quorum_zk::ProofRng::with_fixture_seed([70; 32], || {
+        let (stmt, action, l1b) = fixture_inner(compact::PROGRAM_ID);
+        let cert = fp4::QuorumCertificate {
+            capacity: Capacity::C16,
+            statement: stmt.to_bytes(),
+            l1b,
+        };
+        compact::verify(&cert).unwrap();
+        println!("L1b verified");
+        let wire = compact::wrap(&cert, &action).unwrap();
+        println!("wire {} hash {:02x?}", wire.len(), keccak256(&wire));
+        assert!(wire.len() <= compact::max_wire_size(&action));
+        std::fs::write("../../vectors/quorum/fp4-compact128-c16-test.bin", wire).unwrap();
+    });
+}
+
+#[test]
+fn compact128_c16_production_key_and_tampering() {
+    use air::wrap::{CONTEXT, L1Transcript, compact_key};
+    use quorum_zk::stark::Proof;
+    let wire = std::fs::read("../../vectors/quorum/fp4-compact128-c16-test.bin").unwrap();
+    let stmt = ParentStatement::from_bytes(*wire.first_chunk().unwrap());
+    let hash = compact::statement_hash(&stmt.to_bytes());
+    let verify = |w: &[u8]| compact::verify_quorum_proof(hash, stmt.policy_word, w);
+    verify(&wire).unwrap();
+    let (_, action) = sample_for(stmt.roster_root, compact::PROGRAM_ID);
+    assert!(wire.len() <= compact::max_wire_size(&action));
+    assert_eq!(
+        fp4::verify_quorum_proof(hash, stmt.policy_word, &wire),
+        Err(WireError::Tag)
+    );
+    assert_eq!(
+        wire::verify_quorum_proof(hash, stmt.policy_word, &wire),
+        Err(WireError::Tag)
+    );
+    let legacy = std::fs::read("../../vectors/quorum/fp4-c16-test.bin").unwrap();
+    assert_eq!(verify(&legacy), Err(WireError::Tag));
+    let mut bad = wire.clone();
+    bad[112] = PROFILE;
+    assert_eq!(
+        fp4::verify_quorum_proof(hash, stmt.policy_word, &bad),
+        Err(WireError::Statement)
+    );
+    assert_eq!(
+        fp4::verify_quorum_proof(statement_hash(&stmt.to_bytes()), stmt.policy_word, &bad),
+        Err(WireError::Preimage)
+    );
+    let start = 561 + CONTEXT_BYTES;
+    let leaves = start + compact::HEADER_BYTES;
+    for offset in [start + 80, start + 3968] {
+        let mut bad = wire.clone();
+        bad[offset + 24..offset + 32].copy_from_slice(&P.to_be_bytes());
+        assert_eq!(verify(&bad), Err(WireError::Canonical));
+    }
+    let mut bad = wire.clone();
+    bad[leaves - 1] ^= 1;
+    assert_eq!(verify(&bad), Err(WireError::Grinding));
+    let ctx = core::array::from_fn(|i| {
+        Fp::from_be_bytes_checked(wire[561 + 8 * i..][..8].try_into().unwrap()).unwrap()
+    });
+    let nonce = u64::from_be_bytes(wire[561 + 8 * CONTEXT..start].try_into().unwrap());
+    let inner = L1Transcript::<4>::replay(&ctx, nonce, &stmt).unwrap();
+    let air = inner.outer_air(hash).unwrap();
+    let key = compact_key();
+    let proof = Proof::from_multiproof_bytes(&air, &key, inner.public(), &wire[start..]).unwrap();
+    assert_eq!(
+        proof
+            .to_multiproof_bytes(&air, &key, inner.public())
+            .unwrap(),
+        wire[start..]
+    );
+    let query = &proof.queries[0];
+    assert!(query.main.salt.is_none() && query.quotient.salt.is_none());
+    assert_eq!(query.fri.len(), 2);
+    // Flip the last byte of a K320 sibling, beyond the first Keccak branch.
+    let mut offsets = vec![leaves + 22 * 680 + 39, wire.len() - 1];
+    for opening in &query.fri {
+        assert!(opening.salt.is_none());
+        let row = opening
+            .row
+            .iter()
+            .flat_map(|x| x.to_be_bytes())
+            .collect::<Vec<_>>();
+        assert_eq!(row.len(), 16 * 32);
+        let at = wire.windows(row.len()).position(|v| v == row).unwrap();
+        offsets.push(at + row.len() - 1);
+    }
+    for i in offsets {
+        let mut bad = wire.clone();
+        bad[i] ^= 1;
+        assert_eq!(verify(&bad), Err(WireError::Multiproof));
+    }
+    assert!(verify(&wire[..wire.len() - 1]).is_err());
+    let mut bad = wire;
+    bad.push(0);
+    assert!(verify(&bad).is_err());
 }

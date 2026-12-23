@@ -10,6 +10,11 @@ The L1b context publicly determines all 28 query indices. These refer to masked 
 
 The blinded program uses `keccak256("glaux.quorum.stark.zk.v1")`. Signatures bind that program through the action preimage. Use fresh approvals when migrating. See the [wire profile](PROFILE.md), [blinding specification and open audit criteria](docs/zk-blinding-spec.md) and [council profiles](docs/security-council-profiles.md).
 
+The additive [Fp4Compact128 profile](docs/wire-pack-l2-compact128.md) uses
+`--blinded --fp4-compact128`, a separate action domain and a production-key
+Solidity verifier. Its execute wire is at most 128,225 bytes across capacities.
+See the report for the Safe envelope assumptions, grinding budget and privacy boundary.
+
 ## Proof and transaction size
 
 The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.

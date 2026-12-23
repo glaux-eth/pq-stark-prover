@@ -86,6 +86,7 @@ pub fn l2() -> SoundnessReport {
 }
 
 pub struct Budget {
+    outer: Layer,
     pub layers: [SoundnessReport; 4],
     pub union_bits: f64,
 }
@@ -93,7 +94,12 @@ pub struct Budget {
 impl Budget {
     pub fn meets_minimum(&self) -> bool {
         if self.layers[0].field == ChallengeField::Quartic {
-            self.union_bits >= 160.0 && self.layers.iter().all(|l| l.proven_johnson_bits >= 160.0)
+            let min = if self.outer == Layer::Fp4Compact128 {
+                128.0
+            } else {
+                160.0
+            };
+            self.union_bits >= min && self.layers.iter().all(|l| l.proven_johnson_bits >= min)
         } else {
             self.union_bits > 101.0 && self.layers.iter().all(|l| l.proven_johnson_bits >= 102.0)
         }
@@ -114,7 +120,7 @@ pub fn budget_for_airs<
     L2: Air<E>,
     E: ExtField,
 >() -> Budget {
-    budget_projected::<M, L0, L1a, L1b, L2, E, E>()
+    budget_projected::<M, L0, L1a, L1b, L2, E, E>(Layer::L2)
 }
 
 fn budget_projected<
@@ -125,7 +131,9 @@ fn budget_projected<
     L2: Air<F>,
     F: ExtField,
     E: ExtField,
->() -> Budget {
+>(
+    outer: Layer,
+) -> Budget {
     assert!(l1b::Capacity::from_m(M).is_ok());
     let cap = match M {
         4 => Capacity::C16,
@@ -136,7 +144,7 @@ fn budget_projected<
         report_projected::<L0, F, E>(Layer::L0),
         report_projected::<L1a, F, E>(Layer::L1a),
         report_projected::<L1b, F, E>(Layer::L1b(cap)),
-        report_projected::<L2, F, E>(Layer::L2),
+        report_projected::<L2, F, E>(outer),
     ];
     let groups = M as f64;
     let slots = (l1a::SLOT_COUNT * M) as f64;
@@ -155,6 +163,7 @@ fn budget_projected<
         + layers[3].total_error
         + lookup;
     Budget {
+        outer,
         layers,
         union_bits: -error.log2(),
     }
@@ -183,7 +192,7 @@ pub fn budget_ext<const M: usize, E: ExtField>() -> Budget {
         wrap::QuorumWrapAir<4>,
         Fp3,
         E,
-    >()
+    >(Layer::L2)
 }
 
 pub fn union_bits<const M: usize>() -> f64 {
@@ -280,4 +289,33 @@ fn report_tracks_widened_quartic_air_ood_openings() {
     assert_eq!(native.union_bits, projected.union_bits);
     assert!(widened.union_bits < native.union_bits);
     assert!(widened.meets_minimum());
+}
+
+/// Reuse all three blinded inner budgets, including their lookup multiplicities.
+pub fn budget_compact128<const M: usize>() -> Budget {
+    use crate::fp4::*;
+    budget_projected::<
+        M,
+        SlhAir,
+        QuorumFoldAir,
+        QuorumL1bAir<M>,
+        wrap::QuorumWrapAir<M>,
+        pq_field::Fp4,
+        pq_field::Fp4,
+    >(Layer::Fp4Compact128)
+}
+
+#[test]
+fn compact128_budget() {
+    for (mut b, expected) in [
+        (budget_compact128::<4>(), 130.138150158286),
+        (budget_compact128::<16>(), 130.138150158147),
+        (budget_compact128::<32>(), 130.138150157962),
+    ] {
+        assert!(b.meets_minimum());
+        assert!((b.union_bits - expected).abs() < 1e-11);
+        assert_eq!(b.layers[3].rate, 33024.0 / 33554432.0);
+        b.union_bits = 127.999;
+        assert!(!b.meets_minimum());
+    }
 }

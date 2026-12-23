@@ -23,7 +23,7 @@ library QuorumFp4SaltedFri {
     // As in K384Multiproof, use the unused suffix as an insertion sentinel.
     // Main and joint use coset-major storage for both L2 domains.
     function positions(uint256[] memory draws, uint256 size, uint256 width, uint256 start, bool cosets)
-        private
+        internal
         pure
         returns (Merkle.Level memory l)
     {
@@ -50,7 +50,7 @@ library QuorumFp4SaltedFri {
         }
     }
 
-    function index(Merkle.Level memory l, uint256 draw, bool cosets) private pure returns (uint256 i) {
+    function index(Merkle.Level memory l, uint256 draw, bool cosets) internal pure returns (uint256 i) {
         assembly ("memory-safe") {
             let size := mload(add(l, 96))
             let id := and(draw, sub(size, 1))
@@ -177,7 +177,7 @@ library QuorumFp4SaltedFri {
     }
 
     function deep(bytes calldata p, Challenges memory c, Deep memory d, uint256 x, uint256 main, uint256 joint)
-        private
+        internal
         pure
         returns (uint256)
     {

@@ -19,7 +19,9 @@ VERIFIERS = (
     "QuorumRecAirEval", "QuorumFoldEval",
 )
 FP4_VERIFIERS = tuple(name.replace("Quorum", "QuorumFp4") for name in VERIFIERS) + ("QuorumFp4WindowEval",)
+COMPACT = ("QuorumCompact128RecursiveVerifier", "QuorumCompact128TranscriptAndFri")
 LIBRARIES = (
+    "QuorumCompact128Fri", "QuorumCompact128Wire",
     "QuorumFp4Air", "QuorumFp4Field", "QuorumFp4K384", "QuorumFp4Precomputed",
     "QuorumFp4Wire", "QuorumFp4Runtime", "QuorumFp4SaltedFri",
     "QuorumPrecomputed", "QuorumRuntime", "K384", "K384Multiproof", "OuterFri",
@@ -97,7 +99,10 @@ class RuntimeChecks(unittest.TestCase):
         self.source(quartic, "interface IQuorumFp4WindowEval {}\n" + code)
         calls = (window, *(call.replace("Quorum", "QuorumFp4") for call in DISPATCH_CALLS))
         self.write_artifact(quartic, b"\xfa" * len(calls), self.locations(quartic, calls))
-        for name in (*VERIFIERS[1:], *FP4_VERIFIERS[1:], *LIBRARIES):
+        body = code[code.index("contract " + quartic):].replace(quartic, COMPACT[0])
+        self.source(COMPACT[0], f'import "./{quartic}.sol";\n' + body)
+        self.write_artifact(COMPACT[0], b"\xfa" * len(calls), self.locations(COMPACT[0], calls))
+        for name in (*VERIFIERS[1:], *FP4_VERIFIERS[1:], COMPACT[1], *LIBRARIES):
             self.source(name, f"contract {name} {{}}")
             self.write_artifact(name, b"\x60\x1e\x00", "0:1:0:-:0;")
 
@@ -273,7 +278,7 @@ class RuntimeChecks(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         self.assertEqual(
-            result.stdout, "32 identical, 0 CLZ, 0 MODEXP, 0 storage in 13 verifiers, 1 guarded CALL\n",
+            result.stdout, "36 identical, 0 CLZ, 0 MODEXP, 0 storage in 15 verifiers, 1 guarded CALL\n",
         )
 
     def test_prague_and_osaka_bytecode_mismatch(self) -> None:
@@ -341,7 +346,7 @@ class RuntimeChecks(unittest.TestCase):
         self.assert_rejected("source map does not cover runtime")
 
     def test_storage_in_verifiers_and_libraries(self) -> None:
-        for name in (*VERIFIERS, *FP4_VERIFIERS, *LIBRARIES):
+        for name in (*VERIFIERS, *FP4_VERIFIERS, *COMPACT, *LIBRARIES):
             original = [self.artifact_path(name, fork).read_bytes() for fork in ("prague", "osaka")]
             for op in (0x54, 0x55, 0x5C, 0x5D):
                 with self.subTest(name=name, op=op):
@@ -351,7 +356,7 @@ class RuntimeChecks(unittest.TestCase):
                 self.artifact_path(name, fork).write_bytes(data)
 
     def test_call_in_helper_verifier_or_library(self) -> None:
-        for name in (*VERIFIERS[1:], *FP4_VERIFIERS[1:], *LIBRARIES):
+        for name in (*VERIFIERS[1:], *FP4_VERIFIERS[1:], COMPACT[1], *LIBRARIES):
             for op in (0xFA, 0xF1):
                 with self.subTest(name=name, op=op):
                     self.write_artifact(name, bytes([op]), "0:1:0:-:0")
@@ -359,7 +364,7 @@ class RuntimeChecks(unittest.TestCase):
             self.write_artifact(name, b"\x00", "0:1:0:-:0")
 
     def test_fp4_runtime_limits_and_parity(self) -> None:
-        for name in FP4_VERIFIERS:
+        for name in (*FP4_VERIFIERS, *COMPACT):
             original = [self.artifact_path(name, fork).read_bytes() for fork in ("prague", "osaka")]
             with self.subTest(name=name):
                 self.write_artifact(name, b"\x00", "0:1:0:-:0", "osaka")
@@ -1037,7 +1042,7 @@ class RuntimeChecks(unittest.TestCase):
                 self.assert_rejected("disallowed harness call")
 
     def test_required_contracts_must_have_nonempty_production_runtimes(self) -> None:
-        for name in (*VERIFIERS, *FP4_VERIFIERS, CONTROLLER):
+        for name in (*VERIFIERS, *FP4_VERIFIERS, *COMPACT, CONTROLLER):
             original = [self.artifact_path(name, fork).read_bytes() for fork in ("prague", "osaka")]
             with self.subTest(name=name, case="missing"):
                 for fork in ("prague", "osaka"):
