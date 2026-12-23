@@ -8,11 +8,11 @@ In the raw `SLH-DSA-SHA2-128s` model, **17 signers** exceed Geth's **128 KiB** t
 
 **Zero-DKG STARK Quorum** combines approvals from independent keys without DKG, for rollup security councils and Safe/Zodiac integrations. The model projects gas savings over raw verification from **5 signers (`t* = 5`, margin 17,729 gas; `t* = 6` without multiproof sibling sharing)** through **128 signers**. The model holds the blinded two-approval capacity-16 fixture cost fixed across thresholds; higher capacities and off-chain quorum proving times remain unmeasured here. **Raw `leanSPHINCS-160` is cheaper than this quorum below about 16–19 signers**, including at `9-of-12` ([comparison](#raw-leansphincs-comparison)). The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Local quorum results](#zero-dkg-stark-quorum) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
 
-The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` 128-signature proof profile has **101.42 bits of classical interactive Johnson soundness** (approximately **50.7 heuristic quantum query bits** under the half-exponent QROM scaling and caveats in [`docs/security-reduction.md`](docs/security-reduction.md#24-recursive-knowledge-extraction-in-the-classical-rom-vs-fiat-shamir-qrom-caveats), which computed ≈50.5 bits for the earlier 101.03-bit P2SPX v2 profile). The hash-only STARK uses zero pairings, zero Groth16, and zero trusted setup. There are **zero crates.io dependencies across all four Rust workspaces (`Cargo.lock`, `quorum/Cargo.lock`, `fp4/Cargo.lock`, `lean-sphincs/Cargo.lock`)**. [Soundness bound](docs/evidence-v3.md#soundness) · [Workspace lockfile](Cargo.lock)
+The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` 128-signature proof profile has **101.42 bits of classical interactive Johnson soundness** (approximately **50.7 heuristic quantum query bits** under the half-exponent QROM scaling and caveats in [`docs/security-reduction.md`](docs/security-reduction.md#24-recursive-knowledge-extraction-in-the-classical-rom-vs-fiat-shamir-qrom-caveats), which computed ≈50.5 bits for the earlier 101.03-bit P2SPX v2 profile). The hash-only STARK uses zero pairings, zero Groth16, and zero trusted setup. There are **zero crates.io dependencies across all five Rust lockfiles (`Cargo.lock`, `crates/ml-dsa-65/Cargo.lock`, `quorum/Cargo.lock`, `fp4/Cargo.lock`, `lean-sphincs/Cargo.lock`)**. [Soundness bound](docs/evidence-v3.md#soundness) · [Workspace lockfile](Cargo.lock)
 
 The batch verifier rechecks both evaluator runtime code hashes (`codehash`) on every proof verification. Two independent Keccak-256 implementations cross-check all **104 cases** in the header-negative corpus, including four controls. [Verifier source](contracts/src/SlhRecursiveBatchVerifier.sol) · [Header corpus cross-check](vectors/slh/header-negatives/cross_check.py)
 
-**`v0.5.1` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
+**`v0.6.0` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
 
 [Verify Mainnet](#verify-mainnet) · [Try FIPS 205 offline](#try-it) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
 
@@ -101,7 +101,17 @@ Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The 
 
 The controller prevents replay and authorizes roster or policy changes through permissionless, STARK-proven `ROTATE_TAG` rotations with sequential rotation nonces and strictly increasing epochs. These replace the former `ROSTER_ADMIN`. The roster root is a 48-byte `[Fp; 6]` Poseidon2 digest. Its ~128-bit quantum BHT collision estimate covers the roster hash only. The prover streams `C = 128` proofs through resumable checkpoints. See [off-chain proving](quorum/README.md#off-chain-proving) for proving stages and checkpoints. [Controller](quorum/contracts/src/ZeroDkgQuorumController.sol) · [Quorum profile](quorum/PROFILE.md)
 
-**Claim boundary.** The `v0.5.1` quorum proof applies L0–L2 trace masks, salted Merkle leaves and FRI masking. It is an **unaudited research candidate for public signer-subset anonymity**, pending independent review of the recursive Fiat–Shamir simulator. There is **zero coordinator privacy**, and there is **no receipt-freeness or coercion resistance**. Classical Johnson soundness is **101.58 / 101.39 / 101.17 bits** at `C = 16 / 64 / 128`. [Claim boundary](quorum/docs/zk-blinding-spec.md#claim-boundary) · [Soundness budget](quorum/README.md#classical-soundness-budget)
+**Claim boundary.** The cubic `Fp3` quorum proof (unchanged from `v0.5.1`) applies L0–L2 trace masks, salted Merkle leaves and FRI masking. It is an **unaudited research candidate for public signer-subset anonymity**, pending independent review of the recursive Fiat–Shamir simulator. There is **zero coordinator privacy**, and there is **no receipt-freeness or coercion resistance**. Classical Johnson soundness is **101.58 / 101.39 / 101.17 bits** at `C = 16 / 64 / 128`. [Claim boundary](quorum/docs/zk-blinding-spec.md#claim-boundary) · [Soundness budget](quorum/README.md#classical-soundness-budget)
+
+### Quartic Goldilocks (`Fp4`) Quorum Verifier
+
+`v0.6.0` ships a standalone quartic (`Fp4`, `u^4 = 7`) blinded recursive prover, domain-separated `K384` transcript (`0x0f`), wire codec and 6-helper Solidity verifier ([`QuorumFp4RecursiveVerifier`](quorum/contracts/src/QuorumFp4RecursiveVerifier.sol)) with **162.12 / 161.63 / 161.16 bits** of classical finite Johnson soundness across `C = 16 / 64 / 128`. All deployed helper runtimes fit within EIP-170 (`<= 23,305 B`) with identical Prague and Osaka artifacts. [Quartic wire and runtime table](quorum/docs/fp4-wire.md#solidity-verifier) · [Profile specification](docs/fp4-profile-spec.md#quartic-quorum-solidity-implementation)
+
+- **Gas and integration boundary:** Isolated verification gas (**13,927,265 gas**) and estimated direct transaction gas (**15,743,201 gas**, `1,034,015` below Osaka's `16,777,216` EIP-7825 cap) are measured on the reduced C16 test-domain fixture (`112,769 B`, 16 domain bits = 32,768 rows × blowup 2, zero L2 grinding). Production-key (`26`-bit domain, execute wire bounded at `180,305 B`, above Geth's 128 KiB pool limit) gas remains **unmeasured**. `ZeroDkgQuorumController` and the ERC-8569 adapter remain on the cubic `v0.5.1` program ID, and some malformed inputs revert inside helpers instead of returning `false`.
+
+### Multi-Backend PQ Signatures & Quorum Bridges
+
+Alongside FIPS 205 `SLH-DSA-SHA2-128s`, `v0.6.0` adds [`DirectLeanSphincsQuorumErc8569Verifier`](quorum/examples/DirectLeanSphincsQuorumErc8569Verifier.sol) (direct `leanSPHINCS-160` ERC-8569 verification for `k <= 12`), the optional stateful [`balanced-fors`](crates/balanced-fors/) signer crate, zero-dependency [`ML-DSA-65`](crates/ml-dsa-65/) (FIPS 204, [benchmark](docs/ml-dsa-65-benchmark.md)) and integer-only [`Falcon-512`](crates/falcon-512/) ([benchmark](docs/falcon-512-benchmark.md)) verifier crates, and the `lean-sphincs-quorum` `SCHEME_ID = 0x02` L0-to-L1a bridge ([comparison](quorum/docs/leansphincs-stark-quorum.md)).
 
 ### Safe 1.5.0 `9-of-12` and `IQuorumVerifier` (`0xcf61b5e4`)
 
@@ -113,21 +123,21 @@ A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval
 
 ## Research / Spec-stage
 
-### Goldilocks⁴ (`Fp4`) and `K384`
+### Standalone `fp4-goldilocks` Crate and Benchmarks
 
-The standalone `no_std` crate packs four canonical 64-bit coefficients into one 256-bit EVM word. K384 keeps 48-byte commitments. The live prover uses `Fp3`. The standalone [`GoldilocksExt4` benchmark](quorum/examples/fp4-bench/README.md) (`fp4-bench`) is checked bit for bit against the Rust golden vectors. Its `GoldilocksExt4Bench` runtime is **5,620 B** and identical on Prague and Osaka. The quorum verifier does not use it. [Field encoding](fp4/README.md#field-and-wire-format) · [K384 implementation](fp4/src/k384.rs) · [Solidity benchmark](quorum/examples/fp4-bench/README.md#measurements)
+The standalone `no_std` crate packs four canonical 64-bit coefficients into one 256-bit EVM word. K384 keeps 48-byte commitments. The live `v0.6.0` quartic quorum prover uses `crates/pq-hash/src/k384.rs` (with the leading `0x0f` transition), while the standalone [`fp4/`](fp4/README.md) crate preserves the `v0.5.0` benchmark/estimator without `0x0f`. The standalone [`GoldilocksExt4` benchmark](quorum/examples/fp4-bench/README.md) (`fp4-bench`) is checked bit for bit against the Rust golden vectors; its `GoldilocksExt4Bench` runtime is **5,620 B** and identical on Prague and Osaka. [Field encoding](fp4/README.md#field-and-wire-format) · [K384 implementation](fp4/src/k384.rs) · [Solidity benchmark](quorum/examples/fp4-bench/README.md#measurements)
 
-Changing the field alone projects **101.430 bits** for 128 signatures. The [130.423-bit schedule](docs/fp4-profile-spec.md#four-layer-slh-budget) also changes the query counts and blowups. It needs 9,728 L2 slots where 8,192 fit. At 24 L2 queries the [projected transaction](docs/fp4-profile-spec.md#proof-size-and-transaction-limits) reaches 150,552 B, above the 128 KiB pool limit.
+For the separate 128-signature core batch profile, changing the field alone projects **101.430 bits** and the [130.423-bit schedule](docs/fp4-profile-spec.md#four-layer-slh-budget) remains spec-stage: it needs 9,728 L2 slots where 8,192 fit, and at 24 L2 queries reaches 150,552 B, above the 128 KiB pool limit.
 
 ### `leanSPHINCS` Recursion
 
 The [Rust verifier](lean-sphincs/README.md#verification-and-trace) supports Keccak-256 and SHAKE256 padding. The [L0 AIR](lean-sphincs/docs/lean-sphincs-air-spec.md) proves one signature verification. L1a aggregates four L0 proofs, and L1b groups 4, 16 or 32 L1a proofs for batches of 16, 64 or 128 signatures.
 
-The [full replay test](lean-sphincs/README.md#recursive-verification) proves and verifies L1a, then checks the L1b witness. It stops before proving L1b. The outer AIR and bridge codec remain open, so this stack has no EVM batch verifier yet.
+The [full replay test](lean-sphincs/README.md#recursive-verification) proves and verifies L1a, then checks the L1b witness. The `lean-sphincs-quorum` crate adds a `SCHEME_ID = 0x02` L0-to-L1a quorum bridge ([comparative benchmark](quorum/docs/leansphincs-stark-quorum.md)), while the outer L1b/L2 proof and EVM batch verifier remain open.
 
 ### `quorum-zk` Blinding
 
-The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding. In `v0.5.1` the quorum prover applies them from L0 to L2, and the Solidity verifier checks the salted openings and masked DEEP equality on-chain. The coordinator still sees who signed. Any public signer-subset anonymity claim waits on the [exit criteria](quorum/docs/zk-blinding-spec.md#exit-criteria-before-any-public-anonymity-claim), including independent review of the recursive Fiat–Shamir simulator. [Rust primitives](quorum/crates/quorum-zk/src/lib.rs) · [Blinding specification](quorum/docs/zk-blinding-spec.md)
+The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding. On the default cubic `Fp3` quorum path (unchanged from `v0.5.1`) the prover applies them from L0 to L2, and the Solidity verifier checks the salted openings and masked DEEP equality on-chain. The coordinator still sees who signed. Any public signer-subset anonymity claim waits on the [exit criteria](quorum/docs/zk-blinding-spec.md#exit-criteria-before-any-public-anonymity-claim), including independent review of the recursive Fiat–Shamir simulator. [Rust primitives](quorum/crates/quorum-zk/src/lib.rs) · [Blinding specification](quorum/docs/zk-blinding-spec.md)
 
 ## Repository Map
 
@@ -135,10 +145,11 @@ The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding
 | --- | --- |
 | [`crates/`](crates/) · [`xtask/`](xtask/) | Rust prover and CLI, code generation and benchmarks |
 | [`crates/balanced-fors/`](crates/balanced-fors/) | Optional leanSPHINCS signer with per-replica occupancy tracking and unchanged signature encoding |
+| [`crates/ml-dsa-65/`](crates/ml-dsa-65/) · [`crates/falcon-512/`](crates/falcon-512/) | Zero-dependency pure-Rust FIPS 204 ML-DSA-65 and integer-only Falcon-512 verifiers and benchmarks |
 | [`contracts/`](contracts/) | Solidity batch verifiers, Foundry tests and gas checks |
-| [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs, controller, Safe and Zodiac signers |
-| [`lean-sphincs/`](lean-sphincs/) | Signature verification, Keccak proofs and recursion |
-| [`fp4/`](fp4/) | Quartic arithmetic, K384 transcript and Johnson estimator |
+| [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs (`Fp3` controller and standalone `Fp4` verifier), Safe/Zodiac and direct ERC-8569 signers |
+| [`lean-sphincs/`](lean-sphincs/) | Signature verification, Keccak proofs, recursion and `SCHEME_ID = 0x02` L0-to-L1a bridge |
+| [`fp4/`](fp4/) | Standalone `v0.5.0` quartic arithmetic, K384 benchmark and Johnson estimator |
 | [`docs/`](docs/) · [`vectors/`](vectors/) | Protocol specifications, measurements, fixtures and negative cases |
 
 ## Try it

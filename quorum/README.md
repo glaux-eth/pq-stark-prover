@@ -14,7 +14,7 @@ The blinded program uses `keccak256("glaux.quorum.stark.zk.v1")`. Signatures bin
 
 The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.
 
-The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for `v0.5.1`.
+The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for the cubic `Fp3` quorum baseline (unchanged from `v0.5.1`). In `v0.6.0`, the parallel standalone quartic (`Fp4`) prover and 6-helper verifier live alongside it; see [`docs/fp4-wire.md`](docs/fp4-wire.md) for `Fp4` geometry, runtime hashes and C16 test-domain gas caveats.
 
 | Operation | Gas |
 | --- | ---: |
@@ -101,11 +101,11 @@ Initial and successor roots must be nonzero and contain six canonical big-endian
 
 The proof and roster use Poseidon2-W12 over Goldilocks (`p = 2^64 - 2^32 + 1`). The roster uses all six output words (48 bytes). For an ideal digest with $p^6$ outputs the classical birthday and quantum BHT collision estimates are $3\log_2 p \approx 192$ and $2\log_2 p \approx 128$ bits, respectively. These estimates apply only to the roster hash. The proof system also uses [`K384`](../crates/pq-hash/src/k384.rs), a 384-bit hash formed from 32 bytes of one domain-separated Keccak-256 output and 16 bytes of another. Signatures use SHA-256 as instantiated in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
 
-The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. A future quartic extension field (`Fp4`) profile targets **>= 128 bits** of proven classical Johnson soundness. The [extension-field analysis](../docs/security-reduction.md) gives 129.84 and 129.74 bits for two proposed three-layer core profiles. The four-layer quorum would need its own bound.
+The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. In `v0.6.0`, the parallel standalone quartic extension (`Fp4`) verifier reaches **162.12 / 161.63 / 161.16** finite classical Johnson bits across capacities `16 / 64 / 128` ([quartic wire specification](docs/fp4-wire.md)), while `ZeroDkgQuorumController` and the ERC-8569 adapter remain on cubic `Fp3`. The earlier [extension-field analysis](../docs/security-reduction.md) covers two proposed three-layer core profiles (`129.84` and `129.74` bits).
 
 ## Offline reproduction
 
-The quorum workspace uses the frozen `pq-stark-prover` core at commit `7131cb2`. The blinded changes are confined to `quorum/`.
+In `v0.6.0`, the default cubic `Fp3` quorum profile remains unchanged from `v0.5.1`, while quartic (`Fp4`) field arithmetic, domain-separated `K384` transcripts (`0x0f`), and generalized FRI/blinding are shared with the root workspace crates (`crates/pq-field`, `crates/pq-hash`, `crates/stark-core`). The parallel standalone `Fp4` verifier lives under `quorum/` (`codegen --fp4`; see [`docs/fp4-wire.md`](docs/fp4-wire.md)).
 
 Run from the repository root with Rust 1.100.1, Foundry, Solidity 0.8.30 and cached dependencies. If the compiler is outside Foundry's cache, set `FOUNDRY_SOLC` to its absolute path. The Rust test verifies the committed proof without regenerating it.
 
