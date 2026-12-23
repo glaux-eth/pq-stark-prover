@@ -11,7 +11,13 @@ bytecode_hash = "none"
 cbor_metadata = false
 evm_version = "prague"
 remappings = ["stark-lib/=quorum/target/solidity-deps/lib/", "stark-generated/=quorum/target/solidity-deps/generated/"]
-fs_permissions = [{ access = "read", path = "./quorum/out" }, { access = "read", path = "./quorum/out-osaka" }, { access = "read", path = "./quorum/vectors/quorum" }, { access = "read", path = "./quorum/examples/direct-slh/fixtures" }]
+fs_permissions = [
+    { access = "read", path = "./quorum/out" },
+    { access = "read", path = "./quorum/out-osaka" },
+    { access = "read", path = "./quorum/vectors/quorum" },
+    { access = "read", path = "./quorum/examples/direct-slh/fixtures" },
+    { access = "read", path = "./quorum/examples/direct-leansphincs/fixtures" },
+]
 
 [profile.osaka]
 evm_version = "osaka"

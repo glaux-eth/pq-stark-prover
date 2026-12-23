@@ -36,9 +36,12 @@ for a valid proof after the `validUntil` in its preimage has passed, so its call
 
 ## Choosing direct or STARK verification
 
-Two contracts implement `IQuorumVerifier`. [`DirectSlhQuorumErc8569Verifier`](DirectSlhQuorumErc8569Verifier.sol)
-checks one to four signatures individually. `ZeroDkgQuorumVerifierAdapter` checks one STARK proof
-and supports larger quorums.
+Three contracts implement `IQuorumVerifier`. The direct verifiers check individual signatures,
+up to four for [SLH-DSA-SHA2-128s](#direct-slh-dsa-sha2-128s-verifier) or twelve for
+[leanSPHINCS-160](#direct-leansphincs-160-verifier). `ZeroDkgQuorumVerifierAdapter` checks
+one STARK proof and supports larger quorums.
+
+### Direct SLH-DSA-SHA2-128s verifier
 
 | Signers `k` | Direct `verifyQuorum` execution gas (measured, FIPS 205) | Direct fixture transaction gas (estimated) |
 | ---: | ---: | ---: |
@@ -61,11 +64,10 @@ and covers a call to `verifyQuorum` itself. Consumer execution and signature-dep
 
 The [two-approval capacity-16 STARK controller fixture](../contracts/test/QuorumFullE2E.t.sol)
 measures 3,204,026 execution gas, including the target call. Pricing all 104,388 calldata bytes
-as nonzero and taking no refund gives 4,895,234 gas. The direct contract caps the threshold at four.
+as nonzero and taking no refund gives 4,895,234 gas. The direct SLH-DSA contract caps the threshold at four.
 
-### Direct verifier
-
-Deploy it with the address of a stateless [`ISlhDsaVerifier`](ISlhDsaVerifier.sol) exposing
+Deploy [`DirectSlhQuorumErc8569Verifier`](DirectSlhQuorumErc8569Verifier.sol) with the address of a
+stateless [`ISlhDsaVerifier`](ISlhDsaVerifier.sol) exposing
 `verifyPure(bytes calldata pk, bytes calldata ctx, bytes calldata m, bytes calldata sig)` for pure
 FIPS 205 `SLH-DSA-SHA2-128s` (matching `GlauxSlhVerifier.sol`). The contract pins the runtime code
 hash of that immediate dependency.
@@ -103,6 +105,79 @@ FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/exa
   forge test --offline --out quorum/target/direct-slh-out-osaka --cache-path quorum/target/direct-slh-cache-osaka \
   --match-path 'quorum/examples/direct-slh/*.t.sol' -vv
 python3 quorum/scripts/check_example_runtime.py direct-slh
+```
+
+### Direct leanSPHINCS-160 verifier
+
+**leanSPHINCS-160 is not FIPS 205.** Its keys, signatures and signed messages differ from
+SLH-DSA-SHA2-128s. This unaudited example is for local tests and testnets only.
+
+Deploy `LeanSphincs160Verifier` from
+[glaux-eth/leansphincs-verifier v0.1.0](https://github.com/glaux-eth/leansphincs-verifier/tree/v0.1.0)
+(commit [`0eb0606`](https://github.com/glaux-eth/leansphincs-verifier/tree/0eb0606e20996f516eb9a27f91c201432b1af5bf))
+with its pinned Solidity 0.8.28 settings. Pass its address to
+[`DirectLeanSphincsQuorumErc8569Verifier`](DirectLeanSphincsQuorumErc8569Verifier.sol).
+The wrapper uses a [Solidity 0.8.30 interface](ILeanSphincsVerifier.sol) and pins the supplied
+runtime code hash. Check that the supplied address has the expected code before deployment.
+
+| Signers `k` | Proof bytes | Full ABI calldata bytes | Measured `verifyQuorum` execution gas | Worst-case transaction gas (EIP-7623) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 7,069 | 7,236 | 103,361 | 310,440 |
+| 2 | 14,106 | 14,276 | 204,431 | 592,040 |
+| 4 | 28,180 | 28,356 | 407,383 | 1,155,240 |
+| 9 | 63,365 | 63,556 | 920,029 | 2,563,240 |
+
+The [tests](direct-leansphincs/DirectLeanSphincsQuorum.t.sol) measure execution gas with a warm
+signature verifier and 12 enrolled keys, excluding the transaction base cost and calldata.
+The worst-case transaction gas column prices every byte of full ABI calldata
+(`164 + 32 × ceil((32 + 7,037 × k) / 32)` bytes) as nonzero under
+[EIP-7623](https://eips.ethereum.org/EIPS/eip-7623):
+`max(21,000 + 2,500 + 16 × calldata + execution, 21,000 + 40 × calldata)`,
+where 2,500 gas covers cold access to the signature verifier. Because leanSPHINCS-160 execution
+is cheaper than 24 gas per calldata byte, the EIP-7623 floor (`21,000 + 40 × calldata`) binds
+at every `k` above (versus 242,637; 456,347; 884,579; and 1,960,425 standard gas before the floor).
+Consumer execution and zero-byte calldata savings vary.
+Prague and Osaka give identical measurements and identical wrapper bytecode (3,421 bytes).
+Both use the same pinned 5,692-byte signature verifier. Its Solidity 0.8.28 build targets
+Prague in both profiles. The Solidity 0.8.30 wrapper targets each fork separately.
+
+- The version-1 [policy word](../PROFILE.md#statement-and-policy) must select count mode and
+  a threshold from 1 through 12.
+- The proof starts with a 32-byte `actionHash` followed by exactly `k` records of 7,037 bytes.
+  Each record packs a one-byte index, a 40-byte public key (public seed and hypertree root),
+  seven 32-byte siblings from leaf to root and a 6,772-byte signature.
+- The 128-leaf Keccak-256 tree uses zero for empty leaves, `keccak256(0x00 || publicKey)`
+  for occupied leaves and `keccak256(left || right)` for internal nodes. The preimages are
+  41 and 64 bytes respectively. The wrapper checks every path, strictly increasing indices
+  in `0..127` and distinct public keys before calling the signature verifier.
+- Compute `actionDigest = keccak256(abi.encode(ACTION_TAG, rosterRoot, policy, actionHash))`
+  with `ACTION_TAG = keccak256("glaux.quorum.direct.leansphincs.action.v1")`.
+  Each member signs the 40 bytes `"CALSHR01" || actionDigest`. Pass the 32-byte digest to
+  `verifyQuorum`. The signature verifier supplies the prefix internally.
+- The consumer binds the action, chain, account, nonce and validity window in `actionHash`,
+  enforces the window and consumes the nonce. The proof reveals the signers.
+
+The [fixtures](direct-leansphincs/fixtures/) use the verifier and test signer from
+`glaux-eth/leansphincs-verifier` `v0.1.0`
+([commit `0eb0606`](https://github.com/glaux-eth/leansphincs-verifier/tree/0eb0606e20996f516eb9a27f91c201432b1af5bf)).
+The tests pin the runtime by Keccak-256 and check the upstream known-answer vector
+(`pk || digest || sig` from `test/fixtures/upstream_leansphincs_kat.json`).
+The quorum fixture contains `keccak256("example action hash")`, twelve public keys and
+sixteen signatures grouped by `k = 1, 2, 4, 9`. For index `i` from 0 through 11, the release's
+`LeanSphincsTestSigner.keygen` takes `keccak256(abi.encode("quorum fixture", uint256(i)))` and
+`bytes20(uint160(i + 1))`. The first `k` keys sign each group's digest at capacity 16 and epoch 1.
+These deterministic test keys are insecure. Never use them outside tests.
+
+After the [offline preparation](../README.md#offline-reproduction), run both profiles from the repository root.
+
+```sh
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/direct-leansphincs \
+  forge test --offline --out quorum/target/direct-leansphincs-out --cache-path quorum/target/direct-leansphincs-cache \
+  --match-path 'quorum/examples/direct-leansphincs/*.t.sol' -vv
+FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-leansphincs \
+  forge test --offline --out quorum/target/direct-leansphincs-out-osaka --cache-path quorum/target/direct-leansphincs-cache-osaka \
+  --match-path 'quorum/examples/direct-leansphincs/*.t.sol' -vv
+python3 quorum/scripts/check_example_runtime.py direct-leansphincs
 ```
 
 ## Safe transactions
