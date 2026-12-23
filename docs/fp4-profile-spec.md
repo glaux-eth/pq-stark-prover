@@ -333,9 +333,71 @@ sharing, leaving ~`7.4 KB` of headroom under `131,072 B`. The v0.6.0 blinded `Fp
 (`180,824 B` Controller, `180,984 B` Safe signed transaction). That exceeds `131,072 B`, so it
 must cut proof size before it can fit below 128 KiB. No measured production `Fp4` fixture is committed.
 
+## Quartic quorum Solidity implementation
+
+The quorum build uses solc 0.8.30, 10,000 optimizer runs, no IR pipeline
+and no CBOR metadata. The Prague and Osaka runtime artifacts are identical.
+All six helpers are pure. The 6,559-byte verifier pins each helper by
+runtime Keccak-256 both during construction and before dispatch. Its own
+hash depends on the six immutable addresses. The table follows constructor
+order. See the [wire and build instructions](../quorum/docs/fp4-wire.md#solidity-verifier).
+
+| Constructor argument | Helper | Runtime B | Keccak-256 of runtime |
+| --- | --- | ---: | --- |
+| 1 | QuorumFp4TranscriptAndFri | 15,031 | `0x0aa5bce1b93205faf1e0c28e8fd7305916b2931b451769a46f329e10eb2793bc` |
+| 2 | QuorumFp4WrapBinding | 10,396 | `0xde0244f09769679a8922a7d6b738e8c6bded4c33e018756966ddcce860416f03` |
+| 3 | QuorumFp4WrapAirEval | 9,830 | `0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06` |
+| 4 | QuorumFp4RecAirEval | 15,108 | `0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e` |
+| 5 | QuorumFp4FoldEval | 4,786 | `0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911` |
+| 6 | QuorumFp4WindowEval | 23,305 | `0xa732fb37239cbc429478d7a834bfe2bf0b246cac9274c82a98a04b9291621ec1` |
+
+The seven internal libraries each emit a 31-byte stub. The Solidity
+programs check the L1b composition in two parts and the wrap composition
+in one part. They use 307 and 119 packed OOD elements respectively.
+The transcript derives the wrap inputs from the post-grind L1b state,
+preserving that state while drawing the 49 L1b queries. The outer key
+prefix absorbs the 32-byte public inputs hash before the 12 state words.
+
+On the [112,769-byte C16 test wire](../quorum/docs/fp4-wire.md#isolated-gas),
+Forge 1.7.1 measured the following isolated execution costs. The test
+key uses `glaux.test.fp4.wrap`, blowup 2 and zero
+L2 grinding. It pins the 15,031-byte test transcript helper to
+`0x835bf36bca0871802a18432033f320ac921928cda765a06a6b89cf8996538de6`.
+The other five helpers use the production hashes above.
+
+| C16 test domain | Pass 2 Prague | Pass 3 Prague | Pass 3 Osaka |
+| --- | ---: | ---: | ---: |
+| TranscriptAndFri | 2,840,891 | 2,840,891 | 2,840,891 |
+| RecAirEval | 1,540,860 | 1,540,860 | 1,540,860 |
+| FoldEval | 141,823 | 141,823 | 141,823 |
+| WindowEval | — | 7,156,138 | 7,156,138 |
+| WrapBinding | 10,977,683 | 1,217,965 | 1,217,965 |
+| WrapAirEval | 878,528 | 878,528 | 878,528 |
+| Verifier overhead | 95,961 | 151,060 | 151,060 |
+| **`verifyQuorumProof`** | **16,475,746** | **13,927,265** | **13,927,265** |
+| Intrinsic gas including calldata | 1,815,936 | 1,815,936 | 1,815,936 |
+| **Estimated direct transaction** | **18,291,682** | **15,743,201** | **15,743,201** |
+| **Margin under 16,777,216** | **−1,514,466** | **1,034,015** | **1,034,015** |
+
+The fixture verifier exposes `keccak256("glaux.test.fp4.wrap")` as
+its program ID while replaying the committed Fp4 statement. Pass 3 pins
+`WindowEval` as the sixth constructor argument. It runs before
+`WrapBinding` and passes its result through the verifier. Their combined
+cost is **8,374,103 gas**, down 2,603,580 from Pass 2. Including the
+extra dispatch and ABI copies, execution drops by 2,548,481 gas.
+
+The direct ABI call is 112,932 bytes. Its calldata floor of 4,508,340
+gas is below execution plus intrinsic gas. The estimated **15,743,201 gas**
+leaves **1,034,015 gas** under Osaka's 16,777,216 EIP-7825 cap for the
+test fixture. Production-key gas remains unmeasured. The estimate
+excludes controller and adapter calls.
+
+The existing controller and ERC-8569 adapter construct cubic statement
+hashes and cannot accept this domain through a verifier swap alone.
+
 ## EVM acceptance and scheme compatibility
 
-Keep Solidity 0.8.28, 10,000 optimizer runs, `via_ir = false` and metadata
+For the root verifier, keep Solidity 0.8.28, 10,000 optimizer runs, `via_ir = false` and metadata
 disabled. [EIP-170](https://eips.ethereum.org/EIPS/eip-170) allows 24,576 B
 per deployed runtime. The [measured](evidence-v3.md) verifier, wrap evaluator
 and recursion evaluator occupy 24,153, 24,173 and 21,416 B, leaving only

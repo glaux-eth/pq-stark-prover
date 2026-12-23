@@ -47,13 +47,19 @@ fn main() -> ExitCode {
         }
         [command, flags @ ..] if command == "bench" => bench::run(flags),
         [command, flags @ ..] if command == "prove" => command::run(flags),
-        [command, flags @ ..] if command == "generate" => generate(flags),
+        [command, flag, flags @ ..]
+            if (command == "codegen" || command == "generate") && flag == "--fp4" =>
+        {
+            generate(flags, true)
+        }
+        [command, flags @ ..] if command == "generate" => generate(flags, false),
         [command, flag] if command == "fixtures" && flag == "--check" => {
             eprintln!("Unimplemented");
             ExitCode::FAILURE
         }
         _ => {
             eprintln!("Usage: quorum-prover security --all-capacities [--fp4]");
+            eprintln!("       quorum-prover codegen --fp4 [--out-dir DIR] [--check]");
             eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");
             eprintln!("       {}", bench::USAGE);
             eprintln!("       {}", command::USAGE);
@@ -62,7 +68,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn generate(mut args: &[OsString]) -> ExitCode {
+fn generate(mut args: &[OsString], quartic: bool) -> ExitCode {
     let mut out_dir = None;
     let mut check = false;
     loop {
@@ -81,14 +87,26 @@ fn generate(mut args: &[OsString]) -> ExitCode {
             }
             [] => break,
             _ => {
-                eprintln!("Usage: quorum-prover generate [--out-dir DIR] [--check]");
+                let command = if quartic { "codegen --fp4" } else { "generate" };
+                eprintln!("Usage: quorum-prover {command} [--out-dir DIR] [--check]");
                 return ExitCode::from(2);
             }
         }
     }
 
-    let dir = out_dir.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("solidity"));
-    match codegen::generate(&dir, check) {
+    let dir = out_dir.unwrap_or_else(|| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if quartic {
+            "../../contracts/src/generated"
+        } else {
+            "solidity"
+        })
+    });
+    let generator = if quartic {
+        quorum_prover::codegen_fp4::generate
+    } else {
+        codegen::generate
+    };
+    match generator(&dir, check) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
