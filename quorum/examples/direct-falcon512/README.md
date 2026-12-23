@@ -51,7 +51,7 @@ Measured on Darwin arm64 (`solc 0.8.30`, `via_ir = false`, `--isolate`, Prague a
 | `verifyQuorum`, 1-of-3 | 1,988 | 844,288 | 884,988 |
 | `verifyQuorum`, 2-of-3 | 3,780 | 1,730,714 | 1,789,082 |
 
-Transaction gas is `21,000 + max(execution + 4 * tokens, 10 * tokens)` with one token per zero calldata byte and four per nonzero byte. It models a transaction sent directly to the measured contract. Under `--isolate` the adapter's execution figure includes cold access to the signature verifier. Consumer execution is excluded.
+Transaction gas is `21,000 + max(execution + 4 * tokens, 10 * tokens)` with one token per zero calldata byte and four per nonzero byte. It models a transaction sent directly to the measured contract. Under `--isolate` the adapter's execution figure includes cold access to the signature verifier. Consumer execution is excluded. Because the quorum rows use sparse weak public keys (`~894` zero bytes per 897-byte key), full-entropy Falcon-512 public keys add roughly `10.7k` calldata-token gas per signer to the quorum transaction total while leaving execution gas unchanged.
 
 ## Reproduction
 
