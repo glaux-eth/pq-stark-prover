@@ -4,6 +4,7 @@ members = [
     "crates/keccak-air",
     "crates/lean-sphincs-air",
     "crates/lean-sphincs-recursion",
+    "crates/lean-sphincs-quorum",
 ]
 resolver = "3"
 
