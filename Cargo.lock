@@ -12,6 +12,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "balanced-fors"
+version = "0.1.0"
+dependencies = [
+ "lean-sphincs-core",
+]
+
+[[package]]
 name = "bridge"
 version = "0.1.0"
 dependencies = [
@@ -23,6 +30,10 @@ dependencies = [
 [[package]]
 name = "fp4-goldilocks"
 version = "0.4.0"
+
+[[package]]
+name = "lean-sphincs-core"
+version = "0.1.0"
 
 [[package]]
 name = "pq-field"

@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*", "xtask"]
-exclude = ["fp4"]
+exclude = ["fp4", "lean-sphincs"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,7 @@ license = "MIT"
 repository = "https://github.com/glaux-eth/pq-stark-prover"
 
 [workspace.dependencies]
+lean-sphincs-core = { path = "lean-sphincs/crates/lean-sphincs-core" }
 pq-field = { path = "crates/pq-field" }
 pq-hash = { path = "crates/pq-hash" }
 pq-sig = { path = "crates/pq-sig" }

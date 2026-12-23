@@ -134,6 +134,7 @@ The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding
 | Path | Start here for |
 | --- | --- |
 | [`crates/`](crates/) · [`xtask/`](xtask/) | Rust prover and CLI, code generation and benchmarks |
+| [`crates/balanced-fors/`](crates/balanced-fors/) | Optional leanSPHINCS signer with per-replica occupancy tracking and unchanged signature encoding |
 | [`contracts/`](contracts/) | Solidity batch verifiers, Foundry tests and gas checks |
 | [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs, controller, Safe and Zodiac signers |
 | [`lean-sphincs/`](lean-sphincs/) | Signature verification, Keccak proofs and recursion |
