@@ -9,12 +9,18 @@ use stark_core::{
     Air, Columns, Error, ExtField, ExtTranscript, Frame, Params, PreprocessedCommit, Result, root,
 };
 
+pub mod codegen;
 pub mod scaling;
 mod summary;
 mod tree;
+mod wrap;
 use summary::{BLOCKS, TAG, WORDS};
 pub use summary::{MembershipPath, MergeNode, MergeSummary};
 pub use tree::TreePlan;
+pub use wrap::{
+    HEADER_BYTES, MergeL2, MergeWrapAir, OuterProof, PROGRAM_LABEL, STATEMENT_BYTES, decode_node,
+    encode_node, program_id, public_inputs_hash,
+};
 
 // The permutation, ALU and verifier compiler are adapted from the MIT
 // recursion modules in quorum-air and recursion. Here every layer uses
@@ -57,7 +63,7 @@ const MAIN_WIDTH: usize = BITS + 64;
 const AUX_START: usize = MAIN_WIDTH + FIXED_WIDTH;
 const NEXT_AUX: usize = 29 + 21;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Profile {
     /// Low query count solely for exercising recursive replay.
     Smoke,
@@ -99,11 +105,102 @@ pub struct Merge4Air<E: ExtField> {
     steps: Vec<Step>,
     fixed: Vec<[Fp; FIXED_WIDTH]>,
     program: Program,
+    /// Verifier slots per trace. A merge level has four. The L2 wrap has one.
+    slots: usize,
     marker: PhantomData<E>,
 }
 pub struct Level<E: ExtField> {
     air: Merge4Air<E>,
     cache: PreprocessedCommit<Poseidon2W12>,
+}
+
+/// Compile the fixed table of one verifier slot. Merge levels and the L2
+/// wrap share this exact construction.
+fn fixed_table(
+    depth: u8,
+    vk: Digest,
+    child_root: Digest,
+    steps: &[Step],
+    program: &Program,
+) -> Result<Vec<[Fp; FIXED_WIDTH]>> {
+    let period = steps.len();
+
+    if program.lanes.iter().any(|lane| lane.len() >= period) {
+        return Err(Error::Parameters);
+    }
+    // Every nonzero address is local to one slot and has one producer.
+    // Linked ports are consumers, so their own address cannot be read.
+    let mut owned = vec![false; 4 * period + 1];
+    for &id in &program.order {
+        if core::mem::replace(&mut owned[id], true) {
+            return Err(Error::Parameters);
+        }
+    }
+    for (r, step) in steps.iter().enumerate() {
+        for j in 0..2 {
+            owned[port(period, r, j)] = step.links[j] == 0;
+        }
+    }
+    let mut counts = vec![0u64; owned.len()];
+    for address in program
+        .lanes
+        .iter()
+        .flatten()
+        .flat_map(|op| [op.a, op.b])
+        .chain(steps.iter().flat_map(|step| step.links))
+    {
+        if address != 0 && !owned.get(address).copied().unwrap_or(false) {
+            return Err(Error::Parameters);
+        }
+        counts[address] += 1;
+    }
+
+    let mut fixed = vec![[Fp::ZERO; FIXED_WIDTH]; period];
+    for (r, step) in steps.iter().enumerate() {
+        let p = &mut fixed[r];
+        let flags = &mut p[CONTROL..OPCODE];
+        for (i, v) in flags.iter_mut().enumerate() {
+            *v = fp(u64::from(step.has(i)));
+        }
+        flags[WEIGHT] = step.weight;
+        flags[OFFSET] = step.offset;
+        p[CONSTANT] = step.constant;
+        p[RANGE] = fp(r as u64);
+        for j in 0..2 {
+            let inst = program.lanes[j].get(r).copied().unwrap_or_default();
+            for bit in 0..alu::BITS {
+                p[OPCODE + j * alu::BITS + bit] = fp((inst.op as u64 >> bit) & 1);
+            }
+            p[RESULT_COUNT + j] = fp(counts[2 * r + 1 + j]);
+            let link = step.links[j];
+            let addr = port(period, r, j);
+            p[LINK_ADDR + j] = fp(if link == 0 { addr } else { link } as u64);
+            p[LINK_COUNT + j] = if link == 0 {
+                fp(counts[addr])
+            } else {
+                -Fp::ONE
+            };
+            p[LITERAL + j] = inst.k;
+            p[OPERAND + 2 * j] = fp(inst.a as u64);
+            p[OPERAND + 2 * j + 1] = fp(inst.b as u64);
+        }
+    }
+
+    // Bind the specialization to the trusted transcript prefix as well
+    // as the symbolic child identity. The hash rows have no ALU constant.
+    for (row, word) in fixed
+        .iter_mut()
+        .zip(vk.into_iter().chain(child_root).chain([fp(depth.into())]))
+    {
+        row[CONSTANT] = word;
+    }
+    Ok(fixed)
+}
+
+fn columns(fixed: &[[Fp; FIXED_WIDTH]]) -> Columns<Fp> {
+    (0..FIXED_WIDTH)
+        .map(|i| fixed.iter().map(|r| r[i]).collect())
+        .collect()
 }
 
 impl<E: ExtField> Level<E>
@@ -149,83 +246,11 @@ where
         program: Program,
     ) -> Result<Self> {
         let period = steps.len();
-
-        if program.lanes.iter().any(|lane| lane.len() >= period) {
-            return Err(Error::Parameters);
-        }
-        // Every nonzero address is local to one slot and has one producer.
-        // Linked ports are consumers, so their own address cannot be read.
-        let mut owned = vec![false; 4 * period + 1];
-        for &id in &program.order {
-            if core::mem::replace(&mut owned[id], true) {
-                return Err(Error::Parameters);
-            }
-        }
-        for (r, step) in steps.iter().enumerate() {
-            for j in 0..2 {
-                owned[port(period, r, j)] = step.links[j] == 0;
-            }
-        }
-        let mut counts = vec![0u64; owned.len()];
-        for address in program
-            .lanes
-            .iter()
-            .flatten()
-            .flat_map(|op| [op.a, op.b])
-            .chain(steps.iter().flat_map(|step| step.links))
-        {
-            if address != 0 && !owned.get(address).copied().unwrap_or(false) {
-                return Err(Error::Parameters);
-            }
-            counts[address] += 1;
-        }
-
-        let mut fixed = vec![[Fp::ZERO; FIXED_WIDTH]; period];
-        for (r, step) in steps.iter().enumerate() {
-            let p = &mut fixed[r];
-            let flags = &mut p[CONTROL..OPCODE];
-            for (i, v) in flags.iter_mut().enumerate() {
-                *v = fp(u64::from(step.has(i)));
-            }
-            flags[WEIGHT] = step.weight;
-            flags[OFFSET] = step.offset;
-            p[CONSTANT] = step.constant;
-            p[RANGE] = fp(r as u64);
-            for j in 0..2 {
-                let inst = program.lanes[j].get(r).copied().unwrap_or_default();
-                for bit in 0..alu::BITS {
-                    p[OPCODE + j * alu::BITS + bit] = fp((inst.op as u64 >> bit) & 1);
-                }
-                p[RESULT_COUNT + j] = fp(counts[2 * r + 1 + j]);
-                let link = step.links[j];
-                let addr = port(period, r, j);
-                p[LINK_ADDR + j] = fp(if link == 0 { addr } else { link } as u64);
-                p[LINK_COUNT + j] = if link == 0 {
-                    fp(counts[addr])
-                } else {
-                    -Fp::ONE
-                };
-                p[LITERAL + j] = inst.k;
-                p[OPERAND + 2 * j] = fp(inst.a as u64);
-                p[OPERAND + 2 * j + 1] = fp(inst.b as u64);
-            }
-        }
-
-        // Bind the specialization to the trusted transcript prefix as well
-        // as the symbolic child identity. The hash rows have no ALU constant.
-        for (row, word) in fixed
-            .iter_mut()
-            .zip(vk.into_iter().chain(child_root).chain([fp(depth.into())]))
-        {
-            row[CONSTANT] = word;
-        }
-        let cols = (0..FIXED_WIDTH)
-            .map(|i| fixed.iter().map(|r| r[i]).collect())
-            .collect();
+        let fixed = fixed_table(depth, vk, child_root, &steps, &program)?;
         let cache = PreprocessedCommit::new_ext::<Merge4Air<E>, E>(
             4 * period,
             profile.params(depth == 1),
-            cols,
+            columns(&fixed),
         )?;
         let air = Merge4Air {
             profile,
@@ -236,6 +261,7 @@ where
             steps,
             fixed,
             program,
+            slots: 4,
             marker: PhantomData,
         };
         Ok(Self { cache, air })
@@ -271,10 +297,26 @@ where
     pub fn lane_lengths(&self) -> [usize; 2] {
         self.air.program.lanes.each_ref().map(Vec::len)
     }
+    pub fn depth(&self) -> u8 {
+        self.air.depth
+    }
+    pub fn profile(&self) -> Profile {
+        self.air.profile
+    }
 }
 
 impl<E: ExtField> Merge4Air<E> {
-    fn evaluate<F: Field>(&self, f: Frame<'_, F>, public: &[F], mut emit: impl FnMut(F)) {
+    /// Permutation chip, verifier schedule, arithmetic lanes and memory bus.
+    /// The statement relation is separate so the L2 wrap can replace it.
+    /// The trusted transcript prefix and child root are parameters so that
+    /// a code generator can keep them symbolic.
+    fn evaluate_slot<F: Field>(
+        &self,
+        f: &Frame<'_, F>,
+        vk: &[F; 6],
+        child_root: &[F; 6],
+        emit: &mut impl FnMut(F),
+    ) {
         let c = f.current;
         let fixed = &c[MAIN_WIDTH..AUX_START];
         let ops = alu::decode(fixed);
@@ -283,11 +325,20 @@ impl<E: ExtField> Merge4Air<E> {
             c[i]
         });
         let s = &fixed[CONTROL..OPCODE];
-        schedule::eval(self, &f, s, &mut emit);
+        schedule::eval(self, vk, child_root, f, s, &mut *emit);
         for (j, flags) in ops.iter().enumerate() {
-            alu::eval::<F, E>(c, f.next, j, flags, fixed[LITERAL + j], &mut emit);
+            alu::eval::<F, E>(c, f.next, j, flags, fixed[LITERAL + j], &mut *emit);
         }
-        logup::eval::<E, _>(&f, &ops, &mut emit);
+        logup::eval::<E, _>(f, &ops, &mut *emit);
+    }
+    fn evaluate<F: Field>(&self, f: Frame<'_, F>, public: &[F], mut emit: impl FnMut(F)) {
+        self.evaluate_slot(
+            &f,
+            &self.vk.map(F::lift),
+            &self.child_root.map(F::lift),
+            &mut emit,
+        );
+        let s = &f.current[MAIN_WIDTH + CONTROL..MAIN_WIDTH + OPCODE];
         relation::eval(self.depth, &f, s, public, &mut emit);
     }
 }

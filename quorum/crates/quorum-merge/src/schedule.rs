@@ -348,6 +348,8 @@ pub fn schedule<E: ExtField>(
 
 pub fn eval<E: ExtField, F: Field>(
     air: &Merge4Air<E>,
+    vk: &[F; 6],
+    child_root: &[F; 6],
     f: &Frame<'_, F>,
     s: &[F],
     emit: &mut impl FnMut(F),
@@ -357,23 +359,23 @@ pub fn eval<E: ExtField, F: Field>(
     let k = |v| F::lift(fp(v));
     let one = k(1);
     let a = f.x - one;
-    let b = f.x - F::lift(root(4 * air.steps.len()).inv().unwrap());
+    let b = f.x - F::lift(root(air.slots * air.steps.len()).inv().unwrap());
     let first = one - a * c[175];
     let last = one - b * c[176];
     emit(a * first);
     emit(b * last);
     emit(first * c[174]);
-    emit(n[26] - c[174] - s[END] + last * k(4));
+    emit(n[26] - c[174] - s[END] + last * k(air.slots as u64));
     let out = &c[118..130];
     let absorb = &c[130..136];
     let state = &c[139..145];
 
     let bit = c[136];
     let digest = p2w12_chip::digest(c, s[DM]);
-    let fixed = air.child_root.map(F::lift);
+    let fixed = child_root;
     let delta = |i: usize, j: usize| if i == j { one } else { F::default() };
     for i in 0..6 {
-        emit(s[START] * (state[i] - F::lift(air.vk[i])));
+        emit(s[START] * (state[i] - vk[i]));
         emit(
             (one - s[END]) * (n[14 + i] - state[i])
                 - s[UPDATE] * (one - s[FREE]) * (out[i] - state[i])
