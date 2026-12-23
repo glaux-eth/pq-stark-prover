@@ -54,6 +54,25 @@ name = "lean-sphincs-core"
 version = "0.1.0"
 
 [[package]]
+name = "lean-xmss-air"
+version = "0.9.0"
+dependencies = [
+ "air",
+ "lean-xmss-poseidon",
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
+name = "lean-xmss-poseidon"
+version = "0.9.0"
+dependencies = [
+ "pq-field",
+ "pq-hash",
+]
+
+[[package]]
 name = "ml-dsa-65"
 version = "0.7.0"
 

@@ -1,0 +1,17 @@
+[package]
+name = "lean-xmss-air"
+version = "0.9.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Unaudited Goldilocks L0 STARK AIR for stateful Target-Sum XMSS verification"
+
+[dependencies]
+air = { path = "../air" }
+lean-xmss-poseidon = { path = "../lean-xmss-poseidon" }
+pq-field = { path = "../pq-field" }
+pq-hash = { path = "../pq-hash" }
+stark-core = { path = "../stark-core", features = ["std"] }
+
+[dev-dependencies]
+stark-core = { path = "../stark-core", features = ["std", "negative-tests"] }
