@@ -4,13 +4,19 @@
 dependency-free `no_std` crate for Rust 1.85 or later (MIT). It implements
 quartic arithmetic, the K384 transcript and a classical soundness estimator.
 
-The `v0.5.1` prover and verifiers still use cubic (`Fp3`) challenges.
-The [proposed Fp4 profile](../docs/fp4-profile-spec.md) targets 128
-classical Johnson bits. Integration remains blocked by the L2
-`WrapAir` schedule (9,728 vs 8,192 slots) and transaction size (150,552 B vs
-the 128 KiB pool limit). Integrating it later will require coordinated changes
-to the protocol domain, verification keys, program ID, proof layout and
-recursive schedules.
+In `v0.6.0`, the repository ships a standalone quartic (`Fp4`, `u⁴ = 7`)
+blinded quorum prover and 6-helper Solidity verifier
+([`quorum/docs/fp4-wire.md`](../quorum/docs/fp4-wire.md)) using
+`crates/pq-hash/src/k384.rs` (with the leading `0x0f` transition). The
+default quorum path (`ZeroDkgQuorumController` and the ERC-8569 adapter)
+remains on cubic (`Fp3`) challenges under the `v0.5.1` program ID. The
+standalone `fp4-goldilocks` crate here remains the `v0.5.0` benchmark and
+soundness estimator without the `0x0f` transition. For the separate
+four-layer core batch [profile proposal](../docs/fp4-profile-spec.md),
+the L2 `WrapAir` schedule (9,728 vs 8,192 slots) and transaction size
+(150,552 B vs 128 KiB) remain open; on the quartic quorum wire, the
+execute upper bound is 180,305 B and production-key gas remains unmeasured
+(C16 test-domain isolated verification is 13,927,265 gas).
 
 ## Field and wire format
 

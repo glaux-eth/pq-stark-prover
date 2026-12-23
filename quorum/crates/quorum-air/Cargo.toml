@@ -20,3 +20,6 @@ slh-dsa = { path = "../../../crates/slh-dsa" }
 quorum-zk = { path = "../quorum-zk", features = ["fixtures"] }
 stark-core = { path = "../../../crates/stark-core", features = ["negative-tests", "std"] }
 wrap = { path = "../../../crates/wrap" }
+
+[features]
+fixtures = ["quorum-zk/fixtures"]

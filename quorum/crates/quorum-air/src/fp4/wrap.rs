@@ -4,7 +4,7 @@
 use super::*;
 use crate::recursion::p2w12_chip::half;
 use pq_field::W;
-use pq_hash::{K384, Transcript};
+use pq_hash::{K320, K384, Transcript};
 use quorum_zk::stark::{check_identity, ood_len_ext};
 use stark_core::{Fft, root};
 
@@ -555,14 +555,44 @@ pub fn prove_wrap<const M: usize>(
     hash: Word,
     proof: &L1Proof,
 ) -> Result<Vec<u8>> {
+    prove_with::<M, K384>(statement, hash, proof, l2_key())
+}
+
+pub fn compact_key() -> Key<K320> {
+    Key {
+        n: ROWS,
+        period: ROWS,
+        params: Layer::Fp4Compact128.params_ext::<Fp4>(),
+        root: None,
+    }
+}
+
+pub fn prove_compact<const M: usize>(
+    statement: &Statement,
+    hash: Word,
+    proof: &L1Proof,
+) -> Result<Vec<u8>> {
+    prove_with::<M, K320>(statement, hash, proof, compact_key())
+}
+
+fn prove_with<const M: usize, H: quorum_zk::stark::OuterHasher>(
+    statement: &Statement,
+    hash: Word,
+    proof: &L1Proof,
+    key: Key<H>,
+) -> Result<Vec<u8>>
+where
+    H::Transcript: stark_core::ExtTranscript<Fp4>,
+{
     verify_l1b::<M>(statement, proof)?;
     let context = proof_context(proof)?;
     let inner = L1Transcript::<M>::replay(&context, proof.nonce, statement)?;
     let mut air = inner.outer_air(hash)?;
     let trace = air.witness(proof)?;
     air.cache();
-    let key = l2_key();
-    let cache = PreprocessedCommit::new_ext::<QuorumWrapAir<M>, Fp4>(ROWS, key.params, vec![])?;
+
+    let cache =
+        PreprocessedCommit::<H>::new_ext::<QuorumWrapAir<M>, Fp4>(ROWS, key.params, vec![])?;
     let outer = prove_blinded_ext(&air, &cache, inner.public(), trace)?;
     let mut bytes = context
         .iter()
@@ -592,3 +622,55 @@ fn proof_context(proof: &L1Proof) -> Result<[Fp; CONTEXT]> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "fixtures"))]
+// Only this distinct test domain accepts the reduced LDE. All trace rows,
+// AIR constraints, masking, queries and wire encoding are unchanged.
+struct Fixture(QuorumWrapAir<4>);
+#[cfg(any(test, feature = "fixtures"))]
+impl Air<Fp4> for Fixture {
+    const DOMAIN: &'static [u8] = b"glaux.test.fp4.wrap";
+    const MAIN_COLS: usize = WIDTH;
+    const PREP_COLS: usize = 0;
+    const AUX_COLS: usize = 0;
+    const NEXT_COLS: &'static [usize] = NEXT;
+    const NUM_CONSTRAINTS: usize = QuorumWrapAir::<4>::NUM_CONSTRAINTS;
+    const MAX_DEGREE: usize = 8;
+    const PUBLIC_INPUTS_LEN: usize = 12;
+    fn public_inputs_hash(&self) -> Option<Word> {
+        self.0.public_inputs_hash()
+    }
+    fn eval_constraints<F: Field>(&self, f: Frame<'_, F>, emit: impl FnMut(F)) {
+        self.0.eval_constraints(f, emit)
+    }
+}
+
+/// Produce the reduced-domain C16 Solidity test vector after verifying L1b.
+#[cfg(feature = "fixtures")]
+pub fn fixture_wrap(
+    statement: &Statement,
+    hash: Word,
+    proof: &L1Proof,
+) -> Result<(Vec<u8>, [u8; 48])> {
+    verify_l1b::<4>(statement, proof)?;
+    let context = proof_context(proof)?;
+    let inner = L1Transcript::<4>::replay(&context, proof.nonce, statement)?;
+    let mut air = Fixture(inner.outer_air(hash)?);
+    let trace = air.0.witness(proof)?;
+    air.0.cache();
+    let cache = PreprocessedCommit::<K384>::new_ext::<Fixture, Fp4>(
+        ROWS,
+        quorum_zk::stark::fixture_params(),
+        vec![],
+    )?;
+    let key = cache.key();
+    let outer = prove_blinded_ext(&air, &cache, inner.public(), trace)?;
+    verify_blinded_ext(&air, &key, inner.public(), &outer)?;
+    let mut bytes = context
+        .iter()
+        .flat_map(|x| x.to_be_bytes())
+        .collect::<Vec<_>>();
+    bytes.extend(proof.nonce.to_be_bytes());
+    bytes.extend(outer.to_multiproof_bytes(&air, &key, inner.public())?);
+    Ok((bytes, key.prefix_ext::<Fixture, Fp4>()?.state()))
+}
