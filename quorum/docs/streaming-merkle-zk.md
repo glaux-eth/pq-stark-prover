@@ -7,6 +7,7 @@ coset, takes rows from the same evaluations, and checks the regenerated
 root before returning paths in draw order. Periodic fixed columns use their
 period for `n` and the existing shifted domain. FRI groups use consecutive
 chunks of up to 4,096 leaves and replay from the retained field codewords.
+Worker threads split the leaf hashes within each chunk in both passes.
 Salt derivation and the transcript still use the original indices and roots.
 
 ## Digest storage in bytes

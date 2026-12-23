@@ -39,6 +39,17 @@ impl Round {
         key.hash::<H>(i as u32, &self.row(data, i))
             .expect("checked profile")
     }
+    /// Fill one empty chunk buffer, splitting the leaf hashes over threads.
+    fn hash_chunk<H: LeafHasher, E: ExtField>(
+        self,
+        key: &LeafKey,
+        data: &[E],
+        start: usize,
+        out: &mut Vec<H::Digest>,
+    ) {
+        out.resize(1 << chunk_bits(self.count()), H::hash_leaf(&[]));
+        fft::parallel(out, |i, d| *d = self.hash::<H, E>(key, data, start + i));
+    }
     fn point(self, i: usize) -> Fp {
         self.offset * root(self.size).pow(i as u64)
     }
@@ -59,8 +70,10 @@ impl<H: LeafHasher, E: ExtField> Layer<H, E> {
     }
     pub fn open_many(&self, ids: &[usize]) -> Result<Vec<Opening<H>>> {
         let bases: Vec<_> = ids.iter().map(|i| i % self.round.count()).collect();
-        let paths = self.tree.open_hashes(&bases, |i| {
-            self.round.hash::<H, E>(&self.key, &self.data, i)
+        let paths = self.tree.open_chunks(&bases, |start, out, _| {
+            self.round
+                .hash_chunk::<H, E>(&self.key, &self.data, start, out);
+            Ok(())
         })?;
         Ok(bases
             .into_iter()
@@ -95,10 +108,11 @@ where
         let key = rng
             .leaves_ext::<E>(Oracle::Fri(layers.len() as u8))
             .map_err(invalid)?;
-        let tree =
-            StreamingMerkleTree::<H>::commit_from_hashes(r.count(), chunk_bits(r.count()), |i| {
-                r.hash::<H, E>(&key, &data, i)
-            })?;
+        let bits = chunk_bits(r.count());
+        let tree = StreamingMerkleTree::<H>::commit_from_chunks(r.count(), bits, |start, out| {
+            r.hash_chunk::<H, E>(&key, &data, start, out);
+            Ok(())
+        })?;
         t.absorb_digest(tree.root());
         let beta = E::squeeze(t);
         let inv = Fft::new(r.k, true);
@@ -280,7 +294,7 @@ fn quartic_masked_fri_matches_authenticated_inputs() {
 #[test]
 fn streaming_fri_matches_full_layers() {
     use pq_field::Fp4;
-    use pq_hash::{GenericMerkleTree, K320, K384};
+    use pq_hash::{GenericMerkleTree, K320, K384, Poseidon2K384, Poseidon2W12};
 
     fn check<H: LeafHasher, E: ExtField>(profile: crate::Layer)
     where
@@ -328,4 +342,73 @@ fn streaming_fri_matches_full_layers() {
     check::<K384, Fp4>(crate::Layer::L2);
     check::<K320, Fp4>(crate::Layer::Fp4Compact128);
     check::<K320, Fp4>(crate::Layer::SingleStatementL2);
+    check::<Poseidon2W12, Fp3>(crate::Layer::L1a);
+    check::<Poseidon2K384, Fp4>(crate::Layer::L1b(Capacity::C16));
+}
+
+// The first quartic L2 round has 8,388,608 salted leaves. Neither pass may
+// hash them on the calling thread.
+#[test]
+fn streaming_fri_hashes_leaves_on_workers() {
+    use pq_field::Fp4;
+    use pq_hash::{K384, K384Transcript, StarkHasher};
+    use std::{
+        collections::HashSet,
+        sync::Mutex,
+        thread::{self, ThreadId},
+    };
+
+    static CALLS: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
+
+    #[derive(Clone, Copy, Debug)]
+    struct Traced;
+    impl StarkHasher for Traced {
+        type Digest = <K384 as StarkHasher>::Digest;
+        type Transcript = K384Transcript;
+        fn hash_leaf(row: &[Fp]) -> Self::Digest {
+            K384::hash_leaf(row)
+        }
+        fn hash_pair(left: Self::Digest, right: Self::Digest) -> Self::Digest {
+            K384::hash_pair(left, right)
+        }
+        fn encode(d: Self::Digest, out: &mut Vec<u8>) {
+            K384::encode(d, out)
+        }
+    }
+    impl LeafHasher for Traced {
+        fn supports(layer: crate::Layer) -> bool {
+            K384::supports(layer)
+        }
+        fn blinded_leaf(
+            tag: u32,
+            index: u32,
+            blinding: crate::LeafBlinding,
+            payload: &[Fp],
+        ) -> core::result::Result<Self::Digest, crate::Error> {
+            CALLS.lock().unwrap().push(thread::current().id());
+            K384::blinded_leaf(tag, index, blinding, payload)
+        }
+    }
+
+    let caller = thread::current().id();
+    let profile = crate::Layer::L2;
+    let mut rng = ProofRng::from_seed(profile, 1, [9; 32]);
+    let mut t = K384Transcript::init(b"fri-workers");
+    let word = vec![Fp4::ONE; 1 << 16];
+    let (layers, _) =
+        commit::<Traced, Fp4>(&mut t, word, profile.params_ext::<Fp4>(), &mut rng).unwrap();
+    let calls = std::mem::take(&mut *CALLS.lock().unwrap());
+    assert_eq!(calls.len(), 8192 + 1024 + 128);
+    assert!(!calls.contains(&caller));
+
+    // One touched chunk, hashed once by every available worker.
+    layers[0].open_many(&[5, 0, 5]).unwrap();
+    let calls = std::mem::take(&mut *CALLS.lock().unwrap());
+    assert_eq!(calls.len(), 4096);
+    assert!(!calls.contains(&caller));
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(16);
+    let parts = 4096usize.div_ceil(4096usize.div_ceil(workers));
+    assert_eq!(calls.into_iter().collect::<HashSet<_>>().len(), parts);
 }

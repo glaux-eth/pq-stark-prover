@@ -166,7 +166,7 @@ pub fn open_many<H: LeafHasher, F: Scalar>(
 mod tests {
     use super::*;
     use pq_field::Fp4;
-    use pq_hash::{GenericMerkleTree, K320, K384};
+    use pq_hash::{GenericMerkleTree, K320, K384, Poseidon2K384, Poseidon2W12};
 
     fn parity<H: LeafHasher, F: Scalar>(cols: Columns<F>, offset: Fp, key: Option<&LeafKey>) {
         let (n, b) = (16, 8);
@@ -245,6 +245,9 @@ mod tests {
         profile::<K384, Fp4>(Layer::L2);
         profile::<K320, Fp4>(Layer::Fp4Compact128);
         profile::<K320, Fp4>(Layer::SingleStatementL2);
+        profile::<Poseidon2W12, Fp3>(Layer::L0);
+        profile::<Poseidon2W12, Fp3>(Layer::L1a);
+        profile::<Poseidon2K384, Fp4>(Layer::L1b(Capacity::C16));
     }
 
     #[test]
