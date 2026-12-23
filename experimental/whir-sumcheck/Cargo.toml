@@ -1,0 +1,11 @@
+[workspace]
+
+[package]
+name = "whir-sumcheck"
+version = "0.8.0"
+license = "MIT"
+edition = "2024"
+
+[dependencies]
+pq-field = { path = "../../crates/pq-field" }
+pq-hash = { path = "../../crates/pq-hash" }

@@ -1,0 +1,26 @@
+# FOUNDRY_CONFIG selects a file, but paths still resolve from the project root.
+[profile.default]
+src = "experimental/whir-sumcheck/contracts"
+test = "experimental/whir-sumcheck/test"
+out = "experimental/whir-sumcheck/out"
+cache_path = "experimental/whir-sumcheck/cache"
+solc = "0.8.30"
+via_ir = false
+optimizer = true
+optimizer_runs = 10000
+bytecode_hash = "none"
+cbor_metadata = false
+evm_version = "prague"
+fs_permissions = [{ access = "read", path = "./experimental/whir-sumcheck/fixtures" }]
+
+[profile.osaka]
+evm_version = "osaka"
+out = "experimental/whir-sumcheck/out-osaka"
+cache_path = "experimental/whir-sumcheck/cache-osaka"
+
+[profile.standalone]
+src = "contracts"
+test = "test"
+out = "out"
+cache_path = "cache"
+fs_permissions = [{ access = "read", path = "./fixtures" }]
