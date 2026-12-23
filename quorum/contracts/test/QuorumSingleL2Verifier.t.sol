@@ -32,11 +32,15 @@ contract QuorumSingleL2VerifierTest is QuorumTestBase {
 
     function testVerifyQuorumProofGasC64() public {
         bytes memory proof = vm.readFileBinary(FILE64);
+        require(proof.length == 171545, "wire");
+        require(keccak256(proof) == 0x2a864bd6fca884f18f416e6b994ebf97dbe64dc03ef74f5d54f0fdd795a97663, "fixture");
         _measure(proof, 64);
     }
 
     function testVerifyQuorumProofGasC128() public {
         bytes memory proof = vm.readFileBinary(FILE128);
+        require(proof.length == 172105, "wire");
+        require(keccak256(proof) == 0x200c8e8053638fd63516c45ef8ce4c12691ea120bad77b83df94dad6fa3ea2d4, "fixture");
         _measure(proof, 128);
     }
 

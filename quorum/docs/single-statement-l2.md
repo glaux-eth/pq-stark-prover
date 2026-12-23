@@ -4,7 +4,8 @@ This profile removes the 14,296-byte inner context and the on-chain window and
 binding evaluations. **It misses the 116 KB wire target.** The new proof opens
 a complete recursive verifier, including a fixed program and an auxiliary
 trace. The execute bound rises by 47,360 bytes relative to Compact128. Use the
-[compact profile](wire-pack-l2-compact128.md) when 128 KiB is the binding limit.
+[compact profile](wire-pack-l2-compact128.md) when Geth's default 128 KiB
+transaction-pool limit is the binding limit.
 
 ## C16 comparison
 
@@ -184,6 +185,15 @@ The [C16 vector](../vectors/quorum/fp4-single-l2-c16-test.bin) has Keccak-256
 Its 171,144-byte proof follows the 561-byte execute prefix. The measured
 wire is 45,720 bytes larger than Compact128. The direct call includes
 1,486 zero and 170,358 nonzero bytes, for 682,918 calldata tokens.
+
+All three capacities are measured on both Prague and Osaka against production-parameter
+fixtures in [`QuorumSingleL2Verifier.t.sol`](../contracts/test/QuorumSingleL2Verifier.t.sol):
+
+| Capacity | Fixture wire (B) | Direct ABI call (B) | Calldata tokens | Isolated `verifyQuorumProof` gas | Direct EIP-7623 tx gas | Osaka headroom | Gas / capacity slot | Fixture Keccak-256 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `C16` | 171,705 | 171,844 | 682,918 | 5,600,830 | 8,353,502 | 8,423,714 | 522,093 | `0x75770edb…7ca417` |
+| `C64` | 171,545 | 171,684 | 682,224 | 5,601,289 | 8,351,185 | 8,426,031 | 130,487 | `0x2a864bd6…97663` |
+| `C128` | 172,105 | 172,260 | 684,207 | 5,622,626 | 8,380,454 | 8,396,762 | 65,472 | `0x200c8e80…a3ea2d4` |
 
 The [isolated test](../contracts/test/QuorumSingleL2Verifier.t.sol) reads
 `vm.lastCallGas()` immediately after successful verification, counts bytes
