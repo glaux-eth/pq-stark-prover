@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-use pq_field::P;
+use pq_field::{Fp, P};
 use pq_hash::keccak256;
 use quorum_air::{
     encoding::{Mode, Policy, encode_hash},
@@ -10,7 +10,7 @@ use quorum_air::{
     roster::{Member, Roster, key_id},
 };
 use quorum_prover::{
-    ActionPreimage, ParentStatement, WireError, fp4,
+    ActionPreimage, Capacity, ParentStatement, ProveError, WireError, fp4,
     wire::{self, fp4::*},
 };
 
@@ -88,6 +88,104 @@ fn quartic_wire_domains_and_canonical_limbs() {
     bad[561 + 36 * 8 + 7] = 1;
     assert_eq!(verify(&bad), Err(WireError::UnusedRoot));
     assert!(verify(&wire).is_err());
+}
+
+// Every rejection below fires before padding, folding or wrapping.
+#[test]
+fn quartic_api_rejects_unenrolled_forged_and_cross_profile_inputs() {
+    let public_key = [5; 32];
+    let roster = || {
+        Roster::new(&[Member {
+            public_key,
+            weight: 1,
+        }])
+        .unwrap()
+    };
+    let path = roster().path(&encode_hash(key_id(&public_key))).unwrap();
+    let (stmt, action) = sample(encode_hash(roster().root()));
+    // Canonical all-zero L0 bytes decode but must not authenticate.
+    let zero = vec![0; 905_624];
+    let approval = |public_key: [u8; 32]| fp4::Approval {
+        public_key,
+        weight: 1,
+        index: path.index,
+        path: path.siblings,
+        l0: air::decode_l0(&zero).unwrap(),
+    };
+    let prove = |stmt: ParentStatement, approvals: Vec<fp4::Approval>| {
+        fp4::prove(fp4::ProveRequest {
+            stmt,
+            roster: roster(),
+            approvals,
+        })
+        .err()
+    };
+    assert_eq!(prove(stmt, vec![]), Some(ProveError::EmptyQuorum));
+    assert_eq!(
+        prove(stmt, vec![approval([6; 32])]),
+        Some(ProveError::NotEnrolled)
+    );
+    let (foreign, _) = sample([7; 48]);
+    assert_eq!(
+        prove(foreign, vec![approval(public_key)]),
+        Some(ProveError::NotEnrolled)
+    );
+    assert_eq!(
+        prove(stmt, vec![approval(public_key)]),
+        Some(ProveError::BadSignature)
+    );
+
+    let l1b = air::L1Proof {
+        main: [Fp::ZERO; 6],
+        aux: None,
+        quotient: [Fp::ZERO; 6],
+        ood: vec![],
+        fri: vec![],
+        final_poly: vec![],
+        nonce: 0,
+        queries: vec![],
+    };
+    let certificate = |capacity| fp4::QuorumCertificate {
+        capacity,
+        statement: stmt.to_bytes(),
+        l1b: l1b.clone(),
+    };
+    assert_eq!(
+        fp4::verify(&certificate(Capacity::C64)).err(),
+        Some(ProveError::Capacity)
+    );
+    assert!(matches!(
+        fp4::verify(&certificate(Capacity::C16)),
+        Err(ProveError::Proof(_))
+    ));
+
+    // An action bound to the cubic program ID cannot be wrapped as quartic.
+    let ActionPreimage::Execute(mut words) = action.clone() else {
+        unreachable!()
+    };
+    words[3] = wire::PROGRAM_ID;
+    let cubic = ActionPreimage::Execute(words);
+    let cubic_stmt = ParentStatement {
+        action_digest: keccak256(cubic.as_bytes()),
+        ..stmt
+    };
+    let cubic_certificate = fp4::QuorumCertificate {
+        capacity: Capacity::C16,
+        statement: cubic_stmt.to_bytes(),
+        l1b: l1b.clone(),
+    };
+    assert_eq!(
+        fp4::wrap(&cubic_certificate, &cubic).err(),
+        Some(WireError::Preimage)
+    );
+    assert_eq!(
+        fp4::wrap(&certificate(Capacity::C16), &cubic).err(),
+        Some(WireError::Preimage)
+    );
+    assert_eq!(
+        fp4::wrap(&certificate(Capacity::C16), &action).err(),
+        Some(WireError::Transcript)
+    );
 }
 
 #[test]

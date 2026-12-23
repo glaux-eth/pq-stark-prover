@@ -328,9 +328,10 @@ A new transcript can change path sharing.
 **Zero-DKG STARK Quorum.** The committed [quorum encoder and fixture](../quorum/README.md#offline-reproduction)
 use `Fp3`. In `v0.5.1`, the blinded `Fp3` quorum fixture uses `103,993 B` wire (`104,388 B` execute
 calldata, `104,504 B` signed RLP) and up to `123,289 B` wire / `123,684 B` calldata with zero sibling
-sharing, leaving ~`7.4 KB` of headroom under `131,072 B`. Measuring headroom for a quartic (`Fp4`)
-quorum requires an `Fp4` encoder and fixture, and any blinded `Fp4` quorum must cut proof size before
-fitting below 128 KiB.
+sharing, leaving ~`7.4 KB` of headroom under `131,072 B`. The v0.6.0 blinded `Fp4` encoder
+([quartic quorum wire](../quorum/docs/fp4-wire.md)) bounds the execute wire at `180,305 B`
+(`180,824 B` Controller, `180,984 B` Safe signed transaction). That exceeds `131,072 B`, so it
+must cut proof size before it can fit below 128 KiB. No measured production `Fp4` fixture is committed.
 
 ## EVM acceptance and scheme compatibility
 

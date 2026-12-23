@@ -1,6 +1,11 @@
 # 128-bit classical soundness under 128 KiB
 
 **Unaudited engineering analysis. Nothing here changes a verifier, AIR, wire format, key or program ID.**
+
+> **Status (v0.6.0):** This pre-implementation analysis and its line citations describe the v0.5.1 tree.
+> The shipped `Fp4` profile uses a different schedule: L2 is (32,768, 2,048, 26, 32) with K384 digests.
+> It bounds the execute wire at 180,305 B, above the 131,072 B limit. See the
+> [quartic quorum wire](fp4-wire.md) and the [profile specification](../../docs/fp4-profile-spec.md).
 Every number comes from [`scripts/calc_128bit_envelope.py`](../scripts/calc_128bit_envelope.py)
 (called `calc` below) or from a cited source line. Integers marked *pinned* are asserted by
 [`scripts/test_calc_128bit_envelope.py`](../scripts/test_calc_128bit_envelope.py). Bits shown with `≈`
