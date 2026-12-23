@@ -4,6 +4,8 @@ pragma solidity 0.8.30;
 import {QuorumTestBase} from "./QuorumVerifierWire.t.sol";
 import {QuorumSingleL2RecursiveVerifier as Verifier} from "../src/QuorumSingleL2RecursiveVerifier.sol";
 import {QuorumSingleL2Wire as Wire} from "../src/QuorumSingleL2Wire.sol";
+// Include the standalone Safe integration in the default Foundry build and runtime checks.
+import {SafeSingleL2Test} from "../../examples/single-l2-erc8569/SafeSingleL2.t.sol";
 
 contract QuorumSingleL2VerifierTest is QuorumTestBase {
     string private constant FILE = "quorum/vectors/quorum/fp4-single-l2-c16-test.bin";
