@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0] - 2026-12-23
+
+- Added quartic Goldilocks (`Fp4`, `u^4 = 7`) domain-separated `K384` transcripts (`0x0f` `SqueezeFp4`), generalized FRI/blinding, compact `253 <= 256` L1b query windows, blinded recursive AIRs, wire codec and standalone prover ([#52](https://github.com/glaux-eth/pq-stark-prover/pull/52), [#55](https://github.com/glaux-eth/pq-stark-prover/pull/55), [#56](https://github.com/glaux-eth/pq-stark-prover/pull/56), [#59](https://github.com/glaux-eth/pq-stark-prover/pull/59)). Finite classical Johnson soundness is **162.12 / 161.63 / 161.16 bits** at capacities `16 / 64 / 128` (excluding hash attacks and Fiat–Shamir reduction losses).
+- Added the standalone 6-helper Solidity verifier [`QuorumFp4RecursiveVerifier`](quorum/contracts/src/QuorumFp4RecursiveVerifier.sol) and `codegen --fp4` ([#66](https://github.com/glaux-eth/pq-stark-prover/pull/66)), with `89/89` byte-identical Prague and Osaka build artifacts and all deployed runtimes within EIP-170 (`<= 23,305 B`, see [wire and runtime table](quorum/docs/fp4-wire.md#solidity-verifier)).
+  - **Gas and integration caveat:** On the reduced C16 test-domain fixture (`112,769 B`, 16 domain bits = 32,768 rows × blowup 2, zero L2 grinding), isolated verification uses **13,927,265 gas** and the estimated direct transaction uses **15,743,201 gas** (**1,034,015 gas** below Osaka's 16,777,216 EIP-7825 cap). Production-key (`26`-bit domain, execute wire bounded at `180,305 B`, above Geth's 128 KiB pool limit) gas remains **unmeasured**. `Fp4` ships as a standalone verifier: `ZeroDkgQuorumController` and the ERC-8569 adapter remain on the cubic `v0.5.1` program ID, and some malformed inputs revert inside helpers instead of returning `false`.
+- Added multi-backend post-quantum signature and quorum components on `main`:
+  - [`DirectLeanSphincsQuorumErc8569Verifier`](quorum/examples/DirectLeanSphincsQuorumErc8569Verifier.sol) implementing direct `leanSPHINCS-160` ERC-8569 verification (`k <= 12`, [#57](https://github.com/glaux-eth/pq-stark-prover/pull/57)).
+  - Optional stateful [`balanced-fors`](crates/balanced-fors/) signer crate for `leanSPHINCS-160` with unchanged signature encoding ([#58](https://github.com/glaux-eth/pq-stark-prover/pull/58)).
+  - Zero-dependency pure-Rust FIPS 204 [`ML-DSA-65`](crates/ml-dsa-65/) verifier crate and [STARK benchmark](docs/ml-dsa-65-benchmark.md) ([#60](https://github.com/glaux-eth/pq-stark-prover/pull/60)).
+  - Zero-dependency integer-only [`Falcon-512`](crates/falcon-512/) verifier crate and [STARK benchmark](docs/falcon-512-benchmark.md) ([#61](https://github.com/glaux-eth/pq-stark-prover/pull/61)).
+  - `lean-sphincs-quorum` `SCHEME_ID = 0x02` L0-to-L1a bridge and [comparative benchmark](quorum/docs/leansphincs-stark-quorum.md) ([#62](https://github.com/glaux-eth/pq-stark-prover/pull/62)).
+- Bumped the `quorum/` workspace version to `0.6.0`, added `--test bridge_gate` to [`.github/workflows/lean-sphincs.yml`](.github/workflows/lean-sphincs.yml), and documented test-only provenance and LGPL-3.0 licensing in [`quorum/vectors/quorum/safe-1.5.0/README.md`](quorum/vectors/quorum/safe-1.5.0/README.md).
+
 ## [0.5.1] - 2026-12-21
 
 - Reduced [blinded proof verification](quorum/contracts/test/QuorumGasProfile.t.sol) to 3,110,749 gas on Prague and Osaka (−574,420 gas, −15.59%). The deferred-reduction Horner technique comes from [MuncleUscles/pq-ratchets#990](https://github.com/MuncleUscles/pq-ratchets/pull/990) (`@JoshMelton`, MIT).
@@ -45,6 +58,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[0.6.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.3.1...v0.4.0
