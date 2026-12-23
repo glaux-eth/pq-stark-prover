@@ -78,7 +78,8 @@ fn public_encoding() {
 fn signature_header_and_padding() {
     let v = kats().remove(0);
     let mut sig = v.sig.clone();
-    sig[0] = 0x59;
+    sig[0] ^= 0x60;
+    assert_eq!(sig[0], 0x59);
     assert_eq!(
         verify_padded(&v.pk, &v.msg, &sig),
         Err(FalconError::SignatureEncoding)
