@@ -29,6 +29,10 @@ EXAMPLES = {
         "MergeTreeL2Verifier": "MergeTreeL2Verifier.sol",
         "MergeTreeL2AirEval": "MergeTreeL2AirEval.sol",
     },
+    "direct-mldsa65": {
+        "DirectMlDsa65Verifier": "DirectMlDsa65Verifier.sol",
+        "DirectMlDsa65QuorumErc8569Verifier": "DirectMlDsa65QuorumErc8569Verifier.sol",
+    },
 }
 EIP170_LIMIT = 24_576
 CLZ = 0x1E
