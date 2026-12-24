@@ -1,4 +1,4 @@
-# Merge Tree L2 wrap for v0.8.0 (c)
+# Merge Tree L2 wrap for v0.8.0
 
 **Unaudited research implementation.** A real C16 Compact K320 proof verified on Prague and Osaka with **8,575,953 execution gas**. Direct calldata is **217,764 bytes**. The calculated transaction fits the Osaka gas cap but exceeds the 128 KiB Geth txpool limit.
 

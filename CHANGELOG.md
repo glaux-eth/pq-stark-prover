@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0] - 2026-12-24
+
+Everything here is unaudited research code.
+
+- Added the [Single-Statement L2 ERC-8569 adapter and Safe 1.5.0 signer](quorum/examples/single-l2-erc8569/README.md), `SingleL2Erc8569Adapter` (`2,291 B` runtime, `IQuorumVerifier` `0xcf61b5e4`) and `SafeSingleL2Signer` (`3,274 B` runtime, ERC-1271 `0x1626ba7e`) ([#75](https://github.com/glaux-eth/pq-stark-prover/pull/75)). Both contracts pin their immediate dependency by code hash, reject delegated execution, and pass Prague/Osaka parity and opcode checks in [`check_runtime.py`](quorum/scripts/check_runtime.py). Across C16, C64 and C128 on Prague and Osaka, cold-dependency adapter calls use `8,446,789` to `8,476,558` EIP-7623 transaction gas, and Safe 1.5.0 `execTransaction` calls use `9,381,574` to `9,415,019` gas (`9.38M–9.42M`), leaving `7,362,197` to `7,395,642` gas (`7.36M–7.40M`) headroom under Osaka's `16,777,216` cap. **The `171.5–172.1 KB` wire exceeds Geth's default 128 KiB transaction pool limit.** The Safe benchmark rows use a test-only subclass to map the Safe digest to the committed fixed-action fixtures while verifying the real STARK proofs; unmodified signer wire binding is checked separately with a wire probe.
+- Wired [`StreamingMerkleTree`](crates/stark-core/src/merkle_stream.rs) into [`quorum-zk`](quorum/docs/streaming-merkle-zk.md) L2 coset and FRI commitments ([#76](https://github.com/glaux-eth/pq-stark-prover/pull/76)). Worker threads split leaf hashing within each chunk in both passes while preserving roots, salt derivation and transcript order. Calculated Merkle digest array peaks (all retained upper trees plus one largest reusable scratch buffer) fall by `99.95%` to `99.98%` across the four L2 profiles: `3,450,863,376 B` to `1,726,992 B` (`Fp3 L2`), `13,803,454,224 B` (`12.855 GiB`) to `2,190,096 B` (`2.089 MiB`, `Fp4 L2`, `-99.98%`), `5,546,966,880 B` to `1,517,920 B` (`Fp4Compact128`), and `5,457,837,840 B` to `1,004,560 B` (`SingleStatementL2`, `-99.98%`). Those counts cover Merkle digest arrays only and exclude FFT buffers, coefficients, FRI field data and allocator overhead; process RSS can still reach GiB.
+- Added the transparent [Merge Tree L2 wrap AIR, symbolic Solidity code generator, and two-contract EVM verifier](quorum/docs/merge-tree-l2.md) (`MergeTreeL2Verifier`, `14,784 B` runtime, and `MergeTreeL2AirEval`, `15,794 B` runtime, identical on Prague and Osaka with zero storage operations, zero `CLZ`, and zero `MODEXP`) plus committed Compact K320 verification keys for `C16` through `C16384` ([#77](https://github.com/glaux-eth/pq-stark-prover/pull/77)). On Prague and Osaka, the Compact C16 K320 fixture (`217,649 B` wire, `217,764 B` direct calldata) measures `8,575,953` execution gas and `12,010,089` direct EIP-7623 transaction gas (`4,767,127` headroom under Osaka's cap). Dividing that measured C16 transaction total across full capacity gives an amortized estimate of `734 gas/sig` per record at `C16384` (`132.36` classical finite Johnson bits in the scaling model; only C16 has a measured Compact proof and C64 has a Smoke proof). **The Compact wire exceeds Geth's default 128 KiB transaction pool limit by `86,577 B`.** Records are synthetic and externally authenticated; the merge verifier provides no signer privacy, signature verification, roster inclusion proof, threshold check or replay protection.
+- Wired `fp4-erc8569` Prague and Osaka Foundry tests and runtime-parity checks into [`.github/workflows/quorum.yml`](.github/workflows/quorum.yml) and [`check_example_runtime.py`](quorum/scripts/check_example_runtime.py), and bumped the `quorum/` workspace version to `0.8.0`.
+
 ## [0.7.0] - 2026-12-23
 
 Everything here is unaudited research code.
@@ -81,6 +90,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[0.8.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.0...v0.5.1
