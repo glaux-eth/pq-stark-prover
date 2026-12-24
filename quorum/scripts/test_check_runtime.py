@@ -51,6 +51,12 @@ SIGNER = "SafeQuorumErc1271Signer"
 SAFE_TX = "ZeroDkgSafeTxSigner"
 DIGEST_SIGNER = "ZeroDkgErc1271DigestSigner"
 EXAMPLE_STATIC = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
+MLDSA_DIRECTORY = "mldsa65-stark-l2"
+MLDSA_VERIFIER = "MlDsa65L2Verifier"
+MLDSA_AIR = "MlDsa65L2AirEval"
+MLDSA_LIB = "MlDsa65L2Key"
+MLDSA_ADAPTER = "MlDsa65StarkErc8569Adapter"
+MLDSA_CALL = "MlDsa65L2AirEval(AIR).evaluate(p[OOD:FRI], r.z, r.gamma, r.beta, r.publicEval, r.alpha)"
 OTHER_STATIC = (
     "function other(address target, bytes memory input) view returns (bool ok) "
     f"{{ assembly {{ ok := {EXAMPLE_STATIC} }} }}"
@@ -1284,6 +1290,122 @@ class RuntimeChecks(unittest.TestCase):
         location = self.examples()
         self.write_artifact(ADAPTER, bytes.fromhex("875afafe55"), location + ";;")
         self.assert_rejected("source map does not cover runtime")
+
+    def mldsa_examples(self, *, edit: tuple[str, str] | None = None) -> str:
+        """Add the scheme 4 ML-DSA-65 example sources, optionally editing the adapter."""
+        location = self.examples()
+        directory = Path(__file__).resolve().parents[1] / "examples" / MLDSA_DIRECTORY
+        for name in (MLDSA_AIR, MLDSA_VERIFIER, MLDSA_ADAPTER):
+            text = (directory / f"{name}.sol").read_text(encoding="utf-8")
+            if edit and name == MLDSA_ADAPTER:
+                self.assertIn(edit[0], text)
+                text = text.replace(*edit, 1)
+            self.source(name, text, f"../examples/{MLDSA_DIRECTORY}")
+            self.sources[str(self.ids[name])] = f"quorum/examples/{MLDSA_DIRECTORY}/{name}.sol"
+        for fork in ("prague", "osaka"):
+            self.write_build(fork)
+        stub = bytes.fromhex("73" + "00" * 20 + "301460806040525f5ffd")
+        self.write_artifact(MLDSA_LIB, stub, "0:1:0:-:0" + ";" * 8, source=MLDSA_AIR)
+        self.write_artifact(MLDSA_AIR, b"\x00", "0:1:0:-:0")
+        self.write_artifact(MLDSA_VERIFIER, b"\xfa", self.locations(MLDSA_VERIFIER, (MLDSA_CALL,)))
+        self.write_artifact(MLDSA_ADAPTER, bytes.fromhex("60205f835160208501875afa"), location + ";" * 9)
+        return location
+
+    def test_mldsa_example_artifacts(self) -> None:
+        self.mldsa_examples()
+        self.assert_accepted()
+
+    def test_mldsa_example_requires_every_artifact(self) -> None:
+        for name, source in (
+            (MLDSA_LIB, MLDSA_AIR),
+            (MLDSA_AIR, MLDSA_AIR),
+            (MLDSA_VERIFIER, MLDSA_VERIFIER),
+            (MLDSA_ADAPTER, MLDSA_ADAPTER),
+        ):
+            with self.subTest(name=name):
+                self.mldsa_examples()
+                for fork in ("prague", "osaka"):
+                    self.artifact_path(name, fork, source).unlink()
+                self.assert_rejected(f"missing non-empty production runtimes: {name}")
+
+    def test_mldsa_example_disallowed_opcodes(self) -> None:
+        for name in (MLDSA_AIR, MLDSA_VERIFIER, MLDSA_ADAPTER):
+            location = self.mldsa_examples()
+            for op in (0x1E, 0x54, 0x55, 0x5C, 0x5D, 0xF0, 0xF1, 0xF2, 0xF4, 0xF5, 0xFF):
+                with self.subTest(name=name, op=op):
+                    self.write_artifact(name, bytes([op]), location)
+                    self.assert_rejected(f"{name}: forbidden opcode 0x{op:02x}")
+
+    def test_mldsa_example_helper_calls(self) -> None:
+        self.mldsa_examples()
+        call = self.locations(MLDSA_VERIFIER, (MLDSA_CALL,))
+        other = self.locations(MLDSA_VERIFIER, ("_verifyFri(p, r)",))
+        for runtime, mapping, reason in (
+            (b"\x00", call, "wrong number of helper calls"),
+            (b"\xfa\xfa", call + ";", "wrong number of helper calls"),
+            (b"\xfa", other, "unexpected helper call"),
+        ):
+            with self.subTest(runtime=runtime, reason=reason):
+                self.write_artifact(MLDSA_VERIFIER, runtime, mapping)
+                self.assert_rejected(f"{MLDSA_VERIFIER}: {reason}")
+        self.mldsa_examples()
+        self.write_artifact(MLDSA_AIR, b"\xfa", self.locations(MLDSA_AIR, ("F.mul(z, z)",)))
+        self.assert_rejected(f"{MLDSA_AIR}: unexpected helper call")
+
+    def test_mldsa_example_library_stub(self) -> None:
+        self.mldsa_examples()
+        self.write_artifact(MLDSA_LIB, b"\x00", "0:1:0:-:0", source=MLDSA_AIR)
+        self.assert_rejected(f"{MLDSA_LIB}: missing runtime or invalid library stub")
+
+    def test_mldsa_adapter_requires_pinned_verifier_call(self) -> None:
+        location = self.mldsa_examples()
+        self.write_artifact(MLDSA_ADAPTER, bytes.fromhex("60055afa"), location + ";;")
+        self.assert_rejected("expected DUP8 GAS")
+        for old, new, reason in (
+            ("immutable verifier;", "verifier;", "verifier must be a contract-level immutable"),
+            ("immutable verifierCodeHash;", "verifierCodeHash;", "verifierCodeHash must be a contract-level immutable"),
+            ("address(verifier)", "address(5)", "VerifierCall.check"),
+            ("verifierCodeHash, input", "bytes32(0), input", "VerifierCall.check"),
+        ):
+            with self.subTest(replacement=new):
+                self.mldsa_examples(edit=(old, new))
+                self.assert_rejected(reason)
+
+    def test_mldsa_harness_staticcalls_are_scoped(self) -> None:
+        source = f"{MLDSA_VERIFIER}.t"
+        calls = (
+            "adapter.verifyQuorum(r, a, p, w)",
+            "adapter.supportsInterface(id)",
+            "adapter.PROGRAM_ID()",
+            "verifier.PROGRAM_ID()",
+            "verifier.actionDigestFor(r, p, d, a)",
+        )
+        self.source(source, "; ".join(calls), "test")
+        for fork in ("prague", "osaka"):
+            self.write_build(fork)
+        self.write_artifact(f"{MLDSA_VERIFIER}Test", b"\xfa" * len(calls), self.locations(source, calls), source=source)
+        self.assert_accepted()
+        self.write_artifact(f"{MLDSA_VERIFIER}Test", b"\xf1", self.locations(source, calls[:1]), source=source)
+        self.assert_rejected("disallowed harness call")
+
+    def test_mldsa_statement_harness_calls_are_scoped(self) -> None:
+        self.mldsa_examples()
+        source, harness = "MlDsa65L2Statement.t", "MlDsa65L2StatementHarness"
+        call = "harness.statementWords(root, policy, wire)"
+        self.source(source, f"{call}; other.statementWords(root);", "test")
+        for fork in ("prague", "osaka"):
+            self.write_build(fork)
+        evaluate = self.locations(MLDSA_VERIFIER, (MLDSA_CALL,))
+        other = self.locations(MLDSA_VERIFIER, ("_verifyFri(p, r)",))
+        test = "MlDsa65L2StatementTest"
+        self.write_artifact(harness, b"\xfa", evaluate, source=source)
+        self.write_artifact(test, b"\xfa", self.locations(source, (call,)), source=source)
+        self.assert_accepted()
+        self.write_artifact(harness, b"\xfa", other, source=source)
+        self.assert_rejected(f"{harness}: disallowed harness call")
+        self.write_artifact(harness, b"\xfa", evaluate, source=source)
+        self.write_artifact(test, b"\xfa", self.locations(source, ("other.statementWords(root)",)), source=source)
+        self.assert_rejected(f"{test}: disallowed harness call")
 
     def test_safe_harness_staticcalls_are_scoped(self) -> None:
         self.check_signer_calls(f"{SIGNER}Test", (

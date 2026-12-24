@@ -52,6 +52,14 @@ DISPATCH = {f"{interface}({target}).{method}(" for interface, (target, method) i
 CTRL_STATIC = "staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)"
 CTRL_CALL = "call(requestedGas, target, value, add(data, 32), mload(data), 0, 0)"
 ADAPTER_SOURCE = "ZeroDkgQuorumVerifierAdapter.sol"
+MLDSA_ADAPTER = "MlDsa65StarkErc8569Adapter"
+MLDSA_AIR_SOURCE = "MlDsa65L2AirEval.sol"
+MLDSA_EXAMPLES = {
+    MLDSA_ADAPTER: f"{MLDSA_ADAPTER}.sol",
+    "MlDsa65L2Verifier": "MlDsa65L2Verifier.sol",
+    "MlDsa65L2AirEval": MLDSA_AIR_SOURCE,
+    "MlDsa65L2Key": MLDSA_AIR_SOURCE,
+}
 SIGNER_SOURCE = "SafeQuorumErc1271Signer.sol"
 EXAMPLE_CONTRACTS = {
     "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
@@ -294,7 +302,9 @@ def check_example(
     examples: Path, source: Path, name: str, runtime: bytes, artifact: dict, sources: dict[str, Path],
 ) -> CallSite | None:
     """Allow only the exact example source/contract pairs, including compiler stubs."""
-    if source != source.resolve() or source.parent != examples:
+    mldsa = name in MLDSA_EXAMPLES
+    directory = examples / "mldsa65-stark-l2" if mldsa else examples
+    if source != source.resolve() or source.parent != directory:
         raise ValueError(f"{name}: unexpected example path {source}")
     if EXAMPLE_INTERFACES.get(name) == source.name:
         if runtime:
@@ -304,8 +314,24 @@ def check_example(
         if runtime != VERIFIER_CALL_STUB:
             raise ValueError(f"{name}: expected reverting library stub")
         return
-    if EXAMPLE_CONTRACTS.get(name) != source.name:
+    if (MLDSA_EXAMPLES if mldsa else EXAMPLE_CONTRACTS).get(name) != source.name:
         raise ValueError(f"{name}: unknown example contract in {source}")
+
+    if mldsa and name != MLDSA_ADAPTER:
+        if not runtime or (name == "MlDsa65L2Key" and runtime != VERIFIER_CALL_STUB):
+            raise ValueError(f"{name}: missing runtime or invalid library stub")
+        calls = []
+        for pc, op, location in instructions(name, runtime, artifact["deployedBytecode"]["sourceMap"]):
+            if op in NEVER | STORAGE | {0xF1}:
+                raise ValueError(f"{name}: forbidden opcode 0x{op:02x} at {pc}")
+            if op == 0xFA:
+                site = call_site(name, pc, op, location, sources)
+                if site.path != source or not site.expression.startswith("MlDsa65L2AirEval(AIR).evaluate("):
+                    raise ValueError(f"{name}: unexpected helper call at {pc}")
+                calls.append(site)
+        if len(calls) != int(name == "MlDsa65L2Verifier"):
+            raise ValueError(f"{name}: wrong number of helper calls")
+        return
 
     # All wrappers inline the same codehash-checked call from the adapter file.
     calls = []
@@ -363,6 +389,31 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "RecAirEval(REC).evaluate(", "WrapBindingAndAir(WRAP).evaluate(",
             "staticcall(gas(), verifier,", "verifier.verifyQuorumProof(",
         ))
+    if (
+        name == "MlDsa65L2VerifierTest"
+        and site.path.name == "MlDsa65L2Verifier.t.sol"
+        and op == 0xFA
+        and expression.startswith((
+            "adapter.verifyQuorum(",
+            "adapter.supportsInterface(",
+            "adapter.PROGRAM_ID(",
+            "adapter.verifier(",
+            "adapter.verifierCodeHash(",
+            "verifier.PROGRAM_ID(",
+            "verifier.actionDigestFor(",
+            "verifier.AIR(",
+            "verifier.airCodeHash(",
+        ))
+    ):
+        return
+    # The statement harness inherits the verifier, including its pinned evaluator call.
+    if op == 0xFA and (
+        (name == "MlDsa65L2StatementHarness" and site.path.name == "MlDsa65L2Verifier.sol"
+         and expression.startswith("MlDsa65L2AirEval(AIR).evaluate("))
+        or (name == "MlDsa65L2StatementTest" and site.path.name == "MlDsa65L2Statement.t.sol"
+            and expression.startswith("harness.statementWords("))
+    ):
+        return
     if name == "Fp4FixtureVerifier" and site.path.name == "QuorumFp4RecursiveVerifier.sol" and op == 0xFA:
         prefixes = {f"{i}({t}).{m}(" for i, (t, m) in FP4_TARGETS.items()}
         if dispatch_prefix(expression, prefixes):
@@ -1153,7 +1204,7 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
             raise ValueError(f"{owner.decode()}: expected to inherit {parent.decode()}")
         owner = parent
     body = contract_bodies(data)[owner]
-    adapter = source.name == ADAPTER_SOURCE
+    adapter = source.name == ADAPTER_SOURCE or name == MLDSA_ADAPTER
     method = b"verifyQuorum" if adapter else b"isValidSignature"
     header, start, end = example_function(data, body, method)
     # Each file has just one call, even when multiple artifacts share the signer method.
@@ -1163,6 +1214,8 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
         raise ValueError(f"{name}: expected VerifierCall.check with immutable verifier arguments")
 
     verifier_type = b"IQuorumProofVerifier" if adapter else b"IQuorumVerifier"
+    if name == MLDSA_ADAPTER:
+        verifier_type = b"MlDsa65L2Verifier"
     for field, expected in ((b"verifier", verifier_type), (b"verifierCodeHash", b"bytes32")):
         member = immutable(project, source, body, field, expected)
         if field == b"verifierCodeHash" and member["type"] != expected:
@@ -1268,6 +1321,8 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
     if extra := sorted(osaka.keys() - prague.keys()):
         raise ValueError(f"{extra[0]}: missing Prague artifact")
     required = VERIFIERS | {CONTROLLER}
+    if (examples / "mldsa65-stark-l2").is_dir():
+        required.update(MLDSA_EXAMPLES)
     present = set()
     checked = {}
     example_calls = {"prague": [], "osaka": []}
@@ -1292,6 +1347,8 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
                 site = check_example(examples, source, name, runtime, built, fork_sources)
                 if site is not None:
                     example_calls[fork].append((name, source, site))
+            if name in MLDSA_EXAMPLES:
+                present.add(name)
             continue
         if not runtime:
             continue
