@@ -23,7 +23,7 @@ enforce the window, and prevent replay.
 - **Target-Sum WOTS:** `DIMENSION = 46` chains, `BASE = 8` (`0..=7`), `TARGET_SUM = 200` (no checksum chains), constant `VERIFIER_STEPS = 46 * 7 - 200 = 122` chain permutations, rejection check `word != P - 1` on all five encoding output words.
 - **Leaf & Merkle tree:** 48-permutation `Poseidon2W12Sponge` (`LEAF_DOMAIN = 0x4c58`) + `H` Merkle climb permutations (`1 + 122 + 48 + 32 = 203` Poseidon2-W12 permutations per signature at `H = 32`; `181` at `H = 10`).
 - **Wire sizes:** `56 B` public key (`root[32] || parameter[24]`); `1,500 + 32 * H` byte signature (`2,524 B` at `H = 32`, `1,820 B` at `H = 10`), canonical big-endian 64-bit limbs strictly `< P`.
-- **ERC-8569 quorum proof (`1 <= k <= 4`):** `bytes32 actionHash` followed by `k` strictly increasing `2,805 B` records (`uint8 index || bytes56 pk || bytes32[7] siblings || bytes2524 sig`), signing `keccak256(abi.encode(keccak256("glaux.quorum.direct.leanxmss.action.v1"), rosterRoot, policy, actionHash))`. Capping `MAX_THRESHOLD = 4` keeps every accepted threshold below Osaka's EIP-7825 `16,777,216`-gas transaction limit.
+- **ERC-8569 quorum proof (`1 <= k <= 4`):** `bytes32 actionHash` followed by `k` strictly increasing `2,805 B` records (`uint8 index || bytes56 pk || bytes32[7] siblings || bytes2524 sig`), signing `keccak256(abi.encode(keccak256("glaux.quorum.direct.leanxmss.action.v1"), rosterRoot, policy, actionHash))`. At `~7.47M` execution gas per `H = 32` signature (`~14.97M` for `k = 2`), `k = 1` and `k = 2` fit inside Osaka's EIP-7825 `16,777,216`-gas transaction limit, whereas `k = 3` (`~22.4M`) and `k = 4` (`~29.9M`) exceed EIP-7825 and require `eth_call`, higher per-tx gas limits, or STARK aggregation.
 
 ## Reproduce
 

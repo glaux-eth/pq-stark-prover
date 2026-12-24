@@ -185,6 +185,23 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected call"):
             check("MergeTreeL2Verifier", 0xFA)
 
+    def test_direct_lean_xmss_requires_both_concrete_contracts(self):
+        example = self.examples / "direct-lean-xmss"
+        example.mkdir()
+        (example / "DirectLeanXmssVerifier.sol").touch()
+        (example / "DirectLeanXmssQuorumErc8569Verifier.sol").touch()
+        (example / "DirectLeanXmssBench.t.sol").touch()
+        self.both("DirectLeanXmssVerifier.sol", "IDirectLeanXmssVerifier", "")
+        self.both(
+            "DirectLeanXmssQuorumErc8569Verifier.sol",
+            "DirectLeanXmssQuorumErc8569Verifier",
+            "00",
+        )
+        with self.assertRaisesRegex(ValueError, "DirectLeanXmssVerifier"):
+            self.check(example.name)
+        self.both("DirectLeanXmssVerifier.sol", "DirectLeanXmssVerifier", "00")
+        self.assertEqual(self.check(example.name), 2)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]

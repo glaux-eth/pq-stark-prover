@@ -14,8 +14,9 @@ import {IDirectLeanXmssVerifier} from "./DirectLeanXmssVerifier.sol";
 ///      The consuming account or controller must bind the intended action, chain, account, nonce and validity
 ///      window into `actionHash`, enforce the window, and prevent replay.
 ///
-///      Uses the version-1 count-mode policy word from `PROFILE.md` with threshold `1 <= k <= 4` so every
-///      accepted threshold fits comfortably inside Osaka's EIP-7825 16,777,216-gas per-transaction cap.
+///      Uses the version-1 count-mode policy word from `PROFILE.md` with threshold `1 <= k <= 4`. At ~7.47M
+///      gas per `H = 32` signature (~14.97M for `k = 2`), only `k <= 2` fits inside Osaka's EIP-7825
+///      16,777,216-gas per-transaction cap; `k = 3, 4` require `eth_call`, higher per-tx limits, or STARK aggregation.
 ///      The proof starts with a `bytes32` application `actionHash`, followed by exactly `k` records sorted by
 ///      strictly increasing roster index:
 ///      `uint8 index || 56-byte public key || bytes32[7] siblings (leaf to root) || bytes signature (2,524 B)`.

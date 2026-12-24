@@ -29,6 +29,10 @@ EXAMPLES = {
         "MergeTreeL2Verifier": "MergeTreeL2Verifier.sol",
         "MergeTreeL2AirEval": "MergeTreeL2AirEval.sol",
     },
+    "direct-lean-xmss": {
+        "DirectLeanXmssVerifier": "DirectLeanXmssVerifier.sol",
+        "DirectLeanXmssQuorumErc8569Verifier": "DirectLeanXmssQuorumErc8569Verifier.sol",
+    },
 }
 EIP170_LIMIT = 24_576
 CLZ = 0x1E
