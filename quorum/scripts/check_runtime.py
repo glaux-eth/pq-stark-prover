@@ -20,6 +20,8 @@ SINGLE_RECURSIVE = "QuorumSingleL2RecursiveVerifier"
 SINGLE_TARGETS = {"IQuorumSingleL2AirEval": ("SINGLE_AIR", "evaluate")}
 VERIFIERS.update({SINGLE_RECURSIVE, "QuorumSingleL2AirEval"})
 COMPACT_RECURSIVE = "QuorumCompact128RecursiveVerifier"
+V2_RECURSIVE = "QuorumCompact128V2RecursiveVerifier"
+VERIFIERS.update({V2_RECURSIVE, "QuorumCompact128V2TranscriptAndFri"})
 VERIFIERS |= FP4_VERIFIERS | {COMPACT_RECURSIVE, "QuorumCompact128TranscriptAndFri"}
 # Only these remapped dependencies may produce library stubs.
 REMAPPED_LIBS = {
@@ -27,7 +29,11 @@ REMAPPED_LIBS = {
     "K384Multiproof": "lib", "OuterFri": "lib", "RecursiveAir": "lib",
     "P2SpxRecursivePrecomputed": "generated",
 }
-NO_CALL_LIBS = {"QuorumWire", "QuorumSaltedFri", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
+V2_LIBS = {
+    "QuorumCompact128V2Wire", "QuorumCompact128V2Fri",
+    "QuorumCompact128V2Precomputed", "QuorumCompact128V2Runtime",
+}
+NO_CALL_LIBS = {*V2_LIBS, "QuorumWire", "QuorumSaltedFri", "QuorumPrecomputed", "QuorumRuntime", *REMAPPED_LIBS}
 NO_CALL_LIBS.update({
     "QuorumFp4Wire", "QuorumFp4SaltedFri", "QuorumFp4Precomputed", "QuorumFp4Runtime",
     "QuorumSingleL2Wire", "QuorumSingleL2Fri",
@@ -37,7 +43,8 @@ NO_CALL_LIBS.update({
 CONTROLLER = "ZeroDkgQuorumController"
 RECURSIVE = "QuorumRecursiveVerifier"
 FP4_RECURSIVE = "QuorumFp4RecursiveVerifier"
-RECURSIVES = {SINGLE_RECURSIVE, RECURSIVE, FP4_RECURSIVE, COMPACT_RECURSIVE}
+QUARTIC_RECURSIVES = {FP4_RECURSIVE, COMPACT_RECURSIVE, V2_RECURSIVE}
+RECURSIVES = {SINGLE_RECURSIVE, RECURSIVE, *QUARTIC_RECURSIVES}
 DISPATCH_TARGETS = {
     "IQuorumTranscriptAndFri": ("TRANSCRIPT", "run"),
     "IQuorumRecAirEval": ("REC", "evaluate"),
@@ -475,6 +482,11 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
         prefixes = {f"{i}({t}).{m}(" for i, (t, m) in FP4_TARGETS.items()}
         if dispatch_prefix(expression, prefixes):
             return
+    if (site.path.name == "QuorumCompact128V2Verifier.t.sol" and name == "QuorumCompact128V2VerifierTest"
+            and op == 0xFA and expression.startswith((
+                "verifier.PROGRAM_ID(", "probe.workAndQueries(", "probe.replay(", "this.foldRow(",
+            ))):
+        return
     if (site.path.name == "QuorumFp4Verifier.t.sol" and op == 0xFA
             and name in {"QuorumFp4VerifierTest", "QuorumFp4EvaluatorTest"}
             and expression.startswith(("IQuorumFp4WindowEval(windows).evaluate(", "binding.evaluate("))):
@@ -1306,7 +1318,7 @@ def check_dispatch(
     body = contract_bodies(data)[name.encode()]
     allowed = set()
     dispatch = {}
-    targets = FP4_TARGETS if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else DISPATCH_TARGETS
+    targets = FP4_TARGETS if name in QUARTIC_RECURSIVES else DISPATCH_TARGETS
     if name == SINGLE_RECURSIVE:
         targets = SINGLE_TARGETS
     for interface, (target, method) in targets.items():
@@ -1333,7 +1345,7 @@ def check_dispatch(
             ast.reference(source, site.start, helper)
         ast.reference(source, site.start + (len(helper.name) + 1 if helper else 0), state)
     if len(matched) != len(dispatch) or set(matched) != dispatch.keys():
-        count = "six" if name in {FP4_RECURSIVE, COMPACT_RECURSIVE} else "five"
+        count = "six" if name in QUARTIC_RECURSIVES else "five"
         if name == SINGLE_RECURSIVE:
             count = "one"
         raise ValueError(f"{name}: expected exactly {count} STATICCALLs to the verifier dispatch set")
@@ -1389,7 +1401,7 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
 
     if extra := sorted(osaka.keys() - prague.keys()):
         raise ValueError(f"{extra[0]}: missing Prague artifact")
-    required = VERIFIERS | {CONTROLLER}
+    required = VERIFIERS | V2_LIBS | {CONTROLLER}
     if (examples / "leansphincs-stark-l2").is_dir():
         required.update(LEAN_EXAMPLES)
     if (examples / "mldsa65-stark-l2").is_dir():

@@ -1,6 +1,7 @@
 //! Compile the quartic AIRs to compact, topologically ordered register programs.
 use crate::codegen::{
-    Expr, HEADER, Op, Reg, Sources, TRACE, Trace, data, dependencies, output, quorum_dir, runtime,
+    Expr, HEADER, Op, Reg, Sources, TRACE, Trace, data, dependencies, hex, output, quorum_dir,
+    runtime,
 };
 use air::Field;
 use pq_field::{Fp, Fp4};
@@ -364,6 +365,71 @@ fn precomputed() -> String {
     s
 }
 
+fn compact_v2() -> String {
+    use crate::wire::compact128_v2 as wire;
+    let key = wrap::compact_v2_key();
+    let layer = key.quartic_layer().unwrap();
+    assert_eq!(layer.folds(), [8, 8, 4]);
+    let prefix = key.prefix_ext::<QuorumWrapAir<16>, Fp4>().unwrap().state();
+    assert_eq!(
+        prefix,
+        key.prefix_ext::<QuorumWrapAir<32>, Fp4>().unwrap().state()
+    );
+    let params = key.params;
+    let domain = key.n * params.blowup;
+    let ood = 2 * 40;
+    let fri = ood + OUTER * 32;
+    let coeffs = fri + layer.folds().len() * 40;
+    let nonce = coeffs + params.final_len * 32;
+    assert_eq!(nonce + 8, wire::HEADER_BYTES);
+    let mut s = format!(
+        "{HEADER}library QuorumCompact128V2Precomputed {{\n    // forgefmt: disable-start\n"
+    );
+    writeln!(
+        s,
+        "    bytes32 internal constant PROGRAM_ID = 0x{};",
+        hex(&wire::PROGRAM_ID)
+    )
+    .unwrap();
+    data(&mut s, "L2_PREFIX", &prefix);
+    for (name, value) in [
+        ("PROFILE", wire::PROFILE),
+        ("BITS", domain.ilog2() as u8),
+        ("GRIND", params.grinding),
+    ] {
+        writeln!(s, "    uint8 internal constant {name} = {value};").unwrap();
+    }
+    for (name, value) in [
+        ("BLOWUP", params.blowup),
+        ("QUERIES", params.queries),
+        ("ROUNDS", layer.folds().len()),
+        ("FINAL_LEN", params.final_len),
+        ("OOD_START", ood),
+        ("FRI_START", fri),
+        ("FINAL_START", coeffs),
+        ("NONCE", nonce),
+        ("HEADER_BYTES", wire::HEADER_BYTES),
+    ] {
+        writeln!(s, "    uint256 internal constant {name} = {value};").unwrap();
+    }
+    for (name, value) in [
+        ("ROOT_26", root(domain)),
+        ("ROOT_3", root(params.arity)),
+        ("OMEGA4", root(4)),
+        ("OMEGA4_INV", root(4).inv().unwrap()),
+        ("INV4", Fp::from(4u32).inv().unwrap()),
+    ] {
+        writeln!(
+            s,
+            "    uint256 internal constant {name} = {};",
+            value.as_u64()
+        )
+        .unwrap();
+    }
+    s.push_str("    // forgefmt: disable-end\n}\n");
+    s
+}
+
 const REC_ENTRY: &str = r#"    function evaluate(bytes calldata ctx, uint256 m, uint256 gamma, uint256 beta, uint256 alpha,
         uint256 z, uint256 publicEval) external pure returns (uint256 base, uint256 rhs) {
         uint256[] memory r = A.inner(ctx, m, z, gamma, beta, publicEval, WORDS);
@@ -497,6 +563,7 @@ fn sources() -> Sources {
     vec![
         ("QuorumSingleL2AirEval.sol", single_air()),
         ("QuorumFp4Precomputed.sol", precomputed()),
+        ("QuorumCompact128V2Precomputed.sol", compact_v2()),
         ("QuorumFp4RecAirEval.sol", rec.emit("RecAirEval", REC_ENTRY)),
         ("QuorumFp4FoldEval.sol", fold.emit("FoldEval", FOLD_ENTRY)),
         (
@@ -511,7 +578,7 @@ pub fn generate(dir: &Path, check: bool) -> io::Result<()> {
     if check {
         output(dir, &files, true)?;
     }
-    files.push(("QuorumFp4Runtime.sol", runtime(&files, true)?));
+    runtime(&mut files, true)?;
     if !check {
         let quorum = quorum_dir()?;
         dependencies(&quorum, &quorum.join("target/solidity-deps"))?;
@@ -522,6 +589,88 @@ pub fn generate(dir: &Path, check: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_v2_production_keys() {
+        use crate::wire::compact128_v2 as wire;
+        let label = b"glaux.quorum.stark.zk.v1.fp4.compact128.v2.k320";
+        assert_eq!(pq_hash::keccak256(label), wire::PROGRAM_ID);
+        let source = compact_v2();
+        assert_eq!(
+            source,
+            include_str!("../../../contracts/src/generated/QuorumCompact128V2Precomputed.sol")
+        );
+        for vector in [
+            include_str!("../../../vectors/quorum/fp4-compact128-v2-c64-synthetic.txt"),
+            include_str!("../../../vectors/quorum/fp4-compact128-v2-c128-synthetic.txt"),
+        ] {
+            let prefix = vector
+                .lines()
+                .find_map(|s| s.strip_prefix("production_prefix "))
+                .unwrap();
+            assert!(source.contains(prefix));
+        }
+        let params = wrap::compact_v2_key().params;
+        assert_eq!(
+            (
+                params.blowup,
+                params.queries,
+                params.grinding,
+                params.final_len
+            ),
+            (2048, 19, 28, 129)
+        );
+        assert_eq!(wire::HEADER_BYTES, 8144);
+        assert!(params.dedup_queries);
+        assert_eq!(root(1 << 26).pow(1 << 23), root(8));
+        assert_eq!(root(8).pow(2), root(4));
+        assert_eq!(root(4).as_u64(), 1 << 48);
+        assert_eq!(root(4).inv().unwrap(), -root(4));
+    }
+
+    // The EVM test feeds the same rows to the actual per-lane round implementation.
+    #[test]
+    fn compact_v2_fold_vectors() {
+        use pq_hash::keccak256;
+        use stark_core::Fft;
+        let random =
+            |seed: u32| Fp4::from_be_bytes_checked(keccak256(&seed.to_be_bytes())).unwrap();
+        let mut digest = [0u8; 32];
+        for k in [8, 4] {
+            let fft = Fft::new(k, true);
+            for case in 0..k + 6 {
+                let mut row = (0..k)
+                    .map(|i| match case {
+                        0 => Fp4::ZERO,
+                        1 => Fp4([-Fp::ONE; 4]),
+                        n if n < k + 2 => {
+                            if i == n - 2 {
+                                Fp4::ONE
+                            } else {
+                                Fp4::ZERO
+                            }
+                        }
+                        _ => random((case * 8 + i) as u32),
+                    })
+                    .collect::<Vec<_>>();
+                fft.apply(&mut row);
+                let beta = random(case as u32);
+                for lane in 0..k {
+                    let x = Fp::from(7u32) * root(k).pow(lane as u64);
+                    let ratio = beta.mul_base(x.inv().unwrap() * root(k).pow(lane as u64));
+                    let value = row.iter().rev().fold(Fp4::ZERO, |y, &a| y * ratio + a);
+                    let next = x.pow(k as u64);
+                    let mut record = digest.to_vec();
+                    record.extend(value.to_be_bytes());
+                    record.extend(next.to_be_bytes());
+                    record.extend(next.inv().unwrap().to_be_bytes());
+                    digest = keccak256(&record);
+                }
+            }
+        }
+        let harness = include_str!("../../../contracts/test/QuorumCompact128V2Verifier.t.sol");
+        assert!(harness.contains(&format!("digest == 0x{}", hex(&digest))));
+    }
 
     fn sample(i: usize) -> Fp4 {
         Fp4(core::array::from_fn(|j| Fp::from((1 + 4 * i + j) as u32)))

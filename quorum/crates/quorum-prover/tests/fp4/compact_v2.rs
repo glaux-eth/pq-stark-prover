@@ -284,16 +284,30 @@ fn cursors(ids: &[usize], b: usize) -> Vec<usize> {
 
 #[cfg(feature = "fixtures")]
 fn fixture<const M: usize>() {
-    use quorum_air::fp4::wrap::{CONTEXT, L1Transcript};
     let capacity = Capacity::from_m(M).unwrap();
     let (stmt, action, l1b) = super::fixture_inner::<M>(v2::PROGRAM_ID);
-    let hash = v2::statement_hash(&stmt.to_bytes());
     let cert = v2::QuorumCertificate {
         capacity,
         statement: stmt.to_bytes(),
         l1b,
     };
     let wire = v2::wrap(&cert, &action).unwrap();
+    let log = production_log::<M>(&wire, &action);
+    let name = format!("../../vectors/quorum/fp4-compact128-v2-c{}-test", 4 * M);
+    std::fs::write(format!("{name}.bin"), &wire).unwrap();
+    std::fs::write(format!("{name}.txt"), &log).unwrap();
+    println!(
+        "{capacity:?} bytes {} {}",
+        wire.len(),
+        log.lines().next().unwrap()
+    );
+}
+
+fn production_log<const M: usize>(wire: &[u8], action: &ActionPreimage) -> String {
+    use quorum_air::fp4::wrap::{CONTEXT, L1Transcript};
+    let stmt = ParentStatement::from_bytes(*wire.first_chunk().unwrap());
+    let hash = v2::statement_hash(&stmt.to_bytes());
+    v2::verify_quorum_proof(hash, stmt.policy_word, wire).unwrap();
     let context = core::array::from_fn(|i| {
         Fp::from_be_bytes_checked(*wire[561 + 8 * i..].first_chunk().unwrap()).unwrap()
     });
@@ -305,17 +319,25 @@ fn fixture<const M: usize>() {
     let (ids, log) = replay(prefix::<M>(), hash, inner.public(), &proof, 26, 28);
     let ends = cursors(&ids, 2048);
     assert_eq!(wire.len(), 14857 + ends[4]);
-    assert_eq!(wire.len(), v2::wire_size(&action, &ids).unwrap());
+    assert_eq!(wire.len(), v2::wire_size(action, &ids).unwrap());
     assert!(wire.len() <= 123033);
-    let digest = hex(&keccak256(&wire));
-    let name = format!("../../vectors/quorum/fp4-compact128-v2-c{}-test", 4 * M);
-    std::fs::write(format!("{name}.bin"), &wire).unwrap();
-    std::fs::write(
-        format!("{name}.txt"),
-        format!("keccak256 {digest}\n{log}tree_ends {ends:?}\n"),
-    )
-    .unwrap();
-    println!("{capacity:?} bytes {} keccak256 {digest}", wire.len());
+    let digest = hex(&keccak256(wire));
+    format!("keccak256 {digest}\n{log}tree_ends {ends:?}\n")
+}
+
+#[test]
+fn compact128_v2_solidity_vectors() {
+    fn check<const M: usize>() {
+        let name = format!("../../vectors/quorum/fp4-compact128-v2-c{}-test", 4 * M);
+        let wire = std::fs::read(format!("{name}.bin")).unwrap();
+        let log = std::fs::read_to_string(format!("{name}.txt")).unwrap();
+        let stmt = ParentStatement::from_bytes(*wire.first_chunk().unwrap());
+        let cap = Capacity::from_m(M).unwrap();
+        let (_, action) = sample_capacity(stmt.roster_root, v2::PROGRAM_ID, cap);
+        assert_eq!(production_log::<M>(&wire, &action), log);
+    }
+    check::<16>();
+    check::<32>();
 }
 
 #[cfg(feature = "fixtures")]
