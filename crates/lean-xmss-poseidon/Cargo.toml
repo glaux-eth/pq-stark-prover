@@ -1,0 +1,11 @@
+[package]
+name = "lean-xmss-poseidon"
+version = "0.9.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Unaudited research benchmark of a stateful Target-Sum XMSS over Poseidon2"
+
+[dependencies]
+pq-field = { path = "../pq-field" }
+pq-hash = { path = "../pq-hash" }
