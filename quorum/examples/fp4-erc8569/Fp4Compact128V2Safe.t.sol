@@ -236,10 +236,14 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         (bytes32 rootHi, bytes16 rootLo, bytes32 digest, uint256 policy) = _statement(proof);
         bytes32 rosterRoot = keccak256(abi.encodePacked(rootHi, rootLo));
 
-        require(adapter.verifyQuorum(rosterRoot, digest, policy, proof), "adapter live proof");
-        (, uint64 used,,,) = vm.lastCallGas();
         bytes memory data = abi.encodeCall(IQuorumVerifier.verifyQuorum, (rosterRoot, digest, policy, proof));
-        (uint256 zeros, uint256 tokens, uint256 total) = _txGas(used, 0, data);
+        (uint256 zeros, uint256 tokens) = _calldataTokens(data);
+        require(
+            adapter.verifyQuorum{gas: _osakaExecutionBudget(tokens)}(rosterRoot, digest, policy, proof),
+            "adapter live proof at Osaka gas cap"
+        );
+        (, uint64 used,,,) = vm.lastCallGas();
+        uint256 total = _eip7623Total(used, tokens);
         emit log_named_uint("v2 adapter capacity", cap);
         emit log_named_uint("v2 adapter wire bytes", proof.length);
         emit log_named_uint("v2 adapter verifyQuorum gas", used);
@@ -620,8 +624,7 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
 
         // 1. Direct ERC-1271 validation through signer -> adapter -> QuorumCompact128V2RecursiveVerifier
         bytes memory envelope = abi.encodePacked(uint64(1), uint64(3600), proof);
-        require(signer.isValidSignature(safeTxHash, envelope) == ERC1271_MAGIC, "ERC-1271 live proof");
-        _logErc1271Gas(cap, safeTxHash, envelope);
+        _checkAndLogErc1271Gas(cap, signer, safeTxHash, envelope);
 
         require(
             signer.isValidSignature(bytes32(uint256(safeTxHash) ^ 1), envelope) == ERC1271_INVALID, "wrong safeTxHash"
@@ -629,9 +632,10 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
 
         // 2. Full Safe 1.5.0 execTransaction with real Fp4Compact128 V2 proof
         bytes memory execData = _safeExecCalldata(address(signer), 1, 3600, proof);
+        bool isolatedCall = _usesIsolatedCalls();
         (bool ok, bytes memory result) = address(safe).call(execData);
         require(ok && abi.decode(result, (bool)), "Safe live execTransaction");
-        _logSafeGas(cap, execData);
+        _logSafeGas(cap, execData, isolatedCall);
 
         require(safe.nonce() == 1 && address(safe).balance == 0, "Safe post-state");
         require(TARGET.balance == 1 && QuorumActionTarget(payable(TARGET)).calls() == 1, "target post-state");
@@ -661,22 +665,50 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         require(safe.nonce() == 0, "initial nonce");
     }
 
-    function _logErc1271Gas(uint256 cap, bytes32 safeTxHash, bytes memory envelope) private {
-        (, uint64 erc1271Gas,,,) = vm.lastCallGas();
+    function _checkAndLogErc1271Gas(
+        uint256 cap,
+        FixtureSafeV2BenchmarkSigner signer,
+        bytes32 safeTxHash,
+        bytes memory envelope
+    ) private {
         bytes memory data = abi.encodeCall(IERC1271.isValidSignature, (safeTxHash, envelope));
-        (uint256 zeros, uint256 tokens, uint256 totalGas) = _txGas(erc1271Gas, 0, data);
+        (uint256 zeros, uint256 tokens) = _calldataTokens(data);
+        require(signer.isValidSignature(safeTxHash, envelope) == ERC1271_MAGIC, "ERC-1271 live proof");
+        (, uint64 erc1271Gas,,,) = vm.lastCallGas();
+        uint256 totalGas = _eip7623Total(erc1271Gas, tokens);
         emit log_named_uint("v2 ERC-1271 capacity", cap);
         emit log_named_uint("v2 ERC-1271 isValidSignature gas", erc1271Gas);
         emit log_named_uint("v2 ERC-1271 calldata bytes", data.length);
         emit log_named_uint("v2 ERC-1271 zero bytes", zeros);
         emit log_named_uint("v2 ERC-1271 EIP-7623 tokens", tokens);
         emit log_named_uint("v2 ERC-1271 EIP-7623 total tx gas", totalGas);
-        require(totalGas <= OSAKA_TX_GAS_CAP, "ERC-1271 exceeds Osaka cap");
+        require(totalGas <= OSAKA_TX_GAS_CAP, "ERC-1271 gas used exceeds Osaka cap");
+        // EIP-150 limits gas forwarded through the nested verifier calls.
+        require(
+            signer.isValidSignature{gas: _osakaExecutionBudget(tokens)}(safeTxHash, envelope) == ERC1271_INVALID,
+            "ERC-1271 now fits at Osaka gas cap"
+        );
     }
 
-    function _logSafeGas(uint256 cap, bytes memory execData) private {
-        (, uint64 execGas,, int64 refund,) = vm.lastCallGas();
-        (uint256 zeros, uint256 tokens, uint256 totalGas) = _txGas(execGas, uint64(refund), execData);
+    function _usesIsolatedCalls() private returns (bool) {
+        // Foundry measures an empty CALL as a 21,000-gas transaction under --isolate.
+        (bool ok,) = address(0).call("");
+        (, uint64 used,,,) = vm.lastCallGas();
+        require(ok && (used == 0 || used == 21_000), "unexpected CALL gas accounting");
+        return used == 21_000;
+    }
+
+    function _logSafeGas(uint256 cap, bytes memory execData, bool isolatedCall) private {
+        (, uint64 used,, int64 refund,) = vm.lastCallGas();
+        (uint256 zeros, uint256 tokens) = _calldataTokens(execData);
+        require(refund == 0, "unexpected Safe gas refund");
+        uint256 execGas = used;
+        if (isolatedCall) {
+            // The benchmark is above the calldata floor, so isolate reports execution plus intrinsic gas.
+            require(used > 21_000 + 10 * tokens, "unexpected Safe calldata floor");
+            execGas -= 21_000 + 4 * tokens;
+        }
+        uint256 totalGas = _eip7623Total(execGas, tokens);
         uint256 worstCaseGas = _eip7623Total(execGas, 4 * execData.length);
         emit log_named_uint("v2 Safe capacity", cap);
         emit log_named_uint("v2 Safe execTransaction execution gas", execGas);
@@ -765,16 +797,15 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         );
     }
 
-    function _txGas(uint256 execGas, uint256 refund, bytes memory data)
-        private
-        pure
-        returns (uint256 zeros, uint256 tokens, uint256 total)
-    {
+    function _calldataTokens(bytes memory data) private pure returns (uint256 zeros, uint256 tokens) {
         for (uint256 i; i < data.length; ++i) {
             if (data[i] == 0) ++zeros;
         }
         tokens = 4 * data.length - 3 * zeros;
-        total = _eip7623Total(execGas - refund, tokens);
+    }
+
+    function _osakaExecutionBudget(uint256 tokens) private pure returns (uint256) {
+        return OSAKA_TX_GAS_CAP - 21_000 - 4 * tokens;
     }
 
     function _eip7623Total(uint256 execution, uint256 tokens) private pure returns (uint256) {
