@@ -33,6 +33,12 @@ MAX_RPC_BYTES = 8 * 1024 * 1024
 MAX_ROWS = 1024
 RPC_TIMEOUT = 60
 UNMEASURED = "TBD (unmeasured)"
+PRIVATE_TEXT_RE = re.compile(
+    r"/(?:Users|home)/[^\s,;\x22\x27]*"
+    r"|\b[DF]-[0-9]+\b"
+    r"|\b(?:claude|codex|gpt|gemini|grok|deepseek|sonnet|opus|haiku)\b",
+    re.IGNORECASE,
+)
 
 SEPOLIA = 11_155_111
 NETWORKS = {
@@ -407,6 +413,13 @@ def reject_constant(name: str) -> None:
     raise ValueError(f"non-finite number {name}")
 
 
+def finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    return value
+
+
 def read_json(path: Path) -> object:
     if path.name.startswith(".env") or path.resolve().name.startswith(".env"):
         raise ValueError("refusing to read an environment file")
@@ -421,6 +434,7 @@ def read_json(path: Path) -> object:
             data.decode("utf-8"),
             object_pairs_hook=unique_fields,
             parse_constant=reject_constant,
+            parse_float=finite_float,
         )
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"invalid JSON in {path.name}: {str(exc)[:80]}") from exc
@@ -945,6 +959,7 @@ def number(value: float | None, digits: int = 0) -> str:
 
 def plain(text: str) -> str:
     """Keep external strings from breaking out of a table cell."""
+    text = PRIVATE_TEXT_RE.sub("redacted", text)
     return re.sub(r"[^\w .,/:()+-]", "", text)[:80]
 
 
@@ -1360,6 +1375,7 @@ def write_output(path: Path, content: str, inputs: list) -> None:
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
+        message = PRIVATE_TEXT_RE.sub("[redacted]", message)
         summary_text = " ".join(message[:240].split())
         self.exit(2, f"{self.prog}: error: {summary_text}\n")
 
@@ -1391,9 +1407,11 @@ def main(argv=None) -> int:
             prover = None if args.prover_json is None else read_json(args.prover_json)
             inputs = [p for p in (args.manifest, args.prover_json) if p is not None]
             write_output(args.out, render(read_json(args.manifest), prover), inputs)
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, OverflowError, RecursionError) as exc:
         parser.error(f"malformed input ({type(exc).__name__}: {exc})")
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        parser.error(exc.strerror or "file operation failed")
+    except ValueError as exc:
         parser.error(str(exc))
     return 0
 

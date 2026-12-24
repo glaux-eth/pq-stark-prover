@@ -29,16 +29,18 @@ Output:
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import re
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import v1_testnet_matrix as matrix
 
 DOSSIER_SCHEMA = "pq-selection-dossier/1"
 DOSSIER_RELEASE = "v1.0.0"
+MAX_DOSSIER_BYTES = 4 * 1024 * 1024
 OFFCHAIN_SCHEMA = "pq-stark-prover.offchain-bench.v1"
 
 OSAKA_TX_GAS_CAP = 16_777_216  # EIP-7825
@@ -47,6 +49,7 @@ MAX_NUMBER = 10**12
 MAX_TEXT = 500
 RAM_TOLERANCE_MB = 8
 BYTES_PER_MB = 1_000_000
+MAX_BENCH_RUNS = 100
 
 FORKS = ("prague", "osaka")
 LOCAL_CHAIN_IDS = (1337, 31337)
@@ -72,10 +75,24 @@ DIRECT_SIGNING_PATHS = ("fast", "fallback")
 AGG_SIGNING_PATHS = ("fast", "fallback", "mixed")
 LEGACY_SCHEMES = {"lean-xmss-poseidon": "lean-xmss-poseidon2"}
 
-EVIDENCE_FIELDS = matrix.ROW_FIELDS | set(matrix.L2_FIELDS) | {"proverCommand"}
+OPTIONAL_EVIDENCE_FIELDS = set(matrix.L2_FIELDS) | {"proverCommand"}
+EVIDENCE_FIELDS = matrix.ROW_FIELDS | OPTIONAL_EVIDENCE_FIELDS
+ANNOTATION_FIELDS = {
+    "fork", "exec_gas", "source", "capacity", "proof_bytes", "wire_bytes", "signing_path", "rpc_receipt",
+}
 RECEIPT_KEYS = {"schema_version", "recorded_utc", "host", "git_sha", "git_dirty", "schemes"}
 HOST_KEYS = {"cpu_model", "logical_cores", "os", "os_release", "arch", "ram_gib"}
 TIMING_KEYS = ("l0_s", "l1_s", "l2_s", "total_s")
+BENCH_METRICS = {
+    "command", "command_source", "slot_count", "distinct_keys_count", "distinct_key_evidence",
+    "pubkey_digests", *TIMING_KEYS, "peak_rss_mb", "proof_bytes", "l0_proof_bytes",
+    "soundness_bits", "soundness_source",
+}
+BENCH_ENTRY_KEYS = BENCH_METRICS | {"status", "reason", "standard", "stateful", "experimental", "missing", "samples"}
+BENCH_SAMPLE_KEYS = {
+    *TIMING_KEYS, "peak_rss_mb", "proof_bytes", "l0_proof_bytes", "load_avg_1m", "exit_code",
+    "stdout_sha256", "stderr_sha256", "artifact", "evidence_dir",
+}
 STAT_KEYS = {"min", "median", "p95", "max", "runs"}
 
 UTC_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
@@ -100,6 +117,8 @@ def check_text(value: object, what: str) -> str:
         or not value.isprintable()
     ):
         raise ValueError(f"{what} must be one printable line of 1 to {MAX_TEXT} characters")
+    if matrix.PRIVATE_TEXT_RE.search(value):
+        raise ValueError(f"{what} contains a local path or internal identifier")
     return value
 
 
@@ -110,19 +129,26 @@ def check_pos_int(value: object, what: str) -> int:
 
 
 def check_pos_num(value: object, what: str, limit: float = MAX_NUMBER) -> int | float:
-    if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= limit:
+    if type(value) not in (int, float) or not 0 < value <= limit:
         raise ValueError(f"{what} must be a positive number no larger than {limit}")
     return value
 
 
-def has_non_finite(value: object) -> bool:
-    if isinstance(value, float):
-        return not math.isfinite(value)
-    if isinstance(value, dict):
-        return any(has_non_finite(item) for item in value.values())
-    if isinstance(value, list):
-        return any(has_non_finite(item) for item in value)
-    return False
+def check_rpc_metadata(rpc: dict, what: str) -> None:
+    def check(value: object) -> None:
+        if isinstance(value, dict):
+            for key, member in value.items():
+                check(key)
+                check(member)
+        elif isinstance(value, list):
+            for member in value:
+                check(member)
+        elif isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{what}: rpc_receipt contains a non-finite number")
+        elif isinstance(value, str) and matrix.PRIVATE_TEXT_RE.search(value):
+            raise ValueError(f"{what}: rpc_receipt contains a local path or internal identifier")
+
+    check(rpc)
 
 
 def path_fields(scheme: str, signing_path: object, aggregated: bool, what: str) -> dict:
@@ -180,8 +206,7 @@ def check_rpc_receipt(item: dict, tx_hash: str, gas_used: int, block_number: int
     rpc = item["rpc_receipt"]
     if type(rpc) is not dict:
         raise ValueError(f"{what}: rpc_receipt must be an object")
-    if has_non_finite(rpc):
-        raise ValueError(f"{what}: rpc_receipt contains a non-finite number")
+    check_rpc_metadata(rpc, what)
     rpc_hash = rpc.get("transactionHash")
     if not isinstance(rpc_hash, str) or rpc_hash.lower() != tx_hash:
         raise ValueError(f"{what}: rpc_receipt.transactionHash does not match txHash")
@@ -194,21 +219,24 @@ def check_rpc_receipt(item: dict, tx_hash: str, gas_used: int, block_number: int
         raise ValueError(f"{what}: rpc_receipt.gasUsed does not match gasUsed")
     if rpc.get("status") != "0x1":
         raise ValueError(f"{what}: rpc_receipt.status must be 0x1")
+    if "blockNumber" in rpc:
+        rpc_block = rpc["blockNumber"]
+        if (
+            not isinstance(rpc_block, str)
+            or not HEX_QUANTITY_RE.fullmatch(rpc_block)
+            or int(rpc_block, 16) != block_number
+        ):
+            raise ValueError(f"{what}: rpc_receipt.blockNumber does not match blockNumber")
+    if "to" in rpc and (not isinstance(rpc["to"], str) or rpc["to"].lower() != to.lower()):
+        raise ValueError(f"{what}: rpc_receipt.to does not match to")
     return dict(rpc)
 
 
-def evidence_receipt(item: object, what: str) -> tuple[str, str, dict]:
-    if type(item) is not dict:
-        raise ValueError(f"{what} must be an object")
-    scheme = check_scheme_name(item.get("scheme"), what)
-    base = {name: value for name, value in item.items() if name in EVIDENCE_FIELDS}
-    matrix.validate_row(base, what)
-
+def evidence_receipt(item: dict, base: dict, scheme: str, tx_hash: str, what: str) -> dict:
     chain_id = check_pos_int(base["chainId"], f"{what}: chainId")
     if chain_id in LOCAL_CHAIN_IDS:
         raise ValueError(f"{what}: local development chain {chain_id} is not a testnet receipt")
 
-    tx_hash = base["txHash"].lower()
     if len(set(tx_hash[2:])) == 1:
         raise ValueError(f"{what}: placeholder txHash is rejected")
 
@@ -239,10 +267,12 @@ def evidence_receipt(item: object, what: str) -> tuple[str, str, dict]:
             raise ValueError(f"{what}: wire_bytes {wire} must exceed proof_bytes {proof}")
 
     source = check_text(item.get("source"), f"{what}: source")
+    if scheme != SIGNING_PATH_SCHEME and "signing_path" in item:
+        raise ValueError(f"{what}: signing_path is only valid for {SIGNING_PATH_SCHEME}")
     signing = path_fields(scheme, item.get("signing_path"), aggregated, what)
     rpc = check_rpc_receipt(item, tx_hash, gas_used, base["blockNumber"], base["to"], what)
 
-    receipt = {
+    return {
         "path": path,
         "capacity": capacity,
         "chain_id": chain_id,
@@ -255,7 +285,6 @@ def evidence_receipt(item: object, what: str) -> tuple[str, str, dict]:
         "source": source,
         **signing,
     }
-    return scheme, base["fixture_mode"], receipt
 
 
 def chain_sort_key(receipt: dict) -> tuple:
@@ -271,8 +300,7 @@ def chain_sort_key(receipt: dict) -> tuple:
 def convert_evidence(
     evidence: object, *, drop_repeated_witness: bool = False
 ) -> tuple[dict[str, list[dict]], list[str]]:
-    if type(evidence) is not dict:
-        raise ValueError("evidence must be an object")
+    matrix.check_fields(evidence, {"schema_version", "kind", "rows"}, set(), "evidence")
     version = evidence.get("schema_version")
     if type(version) is not int or version != matrix.SCHEMA_VERSION:
         raise ValueError(f"evidence schema_version must be {matrix.SCHEMA_VERSION}")
@@ -284,23 +312,33 @@ def convert_evidence(
 
     grouped: dict[str, list[dict]] = {}
     notes: list[str] = []
+    seen_transactions: set[tuple[int, str]] = set()
     seen_hashes: set[str] = set()
     seen_slots: set[tuple] = set()
     dropped_repeated = 0
 
     for index, raw in enumerate(items):
-        scheme, mode, receipt = evidence_receipt(raw, f"row {index}")
-        if mode == "repeated_witness":
+        what = f"row {index}"
+        matrix.check_fields(raw, matrix.ROW_FIELDS, OPTIONAL_EVIDENCE_FIELDS | ANNOTATION_FIELDS, what)
+        scheme = check_scheme_name(raw["scheme"], what)
+        base = {name: value for name, value in raw.items() if name in EVIDENCE_FIELDS}
+        matrix.validate_row(base, what)
+        tx_hash = base["txHash"].lower()
+        tx = (base["chainId"], tx_hash)
+        if tx in seen_transactions:
+            raise ValueError(f"{what}: transaction {tx_hash} is used twice on chain {tx[0]}")
+        seen_transactions.add(tx)
+        if base["fixture_mode"] == "repeated_witness":
             if not drop_repeated_witness:
                 raise ValueError(
-                    f"row {index}: repeated_witness rows cannot enter {DOSSIER_SCHEMA}; "
+                    f"{what}: repeated_witness rows cannot enter {DOSSIER_SCHEMA}; "
                     "pass --drop-repeated-witness to omit them"
                 )
             dropped_repeated += 1
             continue
-        tx_hash = receipt["tx_hash"]
         if tx_hash in seen_hashes:
-            raise ValueError(f"transaction {tx_hash} is used twice")
+            raise ValueError(f"{what}: transaction {tx_hash} is used twice")
+        receipt = evidence_receipt(raw, base, scheme, tx_hash, what)
         slot = (
             scheme,
             raw["regime"],
@@ -316,26 +354,114 @@ def convert_evidence(
 
     if dropped_repeated:
         notes.append(f"omitted {dropped_repeated} repeated_witness evidence row(s)")
-    for scheme, items_for_scheme in grouped.items():
+    for items_for_scheme in grouped.values():
         items_for_scheme.sort(key=chain_sort_key)
     return grouped, notes
 
 
-def check_stats(value: object, what: str, *, positive_median: bool = False) -> dict:
+def check_time(value: object, what: str) -> int | float:
+    if type(value) is int and 0 <= value < 1 << 63:
+        return value
+    if type(value) is float and 0 <= value < math.inf:
+        return value
+    raise ValueError(f"{what} must be a finite non-negative number")
+
+
+def check_stats(value: object, samples: list, what: str) -> None:
+    if all(sample is None for sample in samples):
+        if value is not None:
+            raise ValueError(f"{what} does not match the samples")
+        return
+    if any(sample is None for sample in samples):
+        raise ValueError(f"{what} is present in only some samples")
     if type(value) is not dict or set(value) != STAT_KEYS:
         raise ValueError(f"{what} must be a timing summary with keys {sorted(STAT_KEYS)}")
     for stat in ("min", "median", "p95", "max"):
-        num = value[stat]
-        if type(num) not in (int, float) or not math.isfinite(num) or num < 0:
-            raise ValueError(f"{what}.{stat} must be a finite non-negative number")
-    if value["min"] > value["median"] or value["median"] > value["max"]:
-        raise ValueError(f"{what}: min <= median <= max violated")
-    if value["p95"] < value["min"] or value["p95"] > value["max"]:
-        raise ValueError(f"{what}: p95 outside [min, max]")
-    runs = check_pos_int(value["runs"], f"{what}.runs")
-    if positive_median:
-        check_pos_num(value["median"], f"{what}.median")
-    return {"median": value["median"], "runs": runs}
+        check_time(value[stat], f"{what}.{stat}")
+    check_pos_int(value["runs"], f"{what}.runs")
+
+    ordered = sorted(samples)
+    count = len(ordered)
+    median = ordered[count // 2]
+    if count % 2 == 0:
+        lower = ordered[count // 2 - 1]
+        average = (lower + median) / 2
+        median = lower / 2 + median / 2 if math.isinf(average) else average
+    # Earlier receipts rounded only the median to six decimal places.
+    if (
+        value["min"] != ordered[0]
+        or value["median"] not in (median, round(median, 6))
+        or value["p95"] != ordered[(95 * count + 99) // 100 - 1]
+        or value["max"] != ordered[-1]
+        or value["runs"] != count
+    ):
+        raise ValueError(f"{what} does not match the samples")
+
+
+def check_bench_measurement(
+    entry: dict, max_rss_mb: float, seen_evidence_dirs: set[str], what: str
+) -> None:
+    samples = entry["samples"]
+    if type(samples) is not list or not 1 <= len(samples) <= MAX_BENCH_RUNS:
+        raise ValueError(f"{what}: expected 1 to {MAX_BENCH_RUNS} samples")
+    for index, sample in enumerate(samples, 1):
+        where = f"{what} sample {index}"
+        matrix.check_fields(sample, BENCH_SAMPLE_KEYS, set(), where)
+        if type(sample["exit_code"]) is not int or sample["exit_code"] != 0:
+            raise ValueError(f"{where}: exit_code must be 0")
+        location = sample["evidence_dir"]
+        if not isinstance(location, str) or not location.strip() or "\0" in location:
+            raise ValueError(f"{where}: evidence_dir must be a relative path")
+        path = PurePosixPath(location)
+        if not path.parts or path.is_absolute() or ".." in path.parts or location != path.as_posix():
+            raise ValueError(f"{where}: evidence_dir must be a canonical path beside the receipt")
+        if location in seen_evidence_dirs:
+            raise ValueError(f"{where}: samples share an evidence_dir")
+        seen_evidence_dirs.add(location)
+        if not check_time(sample["total_s"], f"{where}: total_s"):
+            raise ValueError(f"{where}: total_s must be positive")
+        for key in TIMING_KEYS[:-1]:
+            if sample[key] is not None:
+                check_time(sample[key], f"{where}: {key}")
+        check_pos_num(sample["peak_rss_mb"], f"{where}: peak_rss_mb")
+        if sample["proof_bytes"] is not None:
+            check_pos_int(sample["proof_bytes"], f"{where}: proof_bytes")
+        if sample["artifact"] is not None:
+            matrix.check_fields(sample["artifact"], {"sha256", "files"}, set(), f"{where}: artifact")
+            files = sample["artifact"]["files"]
+            if type(files) is not list or not files:
+                raise ValueError(f"{where}: artifact must list at least one file")
+
+    for key in TIMING_KEYS:
+        check_stats(entry[key], [sample[key] for sample in samples], f"{what}: {key}")
+    if entry["l0_s"] is None:
+        raise ValueError(f"{what}: missing L0 timing")
+
+    rss = check_pos_num(entry["peak_rss_mb"], f"{what}: peak_rss_mb")
+    if rss > max_rss_mb:
+        raise ValueError(f"{what}: peak_rss_mb {rss} exceeds host RAM ({max_rss_mb:.2f} MB)")
+    if rss != max(sample["peak_rss_mb"] for sample in samples):
+        raise ValueError(f"{what}: peak_rss_mb {rss} does not match max sample peak_rss_mb")
+
+    proofs = [sample["proof_bytes"] for sample in samples if sample["proof_bytes"] is not None]
+    proof = entry["proof_bytes"]
+    if proof is not None:
+        check_pos_int(proof, f"{what}: proof_bytes")
+    if (proofs and len(proofs) != len(samples)) or proof != max(proofs, default=None):
+        raise ValueError(f"{what}: proof_bytes does not match the samples")
+
+    artifacts = sum(sample["artifact"] is not None for sample in samples)
+    if artifacts not in (0, len(samples)):
+        raise ValueError(f"{what}: artifact is present in only some samples")
+    required = (*TIMING_KEYS, "peak_rss_mb", "proof_bytes", "soundness_bits")
+    missing = [key for key in required if entry[key] is None]
+    if not artifacts:
+        missing.append("artifact")
+    expected_status = "PARTIAL" if missing else "MEASURED"
+    if entry["status"] != expected_status:
+        raise ValueError(f"{what}: status must be {expected_status} for the recorded measurements")
+    if entry["missing"] != missing:
+        raise ValueError(f"{what}: missing does not match the recorded measurements")
 
 
 def format_hardware(host: dict) -> str:
@@ -357,7 +483,7 @@ def format_offchain_source(git_sha: str, git_dirty: bool, recorded_utc: str, sou
         if note.isprintable():
             candidate = f"{base}; {note}"
             if len(candidate) <= MAX_TEXT:
-                return candidate
+                return check_text(candidate, "offchain source")
     return check_text(base, "offchain source")
 
 
@@ -415,12 +541,12 @@ def convert_offchain(
     sig_ver_overrides = signature_verification or {}
     mapped: dict[str, dict[str, dict]] = {}
     notes: list[str] = []
+    seen_evidence_dirs: set[str] = set()
 
     for name, (exp, st) in SCHEME_META.items():
         entry = schemes[name]
         what = f"offchain scheme {name}"
-        if type(entry) is not dict:
-            raise ValueError(f"{what} must be an object")
+        matrix.check_fields(entry, BENCH_ENTRY_KEYS, set(), what)
         if entry.get("experimental") is not exp:
             raise ValueError(f"{what}: experimental must be {json.dumps(exp)}")
         if entry.get("stateful") is not st:
@@ -428,6 +554,8 @@ def convert_offchain(
 
         status = matrix.choice(entry.get("status"), ("MEASURED", "PARTIAL", "UNMEASURED"), f"{what}: status")
         if status == "UNMEASURED":
+            if entry["samples"] != [] or any(entry[key] is not None for key in BENCH_METRICS):
+                raise ValueError(f"{what}: UNMEASURED entry contains measurements")
             continue
 
         slots = check_pos_int(entry.get("slot_count"), f"{what}: slot_count")
@@ -456,41 +584,13 @@ def convert_offchain(
         if not isinstance(evidence_kind, str) or not evidence_ok.get(evidence_kind, False):
             raise ValueError(f"{what}: inconsistent distinct_key_evidence {evidence_kind!r}")
 
-        total = check_stats(entry.get("total_s"), f"{what}: total_s", positive_median=True)
-        for key in TIMING_KEYS[:-1]:
-            if entry.get(key) is not None:
-                stats = check_stats(entry[key], f"{what}: {key}")
-                if stats["runs"] != total["runs"]:
-                    raise ValueError(f"{what}: {key}.runs differs from total_s.runs")
-
-        rss = entry.get("peak_rss_mb")
-        if rss is not None:
-            rss = check_pos_num(rss, f"{what}: peak_rss_mb")
-            if rss > max_rss_mb:
-                raise ValueError(
-                    f"{what}: peak_rss_mb {rss} exceeds host RAM ({max_rss_mb:.2f} MB)"
-                )
-
-        if entry.get("proof_bytes") is not None:
-            check_pos_int(entry["proof_bytes"], f"{what}: proof_bytes")
-
-        bits = entry.get("soundness_bits")
+        bits = entry["soundness_bits"]
         if bits is not None:
             bits = check_pos_num(bits, f"{what}: soundness_bits", limit=MAX_SOUNDNESS_BITS)
-
-        samples = entry.get("samples")
-        if type(samples) is not list or len(samples) != total["runs"]:
-            raise ValueError(f"{what}: samples length must equal total_s.runs")
-        if rss is not None:
-            sample_rss = [
-                check_pos_num(s.get("peak_rss_mb"), f"{what} sample {i}: peak_rss_mb")
-                for i, s in enumerate(samples, 1)
-                if type(s) is dict
-            ]
-            if len(sample_rss) != len(samples):
-                raise ValueError(f"{what}: every sample must be an object")
-            if max(sample_rss) != rss:
-                raise ValueError(f"{what}: peak_rss_mb {rss} does not match max sample peak_rss_mb")
+            source = entry["soundness_source"]
+            if not isinstance(source, str) or not source.strip():
+                raise ValueError(f"{what}: soundness_bits needs a soundness_source")
+        check_bench_measurement(entry, max_rss_mb, seen_evidence_dirs, what)
 
         capacity = f"C{slots}"
         if capacity not in CAPACITIES:
@@ -502,19 +602,19 @@ def convert_offchain(
         if bits is None:
             notes.append(f"skipped {name} off-chain entry: soundness_bits is null")
             continue
-        if status != "MEASURED" and name not in sig_ver_overrides:
-            notes.append(
-                f"skipped {name} off-chain entry: status is {status} (need MEASURED for "
-                "default signature_verification=in_proof)"
-            )
+        if status != "MEASURED":
+            notes.append(f"skipped {name} off-chain entry: status is {status}, need MEASURED")
             continue
 
         sig_ver = sig_ver_overrides.get(name, "in_proof")
         matrix.choice(sig_ver, ("in_proof", "external"), f"{what}: signature_verification")
-        if not math.isfinite(distinct * 3600 / total["median"]):
+        total = entry["total_s"]
+        median = check_pos_num(total["median"], f"{what}: total_s.median")
+        if not math.isfinite(distinct * 3600 / median):
             raise ValueError(f"{what}: total_s.median is too small for finite throughput")
 
-        signing = path_fields(name, calendar_signing_path, True, what)
+        signing_path = calendar_signing_path if name == SIGNING_PATH_SCHEME else None
+        signing = path_fields(name, signing_path, True, what)
         source = format_offchain_source(git_sha, git_dirty, recorded_utc, entry.get("soundness_source"))
         mapped.setdefault(name, {})[capacity] = {
             "source": source,
@@ -523,8 +623,8 @@ def convert_offchain(
             "distinct_keys": distinct,
             "runs": total["runs"],
             "hardware": hardware,
-            "prover_median_s": total["median"],
-            "peak_rss_mb": rss,
+            "prover_median_s": median,
+            "peak_rss_mb": entry["peak_rss_mb"],
             **signing,
         }
 
@@ -612,6 +712,19 @@ def adapt(
     return dossier
 
 
+def dossier_json(dossier: dict) -> str:
+    # The renderer limits the file on disk. The encoder's default ASCII escaping
+    # makes the character count equal to the UTF-8 byte count.
+    encoder = json.JSONEncoder(indent=2, sort_keys=True, allow_nan=False)
+    with io.StringIO() as output:
+        for chunk in encoder.iterencode(dossier):
+            if output.tell() + len(chunk) >= MAX_DOSSIER_BYTES:
+                raise ValueError(f"dossier exceeds renderer limit of {MAX_DOSSIER_BYTES} bytes")
+            output.write(chunk)
+        output.write("\n")
+        return output.getvalue()
+
+
 def main(argv=None) -> int:
     parser = matrix.Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--evidence", type=Path)
@@ -626,6 +739,10 @@ def main(argv=None) -> int:
     try:
         evidence = None if args.evidence is None else matrix.read_json(args.evidence)
         offchain = None if args.offchain is None else matrix.read_json(args.offchain)
+        if args.evidence is not None and evidence is None:
+            raise ValueError("evidence must be an object")
+        if args.offchain is not None and offchain is None:
+            raise ValueError("offchain receipt must be an object")
         dossier, notes = adapt_with_notes(
             evidence,
             args.release,
@@ -633,14 +750,16 @@ def main(argv=None) -> int:
             drop_repeated_witness=args.drop_repeated_witness,
             calendar_signing_path=args.calendar_signing_path,
         )
-        text = json.dumps(dossier, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        text = dossier_json(dossier)
         inputs = [p for p in (args.evidence, args.offchain) if p is not None]
         matrix.write_output(args.out, text, [*inputs, Path(__file__)])
         for note in notes:
             print(f"note: {note}", file=sys.stderr)
-    except (KeyError, TypeError, OverflowError) as exc:
+    except (KeyError, TypeError, OverflowError, RecursionError) as exc:
         parser.error(f"malformed input ({type(exc).__name__}: {exc})")
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        parser.error(exc.strerror or "file operation failed")
+    except ValueError as exc:
         parser.error(str(exc))
     return 0
 

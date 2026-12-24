@@ -8,10 +8,11 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 import v1_schema_adapter as adapter
 import v1_testnet_matrix as matrix
-from test_v1_testnet_matrix import evidence, manifest
+from test_v1_testnet_matrix import evidence, manifest, prover
 
 SEPOLIA, BASE = 11_155_111, 84_532
 SLH, LEAN, FALCON, MLDSA, CALENDAR, XMSS = (
@@ -52,10 +53,11 @@ def annotated(regime="direct_1sig", chain=SEPOLIA, n=1, *, gas=1_004_029, size=7
 
 
 def stats(median=100.0, runs=3):
-    return {"min": median * 0.9, "median": median, "p95": median * 1.1, "max": median * 1.1, "runs": runs}
+    return {"min": median, "median": median, "p95": median, "max": median, "runs": runs}
 
 
-def sample(total_s=100.0, l0_s=60.0, l1_s=25.0, l2_s=10.0, peak_rss_mb=2_147.483648, proof_bytes=103_993):
+def sample(total_s=100.0, l0_s=60.0, l1_s=25.0, l2_s=10.0, peak_rss_mb=2_147.483648,
+           proof_bytes=103_993, *, evidence_dir="receipt.json.evidence/run-1"):
     digest = "a" * 64
     return {
         "l0_s": l0_s,
@@ -72,7 +74,7 @@ def sample(total_s=100.0, l0_s=60.0, l1_s=25.0, l2_s=10.0, peak_rss_mb=2_147.483
         "artifact": {"sha256": digest, "files": [{"name": "manifest.bin", "bytes": 64, "sha256": digest}]}
         if proof_bytes is not None
         else None,
-        "evidence_dir": "receipt.json.evidence/run-1",
+        "evidence_dir": evidence_dir,
     }
 
 
@@ -116,8 +118,9 @@ def measured_entry(scheme=SLH, slots=16, *, status="MEASURED", soundness_bits=10
             l2_s=l2_s,
             peak_rss_mb=peak_rss_mb,
             proof_bytes=proof_bytes,
+            evidence_dir=f"receipt.json.evidence/{scheme}/run-{index}",
         )
-        for _ in range(runs)
+        for index in range(1, runs + 1)
     ]
     entry = {
         **unmeasured_entry(scheme),
@@ -143,6 +146,13 @@ def measured_entry(scheme=SLH, slots=16, *, status="MEASURED", soundness_bits=10
         "missing": [] if status == "MEASURED" else ["l1_s", "l2_s", "proof_bytes", "soundness_bits", "artifact"],
         "samples": samples,
     }
+    if status == "PARTIAL":
+        entry["missing"] = [
+            field for field in OFFCHAIN_REQUIRED
+            if field != "artifact" and entry[field] is None
+        ]
+        if proof_bytes is None:
+            entry["missing"].append("artifact")
     entry.update(changes)
     return entry
 
@@ -236,7 +246,7 @@ class OnChainEvidenceTests(AdapterCase):
         self.assertTrue(any("leansphincs-160" in note and "slot_count 1" in note for note in notes))
 
     def test_receipt_shape_and_minimal_rpc_receipt(self):
-        row = annotated(chain=BASE, l1FeeWei=7, note="drop me")
+        row = annotated(chain=BASE, l1FeeWei=7)
         receipt = adapt(row)["schemes"][SLH]["testnet_receipts"][0]
         self.assertEqual(
             receipt,
@@ -266,12 +276,16 @@ class OnChainEvidenceTests(AdapterCase):
             "gasUsed": hex(1_004_029),
             "status": "0x1",
             "blockHash": "0x" + "ef" * 32,
+            "blockNumber": "0x65",
+            "to": annotated()["to"].upper().replace("0X", "0x"),
         }
         receipt = adapt(annotated(rpc_receipt=raw_rpc))["schemes"][SLH]["testnet_receipts"][0]
         self.assertEqual(receipt["rpc_receipt"], raw_rpc)
         self.reject("status must be 0x1", annotated(rpc_receipt={**raw_rpc, "status": "0x0"}))
         self.reject("does not match txHash", annotated(rpc_receipt={**raw_rpc, "transactionHash": f"0x{2:064x}"}))
         self.reject("does not match gasUsed", annotated(rpc_receipt={**raw_rpc, "gasUsed": "0x1"}))
+        self.reject("does not match blockNumber", annotated(rpc_receipt={**raw_rpc, "blockNumber": "0x66"}))
+        self.reject("does not match to", annotated(rpc_receipt={**raw_rpc, "to": "0x" + "12" * 20}))
         self.reject("non-finite", annotated(rpc_receipt={**raw_rpc, "extra": float("nan")}))
 
     def test_exec_gas_null_allowed_and_intrinsic_floor_checked(self):
@@ -282,6 +296,8 @@ class OnChainEvidenceTests(AdapterCase):
         self.reject("missing exec_gas", row)
         self.reject("intrinsic gas", annotated(exec_gas=1_004_029 - 20_999))
         self.reject("EIP-7825 cap", annotated(gas=16_777_217, fork="osaka"))
+        included = adapt(annotated(gas=16_777_216))["schemes"][SLH]["testnet_receipts"][0]
+        self.assertEqual(included["tx_gas_eip7623"], 16_777_216)
         self.assertEqual(
             adapt(annotated(gas=16_777_217, fork="prague"))["schemes"][SLH]["testnet_receipts"][0]["fork"],
             "prague",
@@ -335,23 +351,66 @@ class OnChainEvidenceTests(AdapterCase):
             "mixed",
         )
         self.reject("only valid for calendar-shrincs", annotated(signing_path="fast"))
+        self.reject("only valid for calendar-shrincs", annotated(signing_path=None))
         self.reject("use lean-xmss-poseidon2", annotated(scheme="lean-xmss-poseidon"))
+        with self.assertRaisesRegex(ValueError, "scheme must be one of"):
+            matrix.validate_manifest(manifest(evidence(scheme="lean-xmss-poseidon")))
 
     def test_repeated_witness_rejected_by_default_or_dropped_with_flag(self):
-        repeated = annotated(n=2, fixture_mode="repeated_witness", distinctKeys=False)
+        repeated = evidence("stark_n16", n=2, fixture_mode="repeated_witness", distinctKeys=False)
         self.reject("repeated_witness", annotated(n=1), repeated)
         dossier, notes = adapter.adapt_with_notes(
             manifest(annotated(n=1), repeated), "v1.0.0", drop_repeated_witness=True
         )
         self.assertEqual(len(dossier["schemes"][SLH]["testnet_receipts"]), 1)
         self.assertTrue(any("omitted 1 repeated_witness" in note for note in notes))
+        self.reject(
+            "used twice",
+            {**repeated, "txHash": annotated(n=1)["txHash"]},
+            annotated(n=1),
+            drop_repeated_witness=True,
+        )
 
     def test_placeholder_hash_fork_and_duplicates_rejected(self):
         self.reject("placeholder txHash", annotated(txHash="0x" + "a" * 64))
         self.reject("fork", annotated(fork="cancun"))
         self.reject("used twice", annotated(n=1), annotated("direct_2sig", n=1))
+        self.reject(
+            "used twice",
+            annotated(txHash="0x" + "a1" * 32),
+            annotated("direct_2sig", chain=BASE, txHash="0x" + "A1" * 32),
+        )
         self.reject("duplicate measurement slot", annotated(n=1), annotated(n=2))
         self.reject("release must be v1.0.0", annotated(), release="v2.0.0")
+
+    def test_unknown_evidence_fields_and_non_integer_measurements_are_rejected(self):
+        self.reject("unknown fields.*execGas", annotated(execGas=500_000))
+        with self.assertRaisesRegex(ValueError, "evidence:.*unknown fields"):
+            adapter.adapt({**manifest(annotated()), "extra": True})
+        for field in ("gasUsed", "wire_bytes", "exec_gas", "proof_bytes", "status", "txType"):
+            with self.subTest(field=field):
+                self.reject(field, annotated(**{field: True}))
+        for value in (0, -1, 21_000.0, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                self.reject("exec_gas", annotated(exec_gas=value))
+
+    def test_public_provenance_rejects_private_identifiers(self):
+        row = annotated()
+        raw_rpc = adapt(row)["schemes"][SLH]["testnet_receipts"][0]["rpc_receipt"]
+        private_values = ("/" + "Users" + "/operator/project", "D" + "-42", "F" + "-19", "GPT" + "-5")
+        for value in private_values:
+            with self.subTest(value=value):
+                self.reject("local path or internal identifier", annotated(source=value))
+                rpc = {**raw_rpc, "metadata": [{"annotation": value}]}
+                self.reject("local path or internal identifier", annotated(rpc_receipt=rpc))
+                bench = offchain_receipt(**{SLH: measured_entry(SLH, soundness_source=value)})
+                self.reject("local path or internal identifier", bench=bench)
+        run = {
+            "scheme": SLH, "fixture_mode": "distinct_keys", "approvals": 16, "distinct_keys": 16,
+            "hardware": "arm64 " + " ".join(private_values),
+        }
+        report = matrix.render(manifest(), prover(run))
+        self.assertIn("arm64 redacted redacted redacted redacted", report)
 
 
 class OffChainReceiptTests(AdapterCase):
@@ -392,18 +451,66 @@ class OffChainReceiptTests(AdapterCase):
             "exceeds host RAM",
             bench=offchain_receipt(**{SLH: measured_entry(SLH, peak_rss_mb=1_000_000.0)}),
         )
-        self.reject(
-            "does not match max sample",
-            bench=offchain_receipt(**{SLH: measured_entry(SLH, peak_rss_mb=2_500.0, samples=[sample()] * 3)}),
-        )
+        entry = measured_entry(SLH)
+        entry["samples"][0]["peak_rss_mb"] = 2_500.0
+        self.reject("does not match max sample", bench=offchain_receipt(**{SLH: entry}))
 
-    def test_calendar_offchain_requires_explicit_signing_path(self):
-        bench = offchain_receipt(**{CALENDAR: measured_entry(CALENDAR, slots=16)})
+    def test_offchain_rejects_noncanonical_schemes_unknown_fields_and_bad_numbers(self):
+        bench = offchain_receipt()
+        bench["schemes"]["lean-xmss-poseidon"] = bench["schemes"].pop(XMSS)
+        self.reject("use lean-xmss-poseidon2", bench=bench)
+        self.reject("unknown fields.*extra", bench=offchain_receipt(**{SLH: measured_entry(extra=1)}))
+        entry = measured_entry()
+        entry["samples"][0]["extra"] = 1
+        self.reject("sample 1:.*unknown fields.*extra", bench=offchain_receipt(**{SLH: entry}))
+        for field in ("peak_rss_mb", "soundness_bits"):
+            for value in (True, 0, -0.5, float("nan"), float("inf"), float("-inf")):
+                with self.subTest(field=field, value=value):
+                    bad_entry = measured_entry(**{field: value})
+                    self.reject(field, bench=offchain_receipt(**{SLH: bad_entry}))
+
+    def test_offchain_summaries_match_successful_samples(self):
+        entry = measured_entry()
+        entry["total_s"] = stats(median=1_000.0)
+        self.reject("total_s does not match the samples", bench=offchain_receipt(**{SLH: entry}))
+        entry = measured_entry()
+        entry["samples"][0]["evidence_dir"] = entry["samples"][1]["evidence_dir"]
+        self.reject("samples share an evidence_dir", bench=offchain_receipt(**{SLH: entry}))
+        for exit_code in (1, False):
+            with self.subTest(exit_code=exit_code):
+                entry = measured_entry()
+                entry["samples"][0]["exit_code"] = exit_code
+                self.reject("exit_code must be 0", bench=offchain_receipt(**{SLH: entry}))
+        for value in (True, 0, -0.5, float("nan"), float("inf")):
+            with self.subTest(total_s=value):
+                entry = measured_entry()
+                entry["samples"][0]["total_s"] = value
+                self.reject("sample 1: total_s", bench=offchain_receipt(**{SLH: entry}))
+
+    def test_even_sample_median_accepts_legacy_rounding(self):
+        entry = measured_entry(runs=2)
+        entry["samples"][0]["total_s"] = 3_000.0000012
+        entry["samples"][1]["total_s"] = 3_000.0000026
+        entry["total_s"] = {
+            "runs": 2, "min": 3_000.0000012, "median": 3_000.000002,
+            "p95": 3_000.0000026, "max": 3_000.0000026,
+        }
+        cell = adapt(bench=offchain_receipt(**{SLH: entry}))["schemes"][SLH]["offchain_prover_distinct_keys"]["C16"]
+        self.assertEqual(cell["prover_median_s"], 3_000.000002)
+
+    def test_partial_runs_cannot_be_promoted_by_status_or_verification_override(self):
+        entry = measured_entry(status="PARTIAL", l2_s=None, proof_bytes=None)
+        bench = offchain_receipt(**{SLH: entry})
+        self.reject("status is PARTIAL", bench=bench, signature_verification={SLH: "external"})
+        entry["status"] = "MEASURED"
+        self.reject("status must be PARTIAL", bench=bench)
+
+    def test_calendar_offchain_requires_scoped_signing_path_in_mixed_receipt(self):
+        bench = offchain_receipt(**{SLH: measured_entry(SLH), CALENDAR: measured_entry(CALENDAR)})
         self.reject("signing_path", bench=bench)
-        cell = adapt(bench=bench, calendar_signing_path="mixed")["schemes"][CALENDAR][
-            "offchain_prover_distinct_keys"
-        ]["C16"]
-        self.assertEqual(cell["signing_path"], "mixed")
+        schemes = adapt(bench=bench, calendar_signing_path="mixed")["schemes"]
+        self.assertEqual(schemes[CALENDAR]["offchain_prover_distinct_keys"]["C16"]["signing_path"], "mixed")
+        self.assertNotIn("signing_path", schemes[SLH]["offchain_prover_distinct_keys"]["C16"])
 
     def test_only_partial_l0_offchain_without_evidence_fails_closed(self):
         bench = offchain_receipt(
@@ -426,8 +533,8 @@ class OffChainReceiptTests(AdapterCase):
             annotated("direct_1sig", SEPOLIA, n=4, scheme=CALENDAR, signing_path="fast"),
             annotated("stark_merge_256plus", SEPOLIA, n=5, scheme=XMSS, signers=256, gas=6_000_000, size=100_000, proof_bytes=99_000),
         ]
-        bench = offchain_receipt(**{SLH: measured_entry(SLH, slots=16)})
-        dossier = adapt(*rows, bench=bench)
+        bench = offchain_receipt(**{SLH: measured_entry(SLH), CALENDAR: measured_entry(CALENDAR)})
+        dossier = adapt(*rows, bench=bench, calendar_signing_path="mixed")
         errors = renderer.validate_bundle(dossier)
         self.assertEqual(errors, [])
         rendered = renderer.render_dossier(dossier)
@@ -477,6 +584,32 @@ class CommandTests(unittest.TestCase):
         original = Path(ev).read_bytes()
         self.fails(["--evidence", ev, "--out", ev], "output must differ")
         self.assertEqual(Path(ev).read_bytes(), original)
+
+    def test_rejects_null_inputs_and_invalid_json_with_exit_two(self):
+        ev = self.save("evidence.json", manifest(annotated()))
+        off = self.save("null.json", None)
+        self.fails(["--evidence", ev, "--offchain", off, "--out", str(self.out)], "offchain receipt must be an object")
+        for raw, diagnostic in (
+            ('{"rows":[],"rows":[]}', "duplicate JSON field"),
+            ('{"x":NaN}', "non-finite number"),
+            ('{"x":1e999}', "non-finite number"),
+        ):
+            with self.subTest(raw=raw):
+                Path(ev).write_text(raw, encoding="utf-8")
+                self.fails(["--evidence", ev, "--out", str(self.out)], diagnostic)
+        self.assertFalse(self.out.exists())
+
+    def test_enforces_renderer_byte_limit_before_replacing_output(self):
+        row = annotated(source="Données de test")
+        ev = self.save("evidence.json", manifest(row))
+        args = ["--evidence", ev, "--out", str(self.out)]
+        encoded = adapter.dossier_json(adapt(row)).encode("utf-8")
+        with patch.object(adapter, "MAX_DOSSIER_BYTES", len(encoded)):
+            self.assertEqual(adapter.main(args), 0)
+        self.assertEqual(self.out.read_bytes(), encoded)
+        with patch.object(adapter, "MAX_DOSSIER_BYTES", len(encoded) - 1):
+            self.fails(args, "dossier exceeds renderer limit")
+        self.assertEqual(self.out.read_bytes(), encoded)
 
 
 if __name__ == "__main__":

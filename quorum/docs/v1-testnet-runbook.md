@@ -19,7 +19,7 @@ Run every command from the repository root.
 | `falcon-512` | No EVM verifier in this tree | L0 AIR only |
 | `ml-dsa-65` | No EVM verifier in this tree | L0 AIR only |
 | `calendar-shrincs` (experimental) | `CalendarShrincsVerifier.sol` is not in this tree | None |
-| `lean-xmss-poseidon2` | Nothing in this tree | Nothing in this tree |
+| `lean-xmss-poseidon2` | No EVM verifier in this tree | [L0 AIR only](../../docs/lean-xmss-poseidon-l0-air.md) |
 
 Leave the other slots empty. The report prints them as `TBD (unmeasured)`. The harness accepts rows
 from a verifier you supply yourself; record its source and commit beside your plan.
@@ -321,7 +321,7 @@ nonce, replay protection or target action, so it is not the cost of a wallet ope
 [`v1_schema_adapter.py`](../scripts/v1_schema_adapter.py) converts a `v1_testnet_matrix.py` manifest
 and/or a `scripts/bench_offchain_distinct_keys.py` receipt into the exact `pq-selection-dossier/1`
 JSON consumed by `scripts/render_pq_selection_dossier.py`. A manifest from `collect` is not enough
-on its own. Copy it, then add these fields to every row of the copy:
+on its own. Copy it, then add these fields to every row you want in the dossier:
 
 | Field | Meaning |
 | --- | --- |
@@ -330,10 +330,13 @@ on its own. Copy it, then add these fields to every row of the copy:
 | `source` | Single printable line (`<= 500` chars) saying where the figures came from |
 | `capacity` | Required on `stark_n2` rows (`C16`..`C16384`); optional consistency check on fixed STARK/merge rows |
 | `proof_bytes` | Bare proof payload, smaller than `rlpBytes`. Required on `stark_l2` rows (checked, not emitted in `testnet_receipts`) |
+| `wire_bytes` | Optional cross-check. Must equal `rlpBytes` |
 | `signing_path` | `calendar-shrincs` only: `fast`/`fallback` on direct rows, `fast`/`fallback`/`mixed` on `stark_l2` |
-| `rpc_receipt` | Optional raw `eth_getTransactionReceipt` result. When omitted, a minimal receipt (`transactionHash`, `gasUsed`, `status`, `blockNumber`, `to`) is built from the manifest fields |
+| `rpc_receipt` | Optional raw `eth_getTransactionReceipt` result. Its transaction hash, gas and status must agree with the manifest, as must its block number and recipient when present. When omitted, the adapter builds a minimal receipt from the manifest |
 
 `collect`, `validate` and `render` reject these extra fields, so keep the original manifest.
+The adapter rejects unknown manifest fields and requires public provenance text. Use
+`lean-xmss-poseidon2` as the scheme ID.
 
 ```sh
 python3 -B quorum/scripts/v1_schema_adapter.py \
@@ -343,17 +346,19 @@ python3 -B quorum/scripts/v1_schema_adapter.py \
 ```
 
 On-chain rows populate `schemes.<scheme>.testnet_receipts` only (never `direct_1sig`, `direct_2sig`
-or `stark_l2`). Merge rows are filed under `C256`, `C1024`, `C4096` or `C16384`, the smallest
-capacity that holds `signers`. `repeated_witness` rows are rejected by default; pass
-`--drop-repeated-witness` to omit them.
+or `stark_l2`). Merge rows use the smallest capacity that holds `signers` unless the annotation
+names a fitting merge capacity. Pass `--drop-repeated-witness` to omit repeated-witness rows
+without annotating them. Their manifest fields and transaction identities are still checked.
+The renderer accepts dossier files up to 4 MiB.
 
 `--offchain` expects the exact `pq-stark-prover.offchain-bench.v1` receipt written by
 `scripts/bench_offchain_distinct_keys.py` (`schema_version`, `recorded_utc`, `host`, `git_sha`,
 `git_dirty`, `schemes`). `peak_rss_mb` is already decimal MB (10^6 bytes) and is preserved without
 rescaling. Entries populate `schemes.<scheme>.offchain_prover_distinct_keys.C*` only when `status`
 is `MEASURED`, `slot_count` matches a dossier capacity (`C16`..`C16384`), `distinct_keys_count`
-equals `slot_count`, and `soundness_bits` is present; single-slot `PARTIAL` entries are skipped with
-a note on stderr. For a measured `calendar-shrincs` entry, pass `--calendar-signing-path`.
+equals `slot_count`, and `soundness_bits` is present. The adapter checks the summaries against
+successful samples and reports skipped entries on stderr. For a measured `calendar-shrincs`
+entry, pass `--calendar-signing-path`.
 
 ## 8. Test the harness
 
