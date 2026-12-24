@@ -65,13 +65,17 @@ ARBITRUM = 421_614
 L2 = (ARBITRUM, 84_532, 11_155_420)
 TOOLS = ("cargo", "forge", "python3", "openssl", "git")
 SCRIPTS = {
-    "offchain": "bench_offchain_distinct_keys.py",
-    "adapter": "v1_schema_adapter.py",
-    "receipts": "verify_v1_testnet_receipts.py",
-    "capacity": "bench_full_6schemes_capacity.py",
-    "dossier": "render_pq_selection_dossier.py",
+    "offchain": "scripts/bench_offchain_distinct_keys.py",
+    "adapter": "quorum/scripts/v1_schema_adapter.py",
+    "receipts": "quorum/scripts/verify_v1_testnet_receipts.py",
+    "capacity": "quorum/scripts/bench_full_6schemes_capacity.py",
+    "dossier": "scripts/render_pq_selection_dossier.py",
 }
 RPC_URL = re.compile(r"(?:https?|wss?)://[^\s`'\"<>]+", re.IGNORECASE)
+SECRET_PATH_PREFIXES = frozenset({"v1", "v2", "v3", "key", "apikey", "api-key", "token"})
+EXPLORER_TX_PATH = re.compile(r"^/tx/0x[0-9a-fA-F]{64}/?$")
+EXPLORER_ADDRESS_PATH = re.compile(r"^/address/0x[0-9a-fA-F]{40}/?$")
+HEX_BYTES_0X = re.compile(r"0x(?:[0-9a-fA-F]{2})+")
 REPEAT = re.compile(r"(?<![\w-])--(?:repeat|synthetic)(?![\w-])")
 MAX_JSON = 64 * 1024 * 1024
 
@@ -173,8 +177,7 @@ def check_path(path, root, label, *, output=False):
 
 
 def env_file(name):
-    name = name.lower()
-    return name == ".env" or name.startswith(".env.")
+    return name.lower().startswith(".env")
 
 
 def regular_file(path, label):
@@ -210,14 +213,21 @@ def rpc_url_is_safe(url):
     except ValueError:
         return False
     decoded = unquote(url)
-    parts = unquote(parsed.path).strip("/").split("/")
+    if not (bool(parsed.hostname) and url.isprintable()):
+        return False
+    if any(mark in decoded for mark in "@?#\\"):
+        return False
+    raw_path = parsed.path
+    explorer_path = raw_path[:-1] if raw_path.endswith((")", ".", ",", ";", "]")) else raw_path
+    if parsed.scheme.lower() in ("http", "https") and (
+        EXPLORER_TX_PATH.fullmatch(explorer_path)
+        or EXPLORER_ADDRESS_PATH.fullmatch(explorer_path)
+    ):
+        return True
+    parts = [part for part in unquote(raw_path).split("/") if part]
     return (
-        bool(parsed.hostname) and url.isprintable()
-        and not any(mark in decoded for mark in "@?#\\")
-        and not any(len(part) >= 16 for part in parts)
-        and not {"v1", "v2", "v3", "key", "apikey", "api-key", "token"}.intersection(
-            part.lower() for part in parts[:-1]
-        )
+        not any(len(part) >= 16 for part in parts)
+        and not SECRET_PATH_PREFIXES.intersection(part.lower() for part in parts[:-1])
     )
 
 
@@ -310,13 +320,7 @@ class Campaign:
             for name, path in (("receipts", args.receipts), ("manifest", args.manifest))
             if path is not None
         }
-        self.scripts = {}
-        for key, filename in SCRIPTS.items():
-            directories = ("scripts", "quorum/scripts") if key in ("offchain", "dossier") else (
-                "quorum/scripts", "scripts",
-            )
-            candidates = [root / directory / filename for directory in directories]
-            self.scripts[key] = next((p for p in candidates if p.is_file()), candidates[0])
+        self.scripts = {key: root / relpath for key, relpath in SCRIPTS.items()}
         self.synthetic = args.repeat or args.synthetic
 
     def path(self, name):
@@ -331,7 +335,9 @@ class Campaign:
             checks[name] = shutil.which(name) is not None
         checks["/usr/bin/time"] = os.access("/usr/bin/time", os.X_OK)
         checks["Forge working directory without dotenv"] = not any(
-            os.path.lexists(path / ".env") for path in (self.root, *self.root.parents)
+            os.path.lexists(path / name)
+            for path in (self.root, *self.root.parents)
+            for name in (".env", ".envrc")
         )
         files = {
             **{SCRIPTS[key]: path for key, path in self.scripts.items()
@@ -510,8 +516,16 @@ class Campaign:
                 require(
                     entry.get("status") == "MEASURED"
                     and entry.get("slot_count") == entry.get("distinct_keys_count") == n
+                    and isinstance(entry.get("samples"), list)
                     and len(entry["samples"]) == self.args.runs,
                     f"incomplete distinct-key measurement for {scheme} N={n}",
+                )
+                total_s = entry.get("total_s")
+                prover_wall_s = total_s.get("median") if isinstance(total_s, dict) else None
+                peak_rss_mb = entry.get("peak_rss_mb")
+                require(
+                    positive(prover_wall_s) and positive(peak_rss_mb),
+                    f"missing or invalid prover wall-time or peak RSS for {scheme} N={n}",
                 )
                 metrics = []
                 for sample in entry["samples"]:
@@ -551,7 +565,7 @@ class Campaign:
                 )
                 rows.append({
                     "scheme": scheme, "regime": "stark", "n": n, "distinct_keys": n,
-                    "prover_wall_s": entry["total_s"]["median"], "peak_rss_mb": entry["peak_rss_mb"],
+                    "prover_wall_s": prover_wall_s, "peak_rss_mb": peak_rss_mb,
                     "verify_ms": statistics.median(run["verify_ms"] for run in metrics),
                     "source_sha256": sha256(self.out / filename), **soundness,
                     **{key: profile[key] for key in ("verifier", "model_id")},
@@ -559,7 +573,7 @@ class Campaign:
                 cpu_rows.append({
                     "scheme": scheme, "n": n, "runs": self.args.runs,
                     "median_cpu_s": statistics.median(run["cpu_s"] for run in metrics),
-                    "peak_rss_mb": entry["peak_rss_mb"], **profile,
+                    "peak_rss_mb": peak_rss_mb, **profile,
                 })
         write_json(self.out / "offchain.json", {"schema_version": 1, "rows": rows})
         write_json(self.out / "prover_cpu.json", {"schema_version": 1, "rows": cpu_rows})
@@ -595,7 +609,10 @@ class Campaign:
             report.get("input_sha256") == {key: sha256(self.out / filename) for key, filename in keys.items()},
             "capacity report input digests do not match campaign evidence",
         )
-        self.synthetic |= bool(report.get("synthetic_evidence"))
+        synthetic = bool(report.get("synthetic_evidence"))
+        require(self.args.allow_synthetic or not synthetic,
+                "synthetic evidence requires --allow-synthetic")
+        self.synthetic |= synthetic
         pending = []
         if self.args.require_complete:
             for scheme in SCHEMES:
@@ -611,8 +628,7 @@ class Campaign:
                         if set(view["pending"]) - {"matching Sepolia receipt"}:
                             pending.append(f'{scheme}/{regime}/{view["n"]}')
             require(not pending, "incomplete capacity measurement for " + ", ".join(pending[:6]))
-            require(not self.synthetic and not report.get("synthetic_evidence"),
-                    "--require-complete rejects synthetic evidence")
+            require(not self.synthetic, "--require-complete rejects synthetic evidence")
         return report
 
     def assemble_dossier(self, capacity, metadata, receipts):
@@ -808,7 +824,12 @@ def verified_rows(bundle, summary):
         require(slot not in slots and tx not in hashes, "duplicate campaign receipt slot or hash")
         slots.add(slot)
         hashes.add(tx)
-        calldata = bytes.fromhex(receipt_field(raw, "calldata_hex", "calldataHex")[2:])
+        raw_calldata = receipt_field(raw, "calldata_hex", "calldataHex")
+        require(
+            isinstance(raw_calldata, str) and HEX_BYTES_0X.fullmatch(raw_calldata) is not None,
+            "receipt calldata_hex must be 0x followed by whole bytes",
+        )
+        calldata = bytes.fromhex(raw_calldata[2:])
         row = {
             "scheme": scheme, "regime": kind, "n": n, "chain_id": chain, "tx_hash": tx,
             "block_number": receipt_field(raw, "blockNumber", "block_number"), "status": raw["status"],
@@ -817,7 +838,11 @@ def verified_rows(bundle, summary):
             "zero_bytes": calldata.count(0), "rlp_bytes": receipt_field(raw, "rlpBytes", "rlp_bytes"),
             "distinct_keys": None if synthetic else n, "fixture_mode": raw["fixture_mode"],
         }
-        require(raw["status"] == 1 and row["rlp_bytes"] > len(calldata), "invalid receipt status or signed size")
+        require(
+            type(raw["status"]) is int and raw["status"] == 1
+            and type(row["rlp_bytes"]) is int and row["rlp_bytes"] > len(calldata),
+            "invalid receipt status or signed size",
+        )
         if synthetic:
             row["synthetic"] = True
         if "l1FeeWei" in raw or "l1_fee_wei" in raw:

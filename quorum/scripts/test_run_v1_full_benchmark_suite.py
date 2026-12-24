@@ -100,9 +100,15 @@ def main(args):
             signing_path="fast",
         ))
         samples.append(dict(evidence_dir=run.as_posix()))
+    total_median = 2
+    peak_rss_mb = 42
+    if Path("bad-prover-timing.json").exists():
+        bad = load("bad-prover-timing.json")
+        total_median = bad.get("median", total_median)
+        peak_rss_mb = bad.get("peak_rss_mb", peak_rss_mb)
     document["schemes"][scheme] = dict(
         status="MEASURED", slot_count=n, distinct_keys_count=n, samples=samples,
-        total_s=dict(median=2), peak_rss_mb=42
+        total_s=dict(median=total_median), peak_rss_mb=peak_rss_mb
     )
     write(out, document)
     return 0
@@ -163,6 +169,8 @@ for kind in ("direct", "stark"):
             ), pending=[] if receipts else ["matching Sepolia receipt"])
             for row in data["rows"] if row["scheme"] == scheme
         ]
+if Path("synthetic-capacity").exists():
+    report["synthetic_evidence"] = True
 write(arg(args, "--json-out"), report)
 Path(arg(args, "--markdown-out")).write_text("# Capacity\\n")
 """
@@ -333,6 +341,19 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         ])
         calls = plan["steps"][3]["calls"]
         self.assertEqual(len([call for call in calls if "--run" in call]), 54)
+        self.assertEqual(calls[0][:3], ["python3", "-B", "scripts/bench_offchain_distinct_keys.py"])
+        self.assertEqual(
+            plan["steps"][4]["command"][:3],
+            ["python3", "-B", "quorum/scripts/bench_full_6schemes_capacity.py"],
+        )
+        self.assertEqual(
+            plan["steps"][5]["command"][4],
+            "quorum/scripts/v1_schema_adapter.py",
+        )
+        self.assertEqual(
+            plan["steps"][6]["command"][:4],
+            ["python3", "-B", "scripts/render_pq_selection_dossier.py", "render"],
+        )
         self.assertTrue(all(step["profile"]["network"] == "none" for step in plan["steps"]))
         self.assertEqual(self.events(), [])
         self.assertFalse(self.out.exists())
@@ -445,6 +466,22 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         self.assertIn("synthetic evidence requires --allow-synthetic", stderr)
         self.assertEqual(self.events(), ["forge-direct"])
 
+    def test_synthetic_capacity_report_requires_opt_in(self):
+        self.probe_data()
+        (self.root / "synthetic-capacity").touch()
+        status, _, stderr = self.run_offline()
+        self.assertEqual(status, 1)
+        self.assertIn("synthetic evidence requires --allow-synthetic", stderr)
+        self.assertEqual(self.events()[-1], "capacity")
+        self.assertFalse((self.out / "campaign_manifest.json").exists())
+
+        self.out = self.root / "opted-in"
+        status, _, stderr = self.invoke(
+            "--offline-only", "--out-dir", "opted-in", "--allow-synthetic",
+        )
+        self.assertEqual((status, stderr), (0, ""))
+        self.assert_manifest("offline-only", synthetic=True)
+
     def test_symlinked_output_and_parent_rejected(self):
         target = self.root / "target"
         target.mkdir()
@@ -460,10 +497,15 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
     def test_environment_path_rejected(self):
         args = (
             ("--offline-only", "--out-dir", ".env/campaign"),
+            ("--offline-only", "--out-dir", ".envrc/campaign"),
             ("--live-testnet", "--out-dir", "campaign", "--receipts", ".env",
+             "--manifest", "deployments.json"),
+            ("--live-testnet", "--out-dir", "campaign", "--receipts", ".envrc",
              "--manifest", "deployments.json"),
             ("--live-testnet", "--out-dir", "campaign", "--receipts", "saved.json",
              "--manifest", "config/.env.local"),
+            ("--live-testnet", "--out-dir", "campaign", "--receipts", "saved.json",
+             "--manifest", "config/.envrc"),
         )
         for invocation in args:
             with self.subTest(invocation=invocation):
@@ -472,11 +514,27 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
                 self.assertIn("environment file", stderr)
         self.assertEqual(self.events(), [])
 
+    def test_envrc_in_working_directory_fails_prereqs(self):
+        (self.root / ".envrc").touch()
+        status, stdout, stderr = self.invoke("--check-prereqs")
+        self.assertEqual((status, stderr), (1, ""))
+        result = json.loads(stdout)
+        self.assertFalse(result["ok"])
+        self.assertIn("Forge working directory without dotenv", result["missing"])
+
     def test_rpc_credentials_rejected_without_echo(self):
+        tx_hash = "0x" + "ab" * 32
         for url in (
             "https://name:placeholder@localhost",
             "https://rpc.example/?token=placeholder",
+            "https://rpc.example/?apikey=placeholder",
+            "https://rpc.example/v2/placeholder",
             "https://rpc.example/v3/placeholder",
+            f"https://user:placeholder@sepolia.etherscan.io/tx/{tx_hash}",
+            f"https://sepolia.etherscan.io/tx/{tx_hash}?apikey=placeholder",
+            f"wss://sepolia.etherscan.io/tx/{tx_hash}",
+            f"https://rpc.example/v2/tx/{tx_hash}",
+            f"https://rpc.example/{tx_hash}",
         ):
             with self.subTest(url=url):
                 args = self.receipts(rpc_urls=[url])
@@ -488,6 +546,61 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
                 self.assertFalse(any(self.out.iterdir()))
         self.assertEqual(self.events(), [])
 
+    def test_explorer_urls_allowed_in_evidence(self):
+        tx_hash = "0x" + "ab" * 32
+        addr = "0x" + "12" * 20
+        for url in (
+            f"https://sepolia.etherscan.io/tx/{tx_hash}",
+            f"https://sepolia.etherscan.io/address/{addr}",
+            f"https://sepolia.arbiscan.io/tx/{tx_hash}",
+            f"https://sepolia.basescan.org/address/{addr}",
+            f"https://sepolia-optimism.etherscan.io/tx/{tx_hash}/",
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(suite.rpc_url_is_safe(url))
+        self.probe_data()
+        args = self.receipts(
+            explorer_links=[
+                f"https://sepolia.etherscan.io/tx/{tx_hash}",
+                f"https://sepolia.basescan.org/address/{addr}",
+                f"[tx](https://sepolia.arbiscan.io/tx/{tx_hash})",
+            ]
+        )
+        status, _, stderr = self.invoke(*args, "--out-dir", "campaign")
+        self.assertEqual((status, stderr), (0, ""))
+        self.assert_manifest("live-testnet")
+
+    def test_invalid_prover_wall_time_or_rss_rejected(self):
+        self.probe_data()
+        for case in (
+            {"median": 0},
+            {"median": -1.5},
+            {"median": True},
+            {"peak_rss_mb": 0},
+            {"peak_rss_mb": -42},
+            {"peak_rss_mb": None},
+        ):
+            with self.subTest(case=case):
+                (self.root / "bad-prover-timing.json").write_text(json.dumps(case))
+                out_name = f"bad-{abs(hash(json.dumps(case, sort_keys=True)))}"
+                status, _, stderr = self.invoke("--offline-only", "--out-dir", out_name)
+                self.assertEqual(status, 1)
+                self.assertIn("missing or invalid prover wall-time or peak RSS", stderr)
+                self.assertFalse((self.root / out_name / "campaign_manifest.json").exists())
+
+    def test_calldata_hex_without_0x_prefix_rejected(self):
+        for bad_calldata in ("01000002", "0x123", "0x", "0xzzzz", 1234):
+            with self.subTest(calldata=bad_calldata):
+                args = self.receipts()
+                saved = json.loads((self.root / "saved.json").read_text())
+                saved["receipts"][0]["calldata_hex"] = bad_calldata
+                (self.root / "saved.json").write_text(json.dumps(saved))
+                out_name = f"bad-cd-{abs(hash(repr(bad_calldata)))}"
+                status, _, stderr = self.invoke(*args, "--out-dir", out_name)
+                self.assertEqual(status, 1)
+                self.assertIn("calldata_hex must be 0x followed by whole bytes", stderr)
+                self.assertFalse((self.root / out_name / "campaign_manifest.json").exists())
+
     def test_prereq_checks_include_tools_and_missing_script(self):
         status, stdout, stderr = self.invoke("--check-prereqs")
         self.assertEqual((status, stderr), (0, ""))
@@ -496,10 +609,12 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         (self.bin / "cargo").unlink()
         status, stdout, _ = self.invoke("--check-prereqs")
         self.assertEqual(status, 1)
-        self.assertEqual(json.loads(stdout)["missing"], ["cargo", "v1_schema_adapter.py"])
+        self.assertEqual(
+            json.loads(stdout)["missing"], ["cargo", "quorum/scripts/v1_schema_adapter.py"]
+        )
         status, _, stderr = self.run_offline()
         self.assertEqual(status, 1)
-        self.assertIn("v1_schema_adapter.py", stderr)
+        self.assertIn("quorum/scripts/v1_schema_adapter.py", stderr)
         self.assertEqual(self.events(), [])
         self.assertFalse(self.out.exists())
 
