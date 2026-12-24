@@ -897,7 +897,7 @@ contract QuorumWrapAirEval {{
     out
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         write!(out, "{byte:02x}").unwrap();
@@ -1174,7 +1174,7 @@ impl Drop for Scratch {
     }
 }
 
-pub(crate) fn runtime(sources: &Sources, quartic: bool) -> io::Result<String> {
+pub(crate) fn runtime(sources: &mut Sources, quartic: bool) -> io::Result<()> {
     let profile = |name: &str| {
         if quartic {
             name.replace("Quorum", "QuorumFp4")
@@ -1208,6 +1208,10 @@ pub(crate) fn runtime(sources: &Sources, quartic: bool) -> io::Result<String> {
             "QuorumFp4Field.sol",
             "QuorumFp4Air.sol",
             "QuorumFp4WindowEval.sol",
+            "QuorumCompact128Fri.sol",
+            "QuorumCompact128V2Wire.sol",
+            "QuorumCompact128V2Fri.sol",
+            "QuorumCompact128V2TranscriptAndFri.sol",
         ] {
             fs::copy(quorum.join("contracts/src").join(source), src.join(source))?;
         }
@@ -1226,17 +1230,7 @@ pub(crate) fn runtime(sources: &Sources, quartic: bool) -> io::Result<String> {
     )
     .unwrap();
     fs::write(generated.join(profile(RUNTIME)), format!("{out}}}\n"))?;
-    for (name, constant) in [
-        ("QuorumTranscriptAndFri", "TRANSCRIPT_HASH"),
-        ("QuorumWrapBinding", "WRAP_BINDING_HASH"),
-        ("QuorumWrapAirEval", "WRAP_AIR_HASH"),
-        (REC, "REC_HASH"),
-        (FOLD, "FOLD_HASH"),
-    ]
-    .into_iter()
-    .chain(quartic.then_some(("QuorumWindowEval", "WINDOW_EVAL_HASH")))
-    {
-        let name = profile(name);
+    let inspect = |name: &str| -> io::Result<String> {
         let result = Command::new("forge")
             .current_dir(&scratch.0)
             .env("FOUNDRY_CONFIG", "foundry.toml")
@@ -1246,7 +1240,7 @@ pub(crate) fn runtime(sources: &Sources, quartic: bool) -> io::Result<String> {
                 "--root",
                 ".",
                 "--offline",
-                &name,
+                name,
                 "deployedBytecode",
             ])
             .output()
@@ -1271,15 +1265,43 @@ pub(crate) fn runtime(sources: &Sources, quartic: bool) -> io::Result<String> {
             .map(|i| u8::from_str_radix(&bytecode[i..i + 2], 16))
             .collect::<Result<Vec<_>, _>>()
             .map_err(io::Error::other)?;
+        Ok(hex(&keccak256(&bytes)))
+    };
+    for (name, constant) in [
+        ("QuorumTranscriptAndFri", "TRANSCRIPT_HASH"),
+        ("QuorumWrapBinding", "WRAP_BINDING_HASH"),
+        ("QuorumWrapAirEval", "WRAP_AIR_HASH"),
+        (REC, "REC_HASH"),
+        (FOLD, "FOLD_HASH"),
+    ]
+    .into_iter()
+    .chain(quartic.then_some(("QuorumWindowEval", "WINDOW_EVAL_HASH")))
+    {
+        let name = profile(name);
         writeln!(
             out,
             "    bytes32 internal constant {constant} = 0x{};",
-            hex(&keccak256(&bytes))
+            inspect(&name)?
         )
         .unwrap();
     }
     out.push_str("}\n");
-    Ok(out)
+    sources.push((
+        if quartic {
+            "QuorumFp4Runtime.sol"
+        } else {
+            RUNTIME
+        },
+        out,
+    ));
+    if quartic {
+        let hash = inspect("QuorumCompact128V2TranscriptAndFri")?;
+        sources.push((
+            "QuorumCompact128V2Runtime.sol",
+            format!("{HEADER}library QuorumCompact128V2Runtime {{\n    bytes32 internal constant TRANSCRIPT_HASH = 0x{hash};\n}}\n"),
+        ));
+    }
+    Ok(())
 }
 
 /// Generate the evaluator sources and deployed runtime pins using local Foundry
@@ -1289,7 +1311,7 @@ pub fn generate(dir: &Path, check: bool) -> io::Result<()> {
     if check {
         output(dir, &sources, true)?;
     }
-    sources.push((RUNTIME, runtime(&sources, false)?));
+    runtime(&mut sources, false)?;
     if !check {
         let quorum = quorum_dir()?;
         dependencies(&quorum, &quorum.join("target/solidity-deps"))?;

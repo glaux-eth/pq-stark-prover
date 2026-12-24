@@ -7,10 +7,13 @@ interface BenchVm {
     function exists(string calldata path) external view returns (bool);
     function getCode(string calldata artifact) external view returns (bytes memory);
     function lastCallGas() external view returns (uint64, uint64, uint64, int64, uint64);
+    function parseBytes(string calldata text) external pure returns (bytes memory);
     function parseJsonBytes(string calldata json, string calldata key) external pure returns (bytes memory);
     function parseJsonBytes32(string calldata json, string calldata key) external pure returns (bytes32);
+    function parseUint(string calldata text) external pure returns (uint256);
     function readFile(string calldata path) external view returns (string memory);
     function readFileBinary(string calldata path) external view returns (bytes memory);
+    function split(string calldata text, string calldata delimiter) external pure returns (string[] memory);
     function toString(uint256 value) external pure returns (string memory);
     function toString(bytes32 value) external pure returns (string memory);
 }

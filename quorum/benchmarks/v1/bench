@@ -77,6 +77,10 @@ STAGED = {
         "quorum/examples/direct-lean-xmss/fixtures/quorum-2of3.bin",
         "it is committed, so restore it from the repository",
     ),
+    "falcon-512-real-quorum-vectors.txt": (
+        "crates/falcon-512/tests/vectors/real-quorum-vectors.txt",
+        "it is committed, so restore it from the repository",
+    ),
     "calendar-shrincs-fixtures.json": (
         "quorum/target/calendar-shrincs-fixtures.json",
         (

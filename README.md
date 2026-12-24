@@ -10,7 +10,7 @@ One Ethereum Mainnet demonstration transaction verified **128 `SLH-DSA-SHA2-128s
 
 ## Six-Scheme Comparison (`v0.9.0`)
 
-The repository includes six Goldilocks L0 STARK AIRs, six direct Solidity ERC-8569 suites and six STARK L2 Solidity verifiers. The verifier suites in the table compile with `via_ir = false`. On Prague and Osaka their runtimes are byte-identical, fit within EIP-170 (`<= 24,576 B`) and contain no `SLOAD`, `SSTORE` or `CLZ` opcodes. The SLH-DSA row and the direct `leanSPHINCS-160` figures use `v0.8.0` benchmarks. The other figures use `v0.9.0` benchmarks. `exec` is execution gas and `tx` is the EIP-7623 transaction total. `L2 Wire` gives the proof payload size before ABI framing and the signed RLP envelope. The Johnson bit counts are classical interactive proof bounds. [Full six-scheme comparison](docs/pq-signature-comparison.md)
+The repository includes six Goldilocks L0 STARK AIRs, six direct Solidity ERC-8569 suites and six STARK L2 Solidity verifiers. The verifier suites in the table compile with `via_ir = false`. On Prague and Osaka their runtimes are byte-identical, fit within EIP-170 (`<= 24,576 B`) and contain no `SLOAD`, `SSTORE` or `CLZ` opcodes. The SLH-DSA row and the direct `leanSPHINCS-160` figures use `v0.8.0` benchmarks. The direct `Falcon-512`, `Calendar-SHRINCS` and `leanXMSS` figures use `v1.0.0` benchmarks. The remaining figures use `v0.9.0` benchmarks. `exec` is execution gas and `tx` is the EIP-7623 transaction total. `L2 Wire` gives the proof payload size before ABI framing and the signed RLP envelope. The Johnson bit counts are classical interactive proof bounds. [Full six-scheme comparison](docs/pq-signature-comparison.md)
 
 | Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (Prague == Osaka) | L2 Wire (B) |
 | --- | --- | --- | --- | ---: |
@@ -27,6 +27,24 @@ The repository includes six Goldilocks L0 STARK AIRs, six direct Solidity ERC-85
 - **`Calendar-SHRINCS` is experimental.** The stateful fast path (`0x01`) consumes one-time WOTS+C leaves. It requires durable write-before-sign storage, exclusive per-replica ownership and monotonic time. After a crash or untrusted restore, quarantine the epoch and use the stateless `leanSPHINCS-160` fallback (`0x02`).
 - **`leanXMSS` is stateful and has no stateless fallback.** The Goldilocks Poseidon2-W12 profile has yet to be checked against upstream EIP-8310 vectors. Seed or backup restores and VM rewinds can replay epochs. Reusing a one-time leaf or epoch in either scheme breaks unforgeability. The STARK proof and stateless on-chain verification cannot detect off-chain rollback.
 - **Merge Tree L2 hardening.** `MergeTreeL2Verifier` rejects Smoke keys at construction (`InsufficientSecurityBits()`) and checks canonical Goldilocks child keys. CI checks the committed `C16`–`C16384` `.vk` files.
+
+### Prover hardware and latency expectations
+
+Direct on-chain verification requires no prover. Use **multi-core server or CI hardware** for CPU- and memory-intensive recursive STARK proving (`L0 -> L1 -> L2`). The runs below used an 8-core Apple Silicon laptop (`16 GiB` RAM, Darwin `arm64`, Rust release builds). The solo `leanXMSS` run completed a `C16` proof with `16` distinct keys in `237.3 s`.
+
+| Scheme / workload | Run mode | Active keys | L0 time | Run wall time | CPU time | Peak RSS | Outcome |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `leanXMSS` (`H = 32`, `C16`) | Solo | `16` distinct | `8.65 s` | `237.3 s` (`L1 178.1 s`, `L2 34.9 s`) | `1,114.5 s` | `1.73 GiB` | Completed through `L2` |
+| `ML-DSA-65` (recursive) | Sequential, `600 s` cap | `2` distinct | `76.0 s` (`38.3 s` + `37.7 s`) | `600.6 s` | `3,310.6 s` | `2.61 GiB` | Timed out after `L1a` preprocessing (`35.6 s`) |
+| `Calendar-SHRINCS` (recursive) | Sequential, `600 s` cap | `2` distinct | `194.3 s` | `600.3 s` | `2,913.7 s` | `2.10 GiB` | Timed out before `L1` finished |
+| `Falcon-512` (recursive) | Overlapping host workloads, `535 s` budget | `2` distinct | `438.1 s` (`3.5 s` setup) | `535.1 s` | `1,197.3 s` | `998.6 MiB` | Stopped before `L1` finished |
+| `leanSPHINCS-160` (`L0` bridge only) | Solo | `1` | `183.8 s` | `184.2 s` | `648.2 s` | `2.33 GiB` | Completed the `L0` bridge |
+| `SLH-DSA-SHA2-128s` (`quorum-prover`) | Overlapping host workloads, `280 s` budget | `1` | Incomplete | `280.1 s` | `600.3 s` | `1.73 GiB` | Stopped during `L0` |
+
+- The `600 s` cap covered the full `ML-DSA-65` and `Calendar-SHRINCS` runs, including `L0`. Wall time for incomplete runs is the elapsed time at timeout or early stop. Full sequential laptop timings for `Falcon-512` and `SLH-DSA-SHA2-128s` remain unmeasured.
+- In isolated single-key `L0` micro-benchmarks on the same host, without recursive `L1` folding constraints, median times were `1.41 s` for `Falcon-512` (`38.7 MiB` peak RSS) and `5.32 s` for `ML-DSA-65` (`141.4 MiB` peak RSS).
+- The `leanXMSS` `8.65 s` `L0` measurement comes from the solo `C16` run above. The `18.81 s` figure in the six-scheme comparison comes from an earlier benchmark.
+- Peak RSS uses `1,024`-based units (`1 GiB = 1,073,741,824 B`). The separate `SLH-DSA` `--repeat` batch benchmark [below](#off-chain-prover-performance--reproducibility) reuses one `L0` and one `L1a` proof and does not measure distinct-key quorum proving.
 
 ## Live on Ethereum Mainnet
 
@@ -68,7 +86,7 @@ See the deployment records and replay commands for the signed transaction size a
 
 ### Zero-DKG STARK Quorum
 
-Each member generates an independent key and signs the same action digest. A coordinator combines the approvals into one proof for rollup security councils or Safe/Zodiac integrations. The [four-layer STARK](quorum/README.md#four-layer-recursive-stark) checks each signature, verifies roster membership and counts each signer once. A `t-of-N` policy counts signers or sums their weights. No distributed key generation (DKG) is required. In the raw `SLH-DSA-SHA2-128s` model, **17 signers** exceed Geth's **128 KiB** transaction pool cap and **18 signers** exceed EIP-7825's **16.78M gas** cap per transaction. The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Raw cost model and limits](quorum/docs/security-council-profiles.md#modeled-transactions) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
+Each member generates an independent key and signs the same action digest. A coordinator combines the approvals into one proof for rollup security councils or Safe/Zodiac integrations. The [four-layer STARK](quorum/README.md#four-layer-recursive-stark) checks each signature, verifies roster membership and counts each signer once. A `t-of-N` policy counts signers or sums their weights. No distributed key generation (DKG) is required. In the raw `SLH-DSA-SHA2-128s` model, **17 signers** exceed Geth's **128 KiB** transaction pool cap and **18 signers** exceed EIP-7825's **16.78M gas** cap per transaction. The blinded EVM quorum integrates through `IQuorumVerifier` (draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400), ERC-165 ID `0xcf61b5e4`). [Raw cost model and limits](quorum/docs/security-council-profiles.md#modeled-transactions) · [Ethereum Magicians #30833](https://ethereum-magicians.org/t/erc-8569-threshold-quorum-verifiers/30833) · [ethresear.ch #26464 (v0.4.0 figures)](https://ethresear.ch/t/zero-dkg-hash-only-post-quantum-threshold-quorums-on-todays-evm-4-69m-gas-t-5-break-even/26464)
 
 Rust and Foundry verified the same blinded two-approval proof at capacity 16 under program ID `keccak256("glaux.quorum.stark.zk.v1")`. The Foundry controller test executed the action, rejected replay and checked rollback on target failure. The break-even model uses the historical `v0.5.1` gas baseline and holds the capacity-16 proof cost fixed as the threshold varies. The table covers on-chain costs for that fixture. See the quorum README for the current controller measurements. [Quorum gas](quorum/README.md#proof-and-transaction-size) · [Quorum tests and reproduction](quorum/README.md#offline-reproduction)
 
@@ -212,7 +230,7 @@ The frozen `v0.3.1` core verifier checks four-layer (`L0 -> L1a -> L1b -> L2`) r
 
 ### Off-chain prover performance & reproducibility
 
-The `--repeat` benchmark pads **one signature** to each capacity. It reuses one `L0` proof and one `L1a` proof, then proves and verifies `L1b` and `L2` at full capacity. **Full-batch proving benchmarks with distinct keys remain open.** The timings and peak RAM below cover only `--repeat`.
+The `--repeat` benchmark pads **one signature** to each capacity. It reuses one `L0` proof and one `L1a` proof, then proves and verifies `L1b` and `L2` at full capacity. **Full-batch `SLH-DSA` proving benchmarks with distinct keys remain open.** The timings and peak RAM below cover only `--repeat`. See [prover hardware and latency expectations](#prover-hardware-and-latency-expectations) for the other laptop runs and the server and CI recommendation.
 
 Wall time includes setup and native verification on an 8-core Apple M1 Pro (16 GiB RAM, macOS arm64, Rust 1.100.1).
 

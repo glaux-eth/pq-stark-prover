@@ -40,6 +40,7 @@ and testnets only. They report identical Prague and Osaka runtimes
 (`<= 24,576 B`, `0 CLZ`, `0` storage). All six direct suites and all six STARK L2 suites
 are in-tree. [Six-scheme comparison](../docs/pq-signature-comparison.md)
 
+The direct `Falcon-512`, `Calendar-SHRINCS` and `leanXMSS` figures use `v1.0.0` benchmarks.
 Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas (`tx`),
 and `bits` are classical Johnson soundness bits. `L2 Wire` is the proof payload alone,
 before ABI framing and the RLP envelope. The reported L2 transaction gas is below
@@ -52,8 +53,6 @@ Osaka's `16.78M` cap. Each wire proof alone exceeds Geth's default `128 KiB`
   backup on a second device, or rewinding a VM snapshot, replays epochs.
 - For both stateful paths, reusing a one-time leaf or epoch breaks unforgeability, and
   stateless on-chain verification cannot detect off-chain state rollback.
-- The `Calendar-SHRINCS` and `leanXMSS` direct figures are execution gas only; no
-  transaction total was logged.
 
 | Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (Prague == Osaka) | L2 Wire (B) |
 | --- | --- | --- | --- | ---: |
@@ -61,8 +60,8 @@ Osaka's `16.78M` cap. Each wire proof alone exceeds Geth's default `128 KiB`
 | `leanSPHINCS-160` (`0x02`) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` bits) | `138,483` |
 | `Falcon-512` (`0x03`, Round-3) | none | `892k` / `1.68M` exec (`943k` / `1.76M` tx, distinct Round-3 keys, `v1.0.0` fixtures) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` bits) | `171,536` |
 | `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` bits, 4 distinct signers) | `138,911` |
-| `Calendar-SHRINCS` (`0x05`) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
-| `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
+| `Calendar-SHRINCS` (`0x05`) | **experimental**, **stateful fast** / stateless fallback | `109k` / `212k` fast exec (`172k` / `316k` tx); `217k` / `430k` fallback exec (`354k` / `680k` tx) | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
+| `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `7.49M` / `14.97M` exec (`7.55M` / `15.08M` tx; projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
 
 SLH-DSA Single-Statement L2 uses repeated inactive witnesses. LeanSPHINCS-160 uses one
 active approval and repeated inactive witnesses. Falcon-512 uses one Round-3 KAT
@@ -123,6 +122,16 @@ The last two JSON fields support external checks. Every digest is `0x` followed 
 cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover -- \
   bench --preset 9-of-12 --json
 ```
+
+### Prover hardware and latency expectations
+
+Direct on-chain verification requires no prover. Use **multi-core server or CI hardware** for recursive STARK proving (`L0 -> L1 -> L2`). On an 8-core Apple Silicon laptop (`16 GiB` RAM, Darwin `arm64`, Rust release builds), the solo `leanXMSS` run (`H = 32`, `C16`, `16` distinct keys) finished end-to-end in `237.3 s` (`L0 8.65 s`, `L1 178.1 s`, `L2 34.9 s`, `1,114.5 s` CPU, `1.73 GiB` peak RSS).
+
+Two sequential runs timed out under a `600 s` wall-time cap that included `L0`. `ML-DSA-65` used `2` distinct keys (`L0 76.0 s`, `L1a` preprocessing `35.6 s`, `2.61 GiB` peak RSS). `Calendar-SHRINCS` also used `2` distinct keys (`L0 194.3 s`, `2.10 GiB` peak RSS).
+
+With overlapping workloads on the same host, `Falcon-512` (`2` distinct keys, `L0 438.1 s`, `998.6 MiB` peak RSS) was stopped at `535.1 s` before `L1` finished. `SLH-DSA-SHA2-128s` (`quorum-prover`, `1` key, `1.73 GiB` peak RSS) was stopped at `280.1 s` during `L0`.
+
+The solo `leanSPHINCS-160` single-key run covered only the `L0` bridge and took `183.8 s` (`184.2 s` wall, `2.33 GiB` peak RSS). In isolated single-key `L0` micro-benchmarks without `L1` folding constraints, median times were `1.41 s` for `Falcon-512` (`38.7 MiB` peak RSS) and `5.32 s` for `ML-DSA-65` (`141.4 MiB` peak RSS). See the [full hardware and timing table](../README.md#prover-hardware-and-latency-expectations) in the repository README.
 
 ## Architecture
 
