@@ -18,67 +18,17 @@ interface FalconVm {
     function split(string calldata text, string calldata delimiter) external pure returns (string[] memory);
 }
 
-/// @dev Slow scalar reference for hash-to-point, written independently of the verifier, and a signer for WEAK keys.
-///      The public key h = 23 * X^shift has an obvious short basis: rounding each challenge coefficient to a multiple
-///      of 23 gives |s1| <= 11 and |s2| <= 267. ANYONE CAN SIGN FOR THESE KEYS. They exist because the KAT secret keys
-///      are unavailable, so no KAT can sign an action digest. Signatures are valid under the real verification
-///      equation, and their expected payload length (about 4,900 bits) matches genuine Falcon-512 signatures.
-library WeakFalcon512 {
+/// @dev Independent scalar SHAKE256 reference for the KAT permutation counts.
+library FalconHashReference {
     uint256 internal constant Q = 12289;
-    uint256 internal constant G = 23;
     uint256 internal constant RATE = 136;
 
-    function publicKey(uint256 shift) internal pure returns (bytes memory pk) {
-        require(shift < 512, "shift");
-        pk = new bytes(897);
-        pk[0] = 0x09;
-        for (uint256 i; i < 14; ++i) {
-            if ((G >> (13 - i)) & 1 == 1) _setBit(pk, 8 + 14 * shift + i);
+    function permutationsFor(bytes memory sig, bytes memory message) internal pure returns (uint256 permutations) {
+        bytes memory nonce = new bytes(40);
+        for (uint256 i; i < nonce.length; ++i) {
+            nonce[i] = sig[1 + i];
         }
-    }
-
-    function sign(uint256 shift, bytes memory message, uint256 salt)
-        internal
-        pure
-        returns (bytes memory sig, uint256 permutations)
-    {
-        bytes memory nonce = abi.encodePacked(keccak256(abi.encode(shift, salt)), uint64(salt));
-        uint256[512] memory c;
-        permutations = hashToPoint(bytes.concat(nonce, message), c);
-        bytes memory payload = new bytes(625);
-        uint256 pos;
-        for (uint256 i; i < 512; ++i) {
-            pos = _encode(payload, pos, _coefficient(c, shift, i));
-        }
-        sig = bytes.concat(hex"39", nonce, payload);
-    }
-
-    /// @dev Coefficient i of X^-shift * round(c / 23) in the negacyclic ring.
-    function _coefficient(uint256[512] memory c, uint256 shift, uint256 i) private pure returns (int256) {
-        uint256 value = c[(i + shift) % 512];
-        int256 centered = value > 6144 ? int256(value) - int256(Q) : int256(value);
-        int256 rounded = (centered + (centered < 0 ? -int256(11) : int256(11))) / int256(G);
-        return i + shift < 512 ? rounded : -rounded;
-    }
-
-    /// @dev Appends sign, seven low bits, then the high part in unary. Reverts if the payload overflows.
-    function _encode(bytes memory payload, uint256 pos, int256 value) private pure returns (uint256) {
-        uint256 magnitude = uint256(value < 0 ? -value : value);
-        if (value < 0) _setBit(payload, pos);
-        for (uint256 i; i < 7; ++i) {
-            if ((magnitude >> (6 - i)) & 1 == 1) _setBit(payload, pos + 1 + i);
-        }
-        pos += 8 + magnitude / 128;
-        _setBit(payload, pos);
-        return pos + 1;
-    }
-
-    function _setBit(bytes memory data, uint256 pos) private pure {
-        data[pos / 8] = bytes1(uint8(data[pos / 8]) | uint8(0x80 >> (pos % 8)));
-    }
-
-    /// @dev Fills c from SHAKE256(input) and returns the number of permutations used.
-    function hashToPoint(bytes memory input, uint256[512] memory c) internal pure returns (uint256 permutations) {
+        bytes memory input = bytes.concat(nonce, message);
         bytes memory padded = bytes.concat(input, new bytes(RATE - input.length % RATE));
         padded[input.length] = 0x1f;
         padded[padded.length - 1] |= 0x80;
@@ -101,7 +51,7 @@ library WeakFalcon512 {
             }
             uint256 draw = (_byte(a, pos) << 8) | _byte(a, pos + 1);
             pos += 2;
-            if (draw < 5 * Q) c[count++] = draw % Q;
+            if (draw < 5 * Q) ++count;
         }
     }
 
@@ -166,6 +116,8 @@ library WeakFalcon512 {
 abstract contract Falcon512Fixture {
     FalconVm internal constant vm = FalconVm(address(uint160(uint256(keccak256("hevm cheat code")))));
     string internal constant VECTORS = "crates/falcon-512/tests/vectors/";
+    uint256 internal constant MEMBERS = 3;
+    uint256 internal constant QUORUM_SIGNATURES = 9;
     uint256 internal constant EIP170_LIMIT = 24_576;
     uint256 internal constant EIP7825_CAP = 16_777_216;
 
@@ -182,6 +134,17 @@ abstract contract Falcon512Fixture {
     }
 
     DirectFalcon512Verifier internal verifier;
+
+    /// @dev Three public keys, then (member, message, signature) for the quorum and sponge cases.
+    function _realVectors() internal view returns (string[] memory) {
+        return vm.split(vm.readFile(string.concat(VECTORS, "real-quorum-vectors.txt")), "\n");
+    }
+
+    function _coefficient(bytes memory pk, uint256 index) internal pure returns (uint256 value) {
+        for (uint256 pos = 14 * index; pos < 14 * index + 14; ++pos) {
+            value = (value << 1) | ((uint8(pk[1 + pos / 8]) >> (7 - pos % 8)) & 1);
+        }
+    }
 
     function _kat(uint256 row) internal view returns (Kat memory kat) {
         string[] memory fields = _fields("round3.txt", row);
@@ -415,29 +378,26 @@ contract DirectFalcon512VerifierTest is Falcon512Fixture {
     /// @dev The 40-byte nonce plus 96 or 232 message bytes fills one or two 136-byte blocks exactly. One byte less puts
     ///      both padding bits in the same byte.
     function testMatchesReferenceAcrossSpongeBoundaries() public view {
+        string[] memory vectors = _realVectors();
         uint256[9] memory lengths = [uint256(0), 1, 32, 95, 96, 97, 231, 232, 500];
         for (uint256 i; i < lengths.length; ++i) {
             bytes memory message = new bytes(lengths[i]);
             for (uint256 j; j < message.length; ++j) {
                 message[j] = bytes1(uint8(j * 151 + i + 1));
             }
-            // Different shifts exercise the negacyclic sign and different key positions.
-            uint256 shift = (i * 73) % 512;
-            (bytes memory sig,) = WeakFalcon512.sign(shift, message, i);
-            require(verifier.verify(WeakFalcon512.publicKey(shift), message, sig), "reference signature rejected");
-            require(!verifier.verify(WeakFalcon512.publicKey((shift + 1) % 512), message, sig), "wrong weak key");
+            string[] memory fields = vm.split(vectors[MEMBERS + QUORUM_SIGNATURES + i], " ");
+            uint256 member = vm.parseUint(fields[0]);
+            require(keccak256(message) == keccak256(vm.parseBytes(fields[1])), "boundary message");
+            bytes memory sig = vm.parseBytes(fields[2]);
+            require(verifier.verify(_hex(vectors[member]), message, sig), "reference signature rejected");
+            require(!verifier.verify(_hex(vectors[(member + 1) % MEMBERS]), message, sig), "wrong key");
         }
     }
 
     function testReferencePermutationCountMatchesKats() public view {
         for (uint256 row; row < 2; ++row) {
             Kat memory kat = _kat(row);
-            bytes memory input = new bytes(40);
-            for (uint256 i; i < 40; ++i) {
-                input[i] = kat.sig[1 + i];
-            }
-            uint256[512] memory c;
-            uint256 permutations = WeakFalcon512.hashToPoint(bytes.concat(input, kat.message), c);
+            uint256 permutations = FalconHashReference.permutationsFor(kat.sig, kat.message);
             require(permutations == (kat.draws + 67) / 68, "permutations");
         }
     }
@@ -488,12 +448,6 @@ contract DirectFalcon512VerifierTest is Falcon512Fixture {
         }
     }
 
-    function _coefficient(bytes memory pk, uint256 index) private pure returns (uint256 value) {
-        for (uint256 pos = 14 * index; pos < 14 * index + 14; ++pos) {
-            value = (value << 1) | ((uint8(pk[1 + pos / 8]) >> (7 - pos % 8)) & 1);
-        }
-    }
-
     function _setCoefficient(bytes memory pk, uint256 index, uint256 value) private pure {
         for (uint256 i; i < 14; ++i) {
             uint256 pos = 14 * index + i;
@@ -505,7 +459,6 @@ contract DirectFalcon512VerifierTest is Falcon512Fixture {
 }
 
 contract DirectFalcon512QuorumTest is Falcon512Fixture {
-    uint256 private constant MEMBERS = 3;
     uint256 private constant SIGNATURE_OFFSET = 1122;
     uint256 private constant RECORD_BYTES = 1788;
     bytes32 private constant ACTION_HASH = keccak256("example action hash");
@@ -513,12 +466,25 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
 
     DirectFalcon512QuorumErc8569Verifier private quorum;
     bytes32[256] private tree;
+    bytes[MEMBERS] private keys;
+    mapping(bytes32 digest => mapping(uint256 member => bytes)) private signatures;
 
     function setUp() public {
         verifier = new DirectFalcon512Verifier();
         quorum = new DirectFalcon512QuorumErc8569Verifier(verifier);
+        string[] memory vectors = _realVectors();
         for (uint256 i; i < MEMBERS; ++i) {
-            tree[128 + i] = keccak256(abi.encodePacked(bytes1(0), _key(i)));
+            keys[i] = _hex(vectors[i]);
+            tree[128 + i] = keccak256(abi.encodePacked(bytes1(0), keys[i]));
+        }
+        for (uint256 i; i < QUORUM_SIGNATURES; ++i) {
+            string[] memory fields = vm.split(vectors[MEMBERS + i], " ");
+            uint256 member = vm.parseUint(fields[0]);
+            bytes memory message = vm.parseBytes(fields[1]);
+            bytes memory sig = vm.parseBytes(fields[2]);
+            require(member < MEMBERS && message.length == 32 && sig.length == 666, "vector format");
+            require(signatures[bytes32(message)][member].length == 0, "duplicate vector");
+            signatures[bytes32(message)][member] = sig;
         }
         _buildTree();
     }
@@ -529,11 +495,6 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
         for (uint256 i = 127; i > 0; --i) {
             tree[i] = keccak256(abi.encode(tree[2 * i], tree[2 * i + 1]));
         }
-    }
-
-    /// @dev Weak test keys. See WeakFalcon512.
-    function _key(uint256 member) private pure returns (bytes memory) {
-        return WeakFalcon512.publicKey(101 * (member + 1));
     }
 
     function _policy(uint256 k) private pure returns (uint256) {
@@ -552,9 +513,9 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
 
     /// @dev Record for `member`'s key at roster position `index`, signing the k-of-n digest.
     function _record(uint256 index, uint256 member, uint256 k) private view returns (bytes memory) {
-        (bytes memory sig,) =
-            WeakFalcon512.sign(101 * (member + 1), abi.encodePacked(_digest(_policy(k))), 1000 * k + member);
-        return abi.encodePacked(uint8(index), _key(member), _path(index), sig);
+        bytes memory sig = signatures[_digest(_policy(k))][member];
+        require(sig.length == 666, "missing signature for roster and policy");
+        return abi.encodePacked(uint8(index), keys[member], _path(index), sig);
     }
 
     function _proof(uint256 first, uint256 second) private view returns (bytes memory) {
@@ -603,6 +564,33 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
 
     // ---------------------------------------------------------------- acceptance and signer set
 
+    function testDistinctDensePublicKeys() public view {
+        for (uint256 i; i < MEMBERS; ++i) {
+            bytes memory pk = keys[i];
+            require(pk.length == 897 && pk[0] == 0x09, "public key encoding");
+            for (uint256 j; j < i; ++j) {
+                require(keccak256(pk) != keccak256(keys[j]), "repeated public key");
+            }
+            uint256 nonzero;
+            for (uint256 j; j < 512; ++j) {
+                uint256 value = _coefficient(pk, j);
+                require(value < 12289, "noncanonical coefficient");
+                if (value != 0) ++nonzero;
+            }
+            require(nonzero >= 400, "sparse public key");
+        }
+    }
+
+    function testDirectVerificationOfQuorumSignatures() public view {
+        string[] memory vectors = _realVectors();
+        for (uint256 i; i < QUORUM_SIGNATURES; ++i) {
+            string[] memory fields = vm.split(vectors[MEMBERS + i], " ");
+            uint256 member = vm.parseUint(fields[0]);
+            bytes memory message = vm.parseBytes(fields[1]);
+            require(verifier.verify(keys[member], message, signatures[bytes32(message)][member]), "direct verification");
+        }
+    }
+
     function testAcceptsEveryPairOfThree() public view {
         require(_verify(2, _proof(0, 1)), "0 and 1");
         require(_verify(2, _proof(0, 2)), "0 and 2");
@@ -631,13 +619,14 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
         tree[128 + 5] = tree[128];
         _buildTree();
         require(_verify(1, bytes.concat(ACTION_HASH, _record(5, 0, 1))), "second enrollment is a member");
+        require(_verify(2, _proof(0, 1)), "distinct keys on duplicate roster");
         bytes memory proof = bytes.concat(ACTION_HASH, _record(0, 0, 2), _record(5, 0, 2));
         require(!_verify(2, proof), "one key counted twice");
     }
 
     function testRejectsNonmemberBeforeCallingVerifier() public {
-        // Member 3 signs correctly but is not enrolled. The first record is valid.
-        bytes memory proof = bytes.concat(ACTION_HASH, _record(0, 0, 2), _record(3, 3, 2));
+        // Member 2 signed this digest, but slot 3 is empty. The first record is valid.
+        bytes memory proof = bytes.concat(ACTION_HASH, _record(0, 0, 2), _record(3, 2, 2));
         vm.expectCall(address(verifier), abi.encodePacked(IFalcon512Verifier.verify.selector), 0);
         require(!_verify(2, proof), "outsider");
     }
@@ -744,16 +733,15 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
 
     // ---------------------------------------------------------------- gas
 
-    /// @dev Direct call with a weak-key signature, for comparison with the KAT measurement.
-    function testGasDirectOneSignatureWeakKey() public {
-        bytes memory message = abi.encodePacked(_digest(_policy(2)));
-        (bytes memory sig, uint256 permutations) = WeakFalcon512.sign(101, message, 2000);
-        bytes memory key = _key(0);
+    function testGasDirectOneSignatureQuorumMember() public {
+        bytes32 digest = _digest(_policy(2));
+        bytes memory message = abi.encodePacked(digest);
+        bytes memory sig = signatures[digest][0];
+        bytes memory key = keys[0];
         bool valid = verifier.verify(key, message, sig);
         uint256 used = _lastExecution();
-        require(valid, "weak signature rejected");
-        emit log_named_uint("SHAKE256 permutations", permutations);
-        _report("direct 1-sig, weak key", used, abi.encodeCall(verifier.verify, (key, message, sig)));
+        require(valid, "member signature rejected");
+        _report("direct 1-sig, member 0", used, abi.encodeCall(verifier.verify, (key, message, sig)));
     }
 
     function testGasQuorumOneOfThree() public {
@@ -761,11 +749,6 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
     }
 
     function testGasQuorumTwoOfThree() public {
-        for (uint256 member; member < 2; ++member) {
-            (, uint256 permutations) =
-                WeakFalcon512.sign(101 * (member + 1), abi.encodePacked(_digest(_policy(2))), 2000 + member);
-            emit log_named_uint("SHAKE256 permutations", permutations);
-        }
         _measure("quorum 2-of-3", 2, _proof(0, 1));
     }
 
@@ -779,5 +762,11 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
         require(valid, "quorum rejected");
         emit log_named_uint(string.concat(name, " proof bytes"), proof.length);
         _report(name, used, abi.encodeCall(quorum.verifyQuorum, (root, digest, policy, proof)));
+        for (uint256 i; i < k; ++i) {
+            uint256 member = uint8(proof[32 + i * RECORD_BYTES]);
+            uint256 permutations =
+                FalconHashReference.permutationsFor(signatures[digest][member], abi.encodePacked(digest));
+            emit log_named_uint("SHAKE256 permutations", permutations);
+        }
     }
 }

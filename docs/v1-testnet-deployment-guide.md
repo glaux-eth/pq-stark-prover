@@ -285,6 +285,17 @@ python3 scripts/deploy_v1_testnet_verifiers.py verify-manifest \
   --allow-mainnet-dry-run
 ```
 
+## 4. Generate Local Build Pins (`--local-build-manifest`)
+
+Immutables depend on CREATE addresses: pass the live deployer's public address and first nonce (consecutive deployments, no key needed), plus `--calendar-domain-hash` for Calendar-SHRINCS plans.
+
+```sh
+python3 scripts/generate_v1_local_pins.py plan-replay --plan deployment-plan-sepolia.json --sender "$DEPLOYER_ADDRESS" --start-nonce "$FIRST_NONCE" --calendar-domain-hash "$DOMAIN_HASH" --format sh --out replay.sh
+anvil --chain-id 11155111  # second terminal; then, from the repository root:
+sh replay.sh
+python3 scripts/generate_v1_local_pins.py collect-local --plan deployment-plan-sepolia.json --sender "$DEPLOYER_ADDRESS" --start-nonce "$FIRST_NONCE" --check-against-live manifest-sepolia.json --out runtime-pins.json
+```
+
 ## Running the Test Suite
 
 ```sh

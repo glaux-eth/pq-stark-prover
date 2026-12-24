@@ -655,8 +655,10 @@ def markdown(data: dict) -> str:
         "",
         f"Limit {TX_LIMIT:,} B RLP. Wire = tight worst case. RLP = max over Safe/controller and fixed/widened.",
         "",
-        "| Candidate | L2 (n, B, q, g) | Digest | Bits C16 / C64 / C128 | Wire tight | Wire expected "
-        "| Max RLP | Schedule C16/C64/C128 | Meets C16/C64/C128 |",
+        (
+            "| Candidate | L2 (n, B, q, g) | Digest | Bits C16 / C64 / C128 | Wire tight | Wire expected "
+            "| Max RLP | Schedule C16/C64/C128 | Meets C16/C64/C128 |"
+        ),
         "| --- | --- | ---: | --- | ---: | ---: | ---: | --- | --- |",
     ]
     for c in data["candidates"]:
@@ -675,8 +677,10 @@ def markdown(data: dict) -> str:
     lines += [
         "",
         f"Frozen-core Fp4 spec transaction at q = 24: {data['fp4_spec_baseline_tx']:,} B.",
-        f"Projected Fp4 L1a verifier rows: {rows['l1a_with_quorum_rows']:,} / {rows['l1a_limit']:,}; "
-        f"L1b: {rows['l1b_with_quorum_rows']:,} / {rows['l1b_limit']:,}.",
+        (
+            f"Projected Fp4 L1a verifier rows: {rows['l1a_with_quorum_rows']:,} / {rows['l1a_limit']:,}; "
+            f"L1b: {rows['l1b_with_quorum_rows']:,} / {rows['l1b_limit']:,}."
+        ),
         "",
         "| Candidate | Safe calldata | 16 gas/B | KECCAK256 opcode gas | Keccak-f perms | Fp4 fold gas |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
