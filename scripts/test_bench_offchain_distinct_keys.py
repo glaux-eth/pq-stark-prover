@@ -547,9 +547,16 @@ class ProverOutputTests(unittest.TestCase):
             good_cal.replace("path=fast", "path=fallback"),
             good_cal.replace("bytes=2853912", "bytes=0"),
             good_cal + "extra",
+            good_cal + " extra=1",
             "x" + good_cal,
+            good_cal.replace(" rows=", "  rows="),
+            good_cal.replace("rows=16384", "rows=016384"),
+            good_cal.replace("aux=0", "aux=1"),
             good_cal.replace("setup_ms=123.456", "setup_ms=NaN"),
+            good_cal.replace("setup_ms=123.456", "setup_ms=123"),
+            good_cal.replace("prove_ms=34867.123", "prove_ms=34867.12"),
             good_cal.replace("verify_ms=24.635", "verify_ms=-1.0"),
+            good_cal.replace("verify_ms=24.635", "verify_ms=24.6350"),
             good_cal.replace("prove_ms=34867.123", "prove_s=34.867"),
             good_cal.replace("shifted=10 ", ""),
             falcon_line,
@@ -565,11 +572,19 @@ class ProverOutputTests(unittest.TestCase):
         bad_xmss = (
             good_xmss.replace("bytes=480832", "bytes=0"),
             good_xmss.replace("johnson_bits=143.51", "johnson_bits=NaN"),
+            good_xmss.replace("johnson_bits=143.51", "johnson_bits=143.510"),
             good_xmss + "extra",
+            good_xmss + " extra=1",
             "x" + good_xmss,
+            good_xmss.replace(" main=", "\tmain="),
+            good_xmss.replace("rows=256", "rows=２56"),
+            good_xmss.replace("aux=0", "aux=1"),
             good_xmss.replace("setup_ms=12.345", "setup_ms=inf"),
+            good_xmss.replace("setup_ms=12.345", "setup_ms=12.34"),
             good_xmss.replace("prove_ms=219.543", "prove_ms=-5.0"),
+            good_xmss.replace("prove_ms=219.543", "prove_ms=219"),
             good_xmss.replace("prove_ms=219.543", "prove_s=0.219"),
+            good_xmss.replace("verify_ms=3.478", "verify_ms=3.4780"),
             good_xmss.replace("next=8 ", ""),
             falcon_line,
             good_cal,
@@ -581,10 +596,12 @@ class ProverOutputTests(unittest.TestCase):
             ):
                 bench.parse_lean_xmss(text, "", None)
 
-        # Leading whitespace and trailing test runner lines are still accepted.
-        report_cal = bench.parse_calendar_shrincs(f"  {good_cal}\ntest ok\n", "", None)
+        # Libtest can print a prefix before the measurement and other lines after it.
+        report_cal = bench.parse_calendar_shrincs(
+            f"test tests::measured_fast_proof ... {good_cal}\nok\n", "", None
+        )
         self.assertEqual((report_cal.slot_count, report_cal.l0_proof_bytes), (1, 2_853_912))
-        report_xmss = bench.parse_lean_xmss(f"  {good_xmss}\ntest ok\n", "", None)
+        report_xmss = bench.parse_lean_xmss(f"  {good_xmss}\r\ntest ok\r\n", "", None)
         self.assertEqual((report_xmss.slot_count, report_xmss.l0_proof_bytes), (1, 480_832))
 
 

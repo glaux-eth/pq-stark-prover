@@ -461,16 +461,25 @@ parse_falcon = l0_test_parser(
 parse_ml_dsa = l0_test_parser(
     r" prove=" + DURATION + r" verifier_setup=\S+ verify=\S+ bytes=(?P<bytes>\d+)"
 )
+
+# Match the fields printed by the measured Rust tests, including their decimal precision.
+UNPADDED_UINT = r"(?:0|[1-9][0-9]*)"
+FIXED_MILLIS = rf"{UNPADDED_UINT}\.[0-9]{{3}}"
+RUST_SUMMARY_END = r"(?=[ \t]*(?:\r?\n|\Z))"
+
 parse_calendar_shrincs = l0_test_parser(
-    r"(?<!\S)path=fast rows=\d+ slots=\d+ permutations=\d+ main=\d+ fixed=\d+ aux=0 "
-    r"shifted=\d+ constraints=\d+ degree=\d+ setup_ms=\d+(?:\.\d+)? "
-    r"prove_(?P<unit>ms)=" + NUMBER + r" verify_ms=\d+(?:\.\d+)? "
-    r"bytes=(?P<bytes>[1-9]\d*)(?!\S)"
+    rf"(?<!\S)path=fast rows={UNPADDED_UINT} slots={UNPADDED_UINT} "
+    rf"permutations={UNPADDED_UINT} main={UNPADDED_UINT} fixed={UNPADDED_UINT} aux=0 "
+    rf"shifted={UNPADDED_UINT} constraints={UNPADDED_UINT} degree={UNPADDED_UINT} "
+    rf"setup_ms={FIXED_MILLIS} prove_(?P<unit>ms)=(?P<value>{FIXED_MILLIS}) "
+    rf"verify_ms={FIXED_MILLIS} bytes=(?P<bytes>[1-9][0-9]*){RUST_SUMMARY_END}"
 )
 parse_lean_xmss = l0_test_parser(
-    r"(?<!\S)rows=\d+ main=\d+ fixed=\d+ aux=0 next=\d+ constraints=\d+ degree=\d+ "
-    r"setup_ms=\d+(?:\.\d+)? prove_(?P<unit>ms)=" + NUMBER + r" verify_ms=\d+(?:\.\d+)? "
-    r"bytes=(?P<bytes>[1-9]\d*) johnson_bits=\d+(?:\.\d+)?(?!\S)"
+    rf"(?<!\S)rows={UNPADDED_UINT} main={UNPADDED_UINT} fixed={UNPADDED_UINT} aux=0 "
+    rf"next={UNPADDED_UINT} constraints={UNPADDED_UINT} degree={UNPADDED_UINT} "
+    rf"setup_ms={FIXED_MILLIS} prove_(?P<unit>ms)=(?P<value>{FIXED_MILLIS}) "
+    rf"verify_ms={FIXED_MILLIS} bytes=(?P<bytes>[1-9][0-9]*) "
+    rf"johnson_bits={UNPADDED_UINT}\.[0-9]{{2}}{RUST_SUMMARY_END}"
 )
 
 
