@@ -278,7 +278,7 @@ contract QuorumCompact128V2VerifierTest is QuorumTestBase {
         }
         require(!verifier.verifyQuorumProof(sh, policy, bytes.concat(proof, hex"00")), "trailing");
         uint256 length = proof.length;
-        uint256[9] memory cuts = [
+        uint256[10] memory cuts = [
             OUTER,
             OUTER + 40,
             OUTER + V.OOD_START,
@@ -286,6 +286,7 @@ contract QuorumCompact128V2VerifierTest is QuorumTestBase {
             OUTER + V.FINAL_START,
             OUTER + V.NONCE,
             OUTER + V.HEADER_BYTES,
+            OUTER + V.HEADER_BYTES + V.QUERIES * 680 + 40, // first main sibling
             OUTER + joint,
             length
         ];

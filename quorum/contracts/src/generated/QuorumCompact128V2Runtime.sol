@@ -2,5 +2,5 @@
 pragma solidity =0.8.30;
 
 library QuorumCompact128V2Runtime {
-    bytes32 internal constant TRANSCRIPT_HASH = 0xe99500b23e0ddab4f0d4920cadec1961f5b867fe1eb9ca6a8024220385be034a;
+    bytes32 internal constant TRANSCRIPT_HASH = 0x634fb0d6cdb1a1b1823f69ef9c52ffe0cb9ab023a0c8fc3acb779f5140a943cd;
 }

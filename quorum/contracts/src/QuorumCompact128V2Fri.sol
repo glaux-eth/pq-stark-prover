@@ -62,7 +62,6 @@ library QuorumCompact128V2Fri {
     }
 
     function _fold4Ptr(uint256 at, uint256 ratio) private pure returns (uint256 acc) {
-        uint256 scratch;
         assembly ("memory-safe") {
             // omega4^-1 = -2^48. Biases avoid unsigned wrap for any 64-bit limb and vanish mod P.
             function lane(dst, src) {
@@ -80,13 +79,6 @@ library QuorumCompact128V2Fri {
                 mstore(add(dst, 128), sub(add(k, h), l))
                 mstore(add(dst, 384), sub(add(k, l), h))
             }
-            scratch := mload(64)
-            lane(scratch, at)
-            lane(add(scratch, 32), add(at, 8))
-            lane(add(scratch, 64), add(at, 16))
-            lane(add(scratch, 96), add(at, 24))
-        }
-        assembly ("memory-safe") {
             function horner(ptr, z) -> result {
                 let x := shr(192, z)
                 let y := and(shr(128, z), MASK)
@@ -120,6 +112,11 @@ library QuorumCompact128V2Fri {
                     or(shl(64, mulmod(c, INV4, P)), mulmod(d, INV4, P))
                 )
             }
+            let scratch := mload(64)
+            lane(scratch, at)
+            lane(add(scratch, 32), add(at, 8))
+            lane(add(scratch, 64), add(at, 16))
+            lane(add(scratch, 96), add(at, 24))
             acc := horner(scratch, ratio)
         }
     }
@@ -816,8 +813,9 @@ library QuorumCompact128V2Fri {
                 let lo := mload(add(i, 64))
                 // Each pair leaves the prefix at 0x80 for the next pair.
                 mstore8(0, 0x80)
-                let limit := sub(upper, mul(stride, 3))
-                if gt(limit, upper) { limit := 0 }
+                let extra := mul(stride, 3)
+                let limit := 0
+                if gt(upper, extra) { limit := sub(upper, extra) }
                 for {} lt(ptr, limit) {} {
                     switch and(id, 1)
                     case 0 {
@@ -904,7 +902,7 @@ library QuorumCompact128V2Fri {
                 mstore(add(i, 32), hi)
                 mstore(add(i, 64), lo)
             }
-            function independent(start, limit, n, ptr) -> remaining, next {
+            function independent(start, limit, n, ptr, proofEnd) -> remaining, next {
                 let separation := n
                 for { let i := add(start, 96) } lt(i, limit) { i := add(i, 96) } {
                     let delta := xor(mload(i), mload(sub(i, 96)))
@@ -918,17 +916,23 @@ library QuorumCompact128V2Fri {
                     remaining := shr(1, remaining)
                 }
                 next := add(ptr, span)
+                if gt(next, proofEnd) { leave }
                 for { let i := start } lt(i, limit) { i := add(i, 96) } {
                     chain(i, ptr, add(ptr, span), stride)
                     ptr := add(ptr, 40)
                 }
             }
+            function sibling(dst, ptr, proofEnd) -> next {
+                next := add(ptr, 40)
+                if iszero(gt(next, proofEnd)) { calldatacopy(dst, ptr, 40) }
+            }
             let free := mload(64)
             mstore8(1, 2)
             let base := add(nodes, 32)
             let end := add(base, mload(nodes))
-            size, cursor := independent(base, end, size, add(cursor, proof.offset))
-            for {} gt(size, 1) { size := shr(1, size) } {
+            let proofEnd := add(proof.offset, proof.length)
+            size, cursor := independent(base, end, size, add(cursor, proof.offset), proofEnd)
+            for {} and(gt(size, 1), iszero(gt(cursor, proofEnd))) { size := shr(1, size) } {
                 let dest := base
                 for { let src := base } lt(src, end) {} {
                     let id := mload(src)
@@ -938,24 +942,25 @@ library QuorumCompact128V2Fri {
                         mstore(2, mload(add(src, 32)))
                         mstore(34, mload(add(src, 64)))
                         src := add(src, 96)
-                        switch and(lt(src, end), eq(mload(src), add(id, 1)))
+                        let paired := 0
+                        if lt(src, end) { paired := eq(mload(src), add(id, 1)) }
+                        switch paired
                         case 1 {
                             mstore(42, mload(add(src, 32)))
                             mstore(74, mload(add(src, 64)))
                             src := add(src, 96)
                         }
                         default {
-                            calldatacopy(42, cursor, 40)
-                            cursor := add(cursor, 40)
+                            cursor := sibling(42, cursor, proofEnd)
                         }
                     }
                     default {
-                        calldatacopy(2, cursor, 40)
-                        cursor := add(cursor, 40)
+                        cursor := sibling(2, cursor, proofEnd)
                         mstore(42, mload(add(src, 32)))
                         mstore(74, mload(add(src, 64)))
                         src := add(src, 96)
                     }
+                    if gt(cursor, proofEnd) { break }
                     mstore(dest, shr(1, id))
                     mstore(add(dest, 32), keccak256(0, 82))
                     mstore8(0, 0x81)
@@ -972,7 +977,7 @@ library QuorumCompact128V2Fri {
                     eq(mload(add(base, 32)), calldataload(root)),
                     eq(shr(192, mload(add(base, 64))), shr(192, calldataload(add(root, 32))))
                 ),
-                iszero(gt(cursor, add(proof.offset, proof.length)))
+                iszero(gt(cursor, proofEnd))
             ) { result := sub(cursor, proof.offset) }
         }
     }
