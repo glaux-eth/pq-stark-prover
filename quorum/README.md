@@ -70,7 +70,7 @@ cannot use the public mempool.
 
 The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.
 
-The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for the cubic `Fp3` quorum baseline (unchanged from `v0.5.1`). In `v0.8.0`, the parallel standalone quartic (`Fp4`) prover and 6-helper verifier live alongside it; see [`docs/fp4-wire.md`](docs/fp4-wire.md) for `Fp4` geometry, runtime hashes and C16 test-domain gas caveats.
+The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for the cubic `Fp3` quorum baseline (the table below holds the `v0.5.1` modeling baseline fixed). In `v0.8.0`, the parallel standalone quartic (`Fp4`) prover and 6-helper verifier live alongside it; see [`docs/fp4-wire.md`](docs/fp4-wire.md) for `Fp4` geometry, runtime hashes and C16 test-domain gas caveats.
 
 | Operation | Gas |
 | --- | ---: |
@@ -78,6 +78,8 @@ The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](
 | `ZeroDkgQuorumController.execute` including verification and target call | 3,224,648 |
 | Fixture transaction with 1,061 zero bytes and a 2,800 gas refund | 4,900,324 |
 | Worst-case transaction with all calldata priced as nonzero and no refund | 4,915,856 |
+
+On the current tree, `QuorumGasProfile.t.sol` and `QuorumFullE2E.t.sol` measure `3,090,127` verification gas (`−20,622` gas from the deferred-MOD Horner optimization) and `3,204,345` controller execution gas (`+319` gas from the `TargetHasNoCode()` check), giving `4,880,021` fixture / `4,895,553` worst-case transaction gas.
 
 The worst case for this fixture uses **29.3%** of the EIP-7825 gas cap. Holding the fixture cost fixed, the [comparison with raw SLH-DSA](docs/security-council-profiles.md#modeled-transactions) first favors the blinded proof at **`t* = 5`** for gas and **`t* = 14`** for calldata.
 

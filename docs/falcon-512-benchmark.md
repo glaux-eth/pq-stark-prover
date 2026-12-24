@@ -1,5 +1,7 @@
 # Falcon-512 verification and quorum costs
 
+> **Archival note (`v0.6.0`/`v0.7.0` snapshot).** The `crates/falcon-512` Rust verifier timings and Round-3 KAT provenance below remain current for that crate, but the `4,096`-row Goldilocks L0 projection and the archived `1.28M–1.37M`-gas (`t* = 4`) EVM comparison have been superseded. For the implemented `512`-row L0 AIR, see [`docs/falcon-512-l0-air.md`](falcon-512-l0-air.md). For the `v0.9.0` `DirectFalcon512Verifier` (`831,810–879,145` execution gas across 16 Round-3 KATs; `t* = 6`) and `Falcon-512` `C = 16` STARK L2 benchmarks (`~5.61M` direct execution / `~8.36M` direct tx / `~8.46M` ERC-8569 tx, `171,536 B` wire), see [`docs/pq-signature-comparison.md`](pq-signature-comparison.md).
+
 The [v0.7.0 verifier](../crates/falcon-512/src/lib.rs) accepted **16/16** Round-3 padded signatures. Median verification took **18.605 µs** across all 16 inputs. With the existing blinded quorum transaction held fixed, the model first saves gas at **four SHAKE approvals**. Both the Falcon L0 layout and that crossover are projections. The existing on-chain quorum program verifies SLH approvals.
 
 ## What was measured
