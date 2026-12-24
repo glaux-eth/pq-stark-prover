@@ -79,6 +79,7 @@ jobs:
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- generate --check
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --fp4 --out-dir quorum/target/generated
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --fp4 --check
+          cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --falcon512 --check
           diff -ru quorum/target/generated quorum/contracts/src/generated
       - name: Build both forks before running the bytecode parity test
         run: |
@@ -141,5 +142,13 @@ jobs:
           export FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/merge-tree-l2
           forge test --offline --isolate --out quorum/target/merge-tree-l2-out --cache-path quorum/target/merge-tree-l2-cache -vv
           FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/merge-tree-l2-out-osaka --cache-path quorum/target/merge-tree-l2-cache-osaka -vv
+      - name: Verify the Falcon-512 C16 proof on both forks
+        env:
+          FOUNDRY_CONFIG: quorum/foundry.toml
+          FOUNDRY_SRC: quorum/examples/falcon512-stark-l2
+          FOUNDRY_TEST: quorum/examples/falcon512-stark-l2
+        run: |
+          forge test --offline --isolate --out quorum/target/falcon512-stark-l2-out --cache-path quorum/target/falcon512-stark-l2-cache -vv
+          FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/falcon512-stark-l2-out-osaka --cache-path quorum/target/falcon512-stark-l2-cache-osaka -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
-        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2
+        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2 falcon512-stark-l2

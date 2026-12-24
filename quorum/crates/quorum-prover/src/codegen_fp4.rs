@@ -251,9 +251,13 @@ impl Program {
         self.emit_contract(&format!("QuorumFp4{name}"), "", entry)
     }
     fn emit_contract(&self, name: &str, imports: &str, entry: &str) -> String {
-        let mut s = format!(
-            "{HEADER}import {{QuorumFp4Air as A}} from \"../QuorumFp4Air.sol\";\n\n{imports}contract {name} {{\n    // forgefmt: disable-start\n"
-        );
+        format!(
+            "{HEADER}import {{QuorumFp4Air as A}} from \"../QuorumFp4Air.sol\";\n\n{imports}{}",
+            self.contract(name, entry)
+        )
+    }
+    fn contract(&self, name: &str, entry: &str) -> String {
+        let mut s = format!("contract {name} {{\n    // forgefmt: disable-start\n");
         data(
             &mut s,
             "CONSTANTS",
@@ -384,46 +388,30 @@ const WRAP_ENTRY: &str = r#"    function evaluate(uint256[86] calldata binding, 
 
 // A changing literal (child VK, fixed root or draw width) must not be
 // interned with an unrelated constant that happens to match at one capacity.
-fn single_programs() -> [Program; 3] {
-    fn build<const M: usize>(indices: &[usize], lifts: &[u64]) -> Program {
-        let dynamic = indices
-            .iter()
-            .enumerate()
-            .map(|(i, &j)| (j, Reg(INPUTS + i)))
-            .collect();
-        let nodes = indices.iter().map(|&j| Expr::Literal(lifts[j])).collect();
-        let t = trace_with_literals(
-            SingleStatementL2For::<M>::new([0; 32]).unwrap(),
-            dynamic,
-            nodes,
-        );
-        Program::compile(&t, &t.residuals)
-    }
-    let [a, b, c] = [
-        trace_air(
-            SingleStatementL2For::<4>::new([0; 32]).unwrap(),
-            BTreeMap::new(),
-        ),
-        trace_air(
-            SingleStatementL2For::<16>::new([0; 32]).unwrap(),
-            BTreeMap::new(),
-        ),
-        trace_air(
-            SingleStatementL2For::<32>::new([0; 32]).unwrap(),
-            BTreeMap::new(),
-        ),
-    ]
-    .map(|t| t.lifts);
+fn capacity_programs(
+    trace: impl Fn(usize, BTreeMap<usize, Reg>, Vec<Expr>) -> Trace,
+) -> [Program; 3] {
+    let lifts: [Vec<u64>; 3] =
+        core::array::from_fn(|k| trace(k, BTreeMap::new(), Vec::new()).lifts);
+    let [a, b, c] = &lifts;
     assert_eq!(a.len(), b.len());
     assert_eq!(a.len(), c.len());
     let indices: Vec<_> = (0..a.len())
         .filter(|&i| a[i] != b[i] || a[i] != c[i])
         .collect();
-    let programs = [
-        build::<4>(&indices, &a),
-        build::<16>(&indices, &b),
-        build::<32>(&indices, &c),
-    ];
+    let programs: [Program; 3] = core::array::from_fn(|k| {
+        let dynamic = indices
+            .iter()
+            .enumerate()
+            .map(|(i, &j)| (j, Reg(INPUTS + i)))
+            .collect();
+        let nodes = indices
+            .iter()
+            .map(|&j| Expr::Literal(lifts[k][j]))
+            .collect();
+        let t = trace(k, dynamic, nodes);
+        Program::compile(&t, &t.residuals)
+    });
     for other in &programs[1..] {
         assert_eq!(other.constants.len(), programs[0].constants.len());
         assert_eq!(other.ops, programs[0].ops);
@@ -432,8 +420,25 @@ fn single_programs() -> [Program; 3] {
     programs
 }
 
-fn single_air() -> String {
-    let [p, b, c] = single_programs();
+/// Trace one outer AIR at the capacity with the given index.
+macro_rules! outer_trace {
+    ($air:ident) => {
+        |k, dynamic, nodes| match k {
+            0 => trace_with_literals($air::<4>::new([0; 32]).unwrap(), dynamic, nodes),
+            1 => trace_with_literals($air::<16>::new([0; 32]).unwrap(), dynamic, nodes),
+            _ => trace_with_literals($air::<32>::new([0; 32]).unwrap(), dynamic, nodes),
+        }
+    };
+}
+
+pub mod falcon;
+
+fn single_programs() -> [Program; 3] {
+    capacity_programs(outer_trace!(SingleStatementL2For))
+}
+
+/// The C16 program and an entry point that also carries the other two tables.
+fn single_entry([p, b, c]: [Program; 3]) -> (Program, String) {
     let mut entry = String::new();
     for (name, program) in [("CONSTANTS_64", b), ("CONSTANTS_128", c)] {
         data(
@@ -447,6 +452,11 @@ fn single_air() -> String {
         );
     }
     entry.push_str(SINGLE_ENTRY);
+    (p, entry)
+}
+
+fn single_air() -> String {
+    let (p, entry) = single_entry(single_programs());
     p.emit_contract(
         "QuorumSingleL2AirEval",
         r#"import {QuorumFp4Field as F} from "../QuorumFp4Field.sol";
@@ -567,16 +577,13 @@ mod tests {
     #[test]
     fn single_statement_degree_and_evaluator() {
         let [a, b, c] = single_programs();
-        check_single::<4>(a);
-        check_single::<16>(b);
-        check_single::<32>(c);
+        check_outer(|| SingleStatementL2For::<4>::new([0; 32]).unwrap(), a);
+        check_outer(|| SingleStatementL2For::<16>::new([0; 32]).unwrap(), b);
+        check_outer(|| SingleStatementL2For::<32>::new([0; 32]).unwrap(), c);
     }
-    fn check_single<const M: usize>(program: Program) {
-        let air = SingleStatementL2For::<M>::new([0; 32]).unwrap();
-        let trace = trace_air(
-            SingleStatementL2For::<M>::new([0; 32]).unwrap(),
-            BTreeMap::new(),
-        );
+    pub(super) fn check_outer<A: Air<Fp4>>(new: impl Fn() -> A, program: Program) {
+        let air = new();
+        let trace = trace_air(new(), BTreeMap::new());
         // Count every main, fixed, auxiliary and shifted tap as degree one.
         // The evaluation point contributes one, challenges and public data zero.
         let mut degree = vec![0usize; INPUTS];

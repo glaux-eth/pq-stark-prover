@@ -57,6 +57,24 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CLZ opcode at 1"):
             self.check()
 
+    def test_falcon_disallows_storage_and_unapproved_calls(self):
+        def verify(runtime, name="Falcon512L2AirEval"):
+            artifact = {"deployedBytecode": {"sourceMap": source_map(len(list(checker.opcodes(runtime))))}}
+            checker.check_falcon_calls(name, artifact, runtime, {})
+
+        verify(bytes.fromhex("60546055605c605d60fa00"))
+        for op in checker.STORAGE:
+            with self.assertRaisesRegex(ValueError, "storage"):
+                verify(bytes([op]))
+        for op in checker.CALL_OPS:
+            with self.assertRaisesRegex(ValueError, "unexpected call"):
+                verify(bytes([0x60, 5, 0x5a, op]))
+        with self.assertRaisesRegex(ValueError, "missing pinned"):
+            verify(b"\0", "Falcon512L2Verifier")
+        with self.assertRaisesRegex(ValueError, "unexpected STATICCALL"):
+            checker.check_falcon_calls("Falcon512L2Verifier", {"deployedBytecode": {"sourceMap": "0:1:0"}},
+                                       b"\xfa", {"0": Path(__file__)})
+
     def test_checks_both_source_maps(self):
         self.write("prague", "Demo.sol", "Demo", "00fe1e", source_map(1))
         self.write("osaka", "Demo.sol", "Demo", "00fe1e", source_map(3))

@@ -5,7 +5,19 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from check_runtime import ADAPTER_SOURCE, CALL_OPS, EXAMPLE_CONTRACTS, NEVER, STORAGE, artifacts, code, instructions
+from check_runtime import (
+    ADAPTER_SOURCE,
+    CALL_OPS,
+    EXAMPLE_CONTRACTS,
+    NEVER,
+    STORAGE,
+    artifacts,
+    call_site,
+    code,
+    instructions,
+)
+
+FALCON = "falcon512-stark-l2"
 
 # Pin concrete contracts by source and name. The delegated-owner, direct-slh and
 # direct-leansphincs directories contain only tests, and GoldilocksExt4.sol and
@@ -29,9 +41,46 @@ EXAMPLES = {
         "MergeTreeL2Verifier": "MergeTreeL2Verifier.sol",
         "MergeTreeL2AirEval": "MergeTreeL2AirEval.sol",
     },
+    FALCON: {
+        "Falcon512L2Verifier": "Falcon512L2Verifier.sol",
+        "Falcon512L2AirEval": "Falcon512L2AirEval.sol",
+        "Falcon512StarkErc8569Adapter": "Falcon512StarkErc8569Adapter.sol",
+    },
 }
 EIP170_LIMIT = 24_576
 CLZ = 0x1E
+
+
+def check_falcon_calls(name: str, artifact: dict, runtime: bytes, paths: dict[str, Path]) -> None:
+    """Only the pinned evaluator and verifier dispatches can issue a call."""
+    expected = None
+    if name == "Falcon512L2Verifier":
+        expected = ("Falcon512L2Verifier.sol",
+                    "AIR.evaluate(p[OOD:OOD_END], m, r.c.z, r.gamma, r.beta, r.publicEval, r.c.alpha)")
+    elif name in {"Falcon512StarkErc8569Adapter", "Fp4Compact128Erc8569Adapter"}:
+        expected = ("Fp4Compact128Erc8569Adapter.sol",
+                    "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)")
+    mapping = artifact["deployedBytecode"].get("sourceMap")
+    if not mapping:
+        raise ValueError(f"{name}: missing source map")
+    for pc, op, location in instructions(name, runtime, mapping):
+        if op in STORAGE:
+            raise ValueError(f"{name}: storage opcode at {pc}")
+        if op in CALL_OPS:
+            if op != 0xFA or expected is None:
+                raise ValueError(f"{name}: unexpected call at {pc}")
+            site = call_site(name, pc, op, location, paths)
+            if (site.path.name, site.expression) != expected:
+                raise ValueError(f"{name}: unexpected STATICCALL at {pc}")
+            expected = None
+    if expected is not None:
+        raise ValueError(f"{name}: missing pinned STATICCALL")
+
+
+def falcon_paths(example_dir: Path, build: dict[Path, dict]) -> dict[str, Path]:
+    sources = [example_dir / "Falcon512L2Verifier.sol",
+               example_dir.parent / "fp4-erc8569" / "Fp4Compact128Erc8569Adapter.sol"]
+    return {str(build[Path(source.name) / f"{source.stem}.json"]["id"]): source for source in sources}
 
 
 def opcodes(runtime: bytes) -> Iterator[tuple[int, int]]:
@@ -82,6 +131,8 @@ def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
     osaka = artifacts(osaka_out)
     if missing := sorted(prague.keys() ^ osaka.keys()):
         raise ValueError(f"{missing[0]}: artifact present in only one fork")
+    if example_dir.name == FALCON:
+        paths = [falcon_paths(example_dir, build) for build in (prague, osaka)]
     sources = {path.name for path in example_dir.glob("*.sol") if path.is_file()}
     if not sources:
         raise ValueError(f"{example_dir}: no example sources found")
@@ -103,7 +154,9 @@ def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
             continue
         if len(runtime) > EIP170_LIMIT:
             raise ValueError(f"{path}: {len(runtime)} bytes exceeds EIP-170 limit of {EIP170_LIMIT}")
-        for built in (artifact, osaka[path]):
+        for i, built in enumerate((artifact, osaka[path])):
+            if example_dir.name == FALCON:
+                check_falcon_calls(path.stem, built, runtime, paths[i])
             for pc, op in executable(path.stem, built, runtime):
                 if op == CLZ:
                     raise ValueError(f"{path}: CLZ opcode at {pc}")
@@ -134,7 +187,8 @@ def main(argv: list[str] | None = None) -> int:
             count = check_example(
                 args.target / f"{name}-out", args.target / f"{name}-out-osaka", args.examples_dir / name,
             )
-            print(f"{name}: {count} identical runtimes <= {EIP170_LIMIT} B, 0 CLZ")
+            extra = ", 0 MODEXP, 0 storage" if name == FALCON else ""
+            print(f"{name}: {count} identical runtimes <= {EIP170_LIMIT} B, 0 CLZ{extra}")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"example runtime check failed: {error}", file=sys.stderr)
         return 1

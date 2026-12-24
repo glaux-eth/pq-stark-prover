@@ -4,11 +4,18 @@ mod bench;
 mod command;
 
 use quorum_air::security::budget;
-use quorum_prover::{Capacity, by_capacity, codegen};
-use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+use quorum_prover::{Capacity, by_capacity, codegen, codegen_fp4};
+use std::{
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 fn print_budget<const M: usize>(profile: &[OsString]) -> bool {
-    let budget = if profile == ["--fp4-compact128"] {
+    let budget = if profile == ["--falcon512"] {
+        quorum_air::security::budget_falcon::<M>()
+    } else if profile == ["--fp4-compact128"] {
         quorum_air::security::budget_compact128::<M>()
     } else if profile == ["--fp4"] {
         quorum_air::security::budget_fp4::<M>()
@@ -33,7 +40,10 @@ fn main() -> ExitCode {
         [command, flag, extra @ ..]
             if command == "security"
                 && flag == "--all-capacities"
-                && (extra.is_empty() || extra == ["--fp4"] || extra == ["--fp4-compact128"]) =>
+                && (extra.is_empty()
+                    || extra == ["--fp4"]
+                    || extra == ["--fp4-compact128"]
+                    || extra == ["--falcon512"]) =>
         {
             println!("Finite classical Johnson soundness (bits)");
             println!("  C          L0         L1a         L1b          L2       Union");
@@ -52,16 +62,31 @@ fn main() -> ExitCode {
         [command, flag, flags @ ..]
             if (command == "codegen" || command == "generate") && flag == "--fp4" =>
         {
-            generate(flags, true)
+            generate(
+                flags,
+                "codegen --fp4",
+                "../../contracts/src/generated",
+                codegen_fp4::generate,
+            )
         }
-        [command, flags @ ..] if command == "generate" => generate(flags, false),
+        [command, flag, flags @ ..] if command == "codegen" && flag == "--falcon512" => generate(
+            flags,
+            "codegen --falcon512",
+            "../../examples/falcon512-stark-l2",
+            codegen_fp4::falcon::generate,
+        ),
+        [command, flags @ ..] if command == "generate" => {
+            generate(flags, "generate", "solidity", codegen::generate)
+        }
         [command, flag] if command == "fixtures" && flag == "--check" => {
             eprintln!("Unimplemented");
             ExitCode::FAILURE
         }
         _ => {
-            eprintln!("Usage: quorum-prover security --all-capacities [--fp4|--fp4-compact128]");
-            eprintln!("       quorum-prover codegen --fp4 [--out-dir DIR] [--check]");
+            eprintln!(
+                "Usage: quorum-prover security --all-capacities [--fp4|--fp4-compact128|--falcon512]"
+            );
+            eprintln!("       quorum-prover codegen --fp4|--falcon512 [--out-dir DIR] [--check]");
             eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");
             eprintln!("       {}", bench::USAGE);
             eprintln!("       {}", command::USAGE);
@@ -70,7 +95,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn generate(mut args: &[OsString], quartic: bool) -> ExitCode {
+/// `default_dir` is relative to this crate.
+fn generate(
+    mut args: &[OsString],
+    command: &str,
+    default_dir: &str,
+    generator: fn(&Path, bool) -> io::Result<()>,
+) -> ExitCode {
     let mut out_dir = None;
     let mut check = false;
     loop {
@@ -89,25 +120,14 @@ fn generate(mut args: &[OsString], quartic: bool) -> ExitCode {
             }
             [] => break,
             _ => {
-                let command = if quartic { "codegen --fp4" } else { "generate" };
                 eprintln!("Usage: quorum-prover {command} [--out-dir DIR] [--check]");
                 return ExitCode::from(2);
             }
         }
     }
 
-    let dir = out_dir.unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(if quartic {
-            "../../contracts/src/generated"
-        } else {
-            "solidity"
-        })
-    });
-    let generator = if quartic {
-        quorum_prover::codegen_fp4::generate
-    } else {
-        codegen::generate
-    };
+    let dir =
+        out_dir.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(default_dir));
     match generator(&dir, check) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

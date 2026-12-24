@@ -46,6 +46,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "falcon-512-recursion"
+version = "0.9.0"
+dependencies = [
+ "air",
+ "falcon-512",
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
 name = "fp4-goldilocks"
 version = "0.4.0"
 

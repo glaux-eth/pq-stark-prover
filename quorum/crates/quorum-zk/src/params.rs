@@ -20,6 +20,10 @@ pub enum Layer {
     L2,
     Fp4Compact128,
     SingleStatementL2,
+    /// One Falcon-512 signature. Quartic challenges only.
+    FalconL0,
+    /// Four Falcon-512 verifier slots of 65,536 rows. Quartic challenges only.
+    FalconL1a,
 }
 
 impl Layer {
@@ -33,12 +37,16 @@ impl Layer {
             Self::L2 => 6,
             Self::Fp4Compact128 => 7,
             Self::SingleStatementL2 => 8,
+            Self::FalconL0 => 9,
+            Self::FalconL1a => 10,
         }
     }
 
     pub fn folds(self) -> &'static [usize] {
         match self {
             Self::Fp4Compact128 | Self::SingleStatementL2 => &[16, 16],
+            Self::FalconL0 => &[8, 4],
+            Self::FalconL1a => &[8, 8, 8, 4],
             Self::L0 | Self::L1b(Capacity::C64) => &[8, 8, 8, 4],
             Self::L1a => &[8, 8, 8, 2],
             Self::L1b(Capacity::C16) | Self::L2 => &[8, 8, 8],
@@ -64,6 +72,26 @@ impl Layer {
                 };
             }
             Self::Fp4Compact128 => return stark_core::security::FP4_COMPACT128_L2,
+            Self::FalconL0 => {
+                return JohnsonLayer {
+                    rows: 1024,
+                    blowup: 512,
+                    queries: 30,
+                    grinding: 24,
+                    constraints: 3718,
+                    ood_openings: 4139,
+                    final_len: 35,
+                    ..V060_LAYERS[0].0
+                };
+            }
+            Self::FalconL1a => {
+                return JohnsonLayer {
+                    rows: 262_144,
+                    constraints: 314,
+                    final_len: 129,
+                    ..V060_LAYERS[1].0
+                };
+            }
         }]
         .0
     }
@@ -78,8 +106,8 @@ impl Layer {
         }
         match self {
             Self::L0 => 16,
-            Self::L1a | Self::L1b(_) => 64,
-            Self::L2 | Self::Fp4Compact128 | Self::SingleStatementL2 => 512,
+            Self::L1a | Self::L1b(_) | Self::FalconL1a => 64,
+            Self::L2 | Self::Fp4Compact128 | Self::SingleStatementL2 | Self::FalconL0 => 512,
         }
     }
 
@@ -87,7 +115,8 @@ impl Layer {
     pub fn dimensions<E: ExtField>(self) -> (usize, usize, usize, usize) {
         match (self, E::LIMBS) {
             (Self::L0, _) => (216, 66, 12, 99),
-            (Self::L1a, 4) => (193, 62, 7, 40),
+            (Self::FalconL0, _) => (2438, 16, 3, 1674),
+            (Self::FalconL1a, _) | (Self::L1a, 4) => (193, 62, 7, 40),
             (Self::SingleStatementL2, _) | (Self::L1b(_), 4) => (193, 59, 7, 40),
             (Self::L2 | Self::Fp4Compact128, 4) => (85, 0, 0, 26),
             (Self::L1a, _) => (185, 62, 7, 38),
@@ -134,6 +163,8 @@ impl Layer {
                 28,
             ),
             Self::SingleStatementL2 => (16384, 21),
+            Self::FalconL0 => (1024, 30),
+            Self::FalconL1a => (262144, 51),
             Self::L2 | Self::Fp4Compact128 => (32768, 17),
         };
         // Both recursive periods double to accommodate 80 and 51 child queries.

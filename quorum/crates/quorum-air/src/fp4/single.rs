@@ -29,7 +29,7 @@ fn verify_for<const M: usize>(statement: &Statement, proof: &ChildProof) -> Resu
     )
 }
 
-fn capacity(statement: &Statement) -> Result<Capacity> {
+pub(super) fn capacity(statement: &Statement) -> Result<Capacity> {
     let policy = Policy::from_bytes(&statement.policy_word).map_err(|_| Error::Shape)?;
     Ok(Capacity::from_policy(policy))
 }
@@ -41,7 +41,7 @@ fn statement_key<const M: usize>(statement: &Statement) -> Result<Key<K320>> {
     Ok(key_for(cap))
 }
 
-struct Child<const M: usize>;
+pub(super) struct Child<const M: usize>;
 impl<const M: usize> ChildSpec<Fp4> for Child<M> {
     type Child = QuorumL1bAir<M>;
     const PARAMS: Params = L1bSchedule::FP4_V060.params;

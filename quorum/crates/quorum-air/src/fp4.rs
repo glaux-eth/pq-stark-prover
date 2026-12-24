@@ -450,6 +450,7 @@ pub fn verify_l1b<const M: usize>(statement: &Statement, proof: &L1Proof) -> Res
     )
 }
 
+pub mod falcon;
 pub mod single;
 
 /// Fixed child codecs. Authenticate the decoded proof against its public inputs before use.
