@@ -215,6 +215,15 @@ Example JSON output structure:
 
 Pending constructor `address` arguments are priced conservatively at `12 * 4 + 20 * 16 = 368` gas each, and the operator-supplied `bytes32` domain hash at `32 * 16 = 512` gas; dynamic `bytes` arguments (such as the `187`-byte Merge Tree and `192`-byte Calendar-SHRINCS verification keys) include ABI head offset, length word, payload, and right zero-padding. This static figure omits the `21,000` transaction intrinsic base fee per deployment, EIP-3860 initcode word metering (`2` gas per 32-byte word), constructor execution gas (such as `EXTCODEHASH` pins and verification-key unpacking), and L2 data-availability fees on Arbitrum, Base, and OP Sepolia. Fund the testnet deployer with comfortable headroom above `estimated_eth`.
 
+### Check Testnet Funding
+
+- Run `python3 scripts/check_v1_testnet_funding.py --address "$PUBLIC_ADDRESS" --chain 11155111 --rpc-env 11155111=SEPOLIA_RPC_URL` for a live check.
+- For offline planning, replace the RPC mapping with `--offline-gas-gwei 11155111=2.5 --offline-balance-eth 11155111=0.5`. Repeat the chain and matching inputs for each Sepolia network.
+- `deploy-only` covers the deployment DAG, `direct-only` (default) covers direct deployments and the one- and two-signer fixtures, and `full` adds the C16 STARK and Merge Tree checks to the DAG and direct checks.
+- `--plan plan.json` uses that chain's selected schemes and requires its scoped artifacts. Deployment gas uses a static artifact estimate or measured runtime sizes with an initcode size allowance. Verification gas includes modeled costs where only rounded fixture measurements are published.
+- `--safety-multiplier` defaults to `2.0`. Base, OP and Arbitrum treat its extra wei as shared L1 data-fee and fee-variation headroom. Constructor execution and L1 data fees have no separate quote.
+- `--allow-keyed-rpc` opts into credentials, queries and non-root paths. `--format json` selects JSON. Exit codes are `0` for ready, `3` for a deficit and `2` for an invalid input or failed check.
+
 ## 3. Verify a Deployment Manifest (`verify-manifest`)
 
 A deployment manifest pins deployed addresses and expected runtime code hashes in canonical DAG order:
