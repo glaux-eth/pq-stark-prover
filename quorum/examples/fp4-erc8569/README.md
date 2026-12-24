@@ -49,29 +49,29 @@ Key takeaways from the live Safe 1.5.0 measurement:
 
 ### V2 (`Fp4Compact128 V2`, `C = 64` and `C = 128`)
 
-V2 uses the committed production-geometry `K320` `(8, 8, 4)` fixtures [`fp4-compact128-v2-c64-test.bin`](../../vectors/quorum/fp4-compact128-v2-c64-test.bin) (`120,833 B`, Keccak-256 `0x80562a21d09d8eebc76e68a5432ec4f4d62e7fa39a5bdb2295092d3c607cfaa6`) and [`fp4-compact128-v2-c128-test.bin`](../../vectors/quorum/fp4-compact128-v2-c128-test.bin) (`120,473 B`, Keccak-256 `0x0a80561bbc0397d0e4e1ddf1efff0f51d9ac9717e25c4ab28c297d109214c15d`). Both sit over `10 KiB` below the `131,072 B` (128 KiB) mempool limit (`123,033 B` analytical execute wire bound; `123,320 B` signed adapter tx; `123,704 B` Safe envelope).
+V2 measurements use the committed production-geometry `K320` `(8, 8, 4)` fixtures [`fp4-compact128-v2-c64-test.bin`](../../vectors/quorum/fp4-compact128-v2-c64-test.bin) (`120,833 B`, Keccak-256 `0x80562a21d09d8eebc76e68a5432ec4f4d62e7fa39a5bdb2295092d3c607cfaa6`) and [`fp4-compact128-v2-c128-test.bin`](../../vectors/quorum/fp4-compact128-v2-c128-test.bin) (`120,473 B`, Keccak-256 `0x0a80561bbc0397d0e4e1ddf1efff0f51d9ac9717e25c4ab28c297d109214c15d`) with vendored Safe 1.5.0 bytecode on both **Prague** and **Osaka** under `--isolate` (bit-for-bit identical figures on both forks). Both proofs sit over `10 KiB` below the `131,072 B` (128 KiB) mempool limit (`123,033 B` analytical execute wire bound; `123,320 B` signed adapter tx; `123,704 B` Safe envelope).
 
-| Path | Capacity | Wire / Calldata (B) | Execution gas (Prague == Osaka) | Total EIP-7623 tx gas | Delta vs `16,777,216` cap |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 64 | 120,833 / 121,028 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
-| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 128 | 120,473 / 120,644 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
-| `SafeFp4Compact128V2Signer.isValidSignature` | 64 | 120,849 / 120,964 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
-| `SafeFp4Compact128V2Signer.isValidSignature` | 128 | 120,489 / 120,612 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
-| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 64 | 120,833 / 121,380 | _measured via `--isolate`_ | _measured via `--isolate`_ | _see Osaka Safe boundary below_ |
-| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 128 | 120,473 / 121,028 | _measured via `--isolate`_ | _measured via `--isolate`_ | _see Osaka Safe boundary below_ |
+| Path | Capacity | Wire / Calldata (B) | Zero bytes | EIP-7623 tokens | Execution gas | Total EIP-7623 tx gas | Delta vs `16,777,216` cap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 64 | 120,833 / 121,028 | 882 | 481,466 | 14,346,943 | **16,293,807** | `-483,409` (fits) |
+| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 128 | 120,473 / 120,644 | 922 | 479,810 | 14,502,436 | **16,442,676** | `-334,540` (fits) |
+| `SafeFp4Compact128V2Signer.isValidSignature` | 64 | 120,849 / 120,964 | 852 | 481,300 | 14,404,106 | **16,350,306** | `-426,910` (fits) |
+| `SafeFp4Compact128V2Signer.isValidSignature` | 128 | 120,489 / 120,612 | 924 | 479,676 | 14,559,349 | **16,499,053** | `-278,163` (fits) |
+| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 64 | 120,833 / 121,380 | 1,264 | 481,728 | 16,906,255 | **18,854,167** | `+2,076,951` (over cap) |
+| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 128 | 120,473 / 121,028 | 1,336 | 480,104 | 17,053,200 | **18,994,616** | `+2,217,400` (over cap) |
 
-- **Direct adapter vs. Safe 1.5.0 on Osaka.** Direct `Fp4Compact128V2Erc8569Adapter.verifyQuorum` and `SafeFp4Compact128V2Signer.isValidSignature` are verified under the `16,777,216` Osaka per-tx cap on both Prague and Osaka (`testV2AdapterLiveVerifyQuorumAndGasC64`, `testV2AdapterLiveVerifyQuorumAndGasC128`). Safe 1.5.0 `execTransaction` adds ~`550k–583k` gas for `bytes memory signatures` copies plus `SafeProxy` delegatecall and requires EIP-150 63/64 nested-call gas-limit headroom. Unless measured below `16,777,216` with sufficient EIP-150 limit headroom on cold `--isolate` runs, [`Single-Statement L2`](../single-l2-erc8569/README.md) remains the documented Osaka-fit Safe 1.5.0 execution path (trading `< 128 KiB` gossipability for ~`9.4M` Safe `execTransaction` gas).
+- **Direct adapter and standalone ERC-1271 fit on Prague and Osaka; Safe 1.5.0 `execTransaction` exceeds Osaka.** Both `Fp4Compact128V2Erc8569Adapter.verifyQuorum` (`16,293,807` gas at `C = 64`, `16,442,676` at `C = 128`) and standalone `SafeFp4Compact128V2Signer.isValidSignature` (`16,350,306` at `C = 64`, `16,499,053` at `C = 128`) pass under Osaka's `16,777,216` per-tx cap on cold `--isolate` runs. Full Safe 1.5.0 `execTransaction` reaches `18,854,167` gas (`18,869,335` worst-case nonzero) at `C = 64` and `18,994,616` gas (`19,010,648` worst-case nonzero) at `C = 128` — over Osaka's `16,777,216` cap, so **Safe 1.5.0 `execTransaction` with V2 proofs cannot be included on Osaka**. Use [`Single-Statement L2`](../single-l2-erc8569/README.md) (`9.38M–9.42M` total tx gas) for Safe 1.5.0 execution on Osaka (trading `< 128 KiB` gossipability for Safe headroom).
 
 ## Runtime bytecode and fork parity
 
-Built with `solc 0.8.30`, `via_ir = false`, `optimizer_runs = 10000`, `bytecode_hash = "none"`, `cbor_metadata = false`. `quorum/scripts/check_example_runtime.py fp4-erc8569` enforces Prague == Osaka bytecode parity, the `24,576 B` EIP-170 limit, `0 CLZ`, `0 MODEXP`, `0` storage/state-changing opcodes, and `HARDENED_CALLS["fp4-erc8569"]` (exactly one pinned `STATICCALL` through `Fp4VerifierCall` in all four concrete contracts).
+Built with `solc 0.8.30`, `via_ir = false`, `optimizer_runs = 10000`, `bytecode_hash = "none"`, `cbor_metadata = false`. `quorum/scripts/check_example_runtime.py fp4-erc8569` verified all **51** compiled non-test runtimes in the build output are byte-for-byte identical across Prague and Osaka, within the `24,576 B` EIP-170 limit, with `0 CLZ`, `0 MODEXP`, `0` storage/state-changing opcodes, and `HARDENED_CALLS["fp4-erc8569"]` (exactly one pinned `STATICCALL` through `Fp4VerifierCall` in all four concrete contracts).
 
 | Contract | Runtime (B) | EIP-170 (`<= 24,576 B`) | Prague == Osaka | `CLZ` / `MODEXP` | Artifact runtime Keccak-256 |
 | --- | ---: | --- | --- | --- | --- |
 | `Fp4Compact128Erc8569Adapter` | 2,316 | Pass | Identical | 0 / 0 | `0xb04308b698c00ebf816093171023a97b35103896de4ee0808611aea62030e76b` |
 | `SafeFp4Compact128Signer` | 3,277 | Pass | Identical | 0 / 0 | `0x2234f1cda00856d1bd18391ef160546399d9aa2723f68559c50de988baef6292` |
-| `Fp4Compact128V2Erc8569Adapter` | _measured via build_ | Pass | Identical | 0 / 0 | _measured via build_ |
-| `SafeFp4Compact128V2Signer` | _measured via build_ | Pass | Identical | 0 / 0 | _measured via build_ |
+| `Fp4Compact128V2Erc8569Adapter` | 2,338 | Pass | Identical | 0 / 0 | `0x8ad9df1e7b0f42b017531935fc0f8d6977e1ae0e89654b403de2c3085194c007` |
+| `SafeFp4Compact128V2Signer` | 3,277 | Pass | Identical | 0 / 0 | `0x91e6bcfad5f0b580abfafeb083836e97df9704bb1d898ee67588099dcf276613` |
 | `Fp4VerifierCall` (library stub) | 31 | Pass | Identical | 0 / 0 | `0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b` |
 
 Artifact hashes above reflect template runtime bytecode with zeroed immutable slots; deployed instances embed their constructor immutables (`SELF`, verifier address, code hash, roster root, policy word).
