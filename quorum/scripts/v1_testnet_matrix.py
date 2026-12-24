@@ -12,6 +12,7 @@ measurements are reported as unmeasured and are never interpolated.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import math
@@ -708,6 +709,10 @@ class Rpc:
             with urllib.request.urlopen(request, timeout=RPC_TIMEOUT) as response:
                 data = response.read(MAX_RPC_BYTES + 1)
         except urllib.error.HTTPError as exc:
+            # The error owns the response body. A failing close must not replace
+            # the sanitized message below.
+            with contextlib.suppress(Exception):
+                exc.close()
             raise ValueError(f"RPC {method} failed with HTTP {exc.code}") from None
         except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
             raise ValueError(f"RPC {method} failed ({type(exc).__name__})") from None

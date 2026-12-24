@@ -1,11 +1,15 @@
 """Offline tests for the v1.0.0 testnet matrix harness. No network access."""
 
+import gc
 import io
 import json
 import re
 import tempfile
+import traceback
 import unittest
 import urllib.error
+import warnings
+import weakref
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -572,6 +576,52 @@ class RedactionTests(unittest.TestCase):
         self.assertNotIn("OTHERKEY", clean)
         self.assertTrue(clean.isprintable())
         self.assertEqual(matrix.redact_rpc_text("execution reverted", [self.URL]), "execution reverted")
+
+
+class RpcHttpErrorTests(unittest.TestCase):
+    URL = "https://user:SECRETPASSWORD@rpc.invalid/v2/SECRETKEY"
+    MESSAGE = "RPC eth_chainId failed with HTTP 401"
+
+    def http_error(self, body):
+        headers = {"X-Api-Key": "SECRETHEADER"}
+        return urllib.error.HTTPError(self.URL, 401, "SECRETREASON", headers, body)
+
+    def call_failing_with(self, error):
+        with (
+            patch.object(matrix.urllib.request, "urlopen", side_effect=error),
+            self.assertRaises(ValueError) as raised,
+        ):
+            matrix.Rpc(self.URL).call("eth_chainId")
+        return raised.exception
+
+    def test_handler_closes_http_error(self):
+        # No close() here: only the handler under test may close the error.
+        gc.collect()  # keep garbage from earlier tests out of the record
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            body = io.BytesIO(b"SECRETBODY")
+            error = self.http_error(body)
+            failure = self.call_failing_with(error)
+            self.assertTrue(error.closed)
+            self.assertTrue(body.closed)
+            self.assertEqual(str(failure), self.MESSAGE)
+            # The ValueError still reaches the HTTPError through __context__.
+            collected = weakref.ref(error)
+            del error, failure
+            gc.collect()
+            self.assertIsNone(collected())
+        self.assertEqual([str(w.message) for w in caught if w.category is ResourceWarning], [])
+
+    def test_failing_close_keeps_the_sanitized_error(self):
+        error = self.http_error(io.BytesIO(b"SECRETBODY"))
+        self.addCleanup(error.close)  # the real close, bound before the patch
+        with patch.object(error, "close", side_effect=RuntimeError("SECRETCLOSE")) as close:
+            failure = self.call_failing_with(error)
+        close.assert_called_once_with()
+        self.assertEqual(str(failure), self.MESSAGE)
+        self.assertIsNone(failure.__cause__)
+        self.assertTrue(failure.__suppress_context__)
+        self.assertNotIn("SECRET", "".join(traceback.format_exception(failure)))
 
 
 class BreakEvenTests(unittest.TestCase):
