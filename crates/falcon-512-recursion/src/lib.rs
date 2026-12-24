@@ -27,6 +27,9 @@ pub use constraints::eval_symbolic;
 pub use schedule::fixed;
 pub use witness::trace;
 
+/// Scheme identifier assigned to Falcon-512 in the v0.9.0 scheme matrix.
+pub const SCHEME_ID: u8 = 0x03;
+
 pub type Word = [u8; 32];
 pub const ROWS: usize = 1024;
 
