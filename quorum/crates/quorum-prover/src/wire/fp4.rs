@@ -57,6 +57,10 @@ pub(super) fn verify_with<const M: usize, H: OuterHasher>(
 where
     H::Transcript: stark_core::ExtTranscript<Fp4>,
 {
+    let layer = checked_layer(&key, header)?;
+    if body.outer.len() < header {
+        return Err(WireError::Shape);
+    }
     let mut context = [Fp::ZERO; CONTEXT];
     let (words, nonce) = body.context.split_at(CONTEXT * 8);
     for (x, word) in context.iter_mut().zip(words.as_chunks().0) {
@@ -68,7 +72,7 @@ where
     let digest = core::mem::size_of::<H::Digest>();
     let start = 2 * digest;
     let end = start + 32 * ood_len_ext::<QuorumWrapAir<M>, Fp4>();
-    let final_start = end + H::LAYER.folds().len() * digest;
+    let final_start = end + layer.folds().len() * digest;
     for range in [start..end, final_start..header - 8] {
         for &word in body.outer[range].as_chunks::<32>().0 {
             Fp4::from_be_bytes_checked(word).ok_or(WireError::Canonical)?;
@@ -104,12 +108,27 @@ pub fn wire_size(action: &ActionPreimage, draws: &[usize]) -> Result<usize> {
 pub fn max_wire_size(action: &ActionPreimage) -> usize {
     size_for(action, None, l2_key(), HEADER_BYTES).unwrap()
 }
+fn checked_layer<H: OuterHasher>(key: &Key<H>, header: usize) -> Result<quorum_zk::Layer> {
+    let layer = key.quartic_layer().map_err(|_| WireError::Shape)?;
+    let roots = 2 + layer.folds().len();
+    let words = ood_len_ext::<QuorumWrapAir<4>, Fp4>() + key.params.final_len;
+    if !matches!(
+        layer,
+        quorum_zk::Layer::L2 | quorum_zk::Layer::Fp4Compact128 | quorum_zk::Layer::Fp4Compact128V2
+    ) || header != roots * size_of::<H::Digest>() + 32 * words + 8
+    {
+        return Err(WireError::Shape);
+    }
+    Ok(layer)
+}
+
 pub(super) fn size_for<H: OuterHasher>(
     action: &ActionPreimage,
     draws: Option<&[usize]>,
     key: Key<H>,
     header: usize,
 ) -> Result<usize> {
+    let layer = checked_layer(&key, header)?;
     let domain = key.n * key.params.blowup;
     if let Some(draws) = draws
         && (draws.len() != key.params.queries
@@ -123,18 +142,14 @@ pub(super) fn size_for<H: OuterHasher>(
     let mut total = PREFIX_BYTES + action.as_bytes().len() + CONTEXT_BYTES + header;
     let widths = [QuorumWrapAir::<4>::MAIN_COLS, 4 * (quorum_zk::CHUNKS + 1)];
     let mut size = domain;
-    let salt = if H::LAYER == quorum_zk::Layer::L2 {
-        32
-    } else {
-        0
-    };
+    let salt = if layer == quorum_zk::Layer::L2 { 32 } else { 0 };
     for (tree, width) in widths
         .into_iter()
-        .chain(H::LAYER.folds().iter().map(|k| 4 * k))
+        .chain(layer.folds().iter().map(|k| 4 * k))
         .enumerate()
     {
         if tree >= 2 {
-            size /= H::LAYER.folds()[tree - 2];
+            size /= layer.folds()[tree - 2];
         }
         let nodes = |height: u32| -> usize {
             if let Some(draws) = draws {

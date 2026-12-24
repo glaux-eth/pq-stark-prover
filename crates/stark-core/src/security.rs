@@ -64,6 +64,15 @@ pub const FP4_COMPACT128_L2: JohnsonLayer = JohnsonLayer {
     fri_arity: 16,
 };
 
+/// K320 V2. The blinded budget uses the full mixed-radix schedule in quorum-zk.
+pub const FP4_COMPACT128_V2_L2: JohnsonLayer = JohnsonLayer {
+    blowup: 2048,
+    queries: 19,
+    grinding: 28,
+    fri_arity: 8,
+    ..FP4_COMPACT128_L2
+};
+
 /// Weighted finite Johnson lower bound including the SLH lookup numerator.
 pub fn v060_union_bits() -> f64 {
     soundness_bits_johnson(&V060_LAYERS, V040_LOOKUP_NUMERATOR)

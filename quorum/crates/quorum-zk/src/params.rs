@@ -24,6 +24,7 @@ pub enum Layer {
     FalconL0,
     /// Four Falcon-512 verifier slots of 65,536 rows. Quartic challenges only.
     FalconL1a,
+    Fp4Compact128V2,
 }
 
 impl Layer {
@@ -39,12 +40,21 @@ impl Layer {
             Self::SingleStatementL2 => 8,
             Self::FalconL0 => 9,
             Self::FalconL1a => 10,
+            Self::Fp4Compact128V2 => 11,
         }
+    }
+
+    pub(crate) fn unsalted(self) -> bool {
+        matches!(
+            self,
+            Self::Fp4Compact128 | Self::Fp4Compact128V2 | Self::SingleStatementL2
+        )
     }
 
     pub fn folds(self) -> &'static [usize] {
         match self {
             Self::Fp4Compact128 | Self::SingleStatementL2 => &[16, 16],
+            Self::Fp4Compact128V2 => &[8, 8, 4],
             Self::FalconL0 => &[8, 4],
             Self::FalconL1a => &[8, 8, 8, 4],
             Self::L0 | Self::L1b(Capacity::C64) => &[8, 8, 8, 4],
@@ -71,6 +81,7 @@ impl Layer {
                     ..stark_core::security::FP4_COMPACT128_L2
                 };
             }
+            Self::Fp4Compact128V2 => return stark_core::security::FP4_COMPACT128_V2_L2,
             Self::Fp4Compact128 => return stark_core::security::FP4_COMPACT128_L2,
             Self::FalconL0 => {
                 return JohnsonLayer {
@@ -107,7 +118,11 @@ impl Layer {
         match self {
             Self::L0 => 16,
             Self::L1a | Self::L1b(_) | Self::FalconL1a => 64,
-            Self::L2 | Self::Fp4Compact128 | Self::SingleStatementL2 | Self::FalconL0 => 512,
+            Self::L2
+            | Self::Fp4Compact128
+            | Self::Fp4Compact128V2
+            | Self::SingleStatementL2
+            | Self::FalconL0 => 512,
         }
     }
 
@@ -118,10 +133,10 @@ impl Layer {
             (Self::FalconL0, _) => (2438, 16, 3, 1674),
             (Self::FalconL1a, _) | (Self::L1a, 4) => (193, 62, 7, 40),
             (Self::SingleStatementL2, _) | (Self::L1b(_), 4) => (193, 59, 7, 40),
-            (Self::L2 | Self::Fp4Compact128, 4) => (85, 0, 0, 26),
+            (Self::L2 | Self::Fp4Compact128 | Self::Fp4Compact128V2, 4) => (85, 0, 0, 26),
             (Self::L1a, _) => (185, 62, 7, 38),
             (Self::L1b(_), _) => (185, 59, 7, 38),
-            (Self::L2 | Self::Fp4Compact128, _) => (70, 0, 0, 45),
+            (Self::L2 | Self::Fp4Compact128 | Self::Fp4Compact128V2, _) => (70, 0, 0, 45),
         }
     }
 
@@ -144,7 +159,7 @@ impl Layer {
             arity: self.folds()[0],
             dedup_queries: matches!(
                 self,
-                Self::L2 | Self::Fp4Compact128 | Self::SingleStatementL2
+                Self::L2 | Self::Fp4Compact128 | Self::Fp4Compact128V2 | Self::SingleStatementL2
             ),
             final_len: d.final_len(self.folds()).expect("aligned blinding degree"),
         }
@@ -165,7 +180,7 @@ impl Layer {
             Self::SingleStatementL2 => (16384, 21),
             Self::FalconL0 => (1024, 30),
             Self::FalconL1a => (262144, 51),
-            Self::L2 | Self::Fp4Compact128 => (32768, 17),
+            Self::L2 | Self::Fp4Compact128 | Self::Fp4Compact128V2 => (32768, 17),
         };
         // Both recursive periods double to accommodate 80 and 51 child queries.
         let n = if E::LIMBS == 4 && matches!(self, Self::L1a | Self::L1b(_)) {

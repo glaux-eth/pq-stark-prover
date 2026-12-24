@@ -5,7 +5,7 @@ pub mod checkpoint;
 pub mod codegen;
 pub mod codegen_fp4;
 pub mod fp4;
-pub use wire::{compact128, falcon512, single_l2};
+pub use wire::{compact128, compact128_v2, falcon512, single_l2};
 pub mod keys;
 pub mod prove;
 pub mod wire;

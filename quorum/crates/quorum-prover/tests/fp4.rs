@@ -391,19 +391,21 @@ fn fixture_groups<const M: usize>(
 }
 
 #[cfg(feature = "fixtures")]
-fn fixture_inner(program: [u8; 32]) -> (ParentStatement, ActionPreimage, air::L1Proof) {
+fn fixture_inner<const M: usize>(
+    program: [u8; 32],
+) -> (ParentStatement, ActionPreimage, air::L1Proof) {
     use air::{QuorumL1bAir, verify_l1b};
-    let (stmt, action, [a, b], summaries) = fixture_groups(program);
-    let parent = QuorumL1bAir::<4>::new().unwrap();
+    let (stmt, action, [a, b], summaries) = fixture_groups::<M>(program);
+    let parent = QuorumL1bAir::<M>::new().unwrap();
     let proof = parent
         .prove(
             &parent.preprocess().unwrap(),
             &stmt,
-            [&a, &b, &b, &b],
+            core::array::from_fn(|i| if i == 0 { &a } else { &b }),
             &summaries,
         )
         .unwrap();
-    verify_l1b::<4>(&stmt, &proof).unwrap();
+    verify_l1b::<M>(&stmt, &proof).unwrap();
     println!("L1b verified");
 
     (stmt, action, proof)
@@ -413,7 +415,7 @@ fn fixture_inner(program: [u8; 32]) -> (ParentStatement, ActionPreimage, air::L1
 #[test]
 #[ignore = "generates a fresh reduced L2 test vector with repeated inactive witnesses"]
 fn solidity_c16_fixture() {
-    let (stmt, action, proof) = fixture_inner(PROGRAM_ID);
+    let (stmt, action, proof) = fixture_inner::<4>(PROGRAM_ID);
     let hash = statement_hash(&stmt.to_bytes());
     let (body, prefix) = air::wrap::fixture_wrap(&stmt, hash, &proof).unwrap();
     let wire = fp4::encode_quorum_proof(&stmt.to_bytes(), &action, &body);
@@ -462,7 +464,7 @@ fn compact128_profile() {
 #[ignore = "generates a deterministic compact C16 wire with repeated inactive witnesses"]
 fn compact128_fixture() {
     quorum_zk::ProofRng::with_fixture_seed([70; 32], || {
-        let (stmt, action, l1b) = fixture_inner(compact::PROGRAM_ID);
+        let (stmt, action, l1b) = fixture_inner::<4>(compact::PROGRAM_ID);
         let cert = fp4::QuorumCertificate {
             capacity: Capacity::C16,
             statement: stmt.to_bytes(),
@@ -778,3 +780,6 @@ fn single_solidity_pins() {
         quorum_air::by_capacity!(cap, check());
     }
 }
+
+#[path = "fp4/compact_v2.rs"]
+mod compact_v2;
