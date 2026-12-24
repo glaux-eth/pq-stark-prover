@@ -14,9 +14,18 @@ standalone `fp4-goldilocks` crate here remains the `v0.5.0` benchmark and
 soundness estimator without the `0x0f` transition. For the separate
 four-layer core batch [profile proposal](../docs/fp4-profile-spec.md),
 the L2 `WrapAir` schedule (9,728 vs 8,192 slots) and transaction size
-(150,552 B vs 128 KiB) remain open; on the quartic quorum wire, the
-execute upper bound is 180,305 B and production-key gas remains unmeasured
-(C16 test-domain isolated verification is 13,927,265 gas).
+(150,552 B vs 128 KiB) remain open. On the `v0.6.0` six-helper quartic
+quorum profile (`QuorumFp4RecursiveVerifier`), the execute upper bound is
+180,305 B and production-key gas remains unmeasured (C16 reduced test-domain
+isolated verification is 13,927,265 gas; 15,743,201 direct EIP-7623 tx gas).
+For the measured `v0.7.0+` / `v0.9.0` quartic profiles, see
+[`Fp4Compact128`](../quorum/docs/wire-pack-l2-compact128.md) (≤ 128,225 B
+execute bound; C16 production-key fixture is 125,985 B wire, 14,138,612
+isolated verification gas, and 16,165,848 direct EIP-7623 tx gas) and
+[`SingleStatementL2`](../quorum/docs/single-statement-l2.md) (175,585 B
+execute bound; C16/C64/C128 production-key fixtures measure
+5,600,830–5,622,626 isolated verification gas and 8,351,185–8,380,454 direct
+EIP-7623 tx gas).
 
 ## Field and wire format
 

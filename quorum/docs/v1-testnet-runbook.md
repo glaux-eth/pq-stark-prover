@@ -2,11 +2,20 @@
 
 **Unaudited research. Testnets only. Never use these contracts, keys or proofs to protect real funds.**
 
-[`v1_testnet_matrix.py`](../scripts/v1_testnet_matrix.py) turns live receipts into the
-*Glaux Signature Selection* report. You deploy and send with Foundry. The harness only reads:
-`collect` calls `eth_chainId`, `eth_getTransactionReceipt`, `eth_getTransactionByHash`,
-`eth_getCode`, `eth_call` and `eth_getBlockByNumber`. It takes no private key and does not write
-RPC URLs to its output.
+This runbook covers the six-scheme `v0.9.0 -> v1.0.0` testnet pipeline (`slh-dsa-sha2-128s`,
+`leansphincs-160`, `falcon-512`, `ml-dsa-65`, `calendar-shrincs`, and `lean-xmss-poseidon2`):
+
+- [`scripts/deploy_v1_testnet_verifiers.py`](../../scripts/deploy_v1_testnet_verifiers.py) plans
+  the 32-role deployment DAG, estimates static gas, and verifies manifests read-only (see the
+  [deployment guide](../../docs/v1-testnet-deployment-guide.md)).
+- [`run_v1_testnet_campaign.py`](../scripts/run_v1_testnet_campaign.py) plans, preflights,
+  broadcasts (with a durable write-before-sign journal), and checks receipts across all six schemes.
+- [`v1_testnet_matrix.py`](../scripts/v1_testnet_matrix.py) reads live receipts without signing
+  and renders the *Glaux Signature Selection* report. `collect` calls `eth_chainId`,
+  `eth_getTransactionReceipt`, `eth_getTransactionByHash`, `eth_getCode`, `eth_call` and
+  `eth_getBlockByNumber`, takes no private key, and omits RPC URLs from its output.
+- [`verify_v1_publication_bundle.py`](../../scripts/verify_v1_publication_bundle.py) checks saved
+  campaign evidence, receipts, and independent local runtime pins offline before publication.
 
 Run every command from the repository root.
 
@@ -14,8 +23,8 @@ Run every command from the repository root.
 
 | Scheme | Direct 1 and 2 signatures | STARK aggregated |
 | --- | --- | --- |
-| `slh-dsa-sha2-128s` | Yes (`DirectSlhQuorumErc8569Verifier.sol`, section 3) | Yes (`Fp3` N = 2, 16, 64, 128; single-L2 C16/C64/C128). No EVM verifier for merge 256+ |
-| `leansphincs-160` | Yes (`DirectLeanSphincsQuorumErc8569Verifier.sol`, section 3) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/leansphincs-stark-l2/`) |
+| `slh-dsa-sha2-128s` | Yes (`DirectSlhQuorumErc8569Verifier.sol`, section 3.4) | Yes (`Fp3` N = 2, 16, 64, 128; single-L2 C16/C64/C128). No EVM verifier for merge 256+ |
+| `leansphincs-160` | Yes (`DirectLeanSphincsQuorumErc8569Verifier.sol`, section 3.4) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/leansphincs-stark-l2/`) |
 | `falcon-512` | Yes (`quorum/examples/direct-falcon512/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/falcon512-stark-l2/`) |
 | `ml-dsa-65` | Yes (`quorum/examples/direct-mldsa65/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/mldsa65-stark-l2/`) |
 | `calendar-shrincs` (experimental) | Yes (`DirectCalendarShrincsVerifier.sol` & `DirectCalendarShrincsQuorumErc8569Verifier.sol`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/calendar-shrincs-stark-l2/`) |
@@ -27,23 +36,193 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
 
 ## 2. Before you send anything
 
-- **Fork.** The derived fields `eip7623FloorGas` and the 21,000 base in `t*_gas` describe the
-  Prague/Osaka schedule. If a testnet runs a later fork that reprices transactions, `gasUsed` is
-  still what the chain charged, but those derived figures no longer apply. Check first.
-- **Size.** Geth's default transaction pool rejects transactions above 128 KiB (131,072 B).
-  Use the `Fp3` STARK verifier below (about 104 KB). The
-  [single-statement profile](single-statement-l2.md) needs about 172 KB of calldata.
+- **Fork and gas cap.** The derived fields `eip7623FloorGas` and the 21,000 base in `t*_gas`
+  describe the Prague/Osaka schedule. Ethereum Sepolia, Base Sepolia, and OP Sepolia enforce the
+  EIP-7825 transaction gas cap (`16,777,216`). Arbitrum Sepolia enforces ArbOS 51's `32,000,000`
+  L2 execution cap (excluding `gasUsedForL1`). If a testnet runs a later fork that reprices
+  transactions, `gasUsed` is still what the chain charged, but those derived figures no longer
+  apply. Check first.
+- **Public mempool `128 KiB` ceiling.** Geth's default transaction pool rejects signed Type-2
+  transactions above `128 KiB` (`131,072` B). `run_v1_testnet_campaign.py` enforces the same limit
+  (`len(calldata) < 131,072` B and signed Type-2 RLP `<= 131,072` B).
+  - *Fits the `128 KiB` size limit:* the `Fp3` SLH-DSA proof
+    (`controller-execute.bin`, `103,993` B payload) and the `Fp4Compact128` C16 proof
+    (`fp4-compact128-c16-test.bin`, `125,985` B payload, `126,148` B direct ABI call; modeled
+    upper bound `128,225` B execute wire / `128,888` B Safe Type-2 envelope — see
+    [wire-pack-l2-compact128.md](wire-pack-l2-compact128.md)). The checked-in `Fp4Compact128`
+    vector is a repeated-witness test fixture, and its C64/C128 bounds are analytical. The
+    [measured Safe 1.5.0 execution](../examples/fp4-erc8569/README.md#measured-gas-and-wire-sizes)
+    still exceeds the Osaka transaction gas cap.
+  - *Exceeds `128 KiB` (requires an L2 sequencer, private builder, or custom node with raised
+    limits):* the checked-in `v0.9.0` single-L2 vectors (C16, plus SLH-DSA C64 and C128) and the
+    Merge Tree C16 vector before ABI framing and RLP overhead:
+    `calendar-shrincs-l2-c16.bin` (`136,587` B), `leansphincs-l2-c16.bin`
+    (`138,483` B), `mldsa65-l2-c16.bin` (`138,911` B), `falcon512-l2-c16.bin` (`171,536` B),
+    `fp4-single-l2-c16-test.bin` (`171,705` B), `fp4-single-l2-c64-test.bin` (`171,545` B),
+    `fp4-single-l2-c128-test.bin` (`172,105` B), `lean-xmss-l2-c16.bin` (`198,760` B), and
+    `merge-compact-c16-k320.bin` (`217,649` B). See
+    [single-statement-l2.md](single-statement-l2.md) and [merge-tree-l2.md](merge-tree-l2.md).
+    Verify the target L2 sequencer or private builder's current transaction size cap before
+    submitting them. Because `run_v1_testnet_campaign.py` rejects payloads at or above `131,072` B,
+    oversized proofs cannot be sent through that runner and require a separate submission path
+    (such as a Forge script targeting a willing sequencer or private builder).
 - **L2 choice.** Base Sepolia and OP Sepolia return `l1Fee`. Arbitrum Sepolia returns
   `gasUsedForL1` instead, and its sequencer has its own transaction size limit that can be below
   128 KiB. Check the current limit before choosing it for STARK rows.
+- **RPC URL and secret hygiene.** `run_v1_testnet_campaign.py` refuses raw URLs (`://`) and
+  64-hex secrets on the command line. Pass environment variable names via `--rpc-env` and
+  `--key-env`. Accepted RPC URLs must use HTTP(S) without embedded credentials, contain no hex
+  host label of 16 or more characters, and use one of the allowed paths: `""`, `"/"`, `"/rpc"`,
+  `"/sepolia"`, `"/eth_sepolia"`, or `"/ethereum/sepolia"`.
 - **State history.** `collect` reads code and replays calls at each transaction's block. Many public
   RPC nodes keep only recent state, so use an archive endpoint or collect soon after sending.
-- **Shell limits.** The STARK commands pass about 208,000 characters as one argument. macOS accepts
-  this. Linux limits a single argument to 131,072 bytes, so submit from a Forge script there.
+- **Shell limits.** Large STARK commands pass more than 131,072 bytes as a single argument (for
+  example, about 208,000 characters for `Fp3`). macOS accepts this. Linux limits a single argument
+  to 131,072 bytes, so submit from a Forge script there.
 
-## 3. Deploy and send
+## 3. Deploy, run the campaign, and verify
 
-Keep the deployer key in an encrypted Foundry keystore. Never put it in a plan, manifest or `.env`.
+### 3.1 Ordered six-scheme deployment (`deploy_v1_testnet_verifiers.py`)
+
+With `--schemes all`, [`deploy_v1_testnet_verifiers.py`](../../scripts/deploy_v1_testnet_verifiers.py)
+emits `32` canonically ordered DAG roles: five roles per scheme across all six schemes
+(`direct-verifier`, `direct-erc8569-adapter`, `stark-l2-air-eval`, `stark-l2-verifier`,
+`stark-l2-erc8569-adapter`) plus `merge-tree-l2.air-eval` and `merge-tree-l2.verifier`.
+This repository contains `30` of the contracts; the two baseline direct verifiers
+(`slh-dsa-sha2-128s.direct-verifier` and `leansphincs-160.direct-verifier`) expect optional
+checkouts under `deploy-companions/`. There are `0` `implementation_unavailable` roles.
+
+Build the Foundry artifacts and check the special constructor inputs (`@calendar_shrincs_domain_hash`
+and `calendar-shrincs-l2-c16.vk`, `192` B; `merge-compact-c16-k320.vk`, `187` B; and the separate
+`quorum/examples/direct-calendar-shrincs/foundry.toml` project) using the
+[deployment guide](../../docs/v1-testnet-deployment-guide.md). Then plan, estimate gas, deploy
+manually in plan order with a Foundry keystore (`--account`), and verify the resulting manifest:
+
+```sh
+python3 scripts/deploy_v1_testnet_verifiers.py plan \
+  --chain-id 11155111 \
+  --schemes all \
+  --out deployment-plan-sepolia.json
+
+python3 scripts/deploy_v1_testnet_verifiers.py estimate-budget \
+  --plan deployment-plan-sepolia.json \
+  --gas-price-gwei 2.5
+
+# After executing forge create manually in plan order (never pass raw private keys):
+python3 scripts/deploy_v1_testnet_verifiers.py verify-manifest \
+  --manifest manifest-sepolia.json \
+  --rpc-url "$SEPOLIA_RPC"
+```
+
+Supported `--chain-id` values are `11155111` (Ethereum Sepolia), `421614` (Arbitrum Sepolia),
+`84532` (Base Sepolia), and `11155420` (OP Sepolia). Chain `1` (Mainnet) is refused unless
+`--allow-mainnet-dry-run` is passed, which keeps `read_only: true` and sets `forge_create: null`.
+`verify-manifest` calls only `eth_chainId` and `eth_getCode`, enforces EIP-170 (`1..24,576` B),
+and rejects EIP-7702 delegation designators (`0xef01`).
+
+### 3.2 Six-scheme campaign runner (`run_v1_testnet_campaign.py`)
+
+[`run_v1_testnet_campaign.py`](../scripts/run_v1_testnet_campaign.py) executes the full six-scheme
+matrix against deployed contracts. Repeat `--manifest` to supply either native deployer manifests
+(`contracts[]` with `codehash`) or flat `glaux-v1-testnet-deployments` indexes (`deployments[]`
+with `codeHash`). Each `*.json` file in `--fixtures` describes one call with `scheme`, `regime`,
+`contract_name`, `calldata_hex`, `fixture_mode`, `distinctKeys`, `successCheck`, and `exec_gas`
+(plus optional `refund_gas`, `chainId`, and `signers >= 256` for merge rows). Every selected chain
+must provide fixtures covering all 6 schemes × all 7 regimes (`42` slots per chain) within the
+`128 KiB` signed RLP ceiling (see section 2 for which checked-in STARK vectors exceed that limit
+and therefore cannot be broadcast by this runner).
+
+Run `plan`, `preflight --dry-run`, and `execute --dry-run` first. Dry runs use placeholder
+signatures, default to `dry-run-campaign.jsonl` and `dry-run-receipts.json`, and label every
+record `fixture_mode: "repeated_witness"` with `distinctKeys: false` so simulated data cannot pass
+the publication gate. Live runs read the RPC URL from `--rpc-env` and the signing key from
+`--key-env` (delivered to `cast wallet` over a hidden PTY prompt, never on argv), and write a
+private (`0600`) write-before-sign JSONL journal so interrupted runs resume safely.
+
+```sh
+# 1. Offline plan and dry-run simulation
+python3 -B quorum/scripts/run_v1_testnet_campaign.py plan \
+  --manifest manifest-sepolia.json \
+  --fixtures quorum/target/v1/fixtures \
+  --chain 11155111 \
+  --max-fee-gwei 10 --l1-blob-gwei 1 \
+  --out quorum/target/v1/campaign-plan.json
+
+python3 -B quorum/scripts/run_v1_testnet_campaign.py preflight \
+  --manifest manifest-sepolia.json \
+  --fixtures quorum/target/v1/fixtures \
+  --chain 11155111 --dry-run
+
+python3 -B quorum/scripts/run_v1_testnet_campaign.py execute \
+  --manifest manifest-sepolia.json \
+  --fixtures quorum/target/v1/fixtures \
+  --chain 11155111 --dry-run \
+  --journal quorum/target/v1/dry-run-campaign.jsonl \
+  --out quorum/target/v1/dry-run-receipts.json
+
+# 2. Live execution (set SEPOLIA_RPC_URL and GLAUX_TESTNET_PK in your shell; never commit them)
+python3 -B quorum/scripts/run_v1_testnet_campaign.py preflight \
+  --manifest manifest-sepolia.json \
+  --fixtures quorum/target/v1/fixtures \
+  --chain 11155111 --rpc-env SEPOLIA_RPC_URL
+
+python3 -B quorum/scripts/run_v1_testnet_campaign.py execute \
+  --manifest manifest-sepolia.json \
+  --fixtures quorum/target/v1/fixtures \
+  --chain 11155111 \
+  --rpc-env SEPOLIA_RPC_URL \
+  --key-env GLAUX_TESTNET_PK \
+  --receipt-timeout 120 \
+  --journal quorum/target/v1/campaign.jsonl \
+  --out quorum/target/v1/receipts.json
+
+# 3. Offline receipt bundle verification
+python3 -B quorum/scripts/run_v1_testnet_campaign.py check-receipts \
+  --input quorum/target/v1/receipts.json \
+  --manifest manifest-sepolia.json \
+  --out quorum/target/v1/receipt-summary.json
+```
+
+### 3.3 Publication bundle gate (`verify_v1_publication_bundle.py`)
+
+Before publishing `v1.0.0` numbers, verify the saved output directory from
+[`run_v1_full_benchmark_suite.py`](../scripts/run_v1_full_benchmark_suite.py) together with the
+raw `run_v1_testnet_campaign.py` receipts. For each receipt chain, pass a native deployer manifest
+(`--manifest`, with `contracts[]` and `codehash`) and a separate manifest in the same format with
+independent local build runtime pins (`--local-build-manifest`). Both manifests must cover all
+32 roles. All paths must be inside the current working directory, and `--out-json` / `--out-md`
+must be new files.
+
+```sh
+# Offline preview without live receipts (always watermarked LOCAL PREVIEW — NOT FOR PUBLICATION)
+python3 -B scripts/verify_v1_publication_bundle.py \
+  --mode local-preview \
+  --campaign-dir campaign \
+  --out-json preview-verdict.json \
+  --out-md preview-verdict.md
+
+# Full publication gate (repeat --manifest and --local-build-manifest once per receipt chain)
+python3 -B scripts/verify_v1_publication_bundle.py \
+  --mode publish \
+  --campaign-dir campaign \
+  --receipts testnet/receipts.json \
+  --manifest testnet/deployments.json \
+  --local-build-manifest local/runtime-pins.json \
+  --gas-tolerance 0 \
+  --out-json verdict.json \
+  --out-md verdict.md
+```
+
+`--mode publish` fails closed if any required live receipt or runtime pin is missing, if a
+receipt's signed transaction exceeds `128 KiB`, if gas parity drifts beyond `--gas-tolerance`
+(absolute gas units, inclusive, excluding recorded `gasUsedForL1` on Arbitrum), or if the scanned
+JSON evidence contains `--repeat`, `--skip-l2`, `--synthetic`, non-builtin `--checkpoint-dir`,
+`repeated_witness`, or `distinctKeys: false` markers.
+
+### 3.4 Manual single-scheme submission (SLH-DSA, leanSPHINCS, and `Fp3`)
+
+To deploy and submit individual SLH-DSA, leanSPHINCS, or `Fp3` calls directly with Foundry, keep
+the deployer key in an encrypted keystore. Never put it in a plan, manifest or `.env`.
 
 ```sh
 export FOUNDRY_CONFIG=quorum/foundry.toml
@@ -53,7 +232,7 @@ mkdir -p quorum/target/v1
 cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover -- \
   generate --out-dir quorum/target/generated
 
-export RPC="$SEPOLIA_RPC"            # repeat all of section 3 with RPC="$L2_RPC"
+export RPC="$SEPOLIA_RPC"            # repeat section 3.4 with RPC="$L2_RPC"
 
 deploy() {  # deploy <path:Contract> [--constructor-args ...]
   forge create "$1" --rpc-url "$RPC" --account "$ACCOUNT" --broadcast --json \
@@ -392,4 +571,6 @@ entry, pass `--calendar-signing-path`.
 
 ```sh
 python3 -B -m unittest discover -s quorum/scripts -p 'test_*.py'
+python3 -B -m unittest discover -s scripts -p 'test_deploy_v1_testnet_verifiers.py' -v
+python3 -B -m unittest discover -s scripts -p 'test_verify_v1_publication_bundle.py' -v
 ```

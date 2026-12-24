@@ -1,5 +1,6 @@
 """Offline tests for the pq-selection-dossier/1 schema adapter. No network access."""
 
+import dataclasses
 import importlib.util
 import io
 import json
@@ -559,7 +560,7 @@ class OffChainReceiptTests(AdapterCase):
             "builtin slot_count 64 differs from registry",
             bench=offchain_receipt(**{SLH: wrong_slots}),
         )
-        # Schemes without a builtin command cannot claim command_source == "builtin".
+        # CALENDAR now has a builtin command; a spoofed one must be rejected.
         no_builtin = measured_entry(
             CALENDAR,
             slots=16,
@@ -569,9 +570,17 @@ class OffChainReceiptTests(AdapterCase):
             distinct_key_evidence="prover-check",
         )
         self.reject(
-            "scheme has no builtin prover command in the registry",
+            "builtin command differs from the registry",
             bench=offchain_receipt(**{CALENDAR: no_builtin}),
         )
+        # Schemes without a builtin command cannot claim command_source == "builtin".
+        schemes = dict(adapter._builtin_bench_schemes())
+        schemes[CALENDAR] = dataclasses.replace(schemes[CALENDAR], command=(), blocker="mock")
+        with patch.object(adapter, "_builtin_bench_schemes", return_value=schemes):
+            self.reject(
+                "scheme has no builtin prover command in the registry",
+                bench=offchain_receipt(**{CALENDAR: no_builtin}),
+            )
 
     def test_multi_slot_override_needs_key_digests(self):
         override = {"command": ["external-prover", "--slots", "16"], "command_source": "override"}

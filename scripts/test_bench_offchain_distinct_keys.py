@@ -495,6 +495,26 @@ class ProverOutputTests(unittest.TestCase):
                 161.879,
                 3_173_576,
             ),
+            (
+                bench.parse_calendar_shrincs,
+                (
+                    "path=fast rows=16384 slots=548 permutations=13700 main=2590 fixed=82 "
+                    "aux=0 shifted=10 constraints=4706 degree=8 setup_ms=123.456 "
+                    "prove_ms=34867.123 verify_ms=24.635 bytes=2853912"
+                ),
+                34.867123,
+                2_853_912,
+            ),
+            (
+                bench.parse_lean_xmss,
+                (
+                    "rows=256 main=244 fixed=10 aux=0 next=8 constraints=261 degree=8 "
+                    "setup_ms=12.345 prove_ms=219.543 verify_ms=3.478 "
+                    "bytes=480832 johnson_bits=143.51"
+                ),
+                0.219543,
+                480_832,
+            ),
         )
         for parse, line, seconds, size in cases:
             with self.subTest(line=line[:20]):
@@ -507,6 +527,82 @@ class ProverOutputTests(unittest.TestCase):
                 # A filter that matches no test still exits with status zero.
                 with self.assertRaisesRegex(bench.BenchError, "found 0"):
                     parse("running 0 tests", "", None)
+
+    def test_calendar_shrincs_and_lean_xmss_reject_malformed_lines(self):
+        good_cal = (
+            "path=fast rows=16384 slots=548 permutations=13700 main=2590 fixed=82 "
+            "aux=0 shifted=10 constraints=4706 degree=8 setup_ms=123.456 "
+            "prove_ms=34867.123 verify_ms=24.635 bytes=2853912"
+        )
+        good_xmss = (
+            "rows=256 main=244 fixed=10 aux=0 next=8 constraints=261 degree=8 "
+            "setup_ms=12.345 prove_ms=219.543 verify_ms=3.478 "
+            "bytes=480832 johnson_bits=143.51"
+        )
+        falcon_line = (
+            "rows=512 main=3046 fixed=25 aux=0 constraints=3085 degree=7 "
+            "setup_ms=18.921 prove_ms=5357.042 verify_ms=184.866 bytes=2914680"
+        )
+        bad_cal = (
+            good_cal.replace("path=fast", "path=fallback"),
+            good_cal.replace("bytes=2853912", "bytes=0"),
+            good_cal + "extra",
+            good_cal + " extra=1",
+            "x" + good_cal,
+            good_cal.replace(" rows=", "  rows="),
+            good_cal.replace("rows=16384", "rows=016384"),
+            good_cal.replace("aux=0", "aux=1"),
+            good_cal.replace("setup_ms=123.456", "setup_ms=NaN"),
+            good_cal.replace("setup_ms=123.456", "setup_ms=123"),
+            good_cal.replace("prove_ms=34867.123", "prove_ms=34867.12"),
+            good_cal.replace("verify_ms=24.635", "verify_ms=-1.0"),
+            good_cal.replace("verify_ms=24.635", "verify_ms=24.6350"),
+            good_cal.replace("prove_ms=34867.123", "prove_s=34.867"),
+            good_cal.replace("shifted=10 ", ""),
+            falcon_line,
+            good_xmss,
+            good_cal + "\n" + good_cal,
+        )
+        for text in bad_cal:
+            with self.subTest(parser="calendar-shrincs", text=text[:48]), self.assertRaises(
+                bench.BenchError
+            ):
+                bench.parse_calendar_shrincs(text, "", None)
+
+        bad_xmss = (
+            good_xmss.replace("bytes=480832", "bytes=0"),
+            good_xmss.replace("johnson_bits=143.51", "johnson_bits=NaN"),
+            good_xmss.replace("johnson_bits=143.51", "johnson_bits=143.510"),
+            good_xmss + "extra",
+            good_xmss + " extra=1",
+            "x" + good_xmss,
+            good_xmss.replace(" main=", "\tmain="),
+            good_xmss.replace("rows=256", "rows=２56"),
+            good_xmss.replace("aux=0", "aux=1"),
+            good_xmss.replace("setup_ms=12.345", "setup_ms=inf"),
+            good_xmss.replace("setup_ms=12.345", "setup_ms=12.34"),
+            good_xmss.replace("prove_ms=219.543", "prove_ms=-5.0"),
+            good_xmss.replace("prove_ms=219.543", "prove_ms=219"),
+            good_xmss.replace("prove_ms=219.543", "prove_s=0.219"),
+            good_xmss.replace("verify_ms=3.478", "verify_ms=3.4780"),
+            good_xmss.replace("next=8 ", ""),
+            falcon_line,
+            good_cal,
+            good_xmss + "\n" + good_xmss,
+        )
+        for text in bad_xmss:
+            with self.subTest(parser="lean-xmss-poseidon2", text=text[:48]), self.assertRaises(
+                bench.BenchError
+            ):
+                bench.parse_lean_xmss(text, "", None)
+
+        # Libtest can print a prefix before the measurement and other lines after it.
+        report_cal = bench.parse_calendar_shrincs(
+            f"test tests::measured_fast_proof ... {good_cal}\nok\n", "", None
+        )
+        self.assertEqual((report_cal.slot_count, report_cal.l0_proof_bytes), (1, 2_853_912))
+        report_xmss = bench.parse_lean_xmss(f"  {good_xmss}\r\ntest ok\r\n", "", None)
+        self.assertEqual((report_xmss.slot_count, report_xmss.l0_proof_bytes), (1, 480_832))
 
 
 class ReceiptTests(unittest.TestCase):
@@ -774,9 +870,22 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"--scheme {name} ", text)
         self.assertIn("--capacity 16 --distinct-keys 16 --json", text)
         self.assertIn("tests::measured_round3_proof", text)
-        self.assertEqual(text.count("# NOT RUNNABLE"), 2)
+        self.assertIn("calendar-shrincs-air", text)
+        self.assertIn("tests::measured_fast_proof", text)
+        self.assertIn("lean-xmss-air", text)
+        self.assertIn("tests::measured_proof", text)
+        self.assertEqual(text.count("# NOT RUNNABLE"), 0)
         for line in text.splitlines():
             self.assertTrue(not line or line.startswith(("# ", "cargo ", "python3 ")), line)
+
+    def test_all_six_schemes_are_wired_with_zero_blockers(self):
+        self.assertEqual(len(bench.SCHEMES), 6)
+        for name, scheme in bench.SCHEMES.items():
+            with self.subTest(scheme=name):
+                self.assertEqual(scheme.blocker, "")
+                self.assertTrue(scheme.command)
+                self.assertIsNotNone(scheme.parser)
+        bench.check_specs()
 
     def test_dry_run_checks_commands_and_emits_a_valid_skeleton(self):
         code, text, err = self.invoke("--dry-run")
@@ -960,13 +1069,18 @@ class CommandTests(unittest.TestCase):
         self.assertIn("tracked files changed", err)
         self.assertFalse(self.out.exists())
 
-    def test_scheme_without_a_prover_is_refused(self):
-        for name in ("calendar-shrincs", "lean-xmss-poseidon2"):
-            with self.subTest(name=name):
-                code, _, err = self.invoke("--run", "--scheme", name, "--out", self.out)
-                self.assertEqual(code, 1)
-                self.assertIn("cannot be measured", err)
-                self.assertFalse(self.out.exists())
+    def test_scheme_with_a_blocker_is_refused(self):
+        blocked = bench.Scheme(
+            standard="blocked",
+            stateful=True,
+            experimental=False,
+            blocker="no prover wired",
+        )
+        with patch.dict(bench.SCHEMES, {"calendar-shrincs": blocked}):
+            code, _, err = self.invoke("--run", "--scheme", "calendar-shrincs", "--out", self.out)
+        self.assertEqual(code, 1)
+        self.assertIn("cannot be measured", err)
+        self.assertFalse(self.out.exists())
 
     def test_second_benchmark_cannot_start(self):
         with bench.exclusive_lock():

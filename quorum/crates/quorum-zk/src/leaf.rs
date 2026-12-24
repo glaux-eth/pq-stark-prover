@@ -50,6 +50,7 @@ impl LeafDomain {
             && matches!(
                 layer,
                 Layer::Fp4Compact128
+                    | Layer::Fp4Compact128V2
                     | Layer::SingleStatementL2
                     | Layer::FalconL0
                     | Layer::FalconL1a
@@ -65,7 +66,9 @@ impl LeafDomain {
                 Layer::SingleStatementL2 | Layer::L1a | Layer::L1b(_) | Layer::FalconL1a => {
                     7 * E::LIMBS
                 }
-                Layer::L2 | Layer::Fp4Compact128 => return Err(Error::Shape),
+                Layer::L2 | Layer::Fp4Compact128 | Layer::Fp4Compact128V2 => {
+                    return Err(Error::Shape);
+                }
             },
             Tree::Quotient => (crate::CHUNKS + 1) * E::LIMBS,
             Tree::Fri(round) => E::LIMBS * layer.folds().get(round as usize).ok_or(Error::Shape)?,
@@ -159,18 +162,11 @@ impl LeafKey {
     }
 
     pub(crate) fn opening_salt(&self, index: u32) -> Option<LeafBlinding> {
-        (!matches!(
-            self.domain.layer,
-            Layer::Fp4Compact128 | Layer::SingleStatementL2
-        ))
-        .then(|| self.blinding(index))
+        (!self.domain.layer.unsalted()).then(|| self.blinding(index))
     }
 
     pub fn blinding(&self, index: u32) -> LeafBlinding {
-        if matches!(
-            self.domain.layer,
-            Layer::Fp4Compact128 | Layer::SingleStatementL2
-        ) {
+        if self.domain.layer.unsalted() {
             return [0; 32];
         }
         let mut rng = self.key.stream(index);
@@ -284,7 +280,7 @@ impl LeafHasher for K384 {
 
 impl LeafHasher for pq_hash::K320 {
     fn supports(layer: Layer) -> bool {
-        matches!(layer, Layer::Fp4Compact128 | Layer::SingleStatementL2)
+        layer.unsalted()
     }
     fn blinded_leaf(
         tag: u32,
@@ -321,4 +317,30 @@ fn compact_commitment_is_typed_and_unsalted() {
     assert!(domain.hash::<K384>(9, [0; 32], &row).is_err());
     assert!(LeafDomain::new(layer, Tree::Main).is_err());
     assert!(LeafDomain::new_ext::<Fp4>(layer, Tree::Fri(2)).is_err());
+}
+
+#[test]
+fn compact_v2_domains() {
+    use pq_field::Fp4;
+    use pq_hash::K320;
+    let layer = Layer::Fp4Compact128V2;
+    for (tree, tag, width) in [
+        (Tree::Main, 0x520b0100, 85),
+        (Tree::Quotient, 0x520b0300, 36),
+        (Tree::Fri(0), 0x520b0400, 32),
+        (Tree::Fri(1), 0x520b0401, 32),
+        (Tree::Fri(2), 0x520b0402, 16),
+    ] {
+        let domain = LeafDomain::new_ext::<Fp4>(layer, tree).unwrap();
+        assert_eq!((domain.tag(), domain.width()), (tag, width));
+        let row = vec![Fp::ONE; width];
+        assert!(domain.hash::<K320>(0, [0; 32], &row).is_ok());
+        assert!(domain.hash::<K320>(0, [1; 32], &row).is_err());
+        assert!(domain.hash::<K320>(0, [0; 32], &row[1..]).is_err());
+        assert!(domain.hash::<K384>(0, [0; 32], &row).is_err());
+        assert!(LeafDomain::new(layer, tree).is_err());
+    }
+    for tree in [Tree::Auxiliary, Tree::Fri(3)] {
+        assert!(LeafDomain::new_ext::<Fp4>(layer, tree).is_err());
+    }
 }

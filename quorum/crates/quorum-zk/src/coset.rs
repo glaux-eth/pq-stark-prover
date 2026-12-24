@@ -244,6 +244,7 @@ mod tests {
         profile::<K384, Fp3>(Layer::L2);
         profile::<K384, Fp4>(Layer::L2);
         profile::<K320, Fp4>(Layer::Fp4Compact128);
+        profile::<K320, Fp4>(Layer::Fp4Compact128V2);
         profile::<K320, Fp4>(Layer::SingleStatementL2);
         profile::<Poseidon2W12, Fp3>(Layer::L0);
         profile::<Poseidon2W12, Fp3>(Layer::L1a);

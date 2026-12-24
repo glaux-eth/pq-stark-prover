@@ -15,6 +15,8 @@ use std::{
 fn print_budget<const M: usize>(profile: &[OsString]) -> bool {
     let budget = if profile == ["--falcon512"] {
         quorum_air::security::budget_falcon::<M>()
+    } else if profile == ["--fp4-compact128-v2"] {
+        quorum_air::security::budget_compact128_v2::<M>()
     } else if profile == ["--fp4-compact128"] {
         quorum_air::security::budget_compact128::<M>()
     } else if profile == ["--fp4"] {
@@ -43,12 +45,16 @@ fn main() -> ExitCode {
                 && (extra.is_empty()
                     || extra == ["--fp4"]
                     || extra == ["--fp4-compact128"]
+                    || extra == ["--fp4-compact128-v2"]
                     || extra == ["--falcon512"]) =>
         {
             println!("Finite classical Johnson soundness (bits)");
             println!("  C          L0         L1a         L1b          L2       Union");
             let mut passes = true;
             for capacity in Capacity::ALL {
+                if extra == ["--fp4-compact128-v2"] && capacity == Capacity::C16 {
+                    continue;
+                }
                 passes &= by_capacity!(capacity, print_budget(extra));
             }
             if passes {
@@ -84,7 +90,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "Usage: quorum-prover security --all-capacities [--fp4|--fp4-compact128|--falcon512]"
+                "Usage: quorum-prover security --all-capacities [--fp4|--fp4-compact128|--fp4-compact128-v2|--falcon512]"
             );
             eprintln!("       quorum-prover codegen --fp4|--falcon512 [--out-dir DIR] [--check]");
             eprintln!("       quorum-prover generate [--out-dir DIR] [--check]");

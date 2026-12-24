@@ -28,11 +28,19 @@ fn profile<E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     // A reduced LDE only for the isolated fixture AIR below. The verifier
     // always supplies its own key and the production AIR cannot use this key.
     #[cfg(feature = "fixtures")]
+    if E::LIMBS == 4 && n == 32768 && p == compact_v2_fixture_params() {
+        return Ok(Layer::Fp4Compact128V2);
+    }
+    #[cfg(feature = "fixtures")]
     if E::LIMBS == 4 && n == 32768 && p == fixture_params() {
         return Ok(Layer::L2);
     }
-    if E::LIMBS == 4 && n == 32768 && p == Layer::Fp4Compact128.params_ext::<E>() {
-        return Ok(Layer::Fp4Compact128);
+    if E::LIMBS == 4 && n == 32768 {
+        for layer in [Layer::Fp4Compact128, Layer::Fp4Compact128V2] {
+            if p == layer.params_ext::<E>() {
+                return Ok(layer);
+            }
+        }
     }
     if E::LIMBS == 4 && n == 16384 && p == Layer::SingleStatementL2.params_ext::<E>() {
         return Ok(Layer::SingleStatementL2);
@@ -76,9 +84,20 @@ pub fn fixture_params() -> Params {
         ..Layer::L2.params_ext::<pq_field::Fp4>()
     }
 }
+#[cfg(feature = "fixtures")]
+pub fn compact_v2_fixture_params() -> Params {
+    Params {
+        blowup: 2,
+        grinding: 8,
+        ..Layer::Fp4Compact128V2.params_ext::<pq_field::Fp4>()
+    }
+}
+
 fn check<A: Air<E>, H: LeafHasher, E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     #[cfg(feature = "fixtures")]
-    if p == fixture_params() && A::DOMAIN != b"glaux.test.fp4.wrap" {
+    if (p == fixture_params() && A::DOMAIN != b"glaux.test.fp4.wrap")
+        || (p == compact_v2_fixture_params() && A::DOMAIN != b"glaux.test.fp4.compact128.v2")
+    {
         return Err(Error::Parameters);
     }
     let l = profile::<E>(n, p)?;
@@ -171,12 +190,10 @@ impl<H: LeafHasher> Opening<H> {
                 d,
                 size,
                 i as u32,
-                match (l, self.salt) {
-                    (Layer::Fp4Compact128 | Layer::SingleStatementL2, None) => [0; 32],
-                    (Layer::Fp4Compact128 | Layer::SingleStatementL2, Some(_)) | (_, None) => {
-                        return Err(Error::Shape);
-                    }
-                    (_, Some(s)) => s,
+                match (l.unsalted(), self.salt) {
+                    (true, None) => [0; 32],
+                    (false, Some(s)) => s,
+                    _ => return Err(Error::Shape),
                 },
                 &self.row,
                 &self.path,
@@ -254,6 +271,22 @@ impl<H: LeafHasher, E: ExtField> Proof<H, E> {
     }
 }
 impl<H: LeafHasher> Key<H> {
+    /// Resolve a production quartic profile from trusted dimensions, parameters and backend.
+    pub fn quartic_layer(&self) -> Result<Layer> {
+        let layer = profile::<pq_field::Fp4>(self.n, self.params)?;
+        let fixed = layer.dimensions::<pq_field::Fp4>().1 != 0;
+        if !H::supports(layer)
+            || self.root.is_some() != fixed
+            || !self.period.is_power_of_two()
+            || self.period > self.n
+            || (!fixed && self.period != self.n)
+            || self.params != layer.params_ext::<pq_field::Fp4>()
+        {
+            return Err(Error::Parameters);
+        }
+        Ok(layer)
+    }
+
     /// Transcript immediately before absorbing the statement.
     pub fn prefix<A: Air>(&self) -> Result<H::Transcript> {
         self.prefix_ext::<A, Fp3>()
@@ -261,7 +294,8 @@ impl<H: LeafHasher> Key<H> {
     pub fn prefix_ext<A: Air<E>, E: ExtField>(&self) -> Result<H::Transcript> {
         let p = self.params;
         let layer = check::<A, H, E>(self.n, p)?;
-        if self.root.is_some() != (A::PREP_COLS > 0)
+        if (layer == Layer::Fp4Compact128V2 && self.period != self.n)
+            || self.root.is_some() != (A::PREP_COLS > 0)
             || !self.period.is_power_of_two()
             || self.period > self.n
         {
@@ -271,6 +305,9 @@ impl<H: LeafHasher> Key<H> {
             stark_core::security::ChallengeField::Cubic => b"glaux.quorum.stark.zk.v1",
             stark_core::security::ChallengeField::Quartic if layer == Layer::SingleStatementL2 => {
                 b"glaux.quorum.stark.zk.v1.fp4.single-l2"
+            }
+            stark_core::security::ChallengeField::Quartic if layer == Layer::Fp4Compact128V2 => {
+                b"glaux.quorum.stark.zk.v1.fp4.compact128.v2.k320"
             }
             stark_core::security::ChallengeField::Quartic if layer == Layer::Fp4Compact128 => {
                 b"glaux.quorum.stark.zk.v1.fp4.compact128"
@@ -306,6 +343,13 @@ impl<H: LeafHasher> Key<H> {
         {
             t.absorb_bytes(&(*v as u64).to_be_bytes());
         }
+        if layer == Layer::Fp4Compact128V2 {
+            let folds = layer.folds();
+            t.absorb_bytes(&(folds.len() as u64).to_be_bytes());
+            for &k in folds {
+                t.absorb_bytes(&(k as u64).to_be_bytes());
+            }
+        }
         if let Some(r) = self.root {
             t.absorb_digest(r);
         }
@@ -336,11 +380,11 @@ impl<H: LeafHasher> Key<H> {
         };
         Ok((t, challenges))
     }
-    fn draws(&self, t: &mut H::Transcript, nonce: u64) -> Result<Vec<usize>> {
-        if !t.valid_nonce(nonce, self.params.grinding) {
+    fn draws(&self, t: &mut H::Transcript, pow_witness: u64) -> Result<Vec<usize>> {
+        if !t.valid_nonce(pow_witness, self.params.grinding) {
             return Err(Error::Grinding);
         }
-        t.absorb_bytes(&nonce.to_be_bytes());
+        t.absorb_bytes(&pow_witness.to_be_bytes());
         let mut ids = Vec::new();
         let bits = (self.n * self.params.blowup).ilog2() as u8;
         while ids.len() < self.params.queries {
@@ -663,6 +707,7 @@ mod tests {
         measure::<K384, Fp3>(Layer::L2);
         measure::<K384, Fp4>(Layer::L2);
         measure::<K320, Fp4>(Layer::Fp4Compact128);
+        measure::<K320, Fp4>(Layer::Fp4Compact128V2);
         measure::<K320, Fp4>(Layer::SingleStatementL2);
     }
 
@@ -923,5 +968,80 @@ mod tests {
             Proof::<K384, Fp4>::from_multiproof_bytes(&L2TestAir, &key, &public, &wire).unwrap();
         assert_eq!(decoded.to_bytes(), proof.to_bytes());
         verify_blinded_ext(&L2TestAir, &key, &public, &decoded).unwrap();
+    }
+
+    #[test]
+    fn compact_v2_draws_reject_short_pow_and_retry_duplicates() {
+        use pq_hash::{K320, K320Transcript};
+
+        let p = Layer::Fp4Compact128V2.params_ext::<Fp4>();
+        let key = Key::<K320> {
+            n: 32768,
+            period: 32768,
+            params: p,
+            root: None,
+        };
+        let mut t = K320Transcript::init(b"glaux.quorum.stark.zk.v1.fp4.compact128.v2.k320");
+        t.absorb_bytes(b"glaux.quorum.wrap.l2.v2.fp4");
+        for x in [
+            11u64, 256, 8, 32768, 32768, 2048, 19, 1, 28, 8, 129, 85, 0, 0, 8, 123, 12, 26,
+        ]
+        .into_iter()
+        .chain(0..12)
+        .chain(71..85)
+        .chain([3, 8, 8, 4])
+        {
+            t.absorb_bytes(&x.to_be_bytes());
+        }
+        // Nonce 7449395 passes 24 bits but must be rejected under g=28.
+        let weak_pow = 7_449_395u64;
+        assert!(t.valid_nonce(weak_pow, 24));
+        let mut bad = t.clone();
+        assert_eq!(key.draws(&mut bad, weak_pow), Err(Error::Grinding));
+        // Valid 28-bit nonce yields 19 distinct 26-bit indices.
+        let valid_pow = 38_202_934u64;
+        let mut good = t.clone();
+        let ids = key.draws(&mut good, valid_pow).unwrap();
+        assert_eq!(ids.len(), 19);
+        assert!(ids.iter().all(|&i| i < (1 << 26)));
+        let unique: std::collections::HashSet<_> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), 19);
+
+        // On a 5-bit domain (32 elements), 19 draws with dedup_queries=true must
+        // collide at least once, retry, and return 19 distinct indices.
+        let small = Key::<K320> {
+            n: 16,
+            period: 16,
+            params: Params {
+                blowup: 2,
+                queries: 19,
+                grinding: 0,
+                arity: 8,
+                dedup_queries: true,
+                final_len: 1,
+            },
+            root: None,
+        };
+        let raw_key = Key::<K320> {
+            params: Params {
+                dedup_queries: false,
+                ..small.params
+            },
+            ..small
+        };
+        let zero_pow = 0u64;
+        let mut t_raw = K320Transcript::init(b"compact-v2-dedup-retry");
+        let mut t_dedup = t_raw.clone();
+        let raw = raw_key.draws(&mut t_raw, zero_pow).unwrap();
+        let dedup = small.draws(&mut t_dedup, zero_pow).unwrap();
+        let raw_unique: std::collections::HashSet<_> = raw.iter().copied().collect();
+        let dedup_unique: std::collections::HashSet<_> = dedup.iter().copied().collect();
+        assert!(
+            raw_unique.len() < 19,
+            "expected collision in 19 5-bit draws"
+        );
+        assert_eq!(dedup.len(), 19);
+        assert_eq!(dedup_unique.len(), 19);
+        assert_ne!(t_dedup.state(), t_raw.state());
     }
 }

@@ -462,6 +462,26 @@ parse_ml_dsa = l0_test_parser(
     r" prove=" + DURATION + r" verifier_setup=\S+ verify=\S+ bytes=(?P<bytes>\d+)"
 )
 
+# Match the fields printed by the measured Rust tests, including their decimal precision.
+UNPADDED_UINT = r"(?:0|[1-9][0-9]*)"
+FIXED_MILLIS = rf"{UNPADDED_UINT}\.[0-9]{{3}}"
+RUST_SUMMARY_END = r"(?=[ \t]*(?:\r?\n|\Z))"
+
+parse_calendar_shrincs = l0_test_parser(
+    rf"(?<!\S)path=fast rows={UNPADDED_UINT} slots={UNPADDED_UINT} "
+    rf"permutations={UNPADDED_UINT} main={UNPADDED_UINT} fixed={UNPADDED_UINT} aux=0 "
+    rf"shifted={UNPADDED_UINT} constraints={UNPADDED_UINT} degree={UNPADDED_UINT} "
+    rf"setup_ms={FIXED_MILLIS} prove_(?P<unit>ms)=(?P<value>{FIXED_MILLIS}) "
+    rf"verify_ms={FIXED_MILLIS} bytes=(?P<bytes>[1-9][0-9]*){RUST_SUMMARY_END}"
+)
+parse_lean_xmss = l0_test_parser(
+    rf"(?<!\S)rows={UNPADDED_UINT} main={UNPADDED_UINT} fixed={UNPADDED_UINT} aux=0 "
+    rf"next={UNPADDED_UINT} constraints={UNPADDED_UINT} degree={UNPADDED_UINT} "
+    rf"setup_ms={FIXED_MILLIS} prove_(?P<unit>ms)=(?P<value>{FIXED_MILLIS}) "
+    rf"verify_ms={FIXED_MILLIS} bytes=(?P<bytes>[1-9][0-9]*) "
+    rf"johnson_bits={UNPADDED_UINT}\.[0-9]{{2}}{RUST_SUMMARY_END}"
+)
+
 
 def parse_protocol(stdout: str, stderr: str, artifact: dict | None) -> Report:
     """Read the line printed by a prover supplied on the command line."""
@@ -598,20 +618,28 @@ SCHEMES = {
         standard="non-NIST prototype, stateful with a stateless fallback",
         stateful=True,
         experimental=True,
-        anchors=(("crates/calendar-shrincs-bench/Cargo.toml", 'name = "calendar-shrincs-bench"'),),
-        blocker=(
-            "L0/L2 STARK provers exist in v0.9.0, but await distinct-key bench wiring and "
-            "runs in this harness (calendar-shrincs-bench times native verification only)."
+        anchors=(
+            ("crates/calendar-shrincs-air/src/tests.rs", "fn measured_fast_proof()"),
+            ("crates/calendar-shrincs-air/src/tests.rs", 'measured::<Fast>("fast");'),
         ),
+        parser=parse_calendar_shrincs,
+        **{
+            **cargo_test(
+                "Cargo.toml",
+                "calendar-shrincs-air",
+                ("--lib",),
+                "tests::measured_fast_proof",
+            ),
+            "coverage": "L0 only, fast path (0x01), one proof under one key",
+        },
     ),
     "lean-xmss-poseidon2": Scheme(
         standard="non-NIST stateful XMSS draft with Poseidon2",
         stateful=True,
         experimental=False,
-        blocker=(
-            "Signer, verifier, and L0/L2 STARK provers exist in v0.9.0, but await "
-            "distinct-key bench wiring and runs in this harness."
-        ),
+        anchors=(("crates/lean-xmss-air/src/tests.rs", "fn measured_proof()"),),
+        parser=parse_lean_xmss,
+        **cargo_test("Cargo.toml", "lean-xmss-air", ("--lib",), "tests::measured_proof"),
     ),
 }
 
