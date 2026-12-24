@@ -188,8 +188,10 @@ The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding
 | [`crates/ml-dsa-65/`](crates/ml-dsa-65/) · [`crates/falcon-512/`](crates/falcon-512/) | Zero-dependency pure-Rust FIPS 204 ML-DSA-65 and integer-only Falcon-512 verifiers and benchmarks |
 | [`crates/falcon-512-air/`](crates/falcon-512-air/) · [`crates/ml-dsa-65-air/`](crates/ml-dsa-65-air/) | Falcon-512 and ML-DSA-65 L0 STARK AIRs |
 | [`crates/calendar-shrincs-bench/`](crates/calendar-shrincs-bench/) | Experimental Calendar-SHRINCS verification benchmark |
+| `crates/lean-xmss-poseidon/` · `crates/lean-xmss-air/` | Stateful Target-Sum XMSS (`H = 32`, Poseidon2-W12) reference crate and 256-row Goldilocks L0 STARK AIR (merged on `main`; not yet in this checkout) |
+| `crates/calendar-shrincs-air/` · `crates/{falcon-512,calendar-shrincs,lean-xmss}-recursion/` | Staged `v0.9.0` experimental Calendar-SHRINCS L0 AIR and L2 recursion crates (`ML-DSA-65` L2 `[Pending C16 measurement]`; not yet in this checkout) |
 | [`contracts/`](contracts/) | Solidity batch verifiers, Foundry tests and gas checks |
-| [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs (`Fp3` controller and standalone `Fp4` verifiers), Safe/Zodiac and direct ERC-8569 signers |
+| [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs (`Fp3` controller, standalone `Fp4` verifiers), Safe/Zodiac and direct ERC-8569 signers (staged `v0.9.0` suites: `direct-{falcon512,mldsa65,calendar-shrincs,lean-xmss}` and `*-stark-l2`) |
 | [`quorum/crates/quorum-merge/`](quorum/crates/quorum-merge/) | Recursive merge tree prototype, in its own Cargo workspace |
 | [`lean-sphincs/`](lean-sphincs/) | Signature verification, Keccak proofs, recursion and `SCHEME_ID = 0x02` L0-to-L1a bridge |
 | [`fp4/`](fp4/) | Standalone `v0.5.0` quartic arithmetic, K384 benchmark and Johnson estimator |

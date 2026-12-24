@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.9.0] - 2026-12-24 (draft)
+
+Everything here is unaudited research code. Several verifier, recursion, and tooling changes listed below are staged for `v0.9.0` and are not yet present in this branch checkout (only [#79](https://github.com/glaux-eth/pq-stark-prover/pull/79) and [#81](https://github.com/glaux-eth/pq-stark-prover/pull/81) are merged on `main`). `SLH-DSA-SHA2-128s` and direct `leanSPHINCS-160` figures come from `v0.8.0`; `v0.9.0` figures were measured on Darwin arm64 (`Rust 1.100.1`, Foundry `1.7.1`, `solc 0.8.30`, `via_ir = false`) with identical Prague and Osaka runtimes. See the [6-scheme post-quantum signature comparison](docs/pq-signature-comparison.md) for accounting boundaries and caveats.
+
+- **New L0 STARK AIR crates:**
+  - `crates/lean-xmss-poseidon/` and `crates/lean-xmss-air/` ([#81](https://github.com/glaux-eth/pq-stark-prover/pull/81), merged on `main`): stateful Target-Sum XMSS over Poseidon2-W12 (`H = 32`, `GoldilocksPoseidon2W12` profile modeled on `leanEthereum/leanSig` and scalar `Eip8310KoalaBear` reference; not yet checked against upstream EIP-8310 vectors) and its `256`-row Goldilocks L0 STARK AIR (`203` active Poseidon2-W12 rows, `244 / 10 / 0` columns, `261` constraints, `219.543 ms` median prove, `3.478 ms` verify, `480,832 B` proof, `143.51` bits). **Stateful with no stateless fallback:** epoch reuse breaks unforgeability, and neither the STARK proof nor stateless on-chain verification detects off-chain backup or VM rollback.
+  - `crates/calendar-shrincs-air/`: experimental hybrid L0 STARK AIR (`16,384` rows fast path `0x01`, `13,700` active, `34.867 s` prove / `24.635 ms` verify, `2,853,912 B` proof; `32,768` rows fallback path `0x02`, `24,925` active, `70.151 s` prove / `25.592 ms` verify, `2,897,112 B` proof; `2,590 / 82 / 0` columns, `4,706` constraints). The recursive L0 AIR commits both schedules in `32,768` rows for mixed-mode quorums. The fast path is **stateful**; the fallback path is stateless `leanSPHINCS-160`.
+- **Four new direct Solidity verifiers and ERC-8569 (`IQuorumVerifier` `0xcf61b5e4`) adapters** (`via_ir = false`, zero storage, zero `CLZ`, identical Prague and Osaka runtimes `<= 24,576 B`):
+  - `DirectFalcon512Verifier` (`9,419 B`) and `DirectFalcon512QuorumErc8569Verifier` (`3,546 B`): Round-3 padded Falcon-512 (`831,810–879,145` exec across 16 KATs; KAT 0 `879,226` tx, KAT 1 `926,434` tx; ERC-8569 `844,288` exec / `884,988` tx at `k = 1`, `1,730,714` exec / `1,789,082` tx at `k = 2` on low-entropy test keys).
+  - `DirectMlDsa65Verifier` (`12,860 B`) and `DirectMlDsa65QuorumErc8569Verifier` (`3,598 B`): FIPS 204 ML-DSA-65 (`6,059,365` exec / `6,165,917` tx standalone; ERC-8569 `6,073,512` exec / `6,183,972` tx at `k = 1`, `12,083,118` exec / `12,280,566` tx at `k = 2`; `k = 3` exceeds Osaka's `16,777,216` EIP-7825 gas cap).
+  - `DirectCalendarShrincsVerifier` (`4,168 B`) and `DirectCalendarShrincsQuorumErc8569Verifier` (`3,955 B`): experimental hybrid (`~114k` / `~218k` fast exec and `~223k` / `~437k` fallback exec at `k = 1` / `k = 2`; execution gas only, no tx total logged; supports mixed fast+fallback proofs up to `k <= 4`).
+  - `DirectLeanXmssVerifier` (`5,358 B`) and `DirectLeanXmssQuorumErc8569Verifier` (`3,470 B`): stateful `H = 32` `GoldilocksPoseidon2W12` (`~7.47M` exec standalone and at `k = 1`, `~14.97M` exec at `k = 2`; execution gas only, no tx total logged; `k = 3, 4` exceed EIP-7825).
+- **STARK L2 recursion and Solidity verifiers across the remaining five schemes** (`C = 16`, identical Prague and Osaka runtimes `<= 24,576 B`, zero `CLZ`, zero storage; every measured `v0.9.0` L2 wire proof alone exceeds Geth's default `128 KiB` txpool limit while fitting under Osaka's `16.78M` gas cap):
+  - `leanSPHINCS-160` (`0x02`, `quorum/examples/leansphincs-stark-l2/`): transparent `Fp3` `K384` verifier (`13,756 B` verifier, `17,564 B` eval, `1,204 B` adapter; `7,746,992` direct exec, `9,976,244` direct tx, `10,042,734` ERC-8569 tx, `138,483 B` wire, `101.82` classical Johnson bits).
+  - `Falcon-512` (`0x03`, `crates/falcon-512-recursion/` and `quorum/examples/falcon512-stark-l2/`): blinded `Fp4` `K320` Single-L2 (`16,026 B` verifier, `15,466 B` eval, `2,187 B` adapter; `~5.61M` direct exec, `~8.36M` direct tx, `~8.46M` ERC-8569 tx, `171,536 B` wire, `129.20` classical Johnson bits).
+  - `Calendar-SHRINCS` (`0x05`, `crates/calendar-shrincs-recursion/` and `quorum/examples/calendar-shrincs-stark-l2/`, **experimental**): transparent `Fp3` `K384` mixed fast+fallback (`14,314 B` verifier, `17,805 B` eval, `1,254 B` adapter; `7,824,296` direct exec, `10,023,232` direct tx, `10,088,374` ERC-8569 tx, `136,587 B` wire).
+  - `leanXMSS` (`0x06`, `crates/lean-xmss-recursion/` and `quorum/examples/lean-xmss-stark-l2/`, **stateful**): transparent 3-layer `Fp4` `K320` (`18,476 B` verifier, `14,271 B` eval, `1,690 B` adapter; `10,759,679` direct exec, `10,877,056` ERC-8569 exec, `14,081,224` worst-case ERC-8569 tx, `198,760 B` wire, `129.82` classical Johnson bits, `18.81 s` L0 for 16 distinct keys).
+  - `ML-DSA-65` (`0x04`, FIPS 204): transparent `Fp3` `K384` constant-VK `MlDsa65RecL0Air` recursion and Solidity verifier — **`[Pending C16 measurement]`** (gas, wire size, runtime sizes, and Johnson soundness not yet measured).
+- **Merge Tree L2 hardening:** `MergeTreeL2Verifier` rejects low-security Smoke keys (`BITS == 16`) at construction (`InsufficientSecurityBits()`), checks canonical Goldilocks limbs on child keys, and validates `C16`–`C16384` `.vk` verification key parity in CI.
+- **Testnet, benchmark, and comparison tooling (`v0.9.0` / `v1.0.0` prep):**
+  - Added the 6-scheme testnet receipt matrix collector and runbook (`quorum/scripts/v1_testnet_matrix.py`, `quorum/docs/v1-testnet-runbook.md`, [#79](https://github.com/glaux-eth/pq-stark-prover/pull/79), merged on `main`).
+  - Added the testnet deployment planner and guide (`scripts/deploy_v1_testnet_verifiers.py`, `docs/v1-testnet-deployment-guide.md`), selection dossier renderer and schema (`scripts/render_pq_selection_dossier.py`, `docs/pq-selection-dossier-schema.md`), off-chain distinct-key prover benchmark harness (`scripts/bench_offchain_distinct_keys.py`, `docs/offchain-prover-benchmark-methodology.md`), and the 6-scheme completeness and scheme-ID disjointness gate (`quorum/scripts/check_v090_scheme_matrix.py`).
+  - Updated the [6-scheme post-quantum signature comparison](docs/pq-signature-comparison.md) covering `SLH-DSA-SHA2-128s` (`0x01`), `leanSPHINCS-160` (`0x02`), `Falcon-512` (`0x03`), `ML-DSA-65` (`0x04`), `Calendar-SHRINCS` (`0x05`), and `leanXMSS` (`0x06`).
+
 ## [0.8.0] - 2026-12-24
 
 Everything here is unaudited research code.
@@ -90,6 +114,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[0.9.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.5.1...v0.6.0
