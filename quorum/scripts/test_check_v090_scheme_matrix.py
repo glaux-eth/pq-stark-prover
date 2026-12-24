@@ -294,6 +294,42 @@ class SchemeMatrixChecks(unittest.TestCase):
         self.program(FALCON, 'keccak256("glaux.quorum.stark.zk.v1.fp4.single-l2")')
         self.assert_error(f"{FALCON} reuses 'glaux.quorum.stark.zk.v1.fp4.single-l2'")
 
+    def test_all_six_schemes_have_disjoint_reserved_program_ids(self) -> None:
+        by_owner: dict[str, set[bytes]] = {}
+        seen_digests: dict[bytes, tuple[str, str]] = {}
+        for domain, owner in checker.RESERVED_PROGRAMS.items():
+            digest = checker.keccak256(domain.encode())
+            self.assertNotIn(
+                digest, seen_digests,
+                f"reserved program ID collision: {domain} ({owner}) vs {seen_digests.get(digest)}",
+            )
+            seen_digests[digest] = (domain, owner)
+            by_owner.setdefault(owner, set()).add(digest)
+
+        scheme_slugs = [scheme.slug for scheme in checker.SCHEMES]
+        for slug in scheme_slugs:
+            with self.subTest(scheme=slug):
+                self.assertTrue(by_owner.get(slug), f"{slug} has no reserved program ID")
+        for index, left in enumerate(scheme_slugs):
+            for right in scheme_slugs[index + 1:]:
+                with self.subTest(pair=(left, right)):
+                    self.assertEqual(by_owner[left] & by_owner[right], set())
+
+        self.build()
+        cross_cases = (
+            (SLH, LEAN, "glaux.leansphincs.stark.l2.v1"),
+            (FALCON, LEAN, "glaux.quorum.stark.leansphincs.v1"),
+            (MLDSA, FALCON, "glaux.quorum.falcon512.l2.v1"),
+            (FALCON, MLDSA, "glaux.mldsa65.stark.l2.v1"),
+            (XMSS, CALENDAR, "glaux.quorum.calendar-shrincs.l2.v1"),
+            (CALENDAR, XMSS, "glaux.quorum.leanxmss.l2.v1"),
+        )
+        for intruder, owner, domain in cross_cases:
+            with self.subTest(intruder=intruder, owner=owner, domain=domain):
+                self.program(intruder, f'keccak256("{domain}")')
+                self.assert_error(f"{intruder} reuses '{domain}' of {owner}")
+                self.program(intruder, f'keccak256("test.{intruder}")')
+
     def test_keccak256_known_answers(self) -> None:
         self.assertEqual(
             checker.keccak256(b"").hex(),
