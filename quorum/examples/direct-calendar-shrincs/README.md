@@ -1,6 +1,6 @@
 # Direct Calendar-SHRINCS on Ethereum
 
-**EXPERIMENTAL / PROTOTYPE / NON-NIST.** The standalone verifier has no storage. The ERC-8569 adapter pins its runtime code hash and checks exactly one to four approvals. Each gas test prints the measured cost of one verifier or adapter call, including ABI encoding and excluding fixture loading, deployment, and transaction intrinsic gas.
+**EXPERIMENTAL / PROTOTYPE / NON-NIST.** The standalone verifier has no storage. The ERC-8569 adapter pins its runtime code hash and checks exactly one to four approvals.
 
 ## Signature wire format
 
@@ -23,6 +23,22 @@ The roster has 128 leaves, with zero for empty leaves and `keccak256(0x00 || pub
 
 The host must derive the expected digest from its own domain and intended action, bind the chain, account, nonce and validity window, and enforce action replay protection. For each fast approval it must also atomically enforce monotonic epochs and one-time leaf use per signer and replica outside the verifier. Fast signers must durably reserve leaves before signing. Fallback requires no leaf state.
 
+## Direct transaction gas (Prague == Osaka)
+
+With `--isolate`, `vm.lastCallGas()` measures execution inside the verifier or adapter, including cold access to the verifier from the adapter. Fixture loading, deployment and caller-side ABI encoding are excluded. The benchmark counts one token per zero byte and four per nonzero byte of the complete ABI call, including the selector and padding. EIP-7623 transaction gas is `21,000 + max(execution + 4 × tokens, 10 × tokens)`.
+
+| Call | Calldata (B) | Tokens | Execution gas | EIP-7623 transaction gas |
+| --- | ---: | ---: | ---: | ---: |
+| Standalone fast | 2,500 | 9,457 | 97,477 | 156,305 |
+| Standalone fallback | 7,076 | 27,716 | 205,141 | 337,005 |
+| 1-of-1 fast | 2,756 | 10,583 | 108,744 | 172,076 |
+| 1-of-1 fallback | 7,332 | 28,842 | 217,384 | 353,752 |
+| 2-of-3 fast | 5,284 | 20,521 | 212,496 | 315,580 |
+| 2-of-3 mixed | 9,860 | 38,789 | 321,334 | 497,490 |
+| 2-of-3 fallback | 14,436 | 57,075 | 430,232 | 679,532 |
+
+Standard gas exceeds the calldata floor for every fixture. The tests enforce Osaka's EIP-7825 cap of 16,777,216 gas on each total.
+
 ## Run from the repository root
 
 ```sh
@@ -30,8 +46,8 @@ mkdir -p quorum/target
 cargo run --release -p calendar-shrincs-bench --example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json
 (
     cd quorum/examples/direct-calendar-shrincs
-    forge test --root . -vv
-    FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline -vv
+    FOUNDRY_CONFIG=foundry.toml forge test --root . --offline --isolate -vv
+    FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline --isolate -vv
 )
 python3 -B quorum/scripts/check_example_runtime.py direct-calendar-shrincs
 ```

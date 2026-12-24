@@ -8,6 +8,8 @@ import {IERC165, IQuorumVerifier} from "examples/IQuorumVerifier.sol";
 interface CalendarVm {
     function etch(address target, bytes calldata code) external;
     function expectRevert(bytes4 selector) external;
+    function getEvmVersion() external pure returns (string memory);
+    function lastCallGas() external view returns (uint64, uint64, uint64, int64, uint64);
     function readFile(string calldata path) external view returns (string memory);
     function parseJsonBytes(string calldata json, string calldata key) external pure returns (bytes memory);
     function parseJsonBytes32(string calldata json, string calldata key) external pure returns (bytes32);
@@ -16,7 +18,9 @@ interface CalendarVm {
 abstract contract CalendarFixtures {
     CalendarVm internal constant vm = CalendarVm(address(uint160(uint256(keccak256("hevm cheat code")))));
     string internal constant FIXTURES = "../../target/calendar-shrincs-fixtures.json";
+    uint256 internal constant EIP7825_CAP = 16_777_216;
 
+    event log_named_string(string key, string value);
     event log_named_uint(string key, uint256 val);
 
     struct DirectVector {
@@ -47,6 +51,24 @@ abstract contract CalendarFixtures {
             digest: vm.parseJsonBytes32(json, string.concat(name, ".digest")),
             proof: vm.parseJsonBytes(json, string.concat(name, ".proof"))
         });
+    }
+
+    /// @dev The preceding STATICCALL measures execution only. Price its full ABI input as a direct transaction.
+    function _report(string memory name, bytes memory input) internal {
+        (, uint64 execution,,,) = vm.lastCallGas();
+        uint256 tokens = input.length;
+        for (uint256 i; i < input.length; ++i) {
+            if (input[i] != 0) tokens += 3;
+        }
+        uint256 standard = execution + 4 * tokens;
+        uint256 floorGas = 10 * tokens;
+        uint256 txGas = 21_000 + (standard > floorGas ? standard : floorGas);
+        emit log_named_string("fork", vm.getEvmVersion());
+        emit log_named_uint(string.concat(name, " execution gas"), execution);
+        emit log_named_uint(string.concat(name, " calldata bytes"), input.length);
+        emit log_named_uint(string.concat(name, " EIP-7623 tokens"), tokens);
+        emit log_named_uint(string.concat(name, " EIP-7623 transaction gas"), txGas);
+        require(txGas <= EIP7825_CAP, "EIP-7825 cap");
     }
 
     function _slice(bytes memory input, uint256 start, uint256 end) internal pure returns (bytes memory result) {
@@ -178,11 +200,8 @@ contract DirectCalendarShrincsVerifierTest is CalendarFixtures {
     }
 
     function _measure(DirectVector memory v, string memory label) private {
-        uint256 beforeCall = gasleft();
-        bool valid = verifier.verify(v.key, v.digest, v.envelope);
-        uint256 used = beforeCall - gasleft();
-        require(valid, "valid raw envelope rejected");
-        emit log_named_uint(label, used);
+        require(_verify(v), "valid raw envelope rejected");
+        _report(label, abi.encodeCall(DirectCalendarShrincsVerifier.verify, (v.key, v.digest, v.envelope)));
     }
 }
 
@@ -215,8 +234,8 @@ contract DirectCalendarShrincsQuorumTest is CalendarFixtures {
         _measure(".twoFallback", 2, "2-of-3 fallback");
     }
 
-    function testMixedTwoOfThree() public view {
-        require(_verify(_quorum(".mixed"), 2), "mixed quorum including fallback-only calendar");
+    function testMixedTwoOfThree() public {
+        _measure(".mixed", 2, "2-of-3 mixed");
     }
 
     function testMixedFourOfFour() public view {
@@ -408,11 +427,8 @@ contract DirectCalendarShrincsQuorumTest is CalendarFixtures {
     function _measure(string memory name, uint256 threshold, string memory label) private {
         QuorumVector memory v = _quorum(name);
         uint256 policy = _policy(threshold);
-        uint256 beforeCall = gasleft();
-        bool valid = quorum.verifyQuorum(v.root, v.digest, policy, v.proof);
-        uint256 used = beforeCall - gasleft();
-        require(valid, "valid quorum rejected");
-        emit log_named_uint(label, used);
+        require(quorum.verifyQuorum(v.root, v.digest, policy, v.proof), "valid quorum rejected");
+        _report(label, abi.encodeCall(IQuorumVerifier.verifyQuorum, (v.root, v.digest, policy, v.proof)));
     }
 
     function _verify(QuorumVector memory v, uint256 threshold) private view returns (bool) {
