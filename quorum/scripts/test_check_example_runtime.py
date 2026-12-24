@@ -185,6 +185,23 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected call"):
             check("MergeTreeL2Verifier", 0xFA)
 
+    def test_direct_mldsa65_requires_both_concrete_contracts(self):
+        example = self.examples / "direct-mldsa65"
+        example.mkdir()
+        (example / "DirectMlDsa65Verifier.sol").touch()
+        (example / "DirectMlDsa65QuorumErc8569Verifier.sol").touch()
+        (example / "DirectMlDsa65Bench.t.sol").touch()
+        self.both("DirectMlDsa65Verifier.sol", "IMlDsa65Verifier", "")
+        self.both(
+            "DirectMlDsa65QuorumErc8569Verifier.sol",
+            "DirectMlDsa65QuorumErc8569Verifier",
+            "00",
+        )
+        with self.assertRaisesRegex(ValueError, "DirectMlDsa65Verifier"):
+            self.check(example.name)
+        self.both("DirectMlDsa65Verifier.sol", "DirectMlDsa65Verifier", "00")
+        self.assertEqual(self.check(example.name), 2)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]
