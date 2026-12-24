@@ -1,14 +1,13 @@
 """Reproduce the public Falcon-512 test vectors with the Round-3 reference."""
 
 import hashlib
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from zipfile import ZipFile
 
 from gen_wire_negatives import keccak256
-
 
 ARCHIVE_SHA256 = "d9f982bd825b9903b57b686d6d26018dac173a1dff09f224cc39302f9d85a595"
 SOURCES = "codec common falcon fft fpr keygen rng shake sign vrfy"
