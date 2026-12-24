@@ -110,7 +110,8 @@ def load_plan(plan, root):
                     for entry, contract in zip(entries, dag)),
             "plan contracts must match the canonical deployment order, names and sources")
     unavailable = [contract.role for entry, contract in zip(entries, dag)
-                   if contract.source is None or entry.get("status") not in DEPLOYABLE]
+                   if contract.source is None or entry.get("status") not in DEPLOYABLE
+                   or not (root / contract.source).is_file()]
     require(not unavailable,
             "plan has roles that cannot be built locally (stage their sources and regenerate the plan): "
             + ", ".join(unavailable))
@@ -275,7 +276,8 @@ def check_against_live(live, chain_id, rows):
 def safe_path(value, label):
     """Return an absolute path with no '..', .env component or symlink."""
     text = os.fspath(value)
-    require(text and "\0" not in text and ".." not in text.split("/"), f"unsafe {label} path")
+    require(text and "\0" not in text and not text.endswith("/") and ".." not in text.split("/"),
+            f"unsafe {label} path")
     path = Path(os.path.abspath(text))
     require(not any(part.lower().startswith(".env") for part in path.parts),
             f"{label} path must not name an environment file")

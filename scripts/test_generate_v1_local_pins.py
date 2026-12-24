@@ -16,9 +16,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import deploy_v1_testnet_verifiers as deploy  # noqa: E402
-import generate_v1_local_pins as pins  # noqa: E402
-import verify_v1_publication_bundle as gate  # noqa: E402
+import deploy_v1_testnet_verifiers as deploy
+import generate_v1_local_pins as pins
+import verify_v1_publication_bundle as gate
 
 SEPOLIA = 11155111
 # Anvil's first default account. Only the public address is used.
@@ -169,8 +169,19 @@ class CreateAddressTests(unittest.TestCase):
 
     def test_rlp_nonce_boundaries(self):
         raw = bytes.fromhex(SENDER[2:])
-        for nonce, prefix, encoded in ((127, 0xD6, b"\x7f"), (128, 0xD7, b"\x81\x80"),
-                                       (255, 0xD7, b"\x81\xff"), (256, 0xD8, b"\x82\x01\x00")):
+        for nonce, prefix, encoded in (
+            (127, 0xD6, b"\x7f"),
+            (128, 0xD7, b"\x81\x80"),
+            (255, 0xD7, b"\x81\xff"),
+            (256, 0xD8, b"\x82\x01\x00"),
+            (65_535, 0xD8, b"\x82\xff\xff"),
+            (65_536, 0xD9, b"\x83\x01\x00\x00"),
+            (2**24 - 1, 0xD9, b"\x83\xff\xff\xff"),
+            (2**24, 0xDA, b"\x84\x01\x00\x00\x00"),
+            (2**32 - 1, 0xDA, b"\x84\xff\xff\xff\xff"),
+            (2**32, 0xDB, b"\x85\x01\x00\x00\x00\x00"),
+            (2**64 - 2, 0xDE, b"\x88\xff\xff\xff\xff\xff\xff\xff\xfe"),
+        ):
             with self.subTest(nonce=nonce):
                 expected = deploy.keccak256(bytes((prefix, 0x94)) + raw + encoded)[12:].hex()
                 self.assertEqual(pins.create_address(SENDER, nonce)[2:].lower(), expected)
@@ -185,6 +196,7 @@ class CreateAddressTests(unittest.TestCase):
             with self.subTest(sender=sender), self.assertRaisesRegex(ValueError, "sender"):
                 pins.check_sender(sender)
         self.assertEqual(pins.check_sender(SENDER.lower()), SENDER)
+        self.assertEqual(pins.check_sender("0x" + SENDER[2:].upper()), SENDER)
 
 
 class ReplayTests(Workspace):
@@ -269,6 +281,17 @@ class PlanValidationTests(Workspace):
         (self.root / contract.source).unlink()
         with self.assertRaisesRegex(ValueError, contract.role):
             self.replay()
+
+    def test_stale_plan_with_deployable_status_requires_source_on_disk(self):
+        plan = self.plan()
+        contract = deploy.canonical_dag(deploy.SCHEMES)[0]
+        (self.root / contract.source).unlink()
+        with self.assertRaisesRegex(ValueError, contract.role):
+            self.replay(plan)
+
+    def test_start_nonce_overflow_across_plan_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "nonce"):
+            self.replay(nonce=pins.MAX_NONCE - 10)
 
     def test_tampered_constructor_args(self):
         plan = self.plan()
@@ -474,6 +497,7 @@ class PathSafetyTests(Workspace):
         self.assert_refused(self.replay_cli(self.root / "out.json", plan=f"{self.root}/sub/../plan.json"),
                             "unsafe plan path")
         self.assert_refused(self.replay_cli(f"{self.root}/sub/../out.json", plan=plan), "unsafe output path")
+        self.assert_refused(self.replay_cli(f"{self.root}/out.json/", plan=plan), "unsafe output path")
         self.assertFalse((self.root / "out.json").exists())
 
     def test_env_files(self):
