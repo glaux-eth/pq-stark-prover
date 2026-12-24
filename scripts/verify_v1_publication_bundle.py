@@ -58,6 +58,7 @@ BUILTIN_COMMANDS = tuple(
     list(spec.command) for spec in offchain.SCHEMES.values() if spec.command
 )
 ROLES = {contract.role: contract for contract in deploy.canonical_dag(SCHEMES)}
+ROLE_NAMES = deploy.manifest_role_names()
 CAP = 16_777_216
 MAX_JSON = 64 * 1024 * 1024
 SAFE_PART = re.compile(r"[A-Za-z0-9._-]+")
@@ -185,7 +186,7 @@ def scan(document):
                 visit(
                     child,
                     key,
-                    mapped_hash=field in ("artifacts", "input_sha256"),
+                    mapped_hash=field in ("artifacts", "input_sha256", "manifests"),
                     allow_artifact_checkpoint=builtin_command,
                 )
         elif type(value) is list:
@@ -267,6 +268,8 @@ class Gate:
         self.schemes = {scheme: {"checks": {}, "measurements": {}} for scheme in SCHEMES}
         self.markers = set()
         self.input_digests = {}
+        self.exclusions = []
+        self.oversized_receipts = []
 
     def record(self, name, reason, *, scheme=None, status="PASS"):
         target = self.checks if scheme is None else self.schemes[scheme]["checks"]
@@ -432,17 +435,17 @@ class Gate:
     def deployment_set(self, names, label):
         documents = {}
         for ordinal, name in enumerate(sorted(names), 1):
-            document, _, _ = self.load(name, f"{label}_{ordinal}")
+            document, digest, _ = self.load(name, f"{label}_{ordinal}")
             chain = deploy.validate_manifest(document)
             aliases = receipts.load_deployments(document)
             rows = {row["role"]: row for row in document["contracts"]}
             require(chain not in documents, "duplicate deployment chain")
-            require(len({row["address"] for row in rows.values()}) == len(rows),
+            require(len({row["address"].lower() for row in rows.values()}) == len(rows),
                     "deployment roles share an address")
             for role, row in rows.items():
-                require(row.get("contract_name", role) in {role, ROLES[role].name},
+                require(row.get("contract_name", role) in {role, ROLE_NAMES[role]},
                         "contract name disagrees with its canonical role")
-            documents[chain] = rows, aliases
+            documents[chain] = rows, aliases, digest
         return documents
 
     def deployments(self):
@@ -457,13 +460,15 @@ class Gate:
                 "deployment and build pin chain sets disagree")
         addresses = receipts.DeploymentMap()
         targets = {}
-        for chain, (rows, aliases) in sorted(observed.items()):
+        self.input_digests["manifests"] = {str(chain): observed[chain][2] for chain in sorted(observed)}
+        for chain, (rows, aliases, _) in sorted(observed.items()):
             addresses.update(aliases)
             addresses.codehashes.update(aliases.codehashes)
             pin_rows = pins[chain][0]
-            for role in ROLES:
+            for role in sorted(ROLES.keys() | rows.keys() | pin_rows.keys()):
                 scope = role.split(".", 1)[0]
-                scheme = scope if scope in SCHEMES else None
+                scheme = ("slh-dsa-sha2-128s" if role in deploy.OPTIONAL_SLH_VERIFIERS
+                          else scope if scope in SCHEMES else None)
                 row, pin = rows.get(role), pin_rows.get(role)
                 if row is None or pin is None:
                     reason = "missing deployment role or local build pin"
@@ -486,12 +491,18 @@ class Gate:
                 "receipt reverted or has an invalid status")
         require("codeHash" in row, "receipt has no runtime codeHash")
         require("rlpBytes" in row, "receipt has no measured signed RLP size")
+        require(self.args.scope != "direct-only" or row["regime"] in matrix.DIRECT,
+                "receipt is outside direct-only scope")
+        if type(row["rlpBytes"]) is int and row["rlpBytes"] > matrix.GOSSIP_LIMIT:
+            require(self.args.allow_over_128kib_builder and row["regime"] in matrix.STARK,
+                    "receipt exceeds the signed RLP ceiling")
         chain = row["chainId"]
         role, pin = targets.get((chain, row["to"].lower()), (None, None))
         require(pin and receipts.normalize_codehash(row["codeHash"], "receipt") == pin["codehash"].lower(),
                 "receipt runtime codehash differs from the local build pin")
-        rec = receipts.normalize_record(row, index, addresses)
-        require(not rec["over_limit"], "receipt exceeds the signed RLP ceiling")
+        rec = receipts.normalize_record(
+            row, index, addresses, allow_over_128kib_builder=self.args.allow_over_128kib_builder,
+        )
         chain, n, scheme = rec["chain_id"], rec["signers"], rec["scheme"]
         regime = "direct" if rec["regime"] in matrix.DIRECT else "stark"
         slot = (scheme, regime, n)
@@ -509,6 +520,8 @@ class Gate:
         else:
             component = deploy.L2_ADAPTER if selector == matrix.QUORUM_SELECTOR else deploy.L2_VERIFIER
             roles = {deploy.role(scheme, component)} if call["verifier"] == capacity.SINGLE_L2 else set()
+            if roles and scheme == "slh-dsa-sha2-128s" and selector == matrix.QUORUM_PROOF_SELECTOR:
+                roles.update(deploy.OPTIONAL_SLH_VERIFIERS)
             require(selector in matrix.POLICY_OFFSETS, "single-statement receipt must commit to its signer count")
         require(role in roles, "receipt targets the wrong verifier or adapter role for its scheme and regime")
         require(call["code_hash"] is None or rec["code_hash"] == call["code_hash"],
@@ -525,7 +538,8 @@ class Gate:
         require(abs(actual - expected) <= self.args.gas_tolerance,
                 "receipt gas drift exceeds the configured tolerance")
         return slot, rec, {"chain_id": chain, "gas_used": rec["gas_used"],
-                           "comparable_gas": actual, "expected_gas": expected}
+                           "comparable_gas": actual, "expected_gas": expected,
+                           **{key: rec[key] for key in receipts.SUBMISSION_FIELDS if key in rec}}
 
     def live(self, calls, campaign):
         if not (self.args.receipts or self.args.manifest or self.args.local_build_manifest):
@@ -540,23 +554,32 @@ class Gate:
         bundle, digest, _ = self.load(self.args.receipts, "receipts")
         deployments = self.deployments()
         items = receipts.check_document(bundle, receipts.BUNDLE_KIND, "receipts", "bundle")
+        require(bundle.get("scope", "all") in ("all", self.args.scope),
+                "receipt bundle scope differs from publication scope")
         require(items, "receipt bundle is empty")
         if deployments is None:
             return {}
+        self.exclusions = receipts.check_exclusions(bundle, deployments[0])
         if campaign and campaign[0]["mode"] == "live-testnet":
             header, _, documents, _ = campaign
-            deployment_digests = {value for key, value in self.input_digests.items()
-                                  if key.startswith("deployment_")}
-            require(header["input_sha256"]["receipts"] == digest and
-                    header["input_sha256"]["manifest"] in deployment_digests,
+            hashes = header["input_sha256"]
+            supplied = self.input_digests["manifests"]
+            require(hashes["receipts"] == digest
+                    and ("manifests" in hashes or "manifest" in hashes)
+                    and ("manifests" not in hashes or hashes["manifests"] == supplied)
+                    and ("manifest" not in hashes or list(supplied.values()) == [hashes["manifest"]]),
                     "live benchmark campaign inputs disagree with supplied receipt or deployment file")
-            expected = receipts.verify(bundle, deployments[0], strict=True)
+            expected = receipts.verify(
+                bundle, deployments[0], strict=True, scope=self.args.scope,
+                allow_over_128kib_builder=self.args.allow_over_128kib_builder,
+            )
             require(encode(expected) == encode(documents["receipt_verification.json"]),
                     "saved receipt verification summary disagrees with recomputed verification")
             joined = {"schema_version": 1, "rows": [r for r, _ in suite.verified_rows(bundle, expected)]}
             require(encode(joined) == encode(documents["receipts.json"]),
                     "capacity receipt rows disagree with the verified live bundle")
         result, seen, chains = {}, set(), set()
+        excluded = {(r["chain_id"], r["scheme"], r["regime"], r["signers"]) for r in self.exclusions}
         for index, row in enumerate(items):
             declared = row.get("scheme", row.get("scheme_id")) if type(row) is dict else None
             scheme = suite.canonical_scheme(declared) if type(declared) is str else None
@@ -572,10 +595,22 @@ class Gate:
             chain = receipt["chain_id"]
             key = chain, receipt["tx_hash"]
             require(key not in seen, "duplicate transaction receipt")
+            require((chain, receipt["scheme"], receipt["regime"], receipt["signers"]) not in excluded,
+                    "oversized fixture exclusion overlaps a receipt")
             seen.add(key)
             chains.add(chain)
+            if receipt["over_limit"]:
+                self.oversized_receipts.append({
+                    "chain_id": chain, "scheme": receipt["scheme"], "regime": receipt["regime"],
+                    "signers": receipt["signers"], "rlp_bytes": receipt["rlp_bytes"],
+                    "tx_hash": receipt["tx_hash"], **{key: receipt[key] for key in receipts.SUBMISSION_FIELDS},
+                })
             result.setdefault(slot, []).append(parity)
         require(chains == {chain for chain, _ in deployments[0]}, "a deployment chain lacks valid receipts")
+        if self.args.scope == "direct-only":
+            require(all({row["chain_id"] for row in result.get((scheme, "direct", n), [])} == chains
+                        for scheme in SCHEMES for n in suite.DIRECT),
+                    "direct-only scope requires both Direct regimes for every scheme and chain")
         return result
 
     def completeness(self, calls, measured, maxima, live):
@@ -606,6 +641,9 @@ class Gate:
                     view["median_cpu_s"], view["peak_rss_mb"] = measured[slot]
                 if label in ("stark_l2", "merge_tree_max") and slot not in measured:
                     reason = "missing matched distinct-key CPU/RAM run"
+                elif self.args.scope == "direct-only" and label in ("stark_l2", "merge_tree_max"):
+                    self.record(label, "Live receipt outside direct-only scope", scheme=scheme, status="SKIP")
+                    continue
                 elif need_live and slot not in live:
                     reason = "missing matching live receipt"
                 else:
@@ -628,7 +666,11 @@ class Gate:
         passed = all(check["status"] != "FAIL" for section in checks for check in section.values())
         return {
             "schema_version": 1, "release": suite.RELEASE, "mode": self.args.mode,
-            "verdict": "PASS" if passed else "FAIL", "publication_ready": passed and self.args.mode == "publish",
+            "verdict": "PASS" if passed else "FAIL",
+            "publication_ready": passed and self.args.mode == "publish" and self.args.scope == "all",
+            "scope": self.args.scope,
+            receipts.EXCLUSIONS: self.exclusions,
+            "oversized_receipts": sorted(self.oversized_receipts, key=lambda row: (row["chain_id"], row["tx_hash"])),
             "watermark": WATERMARK if self.args.mode == "local-preview" else None,
             "gas_tolerance": self.args.gas_tolerance, "osaka_tx_gas_cap": CAP,
             "input_sha256": self.input_digests, "checks": self.checks,
@@ -647,6 +689,7 @@ def markdown(verdict):
             lines += ["**Synthetic, repeated, or incomplete fixture markers detected.**", ""]
     lines += [
         f"**Gate verdict {verdict['verdict']}**", "",
+        f"Receipt scope {verdict['scope']}.", "",
         f"Osaka transaction gas cap {CAP:,}. Receipt tolerance {verdict['gas_tolerance']:,} gas.",
         "Forge transaction gas includes the EIP-7623 floor. Receipt parity uses saved testnet evidence.", "",
         ("| Scheme | ID | Direct 1 gas | Direct 2 gas | Single L2 signers | Single L2 gas | "
@@ -668,6 +711,14 @@ def markdown(verdict):
                                               for mode, field in fields)]
         cells.append(str(sum(len(view["receipt_parity"]) for view in row.values())))
         lines.append("| " + " | ".join(cells) + " |")
+    if verdict[receipts.EXCLUSIONS] or verdict["oversized_receipts"]:
+        lines += ["", "## Proofs above the public RPC size limit", ""]
+        for row in verdict[receipts.EXCLUSIONS]:
+            lines.append(f"- Excluded {row['chain_id']}/{row['scheme']}/{row['regime']}/{row['signers']} "
+                         f"({row['signed_rlp_upper_bytes']:,} bytes RLP upper bound). {row['submission_channel']}")
+        for row in verdict["oversized_receipts"]:
+            lines.append(f"- Receipt {row['chain_id']}/{row['scheme']}/{row['regime']}/{row['signers']} "
+                         f"({row['rlp_bytes']:,} signed RLP bytes). {row['submission_channel']}")
     return "\n".join(lines) + "\n"
 
 
@@ -706,6 +757,7 @@ def main(argv=None):
     parser.add_argument("--campaign-dir", required=True)
     parser.add_argument("--receipts")
     parser.add_argument("--manifest", action="append", default=[])
+    receipts.add_submission_options(parser)
     parser.add_argument("--local-build-manifest", action="append", default=[])
     parser.add_argument("--gas-tolerance", type=int, default=0)
     parser.add_argument("--out-json", required=True)

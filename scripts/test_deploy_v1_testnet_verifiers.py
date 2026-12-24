@@ -1,9 +1,12 @@
 import contextlib
 import copy
+import gc
 import io
 import json
 import tempfile
 import unittest
+import urllib.error
+import warnings
 from pathlib import Path
 from unittest.mock import patch
 
@@ -589,6 +592,52 @@ class ManifestTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "^eth_chainId failed or returned an invalid RPC response$"):
                 deploy.verify_manifest(self.manifest, RPC_URL)
+
+    def test_online_http_error_is_closed_without_resource_warning(self):
+        opened_fps = []
+
+        def raise_http_error(*args, **kwargs):
+            err = urllib.error.HTTPError(
+                RPC_URL, 503, "fixture-deploy-credential", {}, io.BytesIO(b"fixture-deploy-credential")
+            )
+            opened_fps.append(err.fp)
+            raise err
+
+        with patch.object(deploy, "build_opener") as opener:
+            opener.return_value.open.side_effect = raise_http_error
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", ResourceWarning)
+                with self.assertRaisesRegex(ValueError, "^eth_chainId returned an unreadable RPC response$"):
+                    deploy.verify_manifest(self.manifest, RPC_URL)
+                self.assertEqual(len(opened_fps), 1)
+                self.assertTrue(opened_fps[0].closed)
+                gc.collect()
+        self.assertEqual(
+            [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)],
+            [],
+        )
+
+    def test_online_http_error_close_failure_still_returns_sanitized_error(self):
+        err = urllib.error.HTTPError(
+            RPC_URL, 503, "fixture-deploy-close-credential", {}, io.BytesIO(b"fixture-deploy-close-credential")
+        )
+        orig_close = err.close
+        close_called = False
+
+        def failing_close():
+            nonlocal close_called
+            close_called = True
+            raise OSError("close failed fixture-deploy-close-credential")
+
+        err.close = failing_close
+        try:
+            with patch.object(deploy, "build_opener") as opener:
+                opener.return_value.open.side_effect = err
+                with self.assertRaisesRegex(ValueError, "^eth_chainId returned an unreadable RPC response$"):
+                    deploy.verify_manifest(self.manifest, RPC_URL)
+        finally:
+            orig_close()
+        self.assertTrue(close_called)
 
 
 if __name__ == "__main__":

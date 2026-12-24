@@ -562,17 +562,26 @@ class RejectionTests(VerifyCase):
         row = receipt(1, "stark_n16", BASE, scheme="calendar-shrincs", calldata_hex=short)
         self.reject(bundle(row), "calldata too short for policy word")
 
-    def test_p2p_ceiling_warns_and_fails_strict(self):
-        at_limit = receipt(1, gas=6_000_000, calldata_hex="0x" + "11" * 131_072)
+    def test_signed_rlp_ceiling_requires_explicit_builder_for_stark_and_merge(self):
+        limit = matrix.GOSSIP_LIMIT
+        at_limit = receipt(1, rlp_bytes=limit)
         self.assertEqual(verifier.verify(bundle(at_limit), strict=True)["warnings"], [])
-        for row in (
-            receipt(2, gas=6_000_000, calldata_hex="0x" + "11" * 131_073),
-            receipt(3, rlp_bytes=131_073),
-        ):
-            report = verifier.verify(bundle(row))
-            self.assertEqual(len(report["warnings"]), 1)
-            self.assertEqual(report["schemes"][SLH]["direct_1sig"]["over_128kib_count"], 1)
-            self.reject(bundle(row), "P2P ceiling", strict=True)
+        self.reject(bundle(receipt(2, gas=6_000_000, calldata_hex="0x" + "11" * (limit + 1))),
+                    "signed RLP exceeds 128 KiB")
+        for regime, extra in (("stark_n16", {}), ("stark_merge_256plus", {"signers": 256})):
+            with self.subTest(regime=regime):
+                row = receipt(3, regime, rlp_bytes=limit + 1, **extra)
+                self.reject(bundle(row), "signed RLP exceeds 128 KiB")
+                report = verifier.verify(bundle(row), strict=True, allow_over_128kib_builder=True)
+                self.assertEqual(report["warnings"], [])
+                record, = report["verified_receipts"]
+                self.assertIs(record["over_128kib_mempool_cap"], True)
+                self.assertEqual(record["submission_channel"], verifier.BUILDER_CHANNEL)
+                with self.assertRaisesRegex(ValueError, "submission classification"):
+                    verifier.verify(bundle({**row, "over_128kib_mempool_cap": 1}),
+                                    allow_over_128kib_builder=True)
+        with self.assertRaisesRegex(ValueError, "signed RLP exceeds 128 KiB"):
+            verifier.verify(bundle(receipt(4, rlp_bytes=limit + 1)), allow_over_128kib_builder=True)
 
     def test_empty_bundle(self):
         report = verifier.verify(bundle())
@@ -866,6 +875,38 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(report["schemes"][SLH]["stark_l2"]["max"], 5_000_000)
         self.save("in.json", bundle(*rows[::-1]))
         self.invoke(*args)
+        self.assertEqual(self.out.read_bytes(), first)
+
+    def test_repeatable_manifests_pin_each_of_four_chains(self):
+        chain_ids = (SEPOLIA, BASE, verifier.OP_SEPOLIA, ARBITRUM)
+        paths, records = [], []
+        for index, chain in enumerate(chain_ids, 1):
+            address = f"0x{index:040x}"
+            codehash = f"0x{index:064x}"
+            contract = verifier_contract(SLH_VERIFIER, address, codehash)
+            paths.append(self.save(f"{chain}.json", verifier_manifest(contract, chain_id=chain)))
+            records.append(receipt(index, chain=chain, to=address, contract_name=SLH_VERIFIER,
+                                   codeHash=codehash))
+        source = self.save("receipts.json", bundle(*records))
+        args = ("--input", source, "--out", self.out, "--strict")
+        manifests = [arg for path in paths for arg in ("--manifest", path)]
+        self.assertIn("consistent: 4 receipts", self.invoke(*args, *manifests))
+        first = self.out.read_bytes()
+        self.assertEqual({row["chain_id"]: row["code_hash"]
+                          for row in json.loads(first)["verified_receipts"]},
+                         {row["chain_id"]: row["codeHash"] for row in records})
+        self.invoke(*args, *(arg for path in reversed(paths) for arg in ("--manifest", path)))
+        self.assertEqual(self.out.read_bytes(), first)
+
+        # A conflicting document is rejected even when it contains a disjoint role.
+        conflict = self.save("conflict.json", verifier_manifest(
+            verifier_contract(SLH_AIR, OTHER, OTHER_CODEHASH), chain_id=chain_ids[-1],
+        ))
+        self.reject(*args, *manifests, "--manifest", conflict, pattern="duplicate chain")
+        self.assertEqual(self.out.read_bytes(), first)
+
+        self.save("receipts.json", bundle(*records[:-1], {**records[-1], "codeHash": OTHER_CODEHASH}))
+        self.reject(*args, *manifests, pattern="codeHash.*does not match")
         self.assertEqual(self.out.read_bytes(), first)
 
     def test_round_trip_with_deploy_verifiers_manifest_cli(self):
