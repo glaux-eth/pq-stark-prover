@@ -43,8 +43,12 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
   transactions, `gasUsed` is still what the chain charged, but those derived figures no longer
   apply. Check first.
 - **Public mempool `128 KiB` ceiling.** Geth's default transaction pool rejects signed Type-2
-  transactions above `128 KiB` (`131,072` B). `run_v1_testnet_campaign.py` enforces the same limit
-  (`len(calldata) < 131,072` B and signed Type-2 RLP `<= 131,072` B).
+  transactions above `128 KiB` (`131,072` B). By default, `run_v1_testnet_campaign.py` enforces
+  signed Type-2 RLP `<= 131,072` B (which implies `len(calldata) < 131,072` B). Pass
+  `--scope direct-only` to run only the direct regimes while recording oversized STARK/Merge Tree
+  fixtures in `excluded_over_128kib`, or pass `--allow-over-128kib-builder` to permit oversized
+  STARK/Merge Tree transactions (tagged `L2_SEQUENCER_OR_PRIVATE_BUILDER_ONLY`; direct regimes
+  remain capped at `131,072` B).
   - *Fits the `128 KiB` size limit:* the `Fp3` SLH-DSA proof
     (`controller-execute.bin`, `103,993` B payload) and the `Fp4Compact128` C16 proof
     (`fp4-compact128-c16-test.bin`, `125,985` B payload, `126,148` B direct ABI call; modeled
@@ -68,9 +72,10 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
     `merge-compact-c16-k320.bin` (`217,649` B). See
     [single-statement-l2.md](single-statement-l2.md) and [merge-tree-l2.md](merge-tree-l2.md).
     Verify the target L2 sequencer or private builder's current transaction size cap before
-    submitting them. Because `run_v1_testnet_campaign.py` rejects payloads at or above `131,072` B,
-    oversized proofs cannot be sent through that runner and require a separate submission path
-    (such as a Forge script targeting a willing sequencer or private builder).
+    submitting them. By default, `run_v1_testnet_campaign.py` rejects transactions whose signed
+    Type-2 RLP exceeds `131,072` B; pass `--allow-over-128kib-builder` to submit oversized STARK
+    or Merge Tree transactions to a willing sequencer or private builder (or use `--scope direct-only`
+    to exclude them from a public-mempool campaign).
 - **L2 choice.** Base Sepolia and OP Sepolia return `l1Fee`. Arbitrum Sepolia returns
   `gasUsedForL1` instead, and its sequencer has its own transaction size limit that can be below
   128 KiB. Check the current limit before choosing it for STARK rows.
@@ -142,9 +147,11 @@ matrix against deployed contracts. Repeat `--manifest` to supply either native d
 with `codeHash`). Each `*.json` file in `--fixtures` describes one call with `scheme`, `regime`,
 `contract_name`, `calldata_hex`, `fixture_mode`, `distinctKeys`, `successCheck`, and `exec_gas`
 (plus optional `refund_gas`, `chainId`, and `signers >= 256` for merge rows). Every selected chain
-must provide fixtures covering all 6 schemes × all 7 regimes (`42` slots per chain) within the
-`128 KiB` signed RLP ceiling (see section 2 for which checked-in STARK vectors exceed that limit
-and therefore cannot be broadcast by this runner).
+must provide fixtures covering all supported scheme/regime slots (`34` slots per chain under
+`--scope all` — all 7 regimes for `slh-dsa-sha2-128s` and `falcon-512`, and 5 regimes omitting
+`stark_n64`/`stark_n128` for the other four schemes — or `12` direct slots per chain under
+`--scope direct-only`) within the `128 KiB` signed RLP ceiling unless `--allow-over-128kib-builder`
+is passed for STARK/Merge Tree rows (see section 2).
 
 Run `plan`, `preflight --dry-run`, and `execute --dry-run` first. Dry runs use placeholder
 signatures, default to `dry-run-campaign.jsonl` and `dry-run-receipts.json`, and label every
@@ -235,7 +242,9 @@ python3 -B scripts/verify_v1_publication_bundle.py \
 ```
 
 `--mode publish` fails closed if any required live receipt or runtime pin is missing, if a
-receipt's signed transaction exceeds `128 KiB`, if gas parity drifts beyond `--gas-tolerance`
+receipt's signed transaction exceeds `128 KiB` (unless `--allow-over-128kib-builder` is passed
+for STARK/Merge Tree receipts, while direct receipts remain capped; pass `--scope direct-only` to
+verify direct-only bundles), if gas parity drifts beyond `--gas-tolerance`
 (absolute gas units, inclusive, excluding recorded `gasUsedForL1` on Arbitrum), or if the scanned
 JSON evidence contains `--repeat`, `--skip-l2`, `--synthetic`, non-builtin `--checkpoint-dir`,
 `repeated_witness`, or `distinctKeys: false` markers.
