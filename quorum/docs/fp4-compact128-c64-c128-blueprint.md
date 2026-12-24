@@ -236,7 +236,7 @@ Require zero stack errors, no fork drift, all runtimes ≤24,576 bytes, reproduc
 
 ### PR 3 · ERC-8569, Safe and documentation
 
-Register both new example runtimes and their exact allowed call sites in `scripts/check_example_runtime.py:38-41,204-213,296-326`. Extend the local harness with adapter, signer and Safe paths, serializing the actual envelopes and distinguishing failed inclusion from successful execution. Keep the existing cold fixture comparison. Publish the new gas tables, envelope fields, break-even calculation and signing migration in the wire and example docs.
+Register both new example runtimes in `EXAMPLES["fp4-erc8569"]` and add `"fp4-erc8569"` (legacy and V2 adapters and signers, each pinning `Fp4VerifierCall`'s single `STATICCALL` in `Fp4Compact128Erc8569Adapter.sol`) to `HARDENED_CALLS` in `scripts/check_example_runtime.py:38-41,83-121,158-197,278-326`; update the synthetic fixture in `scripts/test_check_example_runtime.py:220-232` accordingly (`check_falcon_calls` at `204-213` only runs for `falcon512-stark-l2`). Extend the local harness with adapter, signer and Safe paths, serializing the actual envelopes and distinguishing failed inclusion from successful execution. Keep the existing cold fixture comparison. Publish the new gas tables, envelope fields, break-even calculation and signing migration in the wire and example docs.
 
 ```sh
 set -eu
