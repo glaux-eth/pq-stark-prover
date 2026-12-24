@@ -65,7 +65,7 @@ cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover
   --checkpoint-dir quorum/target/bench-128
 ```
 
-Use a dedicated directory with one writer. Repeat the command to resume, or omit `--skip-l2` to include wrapping. The manifest binds the statement, capacity, approval and roster counts, and L0 through L1b key and preprocessing commitments. Each completed L0 slot and L1a group is written to a temporary file and renamed. Reload verifies the proof against its expected inputs. An invalid file or mismatched manifest stops the run. Only missing proofs are generated. L1b and L2 are recomputed on each run. After verification the bench writes them to `l1b-proof.bin` and `l2-proof.bin`, replacing older copies.
+Use a dedicated directory with one writer. Repeat the command to resume, or omit `--skip-l2` to include wrapping. The manifest binds the statement, capacity, approval and roster counts, and L0 through L1b key and preprocessing commitments. Reload verifies each saved L0 and L1a proof against its expected inputs. An invalid file or mismatched manifest stops the run. Only missing L0 and L1a proofs are generated. The bench recomputes L1b on every run and computes L2 when wrapping is enabled. After verification it publishes `l1b-proof.bin` and, when wrapping is enabled, `l2-proof.bin`. Checkpoint writes use a temporary file and rename.
 
 The JSON field `l1_fold_prove_ms` is the sum of `l1a_prove_total_ms` and `l1b_prove_ms`. The L1a stage includes approval validation, padding and checkpoint I/O. Both stages exclude L1 preprocessing, reported in `l1_caches_ms`. Active L0 signing and proving times count newly generated proofs only.
 
@@ -73,8 +73,8 @@ The JSON field `l1_fold_prove_ms` is the sum of `l1a_prove_total_ms` and `l1b_pr
 
 The last two JSON fields support external checks. Every digest is `0x` followed by 64 lowercase hex digits.
 
-- `pubkey_digests` holds the SHA-256 of each active signer's raw 32-byte public key (`PK.seed || PK.root`), one per approval. Entry `i` belongs to the signer proved in `l0-{i}.bin`. L1a sorts approvals by `keyId`, so this is not the order inside the groups. The bench stops on a repeated digest.
-- `artifacts` is `null` without `--checkpoint-dir`. Otherwise it holds `manifest`, `l0` (one entry per physical slot, padding included), `l1a` (one entry per group), `l1b` and `l2`. Each entry is `{"file", "sha256", "bytes"}`, with `file` relative to the checkpoint directory and the other two measured from the file on disk. `l2-proof.bin` is the complete wire proof, so its `bytes` equals `wire_bytes`. With `--skip-l2`, `l2` is `null`, and any `l2-proof.bin` left by an earlier run does not match the new L1b proof.
+- `pubkey_digests` holds the SHA-256 of each active signer's raw 32-byte public key (`PK.seed || PK.root`), one per approval in L0 slot order. Entry `i` belongs to the signer proved in `l0-{i}.bin`. L1a groups use a separate ordering by `keyId`. The bench stops on a repeated digest.
+- `artifacts` is `null` without `--checkpoint-dir`. Otherwise it holds `manifest`, `l0` (one entry per physical slot, padding included), `l1a` (one entry per group), `l1b` and `l2`. Each artifact has a `file` path relative to the checkpoint directory, a `sha256` digest and a `bytes` count measured from the file on disk. `l2-proof.bin` is the complete wire proof, so its `bytes` equals `wire_bytes`. With `--skip-l2`, `l2` is `null` and the bench removes any `l2-proof.bin` from an earlier run.
 
 ```sh
 cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover -- \

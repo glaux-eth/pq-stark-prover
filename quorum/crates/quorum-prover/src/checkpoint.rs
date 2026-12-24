@@ -46,7 +46,7 @@ pub struct Artifacts {
     pub l0: Vec<Artifact>,
     pub l1a: Vec<Artifact>,
     pub l1b: Artifact,
-    /// `None` when the run skipped L2, even if an older L2 file is present.
+    /// `None` when the run skipped L2 and no L2 file is present.
     pub l2: Option<Artifact>,
 }
 
@@ -239,15 +239,22 @@ impl Checkpoints {
         )
     }
 
-    /// Write the final proofs of a finished run, replacing any older ones, and
-    /// measure every file the run used. Call only after verifying the proofs.
+    /// Write the final proofs of a finished run and measure every file the run
+    /// used. Remove any older L2 proof when skipped. Call only after verification.
     /// `l1b` is the `L1Proof::to_bytes` layout and `l2` is the complete wire.
     pub fn publish_proofs(&self, l1b: &[u8], l2: Option<&[u8]>) -> Result<Artifacts> {
         let capacity = Capacity::from_policy(crate::prove::policy(&self.statement)?);
-        for (name, bytes) in [(L1B_FILE, Some(l1b)), (L2_FILE, l2)] {
-            if let Some(bytes) = bytes {
-                publish(&self.dir.join(name), bytes).map_err(io_error)?;
+        let l2_path = self.dir.join(L2_FILE);
+        if l2.is_none() {
+            match fs::remove_file(&l2_path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(ProveError::Checkpoint(format!("{L2_FILE}: {e}"))),
             }
+        }
+        publish(&self.dir.join(L1B_FILE), l1b).map_err(io_error)?;
+        if let Some(bytes) = l2 {
+            publish(&l2_path, bytes).map_err(io_error)?;
         }
         let measure = |file: String| -> Result<Artifact> {
             let bytes = fs::read(self.dir.join(&file))
@@ -290,7 +297,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .concat()
         };
-        let vectors: [(&[u8], &str); 4] = [
+        let vectors: &[(&[u8], &str)] = &[
             (
                 b"",
                 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -299,10 +306,26 @@ mod tests {
                 b"abc",
                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             ),
+            // 55 bytes is the longest tail that can be padded in one block.
+            (
+                &[b'a'; 55],
+                "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318",
+            ),
             // 56 bytes, the shortest tail whose padding needs a second block.
             (
                 b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
                 "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+            // Exactly one input block, followed by an entire padding block.
+            (
+                &[b'a'; 64],
+                "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+            ),
+            // The 896-bit example has one full input block and a 48-byte tail.
+            (
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno\
+                  ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+                "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1",
             ),
             // 15,625 whole blocks and an empty tail.
             (
@@ -310,29 +333,34 @@ mod tests {
                 "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
             ),
         ];
-        for (input, expected) in vectors {
-            assert_eq!(hex(input), expected);
+        for &(input, expected) in vectors {
+            assert_eq!(hex(input), expected, "{}-byte input", input.len());
         }
     }
 
-    #[test]
-    fn final_proofs_are_published_and_every_file_is_measured() {
-        let dir = std::env::temp_dir().join(format!("quorum-artifacts-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+    fn artifact_checkpoints(dir: &Path) -> Checkpoints {
+        fs::create_dir(dir).unwrap();
         let stmt = ParentStatement {
             roster_root: [7; 48],
             action_digest: [8; 32],
             policy_word: Policy::new(Mode::Unweighted, 16, 1, 1).unwrap().to_bytes(),
         };
-        let open = || Checkpoints::open(&dir, stmt, Capacity::C16, 1, 16).unwrap();
-        let files = open();
+        let files = Checkpoints::open(dir, stmt, Capacity::C16, 1, 16).unwrap();
         // Placeholder bytes: this method measures files, it does not verify them.
         for slot in 0..16u8 {
             fs::write(dir.join(format!("l0-{slot}.bin")), [slot; 3]).unwrap();
         }
-        for group in 0..3u8 {
+        for group in 0..4u8 {
             fs::write(dir.join(format!("l1a-{group}.bin")), [group; 5]).unwrap();
         }
+        files
+    }
+
+    #[test]
+    fn final_proofs_are_published_and_every_file_is_measured() {
+        let dir = std::env::temp_dir().join(format!("quorum-artifacts-{}", std::process::id()));
+        let files = artifact_checkpoints(&dir);
+        fs::remove_file(dir.join("l1a-3.bin")).unwrap();
         match files.publish_proofs(b"l1b", None) {
             Err(ProveError::Checkpoint(e)) => assert!(e.starts_with("l1a-3.bin: "), "{e}"),
             other => panic!("missing group accepted: {other:?}"),
@@ -360,12 +388,27 @@ mod tests {
         assert_eq!(run.l1b, expected("l1b-proof.bin", b"l1b"));
         assert_eq!(run.l2, Some(expected("l2-proof.bin", b"wire")));
 
-        // A resumed --skip-l2 run replaces L1b and does not claim the older L2.
-        let resumed = open().publish_proofs(b"new l1b", None).unwrap();
-        assert_eq!(resumed.l1b, expected("l1b-proof.bin", b"new l1b"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn skipped_l2_removes_a_stale_wire_proof() {
+        let dir = std::env::temp_dir().join(format!("quorum-skip-l2-{}", std::process::id()));
+        let files = artifact_checkpoints(&dir);
+        let run = files.publish_proofs(b"l1b", Some(b"wire")).unwrap();
+        let path = dir.join(L2_FILE);
+        assert_eq!(fs::read(&path).unwrap(), b"wire");
+
+        let files = Checkpoints::open(&dir, files.statement, Capacity::C16, 1, 16).unwrap();
+        let resumed = files.publish_proofs(b"new l1b", None).unwrap();
         assert_eq!(resumed.l2, None);
+        assert_eq!(
+            fs::symlink_metadata(&path).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(fs::read(dir.join(L1B_FILE)).unwrap(), b"new l1b");
         assert_eq!((resumed.l0, resumed.l1a), (run.l0, run.l1a));
-        assert_eq!(fs::read(dir.join("l2-proof.bin")).unwrap(), b"wire");
+        assert!(files.publish_proofs(b"new l1b", None).unwrap().l2.is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 
