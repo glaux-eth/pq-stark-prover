@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {
-    MergeTreeL2Verifier as Verifier,
-    MergeTreeL2VerifierCore as VerifierCore
-} from "./MergeTreeL2Verifier.sol";
+import {MergeTreeL2Verifier as Verifier, MergeTreeL2VerifierCore as VerifierCore} from "./MergeTreeL2Verifier.sol";
 
 contract MergeTreeL2SmokeHarness is VerifierCore {
     constructor(address evaluator, bytes memory vk) VerifierCore(evaluator, vk) {
