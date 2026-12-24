@@ -176,8 +176,13 @@ class MockAnvilRPC:
                     "gasLimit": hex(self.block_gas_limit),
                     "baseFee": hex(self.base_fee),
                 },
-                "currentBlockTimestamp": hex(self.timestamp),
+                # Real Anvil returns an integer here (and 1 at block 0).
+                "currentBlockTimestamp": 1,
             }
+        if method == "eth_getBlockByNumber":
+            if params != ("latest", False):
+                raise AssertionError(f"unexpected eth_getBlockByNumber params: {params}")
+            return {"timestamp": hex(self.timestamp)}
         if method == "anvil_getAutomine":
             return self.automine
         if method == "txpool_status":
@@ -591,9 +596,10 @@ class FixtureAndColdReplayTests(unittest.TestCase):
             replay.extract_proof("signer", bytes(signer_cd))
 
     def test_anvil_state_inspect_checks(self):
-        good = MockAnvilRPC(fork="osaka")
+        good = MockAnvilRPC(fork="osaka", timestamp=1_798_126_049)
         state = replay.AnvilState.inspect(good, "osaka")
         self.assertEqual(state.chain_id, 31337)
+        self.assertEqual(state.timestamp, 1_798_126_049)
         self.assertEqual(state.version, "1.2.3")
 
         bad_cases = [
@@ -893,6 +899,38 @@ class PathIndependenceAndPlanOnlyTests(unittest.TestCase):
         self.assertIsNone(row["modeled_min_passing_gas_limit"])
         self.assertEqual(row["modeled_deficit_gas"], "unproven")
 
+    def test_osaka_headroom_uses_effective_cap_when_requested_gas_exceeds_cap(self):
+        requested = 30_000_000
+        # Plan-only: Osaka effective_gas_limit caps at 16,777,216.
+        osaka_fixture = replay.modeled_fixture("osaka", 64, "direct")
+        osaka_plan = replay.plan_row(osaka_fixture, requested)
+        self.assertEqual(osaka_plan["effective_gas_limit"], replay.OSAKA_CAP)
+        self.assertEqual(
+            osaka_plan["modeled_headroom_gas"],
+            replay.OSAKA_CAP - osaka_plan["modeled_min_passing_gas_limit"],
+        )
+        # Prague does not cap at OSAKA_CAP and still measures against requested gas_limit.
+        prague_fixture = replay.modeled_fixture("prague", 64, "direct")
+        prague_plan = replay.plan_row(prague_fixture, requested)
+        self.assertEqual(prague_plan["effective_gas_limit"], requested)
+        self.assertEqual(
+            prague_plan["modeled_headroom_gas"],
+            requested - prague_plan["modeled_min_passing_gas_limit"],
+        )
+        # Live replay: headroom on Osaka must be measured against OSAKA_CAP (0 at exact cap).
+        state = make_anvil_state(fork="osaka", block_gas_limit=requested)
+        live_fixture = make_fixture(fork="osaka", capacity=64, path="direct")
+        rpc = MockAnvilRPC(
+            fork="osaka",
+            block_gas_limit=requested,
+            pass_fn=lambda _data, gas: gas >= replay.OSAKA_CAP,
+        )
+        live_row = replay.replay_row(rpc, live_fixture, state, requested)
+        self.assertEqual(live_row["effective_gas_limit"], replay.OSAKA_CAP)
+        self.assertTrue(live_row["fits_gas_limit"])
+        self.assertEqual(live_row["min_passing_gas_limit"], replay.OSAKA_CAP)
+        self.assertEqual(live_row["headroom_gas"], 0)
+
 
 class CliAndConfinementTests(unittest.TestCase):
     def test_cli_parses_defaults_and_repeatable_flags(self):
@@ -955,20 +993,26 @@ class CliAndConfinementTests(unittest.TestCase):
             secret.write_text(json.dumps(make_fixture_doc()), encoding="utf-8")
 
             with mock.patch.object(replay, "ROOT", root):
-                # Reject paths outside ROOT and protected names.
+                # Reject paths outside ROOT and any dot-prefixed hidden files or directories.
                 for bad in (
                     Path(outer) / "outside.json",
                     root / ".." / "escape.json",
                     root / ".env",
                     root / ".env.local",
                     root / ".git" / "config",
-                    root / ".claude" / "settings.json",
-                    root / ".agents" / "rules.md",
-                    root / ".codex" / "config.toml",
+                    root / ".github" / "workflows" / "ci.yml",
                     root / ".aws" / "credentials",
+                    root / ".hidden" / "secret.json",
                 ):
                     with self.assertRaises(ValueError, msg=str(bad)):
                         replay.repo_path(bad)
+
+                # Hidden fixture JSON file inside an allowed directory is rejected.
+                hidden_file = fixtures_dir / ".hidden.json"
+                hidden_file.write_text(json.dumps(make_fixture_doc()), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "invalid input filename"):
+                    replay.load_fixtures(fixtures_dir, "osaka", [64], ["direct"])
+                hidden_file.unlink()
 
                 # Symlinked directory pointing outside ROOT rejected.
                 sym_dir = root / "sym-fixtures"

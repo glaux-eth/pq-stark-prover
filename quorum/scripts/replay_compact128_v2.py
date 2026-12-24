@@ -272,11 +272,7 @@ class LocalRPC:
 
 def repo_path(path: Path) -> Path:
     path = path.absolute()
-    if not path.is_relative_to(ROOT) or any(
-        part == ".." or part.casefold().startswith(".env")
-        or part.casefold() in {".git", ".claude", ".agents", ".codex", ".aws"}
-        for part in path.relative_to(ROOT).parts
-    ):
+    if not path.is_relative_to(ROOT) or any(part.startswith(".") for part in path.relative_to(ROOT).parts):
         raise ValueError("path must stay inside the repository and avoid protected files")
     return path
 
@@ -303,7 +299,7 @@ def check_regular(directory: int, name: str) -> None:
 
 
 def read_file(directory: int, name: str) -> bytes:
-    if Path(name).name != name or name.casefold().startswith(".env"):
+    if Path(name).name != name or name.startswith("."):
         raise ValueError("invalid input filename")
     check_regular(directory, name)
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -519,9 +515,12 @@ class AnvilState:
         match = re.match(r"anvil/(?:v)?([0-9]+\.[0-9]+\.[0-9]+)\b", str(version), re.IGNORECASE)
         if match is None:
             raise ValueError("live replay requires Anvil")
+        latest = rpc("eth_getBlockByNumber", "latest", False)
+        if not isinstance(latest, dict) or "timestamp" not in latest:
+            raise ValueError("live replay requires a latest block header")
         environment = info["environment"]
         return cls(quantity(rpc("eth_chainId")), quantity(environment["gasLimit"]),
-                   quantity(environment["baseFee"]), quantity(info["currentBlockTimestamp"]), match[1])
+                   quantity(environment["baseFee"]), quantity(latest["timestamp"]), match[1])
 
 
 def verify_runtimes(rpc, fixture: Fixture) -> None:
@@ -692,7 +691,7 @@ def plan_row(fixture: Fixture, gas_limit: int) -> dict:
         modeled_charged_gas=eip7623_accounting(fixture.calldata, execution)["charged_gas"],
         eip150_four_hop_floor_gas=max(row["floor_gas"], intrinsic + eip150_required_gas(execution)),
         modeled_min_passing_gas_limit=minimum,
-        modeled_headroom_gas=gas_limit - minimum if minimum is not None and minimum <= cap else None,
+        modeled_headroom_gas=cap - minimum if minimum is not None and minimum <= cap else None,
         modeled_deficit_gas=max(0, minimum - cap) if minimum is not None else "unproven",
     )
     return row
@@ -751,7 +750,7 @@ def replay_row(rpc, fixture: Fixture, state: AnvilState, gas_limit: int) -> dict
         row["min_passing_signed_tx_bytes"] = measured.signed_tx_bytes
         row["min_passing_gas_limit"] = minimum
         if fits:
-            row["headroom_gas"] = gas_limit - minimum
+            row["headroom_gas"] = cap - minimum
     if not fits:
         row["deficit_gas"] = minimum - cap if minimum is not None else "unproven"
     row["charged_gas"] = measured.charged_gas
