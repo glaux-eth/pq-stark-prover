@@ -29,6 +29,10 @@ EXAMPLES = {
         "MergeTreeL2Verifier": "MergeTreeL2Verifier.sol",
         "MergeTreeL2AirEval": "MergeTreeL2AirEval.sol",
     },
+    "direct-falcon512": {
+        "DirectFalcon512Verifier": "DirectFalcon512Verifier.sol",
+        "DirectFalcon512QuorumErc8569Verifier": "DirectFalcon512QuorumErc8569Verifier.sol",
+    },
 }
 EIP170_LIMIT = 24_576
 CLZ = 0x1E
