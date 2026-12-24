@@ -512,6 +512,24 @@ class RpcTests(FundingTest):
         with patch.dict(os.environ, {RPC_ENV: "http://127.0.0.1:8545/rpc"}):
             self.assertEqual(self.report(live_args("--allow-keyed-rpc"))["mode"], "live")
 
+    def test_keyed_rpc_loopback_literals_are_recognized_by_address(self):
+        for host in ("127.0.0.2", "[::1]", "[0:0:0:0:0:0:0:1]", "[::ffff:127.0.0.1]"):
+            url = f"http://{host}:8545/rpc"
+            with self.subTest(host=host), patch.dict(os.environ, {RPC_ENV: url}):
+                self.requests.clear()
+                self.check_error(live_args(), "--allow-keyed-rpc", omitted=(url,))
+                self.assertEqual(self.requests, [])
+                self.assertEqual(self.report(live_args("--allow-keyed-rpc"))["mode"], "live")
+                self.assertEqual([request.full_url for request in self.requests], [url] * 3)
+
+    def test_non_loopback_ipv6_keyed_rpc_requires_https(self):
+        for host in ("[2001:db8::1]", "[::ffff:192.0.2.1]"):
+            with self.subTest(host=host), patch.dict(os.environ, {RPC_ENV: f"http://{host}:8545/rpc"}):
+                self.check_error(live_args("--allow-keyed-rpc"), "require HTTPS", omitted=(host,))
+        with patch.dict(os.environ, {RPC_ENV: "http://::1/rpc"}):
+            self.check_error(live_args("--allow-keyed-rpc"), "invalid HTTP(S) RPC URL", omitted=("::1",))
+        self.assertEqual(self.requests, [])
+
     def test_keyed_rpc_opt_in_requests_url_but_omits_it_from_both_formats(self):
         os.environ[RPC_ENV] = KEYED_URL
         for output in ("json", "markdown"):

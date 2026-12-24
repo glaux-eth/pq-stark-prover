@@ -10,6 +10,7 @@ import re
 import stat
 import sys
 from decimal import Decimal
+from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import unquote_to_bytes, urlsplit
@@ -262,6 +263,18 @@ def gas_budget(scope, schemes, dag, deployment_gas):
     return creation, verification
 
 
+def is_loopback(hostname):
+    if hostname == "localhost":
+        return True
+    try:
+        address = ip_address(hostname)
+    except ValueError:
+        return False
+    if isinstance(address, IPv6Address):
+        address = address.ipv4_mapped or address
+    return address.is_loopback
+
+
 def rpc_endpoint(env_name, allow_keyed):
     if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", env_name)
             or re.fullmatch(r"[0-9a-fA-F]{64}", env_name)
@@ -292,7 +305,7 @@ def rpc_endpoint(env_name, allow_keyed):
     if is_keyed and not allow_keyed:
         raise CheckError("RPC URL contains credentials, a keyed host, a query, or a non-root path. "
                          "Use --allow-keyed-rpc to opt in.")
-    if is_keyed and parts.scheme != "https" and parts.hostname not in {"localhost", "127.0.0.1", "::1"}:
+    if is_keyed and parts.scheme != "https" and not is_loopback(parts.hostname):
         raise CheckError("remote keyed RPC URLs require HTTPS")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if parts.username is not None:
