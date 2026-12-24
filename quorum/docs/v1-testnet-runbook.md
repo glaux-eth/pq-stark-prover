@@ -52,7 +52,12 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
     [wire-pack-l2-compact128.md](wire-pack-l2-compact128.md)). The checked-in `Fp4Compact128`
     vector is a repeated-witness test fixture, and its C64/C128 bounds are analytical. The
     [measured Safe 1.5.0 execution](../examples/fp4-erc8569/README.md#measured-gas-and-wire-sizes)
-    still exceeds the Osaka transaction gas cap.
+    still exceeds the Osaka transaction gas cap. `Fp4Compact128 V2` has two checked-in
+    fixtures, [`fp4-compact128-v2-c64-test.bin`](../vectors/quorum/fp4-compact128-v2-c64-test.bin)
+    (`120,833 B`) and [`fp4-compact128-v2-c128-test.bin`](../vectors/quorum/fp4-compact128-v2-c128-test.bin)
+    (`120,473 B`), with a `123,033 B` analytical execute wire bound for both capacities. Use the
+    Osaka replay harness ([`quorum/scripts/replay_compact128_v2.py`](../scripts/replay_compact128_v2.py))
+    to check signed transaction size and gas on local Anvil.
   - *Exceeds `128 KiB` (requires an L2 sequencer, private builder, or custom node with raised
     limits):* the checked-in `v0.9.0` single-L2 vectors (C16, plus SLH-DSA C64 and C128) and the
     Merge Tree C16 vector before ABI framing and RLP overhead:
@@ -69,11 +74,20 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
 - **L2 choice.** Base Sepolia and OP Sepolia return `l1Fee`. Arbitrum Sepolia returns
   `gasUsedForL1` instead, and its sequencer has its own transaction size limit that can be below
   128 KiB. Check the current limit before choosing it for STARK rows.
+- **Wallet funding.** Before broadcasting, use
+  [`scripts/check_v1_testnet_funding.py`](../../scripts/check_v1_testnet_funding.py) to compare the
+  wallet balance with the estimated budget for the selected scope on each chain. For Sepolia, run
+  `python3 -B scripts/check_v1_testnet_funding.py --address "$PUBLIC_ADDRESS" --chain 11155111 --rpc-env 11155111=SEPOLIA_RPC_URL`.
+  The checker defaults to `direct-only`. See the [funding guide](../../docs/v1-testnet-deployment-guide.md#check-testnet-funding)
+  for deployment and STARK scopes, offline inputs, and exit codes.
 - **RPC URL and secret hygiene.** `run_v1_testnet_campaign.py` refuses raw URLs (`://`) and
   64-hex secrets on the command line. Pass environment variable names via `--rpc-env` and
-  `--key-env`. Accepted RPC URLs must use HTTP(S) without embedded credentials, contain no hex
-  host label of 16 or more characters, and use one of the allowed paths: `""`, `"/"`, `"/rpc"`,
-  `"/sepolia"`, `"/eth_sepolia"`, or `"/ethereum/sepolia"`.
+  `--key-env`. Default HTTP(S) endpoints must omit userinfo and queries and avoid hex host labels
+  of 16 or more characters and `sk-` key-like labels. The allowed paths are `""`, `"/"`, `"/rpc"`,
+  `"/sepolia"`, `"/eth_sepolia"`, and `"/ethereum/sepolia"`.
+  `--allow-keyed-rpc` also permits keyed paths, queries and credentials over HTTPS on port 443
+  (implicit or explicit) for `g.alchemy.com`, `infura.io`, `quiknode.pro`, `rpc.ankr.com`, and
+  their subdomains. Backslashes and fragments are rejected in both modes.
 - **State history.** `collect` reads code and replays calls at each transaction's block. Many public
   RPC nodes keep only recent state, so use an archive endpoint or collect soon after sending.
 - **Shell limits.** Large STARK commands pass more than 131,072 bytes as a single argument (for
@@ -192,6 +206,13 @@ raw `run_v1_testnet_campaign.py` receipts. For each receipt chain, pass a native
 independent local build runtime pins (`--local-build-manifest`). Both manifests must cover all
 32 roles. All paths must be inside the current working directory, and `--out-json` / `--out-md`
 must be new files.
+
+Generate the `--local-build-manifest` for each chain with
+[`scripts/generate_v1_local_pins.py`](../../scripts/generate_v1_local_pins.py). Use `plan-replay --format sh`
+with the deployment plan, the live deployer's public address and starting nonce, and the live
+Calendar-SHRINCS domain hash if the plan includes that scheme. Run the generated commands on fresh,
+unforked Anvil with the plan's chain ID. Use `collect-local` with the same plan, address and nonce to
+write the pin manifest. See the [deployment guide commands](../../docs/v1-testnet-deployment-guide.md#4-generate-local-build-pins---local-build-manifest).
 
 ```sh
 # Offline preview without live receipts (always watermarked LOCAL PREVIEW — NOT FOR PUBLICATION)

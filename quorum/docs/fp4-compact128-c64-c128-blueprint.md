@@ -1,8 +1,10 @@
 # Fp4Compact128 at C64 and C128 · implementation blueprint
 
-**Target** `pq-stark-prover v1.0.0` · **Source baseline** `b0ce4b5` · **Decision** implement K320 with outer folds `(8,8,4)` first. Keep the existing verifier available for already signed actions. The new profile needs fresh approvals.
+> **Historical status.** This pre-implementation blueprint was written against `b0ce4b5` for `pq-stark-prover v1.0.0`.
+> `Fp4Compact128 V2` has since been implemented and measured on `main` in [#114](https://github.com/glaux-eth/pq-stark-prover/pull/114), [#117](https://github.com/glaux-eth/pq-stark-prover/pull/117), and [#119](https://github.com/glaux-eth/pq-stark-prover/pull/119).
+> See the [quorum README](../README.md) and the [ERC-8569 example](../examples/fp4-erc8569/README.md) for the live V2 contracts and measured Prague == Osaka results.
 
-The wire bounds and finite Johnson checks below are reproducible from this checkout. Gas for the new profiles and the capacity deltas come from the supplied solver. Only the shipped C16 path has a recorded compact measurement here. No candidate bytecode, stack result, proving benchmark or capped transaction is claimed. All edits and build commands below belong to future implementation PRs. Keep repository-root `contracts/src/**` and `quorum/foundry.toml` unchanged throughout.
+The design selected K320 with outer folds `(8,8,4)`, kept the existing verifier available for already signed actions, and required fresh approvals for the new profile. The analysis below preserves the wire bounds and finite Johnson checks from the source baseline, along with solver projections for candidate gas costs and capacity deltas. The C16 path was the measured baseline for those projections.
 
 References are relative to `quorum/`. In source tables, **Air**, **Zk**, **Prover**, **Sol** and **Example** mean `crates/quorum-air/src/`, `crates/quorum-zk/src/`, `crates/quorum-prover/src/`, `contracts/src/` and `examples/fp4-erc8569/` respectively. Paths beginning with `../` refer to shared repository files.
 
@@ -183,6 +185,8 @@ These rates are planning assumptions, with no measured architecture ranking. Ben
 
 ### Required test matrix
 
+This matrix records the acceptance criteria proposed before the V2 implementation.
+
 | Area | Positive control | Negative or ablation and expected result |
 |---|---|---|
 | Identity and policy | All three actions, both capacities, old C16 regression | Wrong program, old tag, swapped capacity, bad epoch, policy, preimage or unused C16 root must fail. Cross-verify old/new, single and ordinary Fp4 in both directions. |
@@ -192,9 +196,9 @@ These rates are planning assumptions, with no measured architecture ranking. Ben
 | Budget and performance | Rational pass at both M, parity with Rust, production keys | Remove outer PoW credit and require failure. Compare legacy, folds-only at old B/q/g, full retune and WindowEval-only delta on matching workloads. Measure extra tree and calldata separately. |
 | Deployment and calls | Six pinned helpers, direct, adapter, signer, Safe with real target | Reject wrong code hashes, delegation, malformed return words, reverts, bad root, expired window and replay. Assert Safe nonce and target change exactly once. |
 
-## 4. Three implementation PRs and acceptance
+## 4. Original three-PR implementation and acceptance plan
 
-Run the following from the repository root in order. The V2 flag, test names and local replay script below are proposed deliverables of the indicated PRs. Fail on missing vectors, skipped required tests or empty matches. Record tool versions, fixture hashes, commands and results per capacity and fork.
+The commands below preserve the proposed acceptance checks from the repository root. The plan called for checking that required vectors and tests were present and recording tool versions, fixture hashes, and results for each capacity and fork.
 
 ### PR 1 · Rust AIR, wire, prover and vectors
 
