@@ -29,6 +29,11 @@ EXAMPLES = {
         "MergeTreeL2Verifier": "MergeTreeL2Verifier.sol",
         "MergeTreeL2AirEval": "MergeTreeL2AirEval.sol",
     },
+    "lean-xmss-stark-l2": {
+        "LeanXmssL2AirEval": "LeanXmssL2AirEval.sol",
+        "LeanXmssL2Verifier": "LeanXmssL2Verifier.sol",
+        "LeanXmssStarkErc8569Adapter": "LeanXmssStarkErc8569Adapter.sol",
+    },
 }
 EIP170_LIMIT = 24_576
 CLZ = 0x1E

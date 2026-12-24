@@ -185,6 +185,22 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected call"):
             check("MergeTreeL2Verifier", 0xFA)
 
+    def test_lean_xmss_stark_l2_requires_all_concrete_contracts(self):
+        example = self.examples / "lean-xmss-stark-l2"
+        example.mkdir()
+        (example / "LeanXmssL2AirEval.sol").touch()
+        (example / "LeanXmssL2Verifier.sol").touch()
+        (example / "LeanXmssStarkErc8569Adapter.sol").touch()
+        (example / "LeanXmssL2Verifier.t.sol").touch()
+        self.both("LeanXmssL2AirEval.sol", "ILeanXmssL2AirEval", "")
+        self.both("LeanXmssL2Verifier.sol", "ILeanXmssL2Verifier", "")
+        self.both("LeanXmssL2AirEval.sol", "LeanXmssL2AirEval", "00")
+        self.both("LeanXmssL2Verifier.sol", "LeanXmssL2Verifier", "00")
+        with self.assertRaisesRegex(ValueError, "LeanXmssStarkErc8569Adapter"):
+            self.check(example.name)
+        self.both("LeanXmssStarkErc8569Adapter.sol", "LeanXmssStarkErc8569Adapter", "00")
+        self.assertEqual(self.check(example.name), 3)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]
