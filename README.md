@@ -115,18 +115,27 @@ Alongside FIPS 205 `SLH-DSA-SHA2-128s`, `v0.6.0` adds [`DirectLeanSphincsQuorumE
 
 ### Added in `v0.9.0`
 
-`v0.9.0` expands the benchmark matrix from five to **six post-quantum signature schemes** across both direct Solidity verification (`1-sig` and `2-sig` ERC-8569) and `C = 16` STARK L2 aggregation, with Prague == Osaka runtime parity (`<= 24,576 B`, `0 CLZ`, `0` storage) and Merge Tree verifier hardening (`InsufficientSecurityBits()` on Smoke keys, canonical Goldilocks child keys, CI `.vk` checks across `C16`–`C16384`). Full accounting boundaries, runtime sizes, and 2029+ caveats live in the [6-scheme post-quantum comparison](docs/pq-signature-comparison.md).
+`v0.9.0` extends the signature comparison from five to **six post-quantum signature schemes**. It covers direct Solidity verification (`1-sig` and `2-sig` through ERC-8569) and `C = 16` STARK L2 aggregation, with identical Prague and Osaka runtimes (`<= 24,576 B`, `0 CLZ`, `0` storage). `MergeTreeL2Verifier` now rejects Smoke keys at construction (`InsufficientSecurityBits()`) and checks canonical Goldilocks child keys, and CI checks the `C16`–`C16384` `.vk` files. **The `v0.9.0` verifier and AIR sources are not merged into this tree yet, so the `v0.9.0` figures below cannot be reproduced from this checkout.** Accounting boundaries, runtime sizes and stateful-custody caveats are in the [6-scheme post-quantum comparison](docs/pq-signature-comparison.md).
 
-| Scheme (`SCHEME_ID`) | Flags | Direct Solidity (`1-sig` / `2-sig`) | STARK L2 (`C16`, Prague == Osaka) | L2 Wire (B) |
+Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas (`tx`). `L2 Wire` is the proof payload alone, before ABI framing and the RLP envelope.
+
+| Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (`C16`, Prague == Osaka) | L2 Wire (B) |
 | --- | --- | --- | --- | ---: |
-| `SLH-DSA-SHA2-128s` (`0x01`, FIPS 205) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 (`v0.8.0`); Mainnet `N = 128` `38,277 gas/sig` | `171,545–172,105` *(Mainnet `105,842` RLP)* |
+| `SLH-DSA-SHA2-128s` (`0x01`, FIPS 205) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` Johnson bits); Mainnet `N = 128` batch `38,277` tx gas/sig | `171,545–172,105` *(Mainnet `105,842` signed RLP)* |
 | `leanSPHINCS-160` (`0x02`, non-NIST) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` Johnson bits) | `138,483` |
-| `Falcon-512` (`0x03`, Round-3) | none | `832k–879k` exec (`879k–926k` tx) / `1.79M` `2-of-3` tx | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` Johnson bits) | `171,536` |
-| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.06M` exec (`6.17M` tx) / `12.28M` `2-of-3` tx | **`Pending C16 measurement`** | **`Pending C16 measurement`** |
+| `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, low-entropy test keys; standalone KATs `879k–926k` tx) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` Johnson bits) | `171,536` |
+| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | **`Pending C16 measurement`** | **`Pending C16 measurement`** |
 | `Calendar-SHRINCS` (`0x05`, non-NIST) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
-| `leanXMSS` (`0x06`, Poseidon2 `H = 32`) | **stateful** | `~7.47M` exec / `~14.97M` `2-of-3` exec (`k = 3, 4` exceed EIP-7825) | `10.76M` direct / `10.88M` ERC-8569 exec / `14.08M` worst-case tx (`129.82` Johnson bits; `18.81 s` L0 for 16 distinct keys) | `198,760` |
+| `leanXMSS` (`0x06`, Poseidon2 `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (`k = 3, 4` exceed EIP-7825) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` Johnson bits; `18.81 s` L0 for 16 distinct keys) | `198,760` |
 
-**Key `v0.9.0` caveats:** Every `v0.9.0` STARK L2 wire above exceeds Geth's default `128 KiB` (`131,072 B`) transaction-pool limit while fitting under Osaka's `16.78M` EIP-7825 gas cap. `Calendar-SHRINCS` (fast path `0x01`) and `leanXMSS` are **stateful**: reusing a one-time leaf or epoch breaks unforgeability, and stateless on-chain verification cannot detect off-chain state rollback.
+**Key `v0.9.0` caveats:**
+
+- **Transaction size.** Every measured L2 transaction in the table fits under Osaka's `16.78M` EIP-7825 gas cap. Except for the `v0.3.1` Mainnet batch, each wire proof alone exceeds Geth's default `128 KiB` (`131,072 B`) transaction-pool limit on a signed transaction, so these proofs cannot use the public mempool.
+- **`ML-DSA-65` STARK L2** gas, wire size and soundness are `Pending C16 measurement`.
+- **`Calendar-SHRINCS` is experimental.** Its fast path (`0x01`) is stateful, and its fallback path (`0x02`) is a stateless `leanSPHINCS-160` signature.
+- **`leanXMSS` (`H = 32`) is stateful and has no stateless fallback.** Restoring a seed or backup on a second device, or rewinding a VM snapshot, replays epochs.
+- For both stateful paths, reusing a one-time leaf or epoch breaks unforgeability, and stateless on-chain verification cannot detect off-chain state rollback.
+- The `Calendar-SHRINCS` and `leanXMSS` direct figures are execution gas only; no transaction total was logged.
 
 ### Added in `v0.8.0`
 
@@ -164,7 +173,7 @@ For the separate 128-signature core batch profile, changing the field alone proj
 
 The [Rust verifier](lean-sphincs/README.md#verification-and-trace) supports Keccak-256 and SHAKE256 padding. The [L0 AIR](lean-sphincs/docs/lean-sphincs-air-spec.md) proves one signature verification. L1a aggregates four L0 proofs, and L1b groups 4, 16 or 32 L1a proofs for batches of 16, 64 or 128 signatures.
 
-The [full replay test](lean-sphincs/README.md#recursive-verification) proves and verifies L1a, then checks the L1b witness. The `lean-sphincs-quorum` crate adds a `SCHEME_ID = 0x02` L0-to-L1a quorum bridge ([comparative benchmark](quorum/docs/leansphincs-stark-quorum.md)); `v0.9.0` extends this with a transparent C16 L2 verifier and ERC-8569 adapter (`9.98M` direct / `10.04M` ERC-8569 tx gas, `138,483 B` wire, `101.82` classical Johnson bits; see [6-scheme comparison](docs/pq-signature-comparison.md)).
+The [full replay test](lean-sphincs/README.md#recursive-verification) proves and verifies L1a, then checks the L1b witness. The `lean-sphincs-quorum` crate adds a `SCHEME_ID = 0x02` L0-to-L1a quorum bridge ([comparative benchmark](quorum/docs/leansphincs-stark-quorum.md)); `v0.9.0` extends this with a transparent C16 L2 verifier and ERC-8569 adapter (`9.98M` direct / `10.04M` ERC-8569 tx gas, `138,483 B` wire, above Geth's 128 KiB transaction-pool limit, `101.82` classical Johnson bits; sources not yet in this tree, see [6-scheme comparison](docs/pq-signature-comparison.md)).
 
 ### `quorum-zk` Blinding
 
