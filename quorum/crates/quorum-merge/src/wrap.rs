@@ -368,6 +368,17 @@ mod tests {
         MergeNode::signer(7, [Fp::from(9u32); 6], [2; 32], [3; 32], id, i).unwrap()
     }
 
+    fn check_fixture_wire<const N: usize, H>(key: &WrapKey<H>, bytes: &[u8], count: usize)
+    where
+        H: StarkHasher<Digest = [u8; N]>,
+        H::Transcript: ExtTranscript<Fp4>,
+    {
+        let node = key.verify_wire(bytes).unwrap();
+        assert_eq!(node.summary.signer_count as usize, count);
+        let (_, proof) = key.from_evm_wire(bytes).unwrap();
+        assert_eq!(key.to_evm_wire(&node, &proof).unwrap(), bytes);
+    }
+
     #[test]
     fn geometry() {
         let base = Level::<Fp4>::base(Profile::Smoke).unwrap();
@@ -438,13 +449,10 @@ mod tests {
     /// Rebuild the deployment inputs from the Rust levels. A fixture and
     /// its own saved key alone cannot detect compiler scheduling drift.
     #[test]
-    fn deployed_fixtures() {
+    fn deployed_smoke_fixtures() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/quorum");
-        for (profile, count) in [
-            (Profile::Smoke, 16),
-            (Profile::Smoke, 64),
-            (Profile::Compact, 16),
-        ] {
+        let profile = Profile::Smoke;
+        for count in [16, 64] {
             let level = TreePlan::new(count)
                 .unwrap()
                 .verifier::<Fp4>(profile)
@@ -460,16 +468,30 @@ mod tests {
                     let read =
                         |ext: &str| std::fs::read(dir.join(format!("{stem}.{ext}"))).unwrap();
                     assert_eq!(key.deployment_key().unwrap(), read("vk"), "{stem}");
-                    let bytes = read("bin");
-                    let node = key.verify_wire(&bytes).unwrap();
-                    assert_eq!(node.summary.signer_count as usize, count);
-                    let (_, proof) = key.from_evm_wire(&bytes).unwrap();
-                    assert_eq!(key.to_evm_wire(&node, &proof).unwrap(), bytes);
+                    check_fixture_wire(&key, &read("bin"), count);
                 }};
             }
             check!(MergeL2K320);
-            if profile == Profile::Smoke && count == 16 {
+            if count == 16 {
                 check!(MergeL2);
+            }
+        }
+    }
+
+    #[test]
+    fn deployed_compact_keys() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/quorum");
+        let mut level = Level::<Fp4>::base(Profile::Compact).unwrap();
+        // Walk the levels once, reusing each parent when building the next key.
+        for depth in 2..=7 {
+            let count = 4usize.pow(depth);
+            level = level.parent().unwrap();
+            let key = MergeL2K320::new(&level).unwrap();
+            let stem = format!("merge-compact-c{count}-k320");
+            let read = |ext: &str| std::fs::read(dir.join(format!("{stem}.{ext}"))).unwrap();
+            assert_eq!(key.deployment_key().unwrap(), read("vk"), "{stem}");
+            if count == 16 {
+                check_fixture_wire(&key, &read("bin"), count);
             }
         }
     }
