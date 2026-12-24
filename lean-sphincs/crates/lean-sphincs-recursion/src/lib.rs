@@ -69,7 +69,7 @@ const RANGE: usize = 13;
 const CONTROL: usize = 14;
 const OPCODE: usize = CONTROL + CONTROLS;
 const FIXED_WIDTH: usize = OPCODE + 2 * fp3_alu::BITS;
-// Only the long L1a slot appends a range column. RANGE remains
+// L1a appends a range column. L2 uses this offset for PAD1. RANGE remains
 // the full row number for single-assignment addresses in every program.
 const RANGE13: usize = FIXED_WIDTH;
 
@@ -79,3 +79,6 @@ pub use outer::*;
 pub use soundness::*;
 
 pub mod bridge_gate;
+
+mod single;
+pub use single::*;

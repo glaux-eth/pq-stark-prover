@@ -149,7 +149,7 @@ For the separate 128-signature core batch profile, changing the field alone proj
 
 The [Rust verifier](lean-sphincs/README.md#verification-and-trace) supports Keccak-256 and SHAKE256 padding. The [L0 AIR](lean-sphincs/docs/lean-sphincs-air-spec.md) proves one signature verification. L1a aggregates four L0 proofs, and L1b groups 4, 16 or 32 L1a proofs for batches of 16, 64 or 128 signatures.
 
-The [full replay test](lean-sphincs/README.md#recursive-verification) proves and verifies L1a, then checks the L1b witness. The `lean-sphincs-quorum` crate adds a `SCHEME_ID = 0x02` L0-to-L1a quorum bridge ([comparative benchmark](quorum/docs/leansphincs-stark-quorum.md)), while the outer L1b/L2 proof and EVM batch verifier remain open.
+The [scheme 2 bridge](quorum/docs/leansphincs-stark-quorum.md) checks native roster membership and weights. The [transparent C16 profile](quorum/docs/leansphincs-stark-l2.md) proves L0 through L2 for an ordered public signer set. Its Solidity verifier and ERC-8569 adapter require unanimity.
 
 ### `quorum-zk` Blinding
 
