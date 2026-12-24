@@ -47,7 +47,6 @@ Osaka's `16.78M` EIP-7825 gas cap, but each wire proof alone exceeds Geth's defa
 `128 KiB` (`131,072 B`) transaction-pool limit on a signed transaction, so these proofs
 cannot use the public mempool.
 
-- **`ML-DSA-65` STARK L2** gas, wire size and soundness are `Pending C16 measurement`.
 - **`Calendar-SHRINCS` is experimental.** Its fast path (`0x01`) is stateful, and its
   fallback path (`0x02`) is a stateless `leanSPHINCS-160` signature.
 - **`leanXMSS` (`H = 32`) is stateful and has no stateless fallback.** Restoring a seed or
@@ -62,7 +61,7 @@ cannot use the public mempool.
 | `SLH-DSA-SHA2-128s` (`0x01`) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` bits) | `171,545–172,105` |
 | `leanSPHINCS-160` (`0x02`) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` bits) | `138,483` |
 | `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, low-entropy test keys; standalone KATs `879k–926k` tx) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` bits) | `171,536` |
-| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | **`Pending C16 measurement`** | **`Pending C16 measurement`** |
+| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` bits) | `138,911` |
 | `Calendar-SHRINCS` (`0x05`) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
 | `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (`k = 3, 4` exceed EIP-7825) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
 

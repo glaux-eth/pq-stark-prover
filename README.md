@@ -124,14 +124,13 @@ Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas
 | `SLH-DSA-SHA2-128s` (`0x01`, FIPS 205) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` Johnson bits); Mainnet `N = 128` batch `38,277` tx gas/sig | `171,545–172,105` *(Mainnet `105,842` signed RLP)* |
 | `leanSPHINCS-160` (`0x02`, non-NIST) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` Johnson bits) | `138,483` |
 | `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, low-entropy test keys; standalone KATs `879k–926k` tx) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` Johnson bits) | `171,536` |
-| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | **`Pending C16 measurement`** | **`Pending C16 measurement`** |
+| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` Johnson bits) | `138,911` |
 | `Calendar-SHRINCS` (`0x05`, non-NIST) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
 | `leanXMSS` (`0x06`, Poseidon2 `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (`k = 3, 4` exceed EIP-7825) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` Johnson bits; `18.81 s` L0 for 16 distinct keys) | `198,760` |
 
 **Key `v0.9.0` caveats:**
 
 - **Transaction size.** Every measured L2 transaction in the table fits under Osaka's `16.78M` EIP-7825 gas cap. Except for the `v0.3.1` Mainnet batch, each wire proof alone exceeds Geth's default `128 KiB` (`131,072 B`) transaction-pool limit on a signed transaction, so these proofs cannot use the public mempool.
-- **`ML-DSA-65` STARK L2** gas, wire size and soundness are `Pending C16 measurement`.
 - **`Calendar-SHRINCS` is experimental.** Its fast path (`0x01`) is stateful, and its fallback path (`0x02`) is a stateless `leanSPHINCS-160` signature.
 - **`leanXMSS` (`H = 32`) is stateful and has no stateless fallback.** Restoring a seed or backup on a second device, or rewinding a VM snapshot, replays epochs.
 - For both stateful paths, reusing a one-time leaf or epoch breaks unforgeability, and stateless on-chain verification cannot detect off-chain state rollback.
@@ -189,7 +188,7 @@ The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding
 | [`crates/falcon-512-air/`](crates/falcon-512-air/) · [`crates/ml-dsa-65-air/`](crates/ml-dsa-65-air/) | Falcon-512 and ML-DSA-65 L0 STARK AIRs |
 | [`crates/calendar-shrincs-bench/`](crates/calendar-shrincs-bench/) | Experimental Calendar-SHRINCS verification benchmark |
 | `crates/lean-xmss-poseidon/` · `crates/lean-xmss-air/` | Stateful Target-Sum XMSS (`H = 32`, Poseidon2-W12) reference crate and 256-row Goldilocks L0 STARK AIR (merged on `main`; not yet in this checkout) |
-| `crates/calendar-shrincs-air/` · `crates/{falcon-512,calendar-shrincs,lean-xmss}-recursion/` | Staged `v0.9.0` experimental Calendar-SHRINCS L0 AIR and L2 recursion crates (`ML-DSA-65` L2 `[Pending C16 measurement]`; not yet in this checkout) |
+| `crates/calendar-shrincs-air/` · `crates/{falcon-512,ml-dsa-65,calendar-shrincs,lean-xmss}-recursion/` | Staged `v0.9.0` experimental Calendar-SHRINCS L0 AIR and L2 recursion crates (not yet in this checkout) |
 | [`contracts/`](contracts/) | Solidity batch verifiers, Foundry tests and gas checks |
 | [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs (`Fp3` controller, standalone `Fp4` verifiers), Safe/Zodiac and direct ERC-8569 signers (staged `v0.9.0` suites: `direct-{falcon512,mldsa65,calendar-shrincs,lean-xmss}` and `*-stark-l2`) |
 | [`quorum/crates/quorum-merge/`](quorum/crates/quorum-merge/) | Recursive merge tree prototype, in its own Cargo workspace |
