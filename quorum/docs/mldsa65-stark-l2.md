@@ -33,10 +33,10 @@ The `MlDsa65L2Verifier` constructor requires `evaluator.codehash == keccak256(ty
 | :---: | --- | --- |
 | `0x01` | `SLH-DSA-SHA2-128s` | `0x514b_0201..0x514b_0204`, `glaux.quorum.stark.v1` |
 | `0x02` | `leanSPHINCS-160` | `0x514c_0201..0x514c_0204`, `0x0201`, `glaux.leansphincs.stark.l2.v1` |
-| `0x03` | `Falcon-512` | Reserved distinct scheme tag `0x03` |
+| `0x03` | `Falcon-512` | `glaux.quorum.falcon512.l2.v1` (shipped in-tree, Round-3 padded) |
 | **`0x04`** | **FIPS 204 `ML-DSA-65`** | **`0x514d_0401..0x514d_0404`, `0x0400`, `glaux.mldsa65.stark.l2.v1`** |
-| `0x05` | `Calendar-SHRINCS` (experimental) | Reserved distinct scheme tag `0x05` |
-| `0x06` | `leanXMSS` | Reserved distinct scheme tag `0x06` |
+| `0x05` | `Calendar-SHRINCS` (experimental) | `0x05` prefix + mode `0x01`/`0x02`, `glaux.quorum.calendar-shrincs.l2.v1` (shipped in-tree) |
+| `0x06` | `leanXMSS` (stateful) | `0x0264_0020` param ID, `glaux.quorum.leanxmss.l2.v1` (shipped in-tree) |
 
 - `PROGRAM_ID = keccak256("glaux.mldsa65.stark.l2.v1")` (also used as `VerifyL1b::DOMAIN` in the `K384` transcript prefix).
 - `ACTION_TAG = keccak256("glaux.quorum.mldsa65.action.v1")`.

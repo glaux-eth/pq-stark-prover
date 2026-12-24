@@ -61,6 +61,8 @@ jobs:
           cargo clippy --manifest-path "$m" --all-targets --offline --locked -- -D warnings
           cargo test --manifest-path "$m" --release --offline --locked
           cargo run --manifest-path "$m" --release --offline --locked --example codegen -- --check
+      - name: Check the Calendar-SHRINCS L2 generated evaluator
+        run: cargo run --release --offline --locked -p calendar-shrincs-recursion --example calendar_codegen -- --check
       - run: cargo clippy --manifest-path quorum/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-air
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-zk
