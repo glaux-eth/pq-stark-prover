@@ -1,12 +1,17 @@
-"""Zero-dependency hygiene and --isolate parity tests for GitHub Actions workflows."""
+"""Check workflow YAML, command hygiene, and direct verifier isolation on both forks."""
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 import unittest
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+
+import tomllib
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
@@ -20,9 +25,12 @@ DIRECT_SUITES = (
     "direct-calendar-shrincs",
     "direct-lean-xmss",
 )
+DIRECT_PATHS = {f"quorum/examples/{suite}": suite for suite in DIRECT_SUITES}
+FORKS = {"prague", "osaka"}
 
 INTERNAL_ID_RE = re.compile(r"\b[DF]-[0-9]+\b")
-LOCAL_PATH_RE = re.compile(r"(?:/Users/|C:\\Users\\)")
+LOCAL_PATH_RE = re.compile(r"(?:/Users[/]|C:\\Users\\)")
+EMAIL_RE = re.compile(r"\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
 SECRET_TOKEN_RE = re.compile(
     r"(?:"
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
@@ -40,278 +48,249 @@ SECRET_ASSIGN_RE = re.compile(
 )
 
 
+class WorkflowLoader(yaml.BaseLoader):
+    """Keep scalar text, including the GitHub Actions key 'on'."""
+
+    def construct_mapping(self, node):
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node)
+            if key in mapping:
+                raise yaml.YAMLError(f"duplicate mapping key on line {key_node.start_mark.line + 1}")
+            mapping[key] = self.construct_object(value_node)
+        return mapping
+
+
 @dataclass(frozen=True)
 class RunStep:
+    location: str
     script: str
     env: dict[str, str]
     working_directory: str
+    enabled: bool
 
 
-def _unquote_yaml_scalar(raw: str) -> str:
-    value = raw.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return value[1:-1]
-    return re.sub(r"\s+#.*$", "", value).strip()
+def load_workflow(text: str) -> dict:
+    workflow = yaml.load(text, Loader=WorkflowLoader)
+    if not isinstance(workflow, dict) or not {"name", "on", "jobs"} <= workflow.keys():
+        raise ValueError("workflow requires name, on, and jobs")
+    if not isinstance(workflow["jobs"], dict) or not workflow["jobs"]:
+        raise ValueError("workflow jobs must be a nonempty mapping")
+    return workflow
 
 
-def _check_balanced_quotes(line: str, line_no: int) -> list[str]:
-    in_single = False
-    in_double = False
-    escaped = False
-    for ch in line:
-        if escaped:
-            escaped = False
-            continue
-        if in_double and ch == "\\":
-            escaped = True
-            continue
-        if ch == "'" and not in_double:
-            in_single = not in_single
-        elif ch == '"' and not in_single:
-            in_double = not in_double
-        elif ch == "#" and not in_single and not in_double:
-            break
-    if in_single or in_double:
-        return [f"line {line_no}: unbalanced quotes"]
-    return []
+def enabled(mapping: dict) -> bool:
+    condition = mapping.get("if", "").removeprefix("${{").removesuffix("}}")
+    return condition.strip().lower() != "false"
 
 
-def validate_workflow_structure(text: str, require_quorum_keys: bool = False) -> list[str]:
-    errors: list[str] = []
-    top_level_keys: set[str] = set()
-    block_scalar_indent: int | None = None
-
-    for line_no, line in enumerate(text.splitlines(), start=1):
-        if "\t" in line[: len(line) - len(line.lstrip())]:
-            errors.append(f"line {line_no}: tab character used for indentation")
-        if not line.strip():
-            continue
-        indent = len(line) - len(line.lstrip())
-        if block_scalar_indent is not None:
-            if indent > block_scalar_indent:
-                continue
-            block_scalar_indent = None
-        stripped = line.lstrip()
-        if stripped.startswith("#"):
-            continue
-        errors.extend(_check_balanced_quotes(line, line_no))
-        if indent == 0:
-            key_match = re.match(r"^([A-Za-z0-9_-]+|\"[^\"]+\"|'[^']+'):(?:\s|$)", line)
-            if not key_match:
-                errors.append(f"line {line_no}: invalid top-level mapping entry: {line!r}")
-            else:
-                top_level_keys.add(key_match.group(1).strip("'\""))
-        if re.search(r":\s*[|>][+-]?\d*(\s+#.*)?$", line):
-            block_scalar_indent = indent
-
-    if require_quorum_keys:
-        for required in ("name", "on", "jobs"):
-            if required not in top_level_keys:
-                errors.append(f"missing required top-level key: {required}")
-    return errors
+def run_steps(workflow: dict) -> Iterator[RunStep]:
+    for job_id, job in workflow["jobs"].items():
+        job_env = {**workflow.get("env", {}), **job.get("env", {})}
+        defaults = {
+            **workflow.get("defaults", {}).get("run", {}),
+            **job.get("defaults", {}).get("run", {}),
+        }
+        for index, step in enumerate(job.get("steps", []), 1):
+            if "run" in step:
+                yield RunStep(
+                    location=f"{job_id} step {index}",
+                    script=step["run"],
+                    env={**job_env, **step.get("env", {})},
+                    working_directory=step.get("working-directory", defaults.get("working-directory", ".")),
+                    enabled=enabled(job) and enabled(step),
+                )
 
 
-def parse_run_steps(text: str) -> list[RunStep]:
-    steps: list[RunStep] = []
-    lines = text.splitlines()
-    index = 0
-    while index < len(lines):
-        item = re.match(r"^(\s*)-\s+(.*)$", lines[index])
-        if not item:
-            index += 1
-            continue
-        dash_indent = len(item.group(1))
-        prop_indent = dash_indent + 2
-        step_lines: list[tuple[int, str]] = [(prop_indent, item.group(2))]
-        index += 1
-        while index < len(lines):
-            raw = lines[index]
-            if raw.strip():
-                lead = len(raw) - len(raw.lstrip())
-                if lead <= dash_indent:
-                    break
-                step_lines.append((lead, raw[lead:]))
-            else:
-                step_lines.append((prop_indent + 1, ""))
-            index += 1
-
-        script: str | None = None
-        step_env: dict[str, str] = {}
-        working_dir = ""
-        cursor = 0
-        while cursor < len(step_lines):
-            indent, content = step_lines[cursor]
-            cursor += 1
-            if indent != prop_indent or not content or content.startswith("#"):
-                continue
-            wd_match = re.match(r"^working-directory:\s*(.*)$", content)
-            if wd_match:
-                working_dir = _unquote_yaml_scalar(wd_match.group(1))
-                continue
-            if re.match(r"^env:\s*(#.*)?$", content):
-                while cursor < len(step_lines):
-                    sub_indent, sub_content = step_lines[cursor]
-                    if sub_content and sub_indent <= prop_indent:
-                        break
-                    cursor += 1
-                    pair = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$", sub_content)
-                    if pair:
-                        step_env[pair.group(1)] = _unquote_yaml_scalar(pair.group(2))
-                continue
-            run_match = re.match(r"^run:\s*(.*)$", content)
-            if not run_match:
-                continue
-            value = run_match.group(1).strip()
-            if not re.fullmatch(r"[|>][+-]?\d*(\s+#.*)?", value):
-                script = _unquote_yaml_scalar(value)
-                continue
-            body: list[str] = []
-            while cursor < len(step_lines):
-                sub_indent, sub_content = step_lines[cursor]
-                if sub_content and sub_indent <= prop_indent:
-                    break
-                body.append(sub_content)
-                cursor += 1
-            script = (" " if value[0] == ">" else "\n").join(body)
-        if script is not None:
-            steps.append(RunStep(script=script, env=step_env, working_directory=working_dir))
-    return steps
-
-
-def iter_shell_commands(step: RunStep) -> list[tuple[list[str], dict[str, str]]]:
-    commands: list[tuple[list[str], dict[str, str]]] = []
+def direct_commands(step: RunStep) -> Iterator[tuple[list[str], dict[str, str]]]:
+    """Read the simple shell commands used by the direct verifier steps."""
     env = dict(step.env)
-    joined = step.script.replace("\\\n", " ")
-    for line in joined.splitlines():
+    for line in step.script.replace("\\\n", "").splitlines():
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
-        lexer.commenters = "#"
-        try:
-            tokens = list(lexer)
-        except ValueError:
+        words = list(lexer)
+        exported = words[:1] == ["export"]
+        if exported:
+            words = words[1:]
+        command_env = {}
+        while words and re.match(r"[A-Za-z_]\w*=", words[0]):
+            key, value = words.pop(0).split("=", 1)
+            command_env[key] = value
+        if not words:
+            env.update(command_env)
             continue
-        words: list[str] = []
-        for token in [*tokens, ";"]:
-            if not (set(token) <= set("();<>|&")):
-                words.append(token)
-                continue
-            local: dict[str, str] = {}
-            exported = bool(words) and words[0] == "export"
-            if exported:
-                words = words[1:]
-            while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
-                key, val = words.pop(0).split("=", 1)
-                local[key] = val
-            if exported:
-                env.update(local)
-            elif words:
-                commands.append((words, {**env, **local}))
-            words = []
-    return commands
+        if exported or words[:2] != ["forge", "test"] or any(
+            word and set(word) <= set("();<>|&") for word in words[2:]
+        ):
+            raise ValueError("expected a simple forge test command in direct verifier step")
+        yield words[2:], {**env, **command_env}
+
+
+def option_value(args: list[str], *names: str) -> str:
+    value = ""
+    for index, arg in enumerate(args):
+        name, sep, attached = arg.partition("=")
+        if name in names:
+            if not sep and index + 1 == len(args):
+                raise ValueError(f"{name} requires a value")
+            value = attached if sep else args[index + 1]
+    return value
+
+
+def direct_suite(args: list[str], env: dict[str, str], working_directory: str) -> str | None:
+    selection = env.get("FOUNDRY_TEST") or option_value(args, "--root") or "."
+    directory = posixpath.normpath(posixpath.join(working_directory, selection))
+    if directory in DIRECT_PATHS:
+        return DIRECT_PATHS[directory]
+    match_path = posixpath.normpath(option_value(args, "--match-path", "--mp"))
+    return next((suite for path, suite in DIRECT_PATHS.items() if match_path.startswith(path + "/")), None)
+
+
+def evm_version(args: list[str], env: dict[str, str], working_directory: str) -> str:
+    override = option_value(args, "--evm-version") or env.get("FOUNDRY_EVM_VERSION")
+    if override:
+        return override
+    forge_root = option_value(args, "--root") or "."
+    config = env.get("FOUNDRY_CONFIG") or posixpath.join(forge_root, "foundry.toml")
+    path = (ROOT / working_directory / config).resolve()
+    if not path.is_relative_to(ROOT) or not re.fullmatch(r"foundry[\w.-]*\.toml", path.name):
+        raise ValueError("direct verifier must use a repository Foundry config")
+    with path.open("rb") as file:
+        profiles = tomllib.load(file).get("profile", {})
+    profile = env.get("FOUNDRY_PROFILE", "default")
+    return profiles.get(profile, {}).get("evm_version") or profiles.get("default", {}).get("evm_version", "")
 
 
 def check_direct_isolate_parity(text: str) -> list[str]:
-    errors: list[str] = []
-    seen_forks: dict[str, set[str]] = {suite: set() for suite in DIRECT_SUITES}
-
-    for step in parse_run_steps(text):
-        for argv, env in iter_shell_commands(step):
-            if argv[:2] != ["forge", "test"]:
-                continue
-            suite: str | None = None
-            foundry_test = env.get("FOUNDRY_TEST", "")
-            for candidate in DIRECT_SUITES:
-                target = f"quorum/examples/{candidate}"
-                if foundry_test == target or step.working_directory == target:
-                    suite = candidate
-                    break
-            if suite is None:
-                continue
-            config = env.get("FOUNDRY_CONFIG", "")
-            profile = env.get("FOUNDRY_PROFILE", "")
-            if profile == "osaka" or config.endswith("osaka.toml"):
-                fork = "osaka"
-            else:
-                fork = "prague"
-            seen_forks[suite].add(fork)
-            if "--isolate" not in argv:
-                errors.append(f"{suite} ({fork}): missing --isolate in {' '.join(argv)}")
-
+    errors = []
+    seen = set()
+    for step in run_steps(load_workflow(text)):
+        if not step.enabled or "forge" not in step.script:
+            continue
+        scope = (step.working_directory, step.env.get("FOUNDRY_TEST", ""), step.script)
+        if not any(path in value for path in DIRECT_PATHS for value in scope):
+            continue
+        try:
+            for args, env in direct_commands(step):
+                if "--" in args:
+                    args = args[:args.index("--")]
+                suite = direct_suite(args, env, step.working_directory)
+                if suite is None:
+                    continue
+                fork = evm_version(args, env, step.working_directory)
+                if fork not in FORKS:
+                    errors.append(f"{suite}: expected Prague or Osaka EVM version")
+                elif {"--help", "-h", "--list", "-l"}.intersection(args):
+                    errors.append(f"{suite} ({fork}): forge test must run the suite")
+                else:
+                    seen.add((suite, fork))
+                    if "--isolate" not in args:
+                        errors.append(f"{suite} ({fork}): missing --isolate")
+        except OSError:
+            errors.append(f"{step.location}: could not read the Foundry config")
+        except ValueError as error:
+            errors.append(f"{step.location}: {error}")
     for suite in DIRECT_SUITES:
-        missing = {"prague", "osaka"} - seen_forks[suite]
-        if missing:
-            errors.append(f"{suite}: missing forge test runs for forks {sorted(missing)}")
+        for fork in sorted(FORKS):
+            if (suite, fork) not in seen:
+                errors.append(f"{suite} ({fork}): missing forge test run")
     return errors
 
 
 def check_command_hygiene(text: str) -> list[str]:
-    errors: list[str] = []
-    for step in parse_run_steps(text):
-        if LOCAL_PATH_RE.search(step.script):
-            errors.append(f"local user path found in run step: {step.script.splitlines()[0]!r}")
-        if INTERNAL_ID_RE.search(step.script):
-            match = INTERNAL_ID_RE.search(step.script)
-            errors.append(f"internal ID {match.group(0)!r} found in run step")
-        if SECRET_TOKEN_RE.search(step.script):
-            errors.append("secret or token pattern found in run step")
-        if SECRET_ASSIGN_RE.search(step.script):
-            errors.append("hardcoded secret assignment found in run step")
-    return errors
+    patterns = (
+        (LOCAL_PATH_RE, "local user path"),
+        (INTERNAL_ID_RE, "internal ID"),
+        (EMAIL_RE, "email address"),
+        (SECRET_TOKEN_RE, "secret or token pattern"),
+        (SECRET_ASSIGN_RE, "hardcoded secret assignment"),
+    )
+    return [
+        f"{step.location}: {label}"
+        for step in run_steps(load_workflow(text))
+        for pattern, label in patterns
+        if pattern.search(step.script)
+    ]
+
+
+CALENDAR_WORKFLOW = """\
+name: Sample
+on: push
+jobs:
+  solidity:
+    runs-on: ubuntu-latest
+    steps:
+      - working-directory: quorum/examples/direct-calendar-shrincs
+        run: forge test --root . --offline --isolate -vv
+      - working-directory: quorum/examples/direct-calendar-shrincs
+        run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline --isolate -vv
+"""
 
 
 class WorkflowHygieneTests(unittest.TestCase):
-    def test_quorum_workflow_structure_is_valid(self) -> None:
-        text = QUORUM_WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(validate_workflow_structure(text, require_quorum_keys=True), [])
-
-    def test_all_workflows_structure_is_valid(self) -> None:
-        workflows = sorted(WORKFLOWS_DIR.glob("*.yml"))
-        self.assertGreater(len(workflows), 0)
-        for wf in workflows:
-            with self.subTest(workflow=wf.name):
-                text = wf.read_text(encoding="utf-8")
-                self.assertEqual(validate_workflow_structure(text), [])
+    def test_all_workflows_parse_and_pass_command_hygiene(self) -> None:
+        workflows = sorted([*WORKFLOWS_DIR.glob("*.yml"), *WORKFLOWS_DIR.glob("*.yaml")])
+        self.assertIn(QUORUM_WORKFLOW, workflows)
+        for path in workflows:
+            with self.subTest(workflow=path.name):
+                self.assertEqual(check_command_hygiene(path.read_text(encoding="utf-8")), [])
 
     def test_all_direct_suites_run_with_isolate_on_both_forks(self) -> None:
-        text = QUORUM_WORKFLOW.read_text(encoding="utf-8")
-        self.assertEqual(check_direct_isolate_parity(text), [])
+        self.assertEqual(check_direct_isolate_parity(QUORUM_WORKFLOW.read_text(encoding="utf-8")), [])
 
-    def test_all_workflow_commands_pass_hygiene(self) -> None:
-        workflows = sorted(WORKFLOWS_DIR.glob("*.yml"))
-        self.assertGreater(len(workflows), 0)
-        for wf in workflows:
-            with self.subTest(workflow=wf.name):
-                text = wf.read_text(encoding="utf-8")
-                self.assertEqual(check_command_hygiene(text), [])
+    def test_rejects_malformed_and_duplicate_yaml(self) -> None:
+        for jobs in ("  sample: [\n", "  sample:\n    steps: []\n    steps: []\n"):
+            with self.subTest(jobs=jobs), self.assertRaises(yaml.YAMLError):
+                load_workflow(f"name: Sample\non: push\njobs:\n{jobs}")
 
-    def test_guards_catch_violations(self) -> None:
-        bad_structure = "name: Bad\non: push\njobs:\n\tbuild:\n    steps: []\n"
-        self.assertTrue(validate_workflow_structure(bad_structure))
+    def test_additional_direct_run_in_flow_yaml_requires_isolate(self) -> None:
+        extra_step = (
+            "      - {working-directory: quorum/examples/direct-calendar-shrincs, "
+            "run: 'forge test --root . --offline -vv'}\n"
+        )
+        self.assertIn(
+            "direct-calendar-shrincs (prague): missing --isolate",
+            check_direct_isolate_parity(CALENDAR_WORKFLOW + extra_step),
+        )
 
-        missing_isolate = """
-jobs:
-  solidity:
-    steps:
-      - name: Test direct Calendar-SHRINCS on Prague
-        working-directory: quorum/examples/direct-calendar-shrincs
-        run: forge test --root . --offline -vv
-"""
-        errors = check_direct_isolate_parity(missing_isolate)
-        self.assertTrue(any("direct-calendar-shrincs (prague): missing --isolate" in e for e in errors))
+    def test_direct_parity_uses_effective_evm_version(self) -> None:
+        workflow = CALENDAR_WORKFLOW.replace(
+            "foundry.osaka.toml forge test", "foundry.osaka.toml forge test --evm-version=prague",
+        )
+        self.assertIn(
+            "direct-calendar-shrincs (osaka): missing forge test run",
+            check_direct_isolate_parity(workflow),
+        )
 
-        dirty_cmd = """
-jobs:
-  test:
-    steps:
-      - run: echo /Users/alice D-1981 F-12
-      - run: echo ${{ secrets.API_KEY }}
-      - run: password=hunter2 echo ok
-"""
-        hygiene_errors = check_command_hygiene(dirty_cmd)
-        self.assertTrue(any("local user path" in e for e in hygiene_errors))
-        self.assertTrue(any("internal ID" in e for e in hygiene_errors))
-        self.assertTrue(any("secret or token pattern" in e for e in hygiene_errors))
-        self.assertTrue(any("hardcoded secret assignment" in e for e in hygiene_errors))
+    def test_nonexecuting_shell_text_cannot_supply_a_direct_run(self) -> None:
+        command = "forge test --root . --offline --isolate -vv"
+        for script in (
+            f"|\n          cat <<'END'\n          {command}\n          END",
+            f"|\n          # {command}",
+        ):
+            with self.subTest(script=script):
+                workflow = CALENDAR_WORKFLOW.replace(f"run: {command}", f"run: {script}", 1)
+                self.assertIn(
+                    "direct-calendar-shrincs (prague): missing forge test run",
+                    check_direct_isolate_parity(workflow),
+                )
+
+    def test_isolate_after_end_of_options_does_not_count(self) -> None:
+        workflow = CALENDAR_WORKFLOW.replace("--isolate", "-- --isolate", 1)
+        self.assertIn("direct-calendar-shrincs (prague): missing --isolate", check_direct_isolate_parity(workflow))
+
+    def test_workflow_command_hygiene_catches_violations(self) -> None:
+        values = (
+            ("/" + "Users" + "/sample", "local user path"),
+            ("D" + "-42", "internal ID"),
+            ("sample" + "@" + "example.invalid", "email address"),
+            ("${{ secrets.SAMPLE }}", "secret or token pattern"),
+            ("password=sample", "hardcoded secret assignment"),
+        )
+        for value, label in values:
+            with self.subTest(label=label):
+                workflow = CALENDAR_WORKFLOW + f"      - {{run: 'echo {value}'}}\n"
+                self.assertEqual(check_command_hygiene(workflow), [f"solidity step 3: {label}"])
 
 
 if __name__ == "__main__":
