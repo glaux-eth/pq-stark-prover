@@ -8,8 +8,10 @@ import os
 import re
 import sys
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -619,6 +621,12 @@ def rpc_result(opener, rpc_url, method, params):
         if len(payload) > max_response:
             raise ValueError("oversized RPC response")
         parsed = json.loads(payload, object_pairs_hook=json_object, parse_constant=invalid_json_constant)
+    except URLError as exc:
+        if isinstance(exc, HTTPError) or callable(getattr(exc, "close", None)):
+            with suppress(Exception):
+                exc.close()
+        # Endpoint URLs and server error bodies can include sensitive information.
+        raise ValueError(f"{method} returned an unreadable RPC response") from None
     except (OSError, ValueError, http.client.HTTPException, RecursionError):
         # Endpoint URLs and server error bodies can include sensitive information.
         raise ValueError(f"{method} returned an unreadable RPC response") from None

@@ -1,14 +1,16 @@
 import contextlib
+import gc
 import io
 import json
 import os
 import unittest
+import warnings
 from decimal import Decimal
 from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.response import addinfourl
 
 import check_v1_testnet_funding as funding
@@ -549,6 +551,61 @@ class RpcTests(FundingTest):
         self.transport_error = URLError(KEYED_URL)
         self.check_error(live_args("--allow-keyed-rpc"), "eth_chainId failed",
                          omitted=("fixture-user", "fixture-pass", "fixture-query", "fixture-route"))
+
+    def test_http_error_is_closed_and_redacted_without_resource_warning(self):
+        os.environ[RPC_ENV] = KEYED_URL
+        opened_fps = []
+
+        def raise_http_error(request):
+            self.requests.append(request)
+            err = HTTPError(KEYED_URL, 503, "fixture-http-credential", Message(), io.BytesIO(KEYED_URL.encode()))
+            opened_fps.append(err.fp)
+            raise err
+
+        with (
+            patch("urllib.request.HTTPSHandler.https_open", side_effect=raise_http_error),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always", ResourceWarning)
+            self.check_error(
+                live_args("--allow-keyed-rpc"), "eth_chainId failed",
+                omitted=("fixture-user", "fixture-pass", "fixture-query", "fixture-route",
+                         "fixture-http-credential"),
+            )
+            self.assertEqual(len(opened_fps), 1)
+            self.assertTrue(opened_fps[0].closed)
+            gc.collect()
+        self.assertEqual(
+            [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)],
+            [],
+        )
+
+    def test_http_error_close_failure_still_returns_sanitized_error(self):
+        os.environ[RPC_ENV] = KEYED_URL
+        err = HTTPError(KEYED_URL, 503, "fixture-close-credential", Message(), io.BytesIO(KEYED_URL.encode()))
+        orig_close = err.close
+        close_called = False
+
+        def failing_close():
+            nonlocal close_called
+            close_called = True
+            raise OSError("close failed fixture-close-credential")
+
+        err.close = failing_close
+
+        def raise_http_error(request):
+            self.requests.append(request)
+            raise err
+
+        try:
+            with patch("urllib.request.HTTPSHandler.https_open", side_effect=raise_http_error):
+                self.check_error(
+                    live_args("--allow-keyed-rpc"), "eth_chainId failed",
+                    omitted=("fixture-user", "fixture-pass", "fixture-close-credential"),
+                )
+        finally:
+            orig_close()
+        self.assertTrue(close_called)
 
     def test_rpc_error_body_is_redacted(self):
         os.environ[RPC_ENV] = KEYED_URL

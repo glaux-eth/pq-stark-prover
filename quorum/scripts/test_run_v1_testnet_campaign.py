@@ -1,6 +1,7 @@
 """Network-free tests of the v1 transaction runner and its consumer schemas."""
 
 import fcntl
+import gc
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+import warnings
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -542,14 +544,27 @@ class CampaignTests(unittest.TestCase):
             self.assertFalse(self.journal.exists())
             self.assertFalse(self.output.exists())
 
+            opened_fps = []
+
             def failing_http(request, timeout):
                 if json.loads(request.data)["method"] == "eth_sendRawTransaction":
-                    raise urllib.error.HTTPError(url, 503, fake_key, {}, io.BytesIO(url.encode()))
+                    err = urllib.error.HTTPError(url, 503, fake_key, {}, io.BytesIO(url.encode()))
+                    opened_fps.append(err.fp)
+                    raise err
                 return self.network.open(request, timeout)
 
             self.open.side_effect = failing_http
             allowed = (*opts, "--allow-keyed-rpc")
-            failure = self.execute(success=False, extra=allowed)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", ResourceWarning)
+                failure = self.execute(success=False, extra=allowed)
+                self.assertEqual(len(opened_fps), 1)
+                self.assertTrue(opened_fps[0].closed)
+                gc.collect()
+            self.assertEqual(
+                [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)],
+                [],
+            )
             self.assertIn("eth_sendRawTransaction returned an unreadable response", failure)
             self.assertFalse(self.output.exists())
             self.assertTrue(self.journal.exists())
@@ -562,6 +577,33 @@ class CampaignTests(unittest.TestCase):
             self.assertNotIn(fake_key, artifact)
             self.assertNotIn(url, artifact)
             self.assertNotIn("g.alchemy.com", artifact)
+
+    def test_http_error_close_failure_still_returns_sanitized_error(self):
+        fake_key = "fixture-rpc-close-failure"
+        url = f"https://rpc{SEPOLIA}.g.alchemy.com/v2/{fake_key}"
+        err = urllib.error.HTTPError(url, 503, fake_key, {}, io.BytesIO(url.encode()))
+        orig_close = err.close
+        close_called = False
+
+        def failing_close():
+            nonlocal close_called
+            close_called = True
+            raise OSError(f"close failed for {fake_key}")
+
+        err.close = failing_close
+        self.open.side_effect = lambda request, timeout: (_ for _ in ()).throw(err)
+        try:
+            with mock.patch.dict(os.environ, {f"RPC_{SEPOLIA}": url}):
+                failure = self.invoke(
+                    "preflight", "--rpc-env", f"RPC_{SEPOLIA}", "--allow-keyed-rpc",
+                    "--scope", "direct-only", chain=SEPOLIA, success=False,
+                )
+        finally:
+            orig_close()
+        self.assertTrue(close_called)
+        self.assertIn("eth_chainId returned an unreadable response", failure)
+        self.assertNotIn(fake_key, failure)
+        self.assertNotIn(url, failure)
 
     def test_keyed_rpc_userinfo_is_only_sent_as_an_authorization_header(self):
         url = f"https://fixture-user:fixture-password@rpc{SEPOLIA}.infura.io/v3/project"

@@ -9,10 +9,11 @@ import os
 import re
 import stat
 import sys
+from contextlib import suppress
 from decimal import Decimal
 from ipaddress import IPv6Address, ip_address
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import unquote_to_bytes, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -337,8 +338,10 @@ def rpc_quantity(opener, endpoint, chain, method, params):
         if not isinstance(result, str) or not re.fullmatch(r"0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})", result):
             raise ValueError
         return int(result, 16)
-    except HTTPError as error:
-        error.close()
+    except URLError as error:
+        if isinstance(error, HTTPError) or callable(getattr(error, "close", None)):
+            with suppress(Exception):
+                error.close()
     except (OSError, http.client.HTTPException, ValueError, RecursionError):
         pass
     raise CheckError(f"chain {chain}: {method} failed or returned an invalid RPC response") from None

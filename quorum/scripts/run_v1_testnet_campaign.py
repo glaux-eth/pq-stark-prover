@@ -44,7 +44,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -514,6 +514,11 @@ class Rpc:
                 body, object_pairs_hook=matrix.unique_fields, parse_constant=matrix.reject_constant,
                 parse_float=matrix.finite_float,
             )
+        except urllib.error.URLError as exc:
+            if isinstance(exc, urllib.error.HTTPError) or callable(getattr(exc, "close", None)):
+                with suppress(Exception):
+                    exc.close()
+            raise ValueError(f"RPC {method} returned an unreadable response") from None
         except (OSError, ValueError, http.client.HTTPException, RecursionError):
             raise ValueError(f"RPC {method} returned an unreadable response") from None
         if (
