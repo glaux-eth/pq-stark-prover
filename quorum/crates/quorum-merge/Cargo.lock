@@ -12,6 +12,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "falcon-512"
+version = "0.7.0"
+
+[[package]]
+name = "falcon-512-recursion"
+version = "0.9.0"
+dependencies = [
+ "air",
+ "falcon-512",
+ "pq-field",
+ "pq-hash",
+ "stark-core",
+]
+
+[[package]]
 name = "fp4-goldilocks"
 version = "0.4.0"
 
@@ -39,6 +54,8 @@ name = "quorum-air"
 version = "0.1.0"
 dependencies = [
  "air",
+ "falcon-512",
+ "falcon-512-recursion",
  "pq-field",
  "pq-hash",
  "quorum-zk",
