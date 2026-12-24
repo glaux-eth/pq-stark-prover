@@ -165,6 +165,51 @@ class PlanTests(unittest.TestCase):
             self.assertIsNone(entry["artifact"])
             self.assertIsNone(entry["forge_create"])
 
+    def test_all_contract_names_match_real_verifiers_and_keep_pending_status(self):
+        expected_pending = {
+            "leansphincs-160.stark-l2-air-eval": "LeanSphincsL2AirEval",
+            "leansphincs-160.stark-l2-verifier": "LeanSphincsL2Verifier",
+            "leansphincs-160.stark-l2-erc8569-adapter": "LeanSphincsStarkErc8569Adapter",
+            "falcon-512.direct-verifier": "DirectFalcon512Verifier",
+            "falcon-512.direct-erc8569-adapter": "DirectFalcon512QuorumErc8569Verifier",
+            "falcon-512.stark-l2-air-eval": "Falcon512L2AirEval",
+            "falcon-512.stark-l2-verifier": "Falcon512L2Verifier",
+            "falcon-512.stark-l2-erc8569-adapter": "Falcon512StarkErc8569Adapter",
+            "ml-dsa-65.direct-verifier": "DirectMlDsa65Verifier",
+            "ml-dsa-65.direct-erc8569-adapter": "DirectMlDsa65QuorumErc8569Verifier",
+            "ml-dsa-65.stark-l2-air-eval": "MlDsa65L2AirEval",
+            "ml-dsa-65.stark-l2-verifier": "MlDsa65L2Verifier",
+            "ml-dsa-65.stark-l2-erc8569-adapter": "MlDsa65StarkErc8569Adapter",
+            "calendar-shrincs.direct-verifier": "DirectCalendarShrincsVerifier",
+            "calendar-shrincs.direct-erc8569-adapter": "DirectCalendarShrincsQuorumErc8569Verifier",
+            "calendar-shrincs.stark-l2-air-eval": "CalendarShrincsL2AirEval",
+            "calendar-shrincs.stark-l2-verifier": "CalendarShrincsL2Verifier",
+            "calendar-shrincs.stark-l2-erc8569-adapter": "CalendarShrincsStarkErc8569Adapter",
+            "lean-xmss-poseidon2.direct-verifier": "DirectLeanXmssVerifier",
+            "lean-xmss-poseidon2.direct-erc8569-adapter": "DirectLeanXmssQuorumErc8569Verifier",
+            "lean-xmss-poseidon2.stark-l2-air-eval": "LeanXmssL2AirEval",
+            "lean-xmss-poseidon2.stark-l2-verifier": "LeanXmssL2Verifier",
+            "lean-xmss-poseidon2.stark-l2-erc8569-adapter": "LeanXmssStarkErc8569Adapter",
+        }
+        plan = deploy.make_plan(SEPOLIA, root=deploy.ROOT)
+        by_role = {entry["role"]: entry for entry in plan["contracts"]}
+        self.assertEqual(by_role["calendar-shrincs.direct-verifier"]["contract_name"],
+                         "DirectCalendarShrincsVerifier")
+        for contract_role, expected_name in expected_pending.items():
+            entry = by_role[contract_role]
+            self.assertEqual(entry["contract_name"], expected_name)
+            self.assertEqual(entry["status"], "implementation_unavailable")
+            self.assertIsNone(entry["source"])
+            self.assertIsNone(entry["artifact"])
+            self.assertIsNone(entry["forge_create"])
+        self.assertEqual(
+            [entry["role"] for entry in plan["contracts"] if entry["status"] == "implementation_unavailable"],
+            [entry["role"] for entry in plan["contracts"] if entry["role"] in expected_pending],
+        )
+        for entry in plan["contracts"]:
+            if entry["source"] and not entry["source"].startswith("deploy-companions/"):
+                self.assertTrue((deploy.ROOT / entry["source"]).is_file(), entry["source"])
+
     def test_known_paths_and_shell_free_arguments(self):
         self.artifact(ADAPTER)
         plan = deploy.make_plan(84532, SLH, root=self.root)

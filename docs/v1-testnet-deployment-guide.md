@@ -63,7 +63,33 @@ Only roles backed by checked-in Solidity contracts emit `forge create` templates
 | `merge-tree-l2.air-eval` | `MergeTreeL2AirEval` | `quorum/examples/merge-tree-l2/MergeTreeL2AirEval.sol` | None | None |
 | `merge-tree-l2.verifier` | `MergeTreeL2Verifier` | `quorum/examples/merge-tree-l2/MergeTreeL2Verifier.sol` | `merge-tree-l2.air-eval` | `address evaluator`, `bytes key` (`quorum/vectors/quorum/merge-compact-c16-k320.vk`, `187` bytes) |
 
-All remaining `23` slots (`falcon-512`, `ml-dsa-65`, `calendar-shrincs`, `lean-xmss-poseidon2`, and the `leansphincs-160` L2 roles) are tracked as `implementation_unavailable` in this tree until their EVM verifiers land.
+All remaining `23` slots (`falcon-512`, `ml-dsa-65`, `calendar-shrincs`, `lean-xmss-poseidon2`, and the `leansphincs-160` L2 roles) are tracked as `implementation_unavailable` in this tree until their EVM verifiers land on `main`. Their planned contract names and source paths from the `v0.9.0` verifier branches are listed below so promotion after merge stays mechanical:
+
+| Role | Planned Contract | Planned Source Path | Constructor Notes |
+| --- | --- | --- | --- |
+| `leansphincs-160.stark-l2-air-eval` | `LeanSphincsL2AirEval` | `quorum/examples/leansphincs-stark-l2/LeanSphincsL2AirEval.sol` | None |
+| `leansphincs-160.stark-l2-verifier` | `LeanSphincsL2Verifier` | `quorum/examples/leansphincs-stark-l2/LeanSphincsL2Verifier.sol` | `address evaluator` |
+| `leansphincs-160.stark-l2-erc8569-adapter` | `LeanSphincsStarkErc8569Adapter` | `quorum/examples/leansphincs-stark-l2/LeanSphincsStarkErc8569Adapter.sol` | `LeanSphincsL2Verifier target` |
+| `falcon-512.direct-verifier` | `DirectFalcon512Verifier` | `quorum/examples/direct-falcon512/DirectFalcon512Verifier.sol` | None |
+| `falcon-512.direct-erc8569-adapter` | `DirectFalcon512QuorumErc8569Verifier` | `quorum/examples/direct-falcon512/DirectFalcon512QuorumErc8569Verifier.sol` | `IFalcon512Verifier verifier_` |
+| `falcon-512.stark-l2-air-eval` | `Falcon512L2AirEval` | `quorum/examples/falcon512-stark-l2/Falcon512L2AirEval.sol` | None |
+| `falcon-512.stark-l2-verifier` | `Falcon512L2Verifier` | `quorum/examples/falcon512-stark-l2/Falcon512L2Verifier.sol` | `address evaluator` |
+| `falcon-512.stark-l2-erc8569-adapter` | `Falcon512StarkErc8569Adapter` | `quorum/examples/falcon512-stark-l2/Falcon512StarkErc8569Adapter.sol` | `address verifier` |
+| `ml-dsa-65.direct-verifier` | `DirectMlDsa65Verifier` | `quorum/examples/direct-mldsa65/DirectMlDsa65Verifier.sol` | None |
+| `ml-dsa-65.direct-erc8569-adapter` | `DirectMlDsa65QuorumErc8569Verifier` | `quorum/examples/direct-mldsa65/DirectMlDsa65QuorumErc8569Verifier.sol` | `IMlDsa65Verifier verifier_` |
+| `ml-dsa-65.stark-l2-air-eval` | `MlDsa65L2AirEval` | `quorum/examples/mldsa65-stark-l2/MlDsa65L2AirEval.sol` | None |
+| `ml-dsa-65.stark-l2-verifier` | `MlDsa65L2Verifier` | `quorum/examples/mldsa65-stark-l2/MlDsa65L2Verifier.sol` | `address evaluator` |
+| `ml-dsa-65.stark-l2-erc8569-adapter` | `MlDsa65StarkErc8569Adapter` | `quorum/examples/mldsa65-stark-l2/MlDsa65StarkErc8569Adapter.sol` | `MlDsa65L2Verifier target` |
+| `calendar-shrincs.direct-verifier` | `DirectCalendarShrincsVerifier` | `quorum/examples/DirectCalendarShrincsVerifier.sol` | None *(replaces legacy `CalendarShrincsVerifier.sol` note in `crates/calendar-shrincs-bench/src/lib.rs`)* |
+| `calendar-shrincs.direct-erc8569-adapter` | `DirectCalendarShrincsQuorumErc8569Verifier` | `quorum/examples/DirectCalendarShrincsQuorumErc8569Verifier.sol` | `DirectCalendarShrincsVerifier verifier` *(built via `quorum/examples/direct-calendar-shrincs/foundry.toml`)* |
+| `calendar-shrincs.stark-l2-air-eval` | `CalendarShrincsL2AirEval` | `quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2AirEval.sol` | None |
+| `calendar-shrincs.stark-l2-verifier` | `CalendarShrincsL2Verifier` | `quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol` | `address evaluator`, `bytes32 domain`, `bytes trustedKey` (`192` bytes) |
+| `calendar-shrincs.stark-l2-erc8569-adapter` | `CalendarShrincsStarkErc8569Adapter` | `quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsStarkErc8569Adapter.sol` | `CalendarShrincsL2Verifier target` |
+| `lean-xmss-poseidon2.direct-verifier` | `DirectLeanXmssVerifier` | `quorum/examples/direct-lean-xmss/DirectLeanXmssVerifier.sol` | None |
+| `lean-xmss-poseidon2.direct-erc8569-adapter` | `DirectLeanXmssQuorumErc8569Verifier` | `quorum/examples/direct-lean-xmss/DirectLeanXmssQuorumErc8569Verifier.sol` | `IDirectLeanXmssVerifier verifier_` |
+| `lean-xmss-poseidon2.stark-l2-air-eval` | `LeanXmssL2AirEval` | `quorum/examples/lean-xmss-stark-l2/LeanXmssL2AirEval.sol` | None |
+| `lean-xmss-poseidon2.stark-l2-verifier` | `LeanXmssL2Verifier` | `quorum/examples/lean-xmss-stark-l2/LeanXmssL2Verifier.sol` | `address airEval_` |
+| `lean-xmss-poseidon2.stark-l2-erc8569-adapter` | `LeanXmssStarkErc8569Adapter` | `quorum/examples/lean-xmss-stark-l2/LeanXmssStarkErc8569Adapter.sol` | `address verifier_` |
 
 ## Prerequisites
 

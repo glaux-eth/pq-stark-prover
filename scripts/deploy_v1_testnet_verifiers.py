@@ -69,7 +69,7 @@ def role(scheme, component):
 
 
 def canonical_dag(schemes):
-    slh, lean, _, _, calendar, _ = SCHEMES
+    slh, lean, falcon, mldsa, calendar, xmss = SCHEMES
     implementations = {
         role(slh, DIRECT_VERIFIER): (
             "GlauxSlhVerifier", "deploy-companions/slh-dsa-verifier/src/GlauxSlhVerifier.sol",
@@ -101,15 +101,143 @@ def canonical_dag(schemes):
             "SingleL2Erc8569Adapter", "quorum/examples/single-l2-erc8569/SingleL2Erc8569Adapter.sol",
             "quorum/out",
         ),
-        # The comparison document names this companion contract but its build is unavailable here.
-        role(calendar, DIRECT_VERIFIER): ("CalendarShrincsVerifier",),
+    }
+    # Pending v0.9.0 verifier targets verified against their feature branches.
+    # These remain `implementation_unavailable` (source=None, output_dir=None) until merged into main.
+    # Note: crates/calendar-shrincs-bench/src/lib.rs mentions a legacy companion name
+    # `CalendarShrincsVerifier.sol`; the real v0.9.0 contract is `DirectCalendarShrincsVerifier`.
+    # Note: CalendarShrincsL2Verifier also takes `(bytes32 domain, bytes trustedKey)` (192 bytes).
+    # Note: direct-calendar-shrincs uses its own foundry.toml under quorum/examples/direct-calendar-shrincs/
+    # while its sources live in quorum/examples/, so update forge_create() when promoting those two slots.
+    pending_v090_targets = {
+        role(lean, AIR): (
+            "LeanSphincsL2AirEval",
+            "quorum/examples/leansphincs-stark-l2/LeanSphincsL2AirEval.sol",
+            "quorum/out",
+        ),
+        role(lean, L2_VERIFIER): (
+            "LeanSphincsL2Verifier",
+            "quorum/examples/leansphincs-stark-l2/LeanSphincsL2Verifier.sol",
+            "quorum/out",
+        ),
+        role(lean, L2_ADAPTER): (
+            "LeanSphincsStarkErc8569Adapter",
+            "quorum/examples/leansphincs-stark-l2/LeanSphincsStarkErc8569Adapter.sol",
+            "quorum/out",
+        ),
+        role(falcon, DIRECT_VERIFIER): (
+            "DirectFalcon512Verifier",
+            "quorum/examples/direct-falcon512/DirectFalcon512Verifier.sol",
+            "quorum/target/direct-falcon512-out",
+        ),
+        role(falcon, DIRECT_ADAPTER): (
+            "DirectFalcon512QuorumErc8569Verifier",
+            "quorum/examples/direct-falcon512/DirectFalcon512QuorumErc8569Verifier.sol",
+            "quorum/target/direct-falcon512-out",
+        ),
+        role(falcon, AIR): (
+            "Falcon512L2AirEval",
+            "quorum/examples/falcon512-stark-l2/Falcon512L2AirEval.sol",
+            "quorum/target/falcon512-stark-l2-out",
+        ),
+        role(falcon, L2_VERIFIER): (
+            "Falcon512L2Verifier",
+            "quorum/examples/falcon512-stark-l2/Falcon512L2Verifier.sol",
+            "quorum/target/falcon512-stark-l2-out",
+        ),
+        role(falcon, L2_ADAPTER): (
+            "Falcon512StarkErc8569Adapter",
+            "quorum/examples/falcon512-stark-l2/Falcon512StarkErc8569Adapter.sol",
+            "quorum/target/falcon512-stark-l2-out",
+        ),
+        role(mldsa, DIRECT_VERIFIER): (
+            "DirectMlDsa65Verifier",
+            "quorum/examples/direct-mldsa65/DirectMlDsa65Verifier.sol",
+            "quorum/target/direct-mldsa65-out",
+        ),
+        role(mldsa, DIRECT_ADAPTER): (
+            "DirectMlDsa65QuorumErc8569Verifier",
+            "quorum/examples/direct-mldsa65/DirectMlDsa65QuorumErc8569Verifier.sol",
+            "quorum/target/direct-mldsa65-out",
+        ),
+        role(mldsa, AIR): (
+            "MlDsa65L2AirEval",
+            "quorum/examples/mldsa65-stark-l2/MlDsa65L2AirEval.sol",
+            "quorum/out",
+        ),
+        role(mldsa, L2_VERIFIER): (
+            "MlDsa65L2Verifier",
+            "quorum/examples/mldsa65-stark-l2/MlDsa65L2Verifier.sol",
+            "quorum/out",
+        ),
+        role(mldsa, L2_ADAPTER): (
+            "MlDsa65StarkErc8569Adapter",
+            "quorum/examples/mldsa65-stark-l2/MlDsa65StarkErc8569Adapter.sol",
+            "quorum/out",
+        ),
+        role(calendar, DIRECT_VERIFIER): (
+            "DirectCalendarShrincsVerifier",
+            "quorum/examples/DirectCalendarShrincsVerifier.sol",
+            "quorum/target/direct-calendar-shrincs-out",
+        ),
+        role(calendar, DIRECT_ADAPTER): (
+            "DirectCalendarShrincsQuorumErc8569Verifier",
+            "quorum/examples/DirectCalendarShrincsQuorumErc8569Verifier.sol",
+            "quorum/target/direct-calendar-shrincs-out",
+        ),
+        role(calendar, AIR): (
+            "CalendarShrincsL2AirEval",
+            "quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2AirEval.sol",
+            "quorum/target/calendar-shrincs-stark-l2-out",
+        ),
+        role(calendar, L2_VERIFIER): (
+            "CalendarShrincsL2Verifier",
+            "quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol",
+            "quorum/target/calendar-shrincs-stark-l2-out",
+        ),
+        role(calendar, L2_ADAPTER): (
+            "CalendarShrincsStarkErc8569Adapter",
+            "quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsStarkErc8569Adapter.sol",
+            "quorum/target/calendar-shrincs-stark-l2-out",
+        ),
+        role(xmss, DIRECT_VERIFIER): (
+            "DirectLeanXmssVerifier",
+            "quorum/examples/direct-lean-xmss/DirectLeanXmssVerifier.sol",
+            "quorum/target/direct-lean-xmss-out",
+        ),
+        role(xmss, DIRECT_ADAPTER): (
+            "DirectLeanXmssQuorumErc8569Verifier",
+            "quorum/examples/direct-lean-xmss/DirectLeanXmssQuorumErc8569Verifier.sol",
+            "quorum/target/direct-lean-xmss-out",
+        ),
+        role(xmss, AIR): (
+            "LeanXmssL2AirEval",
+            "quorum/examples/lean-xmss-stark-l2/LeanXmssL2AirEval.sol",
+            "quorum/target/lean-xmss-stark-l2-out",
+        ),
+        role(xmss, L2_VERIFIER): (
+            "LeanXmssL2Verifier",
+            "quorum/examples/lean-xmss-stark-l2/LeanXmssL2Verifier.sol",
+            "quorum/target/lean-xmss-stark-l2-out",
+        ),
+        role(xmss, L2_ADAPTER): (
+            "LeanXmssStarkErc8569Adapter",
+            "quorum/examples/lean-xmss-stark-l2/LeanXmssStarkErc8569Adapter.sol",
+            "quorum/target/lean-xmss-stark-l2-out",
+        ),
     }
     contracts = []
     for scheme in schemes:
         for component, dependencies in SCHEME_GRAPH.items():
             contract_role = role(scheme, component)
             refs = tuple(role(scheme, dependency) for dependency in dependencies)
-            contracts.append(Contract(contract_role, refs, *implementations.get(contract_role, ())))
+            if contract_role in implementations:
+                spec = implementations[contract_role]
+            elif contract_role in pending_v090_targets:
+                spec = (pending_v090_targets[contract_role][0],)
+            else:
+                spec = ()
+            contracts.append(Contract(contract_role, refs, *spec))
     merge_dir = "quorum/examples/merge-tree-l2"
     merge_out = "quorum/target/merge-tree-l2-out"
     contracts.extend((
