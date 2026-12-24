@@ -15,6 +15,16 @@ The additive [Fp4Compact128 profile](docs/wire-pack-l2-compact128.md) uses
 Solidity verifier. Its execute wire is at most 128,225 bytes across capacities.
 See the report for the Safe envelope assumptions, grinding budget and privacy boundary.
 
+Its unreleased successor, [Fp4Compact128 V2](examples/fp4-erc8569/README.md#measured-gas-and-wire-sizes)
+(`QuorumCompact128V2RecursiveVerifier`, mixed-radix `(8, 8, 4)` K320 FRI), bounds the
+execute wire at `123,033 B` with `129.16` classical Johnson bits for `C64` and `C128`
+(`C16` is rejected). Measured fixtures use `120,833 B` / `16,235,980` direct tx gas /
+`16,293,807` adapter tx gas on `C64`, and `120,473 B` / `16,385,083` direct tx gas /
+`16,442,676` adapter tx gas on `C128` (Prague == Osaka). Cold Safe 1.5.0
+`execTransaction` calls still exceed Osaka's `16,777,216` cap (`16,906,255` on `C64`,
+`17,053,200` on `C128`), so use [Single-Statement L2](examples/single-l2-erc8569/README.md)
+for Safe 1.5.0 execution.
+
 The [single-statement profile](docs/single-statement-l2.md) supports C16, C64 and C128. It verifies one
 K320 proof with a single AIR helper. Its private L1b proof uses a field transcript.
 The six L2 opening trees raise the execute bound to 175,585 bytes, above 128 KiB.
