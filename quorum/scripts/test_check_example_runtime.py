@@ -185,6 +185,18 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected call"):
             check("MergeTreeL2Verifier", 0xFA)
 
+    def test_direct_calendar_shrincs_requires_both_imported_runtimes(self):
+        example = self.examples / "direct-calendar-shrincs"
+        (example / "test").mkdir(parents=True)
+        (example / "test" / "DirectCalendarShrincsVerifier.t.sol").touch()
+        adapter = "DirectCalendarShrincsQuorumErc8569Verifier"
+        verifier = "DirectCalendarShrincsVerifier"
+        self.both(f"{adapter}.sol", adapter, "00")
+        with self.assertRaisesRegex(ValueError, f"{verifier}.sol"):
+            self.check(example.name)
+        self.both(f"{verifier}.sol", verifier, "00")
+        self.assertEqual(self.check(example.name), 2)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]
@@ -206,6 +218,14 @@ class ExampleRuntimeChecks(unittest.TestCase):
         self.assertTrue(command)
         for name in checker.EXAMPLES:
             with self.subTest(example=name):
+                if name == "direct-calendar-shrincs":
+                    project = workflow.parents[2] / "quorum" / "examples" / name
+                    self.assertEqual(before.count(f"working-directory: quorum/examples/{name}"), 2)
+                    for config, suffix in (("foundry.toml", ""), ("foundry.osaka.toml", "-osaka")):
+                        self.assertIn(
+                            f'out = "../../target/{name}-out{suffix}"', (project / config).read_text("utf-8")
+                        )
+                    continue
                 self.assertIn(f"--out quorum/target/{name}-out ", before)
                 self.assertIn(f"--out quorum/target/{name}-out-osaka ", before)
 

@@ -1,0 +1,15 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "../../target/direct-calendar-shrincs-out"
+cache_path = "../../target/direct-calendar-shrincs-cache"
+allow_paths = [".."]
+remappings = ["examples/=../"]
+solc = "0.8.30"
+evm_version = "prague"
+via_ir = false
+optimizer = true
+optimizer_runs = 10000
+bytecode_hash = "none"
+cbor_metadata = false
+fs_permissions = [{ access = "read", path = "../../target/calendar-shrincs-fixtures.json" }]

@@ -7,9 +7,9 @@ from pathlib import Path
 
 from check_runtime import ADAPTER_SOURCE, CALL_OPS, EXAMPLE_CONTRACTS, NEVER, STORAGE, artifacts, code, instructions
 
-# Pin concrete contracts by source and name. The delegated-owner, direct-slh and
-# direct-leansphincs directories contain only tests, and GoldilocksExt4.sol and
-# Fp4Compact128Erc8569Adapter.sol also emit library stubs.
+# Pin concrete contracts by source and name. The delegated-owner, direct-slh,
+# direct-leansphincs and direct-calendar-shrincs directories contain only tests,
+# and GoldilocksExt4.sol and Fp4Compact128Erc8569Adapter.sol also emit library stubs.
 EXAMPLES = {
     "delegated-owner": EXAMPLE_CONTRACTS,
     "safe-9of12": {
@@ -28,6 +28,10 @@ EXAMPLES = {
     "merge-tree-l2": {
         "MergeTreeL2Verifier": "MergeTreeL2Verifier.sol",
         "MergeTreeL2AirEval": "MergeTreeL2AirEval.sol",
+    },
+    "direct-calendar-shrincs": {
+        "DirectCalendarShrincsVerifier": "DirectCalendarShrincsVerifier.sol",
+        "DirectCalendarShrincsQuorumErc8569Verifier": "DirectCalendarShrincsQuorumErc8569Verifier.sol",
     },
 }
 EIP170_LIMIT = 24_576
@@ -83,7 +87,7 @@ def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
     if missing := sorted(prague.keys() ^ osaka.keys()):
         raise ValueError(f"{missing[0]}: artifact present in only one fork")
     sources = {path.name for path in example_dir.glob("*.sol") if path.is_file()}
-    if not sources:
+    if not sources and not any(path.is_file() for path in (example_dir / "test").glob("*.t.sol")):
         raise ValueError(f"{example_dir}: no example sources found")
     expected = {source for source in sources if not source.endswith(".t.sol")}
     required = {

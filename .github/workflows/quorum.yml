@@ -141,5 +141,15 @@ jobs:
           export FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/merge-tree-l2
           forge test --offline --isolate --out quorum/target/merge-tree-l2-out --cache-path quorum/target/merge-tree-l2-cache -vv
           FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/merge-tree-l2-out-osaka --cache-path quorum/target/merge-tree-l2-cache-osaka -vv
+      - name: Generate the Calendar-SHRINCS test fixtures
+        run: |
+          mkdir -p quorum/target
+          cargo run --release -p calendar-shrincs-bench --example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json
+      - name: Test direct Calendar-SHRINCS on Prague
+        working-directory: quorum/examples/direct-calendar-shrincs
+        run: forge test --root . --offline -vv
+      - name: Test direct Calendar-SHRINCS on Osaka
+        working-directory: quorum/examples/direct-calendar-shrincs
+        run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
-        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2
+        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2 direct-calendar-shrincs
