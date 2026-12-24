@@ -10,6 +10,7 @@ interface LeanVm {
     function etch(address target, bytes calldata code) external;
     function expectRevert(bytes4 selector) external;
     function expectCall(address callee, bytes calldata data, uint64 count) external;
+    function getEvmVersion() external pure returns (string memory);
     function lastCallGas() external view returns (uint64, uint64, uint64, int64, uint64);
     function readFileBinary(string calldata path) external view returns (bytes memory);
 }
@@ -30,6 +31,7 @@ contract LeanXmssStub is IDirectLeanXmssVerifier {
 abstract contract DirectLeanXmssCommon {
     LeanVm internal constant vm = LeanVm(address(uint160(uint256(keccak256("hevm cheat code")))));
     string internal constant FIXTURES = "quorum/examples/direct-lean-xmss/fixtures/";
+    uint256 internal constant EIP7825_CAP = 16_777_216;
     uint256 internal constant P = 0xffffffff00000001;
     uint256 internal constant PK_BYTES = 56;
     uint256 internal constant SIG32_BYTES = 2524;
@@ -42,8 +44,27 @@ abstract contract DirectLeanXmssCommon {
     bytes32 internal constant KAT_KECCAK = 0x9c9c6c5f9ed75b89833e1b0ba2fb8193ccc57341ee7b50b936d491979402bfc6;
     bytes32 internal constant QUORUM_KECCAK = 0x259af9ed70c4d094510fbc6bd30ddbac9051f29396ef479046cca350a54e26c6;
 
+    event log_named_string(string key, string value);
     event log_named_uint(string key, uint256 value);
     event log_named_bytes32(string key, bytes32 value);
+
+    /// @dev The preceding STATICCALL measures execution only. Price its full ABI input as a direct transaction.
+    function _report(string memory name, bytes memory input) internal {
+        (, uint64 execution,,,) = vm.lastCallGas();
+        uint256 tokens = input.length;
+        for (uint256 i; i < input.length; ++i) {
+            if (input[i] != 0) tokens += 3;
+        }
+        uint256 standard = execution + 4 * tokens;
+        uint256 floorGas = 10 * tokens;
+        uint256 txGas = 21_000 + (standard > floorGas ? standard : floorGas);
+        emit log_named_string("fork", vm.getEvmVersion());
+        emit log_named_uint(string.concat(name, " execution gas"), execution);
+        emit log_named_uint(string.concat(name, " calldata bytes"), input.length);
+        emit log_named_uint(string.concat(name, " EIP-7623 tokens"), tokens);
+        emit log_named_uint(string.concat(name, " EIP-7623 transaction gas"), txGas);
+        require(txGas <= EIP7825_CAP, "EIP-7825 cap");
+    }
 
     function _slice(bytes memory data, uint256 start, uint256 length) internal pure returns (bytes memory part) {
         require(start + length <= data.length, "slice bounds");
@@ -139,17 +160,21 @@ contract DirectLeanXmssVerifierTest is DirectLeanXmssCommon {
     function testRealRustKatH10() public {
         (bytes memory pk10, bytes32 msg10, bytes memory sig10) = _loadKat10();
         bool valid = verifier.verify(10, pk10, msg10, sig10);
-        (, uint64 cost,,,) = vm.lastCallGas();
         require(valid, "H=10 KAT rejected");
-        emit log_named_uint("DirectLeanXmssVerifier verify(H=10) 1-sig gas", cost);
+        _report(
+            "DirectLeanXmssVerifier verify(H=10) 1-sig",
+            abi.encodeCall(IDirectLeanXmssVerifier.verify, (10, pk10, msg10, sig10))
+        );
     }
 
     function testBenchDirect1SigH32() public {
         (bytes memory pk32, bytes32 msg32, bytes memory sig32) = _loadKat32();
         bool valid = verifier.verify(32, pk32, msg32, sig32);
-        (, uint64 cost,,,) = vm.lastCallGas();
         require(valid, "H=32 KAT rejected");
-        emit log_named_uint("DirectLeanXmssVerifier verify(H=32) 1-sig gas", cost);
+        _report(
+            "DirectLeanXmssVerifier verify(H=32) 1-sig",
+            abi.encodeCall(IDirectLeanXmssVerifier.verify, (32, pk32, msg32, sig32))
+        );
     }
 
     function testRejectsWrongMessageAcrossAllFiveChunks() public view {
@@ -523,9 +548,11 @@ contract DirectLeanXmssRealQuorumBenchTest is DirectLeanXmssCommon {
         bytes memory proof = abi.encodePacked(ACTION_HASH, uint8(0), keys[0], _path(0), sigK1Key0);
         require(proof.length == PROOF_HEADER_BYTES + RECORD_BYTES, "k=1 proof length");
         bool valid = quorum.verifyQuorum(root, digest, policy, proof);
-        (, uint64 cost,,,) = vm.lastCallGas();
         require(valid, "real k=1 H=32 quorum rejected");
-        emit log_named_uint("DirectLeanXmssQuorum verifyQuorum(H=32, k=1, 1-of-3) gas", cost);
+        _report(
+            "DirectLeanXmssQuorum verifyQuorum(H=32, k=1, 1-of-3)",
+            abi.encodeCall(IQuorumVerifier.verifyQuorum, (root, digest, policy, proof))
+        );
     }
 
     function testBenchRealQuorum2Of3GlauxCoreH32() public {
@@ -537,9 +564,11 @@ contract DirectLeanXmssRealQuorumBenchTest is DirectLeanXmssCommon {
         );
         require(proof.length == PROOF_HEADER_BYTES + 2 * RECORD_BYTES, "k=2 proof length");
         bool valid = quorum.verifyQuorum(root, digest, policy, proof);
-        (, uint64 cost,,,) = vm.lastCallGas();
         require(valid, "real k=2 H=32 2-of-3 quorum rejected");
-        emit log_named_uint("DirectLeanXmssQuorum verifyQuorum(H=32, k=2, 2-of-3) gas", cost);
+        _report(
+            "DirectLeanXmssQuorum verifyQuorum(H=32, k=2, 2-of-3)",
+            abi.encodeCall(IQuorumVerifier.verifyQuorum, (root, digest, policy, proof))
+        );
     }
 
     function testRealQuorumRejectsTamperedSignatureAndWrongDigest() public {

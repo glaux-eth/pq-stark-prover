@@ -23,10 +23,24 @@ enforce the window, and prevent replay.
 - **Target-Sum WOTS:** `DIMENSION = 46` chains, `BASE = 8` (`0..=7`), `TARGET_SUM = 200` (no checksum chains), constant `VERIFIER_STEPS = 46 * 7 - 200 = 122` chain permutations, rejection check `word != P - 1` on all five encoding output words.
 - **Leaf & Merkle tree:** 48-permutation `Poseidon2W12Sponge` (`LEAF_DOMAIN = 0x4c58`) + `H` Merkle climb permutations (`1 + 122 + 48 + 32 = 203` Poseidon2-W12 permutations per signature at `H = 32`; `181` at `H = 10`).
 - **Wire sizes:** `56 B` public key (`root[32] || parameter[24]`); `1,500 + 32 * H` byte signature (`2,524 B` at `H = 32`, `1,820 B` at `H = 10`), canonical big-endian 64-bit limbs strictly `< P`.
-- **ERC-8569 quorum proof (`1 <= k <= 4`):** `bytes32 actionHash` followed by `k` strictly increasing `2,805 B` records (`uint8 index || bytes56 pk || bytes32[7] siblings || bytes2524 sig`), signing `keccak256(abi.encode(keccak256("glaux.quorum.direct.leanxmss.action.v1"), rosterRoot, policy, actionHash))`. At `~7.47M` execution gas per `H = 32` signature (`~14.97M` for `k = 2`), `k = 1` and `k = 2` fit inside Osaka's EIP-7825 `16,777,216`-gas transaction limit, whereas `k = 3` (`~22.4M`) and `k = 4` (`~29.9M`) exceed EIP-7825 and require `eth_call`, higher per-tx gas limits, or STARK aggregation.
+- **ERC-8569 quorum proof (`1 <= k <= 4`):** `bytes32 actionHash` followed by `k` strictly increasing `2,805 B` records (`uint8 index || bytes56 pk || bytes32[7] siblings || bytes2524 sig`), signing `keccak256(abi.encode(keccak256("glaux.quorum.direct.leanxmss.action.v1"), rosterRoot, policy, actionHash))`.
+
+## Direct transaction gas (Prague == Osaka)
+
+With `--isolate`, `vm.lastCallGas()` measures execution inside the verifier or adapter, including cold access to the verifier from the adapter. The benchmark counts one token per zero byte and four per nonzero byte of the complete ABI call, including the selector and padding. EIP-7623 transaction gas is `21,000 + max(execution + 4 × tokens, 10 × tokens)`. Standard gas exceeds the floor in all four cases.
+
+| Call | Calldata (B) | Tokens | Execution gas | EIP-7623 transaction gas |
+| --- | ---: | ---: | ---: | ---: |
+| Standalone, H = 10 | 2,084 | 7,811 | 6,660,677 | 6,712,921 |
+| Standalone, H = 32 | 2,788 | 10,627 | 7,473,467 | 7,536,975 |
+| 1-of-3, H = 32 | 3,012 | 11,718 | 7,485,195 | 7,553,067 |
+| 2-of-3, H = 32 | 5,828 | 22,820 | 14,965,725 | 15,078,005 |
+
+The tests enforce Osaka's EIP-7825 cap of 16,777,216 gas on each total. The 2-of-3 fixture leaves 1,699,211 gas of headroom. Projected execution alone exceeds the cap at `k = 3` (~22.4M) and `k = 4` (~29.9M).
 
 ## Reproduce
 
+On a clean checkout, [stage the shared Solidity imports](../../README.md#offline-reproduction).
 Regenerate the deterministic Rust fixtures (optional; committed byte-identical under `fixtures/`) and run
 both Prague and Osaka profiles with `--isolate` from the repository root. The example's Foundry config
 grants read access to its fixture directory.
@@ -41,7 +55,7 @@ FOUNDRY_CONFIG=quorum/foundry.direct-lean-xmss.toml FOUNDRY_TEST=quorum/examples
   --match-path 'quorum/examples/direct-lean-xmss/*.t.sol' -vv
 
 FOUNDRY_CONFIG=quorum/foundry.direct-lean-xmss.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-lean-xmss \
-  forge test --offline --isolate \
+  forge test --offline --evm-version osaka --isolate \
   --out quorum/target/direct-lean-xmss-out-osaka --cache-path quorum/target/direct-lean-xmss-cache-osaka \
   --match-path 'quorum/examples/direct-lean-xmss/*.t.sol' -vv
 
