@@ -57,7 +57,12 @@ fn walk_chain(
 ) -> Digest {
     let mut counts = Counts::default();
     for pos in start_pos..end_pos {
-        value = G::step(parameter, tweak::chain(epoch, chain, pos), &value, &mut counts);
+        value = G::step(
+            parameter,
+            tweak::chain(epoch, chain, pos),
+            &value,
+            &mut counts,
+        );
     }
     value
 }
@@ -77,7 +82,13 @@ fn climb_merkle(
             (sibling, &node)
         };
         index >>= 1;
-        node = G::parent(parameter, tweak::tree(level, index as u32), left, right, &mut counts);
+        node = G::parent(
+            parameter,
+            tweak::tree(level, index as u32),
+            left,
+            right,
+            &mut counts,
+        );
     }
     node
 }
@@ -101,7 +112,12 @@ fn build_wrong_sum_signature(
     let msg_tweak = tweak::message(pk.height, epoch);
     let mut counts = Counts::default();
     for attempt in 0u32..(1 << 20) {
-        let context: [&[u8]; 4] = [&master, &epoch.to_be_bytes(), message, &attempt.to_be_bytes()];
+        let context: [&[u8]; 4] = [
+            &master,
+            &epoch.to_be_bytes(),
+            message,
+            &attempt.to_be_bytes(),
+        ];
         let randomness = Randomness::sample(&mut Stream::new("lean-xmss/v1/randomness", &context));
         let Some(digits) = G::encode(&pk.parameter, msg_tweak, &randomness, message, &mut counts)
             .filter(|d| digit_sum(d) == target_digit_sum)
