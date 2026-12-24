@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""Native and prover probes for the v1.0.0 benchmark campaign.
+
+usage: bench direct
+       bench prove --scheme ID --n N
+       bench stage
+
+direct  Time real signature tools and print one capacity JSON document.
+prove   Run the repository prover with N distinct keys, write proof files and
+        metrics.json under OFFCHAIN_BENCH_ARTIFACT_DIR, and print one
+        OFFCHAIN_BENCH line.
+stage   Copy the fixtures that quorum/foundry.toml cannot read to where
+        DirectGas.t.sol can read them.
+
+Nothing here builds code or supplies a number that was not measured or cited.
+A missing tool, binary or capability is an error. See README.md.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import resource
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+ARTIFACT_ENV = "OFFCHAIN_BENCH_ARTIFACT_DIR"
+PROTOCOL_PREFIX = "OFFCHAIN_BENCH "
+
+SCHEMES = (
+    "slh-dsa-sha2-128s",
+    "leansphincs-160",
+    "falcon-512",
+    "ml-dsa-65",
+    "calendar-shrincs",
+    "lean-xmss-poseidon2",
+)
+SWEEP = (1, 2, 16, 64, 128, 256, 1024, 4096, 16384)
+DIRECT_COUNTS = (1, 2)
+
+# quorum-prover is the only prover here that signs with N distinct keys and times
+# every layer. The value is the circuit capacity used for N signers.
+PROVERS = {"slh-dsa-sha2-128s": {1: 16, 2: 16, 16: 16, 64: 64, 128: 128}}
+PROVER_BINARY = "quorum/target/release/quorum-prover"
+PROVER_BUILD = (
+    "cargo build --release --locked --offline --manifest-path quorum/Cargo.toml "
+    "-p quorum-prover --target-dir quorum/target"
+)
+# Its final layer is the blinded Fp3 quorum wrap. That is NOT the single-statement
+# verifier StarkGas.t.sol measures, and it carries its own label so the two are
+# never matched. Composed classical Johnson bits from quorum/PROFILE.md.
+PROVER_VERIFIER = "fp3-quorum-l2-wrap"
+JOHNSON_BITS = {16: 101.578338, 64: 101.386772, 128: 101.165310}
+
+# Each prebuilt example needs its own target directory: three crates name their
+# example "benchmark".
+NATIVE = {
+    "falcon-512": ("falcon-512", "benchmark"),
+    "calendar-shrincs": ("calendar-shrincs-bench", "benchmark"),
+    "lean-xmss-poseidon2": ("lean-xmss-poseidon", "bench"),
+}
+OPENSSL_ALGORITHMS = {"slh-dsa-sha2-128s": "SLH-DSA-SHA2-128s", "ml-dsa-65": "ML-DSA-65"}
+OPENSSL_SAMPLES = 5
+
+STAGE_DIR = "quorum/out-osaka/v1-bench-fixtures"
+STAGED = {
+    "lean-xmss-quorum-2of3.bin": (
+        "quorum/examples/direct-lean-xmss/fixtures/quorum-2of3.bin",
+        "it is committed, so restore it from the repository",
+    ),
+    "calendar-shrincs-fixtures.json": (
+        "quorum/target/calendar-shrincs-fixtures.json",
+        "cargo run --release --locked --offline -p calendar-shrincs-bench "
+        "--example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json",
+    ),
+}
+
+
+class ProbeError(Exception):
+    """A measurement that cannot be taken or must not be accepted."""
+
+
+def require(condition, message: str) -> None:
+    if not condition:
+        raise ProbeError(message)
+
+
+# Paths
+
+
+def check_parts(parts, label: str) -> None:
+    for part in parts:
+        require(part != "..", f"{label}: path traversal is not allowed")
+        require(not part.startswith(".env"), f"{label}: .env paths are not allowed")
+
+
+def repo_path(relative: str) -> Path:
+    """Join a repository path, refusing traversal, dotenv names and symlinks."""
+    pure = Path(relative)
+    require(not pure.is_absolute() and bool(pure.parts), f"{relative}: not a repository path")
+    check_parts(pure.parts, relative)
+    path = ROOT
+    for part in pure.parts:
+        path /= part
+        require(not path.is_symlink(), f"{relative}: symlinks are not allowed")
+    return path
+
+
+def regular_file(relative: str, hint: str) -> Path:
+    path = repo_path(relative)
+    require(path.is_file(), f"missing {relative}; {hint}")
+    return path
+
+
+def executable(relative: str, build: str) -> Path:
+    path = regular_file(relative, f"build it with: {build}")
+    require(os.access(path, os.X_OK), f"{relative} is not executable")
+    return path
+
+
+def artifact_directory() -> Path:
+    value = os.environ.get(ARTIFACT_ENV, "")
+    require(value, f"{ARTIFACT_ENV} is not set")
+    path = Path(value)
+    require(path.is_absolute(), f"{ARTIFACT_ENV} must be absolute")
+    check_parts(path.parts, ARTIFACT_ENV)
+    require(not path.is_symlink() and path.is_dir(), f"{ARTIFACT_ENV} must be a real directory")
+    if path.is_relative_to(ROOT):
+        repo_path(path.relative_to(ROOT).as_posix())
+    # A checkpoint left here would be resumed, and its proofs would not be timed.
+    require(not any(path.iterdir()), f"{ARTIFACT_ENV} must be empty")
+    return path
+
+
+def write_new(path: Path, data: bytes) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags, 0o644), "wb") as stream:
+        stream.write(data)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def strict_json(text: str):
+    def pairs(items):
+        result = dict(items)
+        require(len(result) == len(items), "repeated JSON field")
+        return result
+
+    def constant(name):
+        raise ProbeError(f"non-finite JSON number {name}")
+
+    try:
+        return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+    except (ValueError, RecursionError) as exc:
+        raise ProbeError("invalid JSON from a measured tool") from exc
+
+
+def is_count(value, low: int = 0) -> bool:
+    return type(value) is int and value >= low
+
+
+def is_time(value) -> bool:
+    return type(value) in (int, float) and 0 <= value < float("inf")
+
+
+def run(argv, *, timeout=None, stderr=subprocess.PIPE) -> str:
+    result = subprocess.run(
+        argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr,
+        timeout=timeout, check=False,
+    )
+    detail = (result.stderr or b"").decode("utf-8", errors="replace").strip()[-300:]
+    require(result.returncode == 0, f"{Path(argv[0]).name} exited with status {result.returncode} {detail}")
+    return result.stdout.decode("utf-8")
+
+
+# prove
+
+
+def prover_capacity(scheme: str, n: int) -> int:
+    capacity = PROVERS.get(scheme, {}).get(n)
+    require(
+        capacity is not None,
+        f"no distinct-key prover with layer timings for {scheme} N={n} in this repository",
+    )
+    return capacity
+
+
+def check_report(report, n: int, capacity: int) -> list:
+    """Accept a quorum-prover report only for a fresh run with N distinct keys."""
+    require(isinstance(report, dict), "quorum-prover did not print a JSON object")
+    expected = {
+        "capacity": capacity,
+        "approvals": n,
+        "distinct_keys": n,
+        # Fewer fresh proofs would mean that a checkpoint was resumed.
+        "l0_real_proved": n,
+        "skip_l2": False,
+    }
+    for key, value in expected.items():
+        found = report.get(key)
+        require(type(found) is type(value) and found == value, f"quorum-prover {key} is {found!r}")
+    for key in ("l0_real_prove_ms", "l1a_prove_total_ms", "l1b_prove_ms", "l2_wrap_prove_ms"):
+        require(is_time(report.get(key)), f"quorum-prover {key} is not a time")
+    require(is_time(report.get("verify_ms")) and report["verify_ms"] > 0, "no verification time")
+    require(is_count(report.get("wire_bytes"), 1), "quorum-prover wire_bytes is not a size")
+    digests = report.get("pubkey_digests")
+    require(
+        isinstance(digests, list)
+        and len(digests) == n
+        and all(isinstance(d, str) and re.fullmatch(r"0x[0-9a-f]{64}", d) for d in digests),
+        "quorum-prover must list one public-key digest per signer",
+    )
+    require(len(set(digests)) == n, "a public key was repeated")
+    return [digest[2:] for digest in digests]
+
+
+def prove(scheme: str, n: int) -> None:
+    capacity = prover_capacity(scheme, n)
+    artifacts = artifact_directory()
+    binary = executable(PROVER_BINARY, PROVER_BUILD)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    # Progress goes to our stderr, which the harness records.
+    stdout = run(
+        [
+            str(binary), "bench", "--capacity", str(capacity), "--distinct-keys", str(n),
+            "--json", "--checkpoint-dir", str(artifacts),
+        ],
+        stderr=None,
+    )
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    cpu_s = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    require(len(lines) == 1, "expected one JSON line from quorum-prover")
+    report = strict_json(lines[0])
+    digests = check_report(report, n, capacity)
+
+    def proof_size(name: str) -> int:
+        path = artifacts / name
+        require(path.is_file() and not path.is_symlink(), f"missing proof file {name}")
+        return path.stat().st_size
+
+    require(proof_size("l2-proof.bin") == report["wire_bytes"], "L2 proof size disagrees")
+    l0_bytes = max(proof_size(f"l0-{slot}.bin") for slot in range(n))
+    metrics = {
+        "cpu_s": round(cpu_s, 6),
+        "verify_ms": report["verify_ms"],
+        "johnson_bits": JOHNSON_BITS[capacity],
+        # The repository states no conjectured figure for this wrap. The campaign
+        # requires one, so it stops here and does not accept a borrowed number.
+        "conjectured_bits": None,
+        "verifier": PROVER_VERIFIER,
+        "model_id": f"slh-fp3-quorum-wrap-c{capacity}",
+        "signature_verification": "in_proof",
+    }
+    write_new(artifacts / "metrics.json", (json.dumps(metrics, allow_nan=False) + "\n").encode())
+    record = {
+        "slot_count": n,
+        "distinct_keys_count": n,
+        "l0_s": round(report["l0_real_prove_ms"] / 1000, 6),
+        "l1_s": round((report["l1a_prove_total_ms"] + report["l1b_prove_ms"]) / 1000, 6),
+        "l2_s": round(report["l2_wrap_prove_ms"] / 1000, 6),
+        "proof_bytes": report["wire_bytes"],
+        "l0_proof_bytes": l0_bytes,
+        "soundness_bits": JOHNSON_BITS[capacity],
+        "pubkey_digests": digests,
+    }
+    print(PROTOCOL_PREFIX + json.dumps(record, allow_nan=False))
+
+
+# direct
+
+
+def native_binary(scheme: str) -> Path:
+    package, example = NATIVE[scheme]
+    target = f"quorum/target/v1-native/{package}"
+    return executable(
+        f"{target}/release/examples/{example}",
+        f"cargo build --release --locked --offline -p {package} --example {example} "
+        f"--target-dir {target}",
+    )
+
+
+def parse_falcon(text: str) -> dict:
+    found = re.search(r"^1 KAT\(s\), ns/verify median (\d+) min ", text, re.MULTILINE)
+    require(found is not None, "unexpected falcon-512 benchmark output")
+    return {"verify_ms": int(found[1]) / 1e6}
+
+
+def parse_calendar(text: str) -> dict:
+    found = re.search(
+        r"^Calendar-SHRINCS fast \(0x01\): median [0-9.]+ us \((\d+) ns\)", text, re.MULTILINE
+    )
+    require(found is not None, "unexpected calendar-shrincs benchmark output")
+    return {"verify_ms": int(found[1]) / 1e6}
+
+
+UNIT_MS = {"ns": 1e-6, "µs": 1e-3, "ms": 1.0, "s": 1e3}
+
+
+def parse_lean_xmss(text: str) -> dict:
+    """Read the block of the profile and height that the on-chain verifier implements."""
+    blocks = re.split(r"(?m)^(?=\S)", text)
+    matching = [block for block in blocks if block.startswith("GoldilocksPoseidon2W12 H=32 ")]
+    require(len(matching) == 1, "unexpected lean-xmss benchmark output")
+    verify = re.search(r"verify median ([0-9.]+) us", matching[0])
+    sign = re.search(r"sign (\d+(?:\.\d+)?)(ns|µs|ms|s)\s*$", matching[0], re.MULTILINE)
+    require(verify is not None and sign is not None, "unexpected lean-xmss benchmark output")
+    return {
+        "sign_ms": float(sign[1]) * UNIT_MS[sign[2]],
+        "verify_ms": float(verify[1]) / 1000,
+    }
+
+
+NATIVE_PARSERS = {
+    "falcon-512": parse_falcon,
+    "calendar-shrincs": parse_calendar,
+    "lean-xmss-poseidon2": parse_lean_xmss,
+}
+
+
+def find_openssl() -> str:
+    """Return an OpenSSL that has both post-quantum algorithms (3.5 or newer)."""
+    openssl = shutil.which("openssl")
+    require(openssl is not None, "openssl is not on PATH; OpenSSL 3.5 or newer is required")
+    with tempfile.TemporaryDirectory() as directory:
+        for algorithm in OPENSSL_ALGORITHMS.values():
+            try:
+                run([openssl, "genpkey", "-algorithm", algorithm, "-out", f"{directory}/probe.pem"], timeout=60)
+            except ProbeError as exc:
+                raise ProbeError(f"OpenSSL 3.5 or newer is required for {algorithm}: {exc}") from exc
+    return openssl
+
+
+def time_openssl(openssl: str, algorithm: str, n: int) -> dict:
+    """Wall time to sign and to verify with N distinct keys, one process per operation.
+
+    Process start and key loading are inside both figures.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        message = base / "message"
+        message.write_bytes(os.urandom(32))
+        keys = [(base / f"key{i}.pem", base / f"pub{i}.pem", base / f"sig{i}") for i in range(n)]
+        for key, public, _ in keys:
+            run([openssl, "genpkey", "-algorithm", algorithm, "-out", str(key)], timeout=60)
+            run([openssl, "pkey", "-in", str(key), "-pubout", "-out", str(public)], timeout=60)
+        require(len({public.read_bytes() for _, public, _ in keys}) == n, "a public key was repeated")
+        sign_ms, verify_ms = [], []
+        for _ in range(OPENSSL_SAMPLES):
+            start = time.perf_counter()
+            for key, _, signature in keys:
+                run(
+                    [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key),
+                     "-in", str(message), "-out", str(signature)],
+                    timeout=600,
+                )
+            sign_ms.append((time.perf_counter() - start) * 1000)
+            start = time.perf_counter()
+            for _, public, signature in keys:
+                run(
+                    [openssl, "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", str(public),
+                     "-in", str(message), "-sigfile", str(signature)],
+                    timeout=600,
+                )
+            verify_ms.append((time.perf_counter() - start) * 1000)
+    return {
+        "sign_ms": round(statistics.median(sign_ms), 6),
+        "verify_ms": round(statistics.median(verify_ms), 6),
+    }
+
+
+def direct_row(scheme: str, n: int, timings: dict, source=None) -> dict:
+    require(all(is_time(value) and value > 0 for value in timings.values()), f"{scheme}: invalid timing")
+    row = {"scheme": scheme, "regime": "direct", "n": n, "distinct_keys": n, **timings}
+    if source is not None:
+        row["source_sha256"] = sha256_file(source)
+    return row
+
+
+def direct() -> None:
+    # Find every tool before timing anything, so a missing one costs no time.
+    openssl = find_openssl()
+    binaries = {scheme: native_binary(scheme) for scheme in NATIVE}
+    rows = [
+        direct_row(scheme, n, time_openssl(openssl, algorithm, n))
+        for scheme, algorithm in OPENSSL_ALGORITHMS.items()
+        for n in DIRECT_COUNTS
+    ]
+    for scheme, binary in binaries.items():
+        output = run([str(binary)], timeout=1800)
+        rows.append(direct_row(scheme, 1, NATIVE_PARSERS[scheme](output), binary))
+    measured = {(row["scheme"], row["n"]) for row in rows}
+    for scheme in SCHEMES:
+        for n in DIRECT_COUNTS:
+            if (scheme, n) not in measured:
+                print(f"note: no native tool measures {scheme} with {n} distinct keys", file=sys.stderr)
+    print(json.dumps({"schema_version": 1, "rows": rows}, allow_nan=False))
+
+
+# stage
+
+
+def stage() -> None:
+    sources = {
+        name: regular_file(source, hint).read_bytes() for name, (source, hint) in STAGED.items()
+    }
+    directory = repo_path(STAGE_DIR)
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, data in sources.items():
+        target = repo_path(f"{STAGE_DIR}/{name}")
+        temporary = directory / f".{name}.{os.getpid()}"
+        write_new(temporary, data)
+        os.replace(temporary, target)
+        print(f"staged {STAGE_DIR}/{name}")
+
+
+# Command line
+
+
+def parse_args(argv: list) -> tuple:
+    """Accept exactly the documented forms. There are no abbreviations or extra options."""
+    for arg in argv:
+        require(
+            not arg.startswith(("--repeat", "--synthetic")),
+            "--repeat and --synthetic are not allowed: every slot needs its own key",
+        )
+        require("/" not in arg and "\\" not in arg, "paths are not accepted as arguments")
+        require(".." not in arg and not arg.startswith(".env"), "paths are not accepted as arguments")
+    if argv in (["direct"], ["stage"]):
+        return (argv[0],)
+    require(
+        len(argv) == 5 and argv[0] == "prove" and argv[1] == "--scheme" and argv[3] == "--n",
+        "usage: bench direct | bench prove --scheme ID --n N | bench stage",
+    )
+    scheme, count = argv[2], argv[4]
+    require(scheme in SCHEMES, f"unknown scheme {scheme!r}")
+    require(count in {str(n) for n in SWEEP}, f"N must be one of {', '.join(map(str, SWEEP))}")
+    return "prove", scheme, int(count)
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        require(not Path(__file__).is_symlink(), "bench must not be run through a symlink")
+        command, *values = parse_args(argv)
+        {"direct": direct, "prove": prove, "stage": stage}[command](*values)
+    except (ProbeError, OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
