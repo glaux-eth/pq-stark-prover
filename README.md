@@ -311,3 +311,5 @@ Legacy experimental P2SPX v1 instructions (CLI signing, v1 batch proofs, v1 EVM 
 ---
 
 Author: Samuele Martinalli ([@bernalli](https://github.com/bernalli))
+
+AI tools assisted with implementation and review.
