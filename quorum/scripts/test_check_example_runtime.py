@@ -127,6 +127,20 @@ class ExampleRuntimeChecks(unittest.TestCase):
         self.both("GoldilocksExt4.sol", "GoldilocksExt4Bench", "00")
         self.assertEqual(self.check(example.name), 2)
 
+    def test_fp4_erc8569_requires_concrete_adapter_and_signer(self):
+        example = self.examples / "fp4-erc8569"
+        example.mkdir()
+        (example / "Fp4Compact128Erc8569Adapter.sol").touch()
+        (example / "SafeFp4Compact128Signer.sol").touch()
+        (example / "Fp4Compact128Safe.t.sol").touch()
+        # A library stub alone must not satisfy the adapter requirement.
+        self.both("Fp4Compact128Erc8569Adapter.sol", "Fp4VerifierCall", "5f5ffd")
+        self.both("SafeFp4Compact128Signer.sol", "SafeFp4Compact128Signer", "00")
+        with self.assertRaisesRegex(ValueError, "Fp4Compact128Erc8569Adapter"):
+            self.check(example.name)
+        self.both("Fp4Compact128Erc8569Adapter.sol", "Fp4Compact128Erc8569Adapter", "00")
+        self.assertEqual(self.check(example.name), 3)
+
     def test_delegated_owner_requires_imported_signer(self):
         example = self.examples / "delegated-owner"
         example.mkdir()

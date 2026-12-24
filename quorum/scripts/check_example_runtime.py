@@ -8,8 +8,8 @@ from pathlib import Path
 from check_runtime import ADAPTER_SOURCE, CALL_OPS, EXAMPLE_CONTRACTS, NEVER, STORAGE, artifacts, code, instructions
 
 # Pin concrete contracts by source and name. The delegated-owner, direct-slh and
-# direct-leansphincs directories contain only tests, and GoldilocksExt4.sol also
-# emits a library stub.
+# direct-leansphincs directories contain only tests, and GoldilocksExt4.sol and
+# Fp4Compact128Erc8569Adapter.sol also emit library stubs.
 EXAMPLES = {
     "delegated-owner": EXAMPLE_CONTRACTS,
     "safe-9of12": {
@@ -17,6 +17,10 @@ EXAMPLES = {
         "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
     },
     "fp4-bench": {"GoldilocksExt4Bench": "GoldilocksExt4.sol"},
+    "fp4-erc8569": {
+        "Fp4Compact128Erc8569Adapter": "Fp4Compact128Erc8569Adapter.sol",
+        "SafeFp4Compact128Signer": "SafeFp4Compact128Signer.sol",
+    },
     "direct-slh": {"DirectSlhQuorumErc8569Verifier": "DirectSlhQuorumErc8569Verifier.sol"},
     "direct-leansphincs": {
         "DirectLeanSphincsQuorumErc8569Verifier": "DirectLeanSphincsQuorumErc8569Verifier.sol",

@@ -12,7 +12,7 @@ The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` 128-signature proof profile has **101.4
 
 The batch verifier rechecks both evaluator runtime code hashes (`codehash`) on every proof verification. Two independent Keccak-256 implementations cross-check all **104 cases** in the header-negative corpus, including four controls. [Verifier source](contracts/src/SlhRecursiveBatchVerifier.sol) · [Header corpus cross-check](vectors/slh/header-negatives/cross_check.py)
 
-**`v0.7.0` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
+**`v0.8.0` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
 
 [Verify Mainnet](#verify-mainnet) · [Try FIPS 205 offline](#try-it) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
 
@@ -97,7 +97,7 @@ python3 -B quorum/scripts/bench_quorum_comparison.py \
 
 These are modeled costs with all calldata bytes nonzero. They hold the capacity-16 fixture fixed, although `t > 16` needs a larger, unmeasured capacity. Without multiproof sibling sharing, the crossovers rise to 6 and 9 against raw SLH-DSA, and 20 and 19 against raw `leanSPHINCS` (Prague and 64 gas/B). FIPS 205 covers the member signatures; the STARK that aggregates them is not a NIST standard. Signer anonymity is an unaudited research candidate, and the coordinator still sees who signed. [Council cost model](quorum/docs/security-council-profiles.md#modeled-transactions)
 
-Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. CI also requires identical Prague and Osaka runtimes, EIP-170 size and no `CLZ` opcode for the `delegated-owner`, `safe-9of12` and `fp4-bench` example builds. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py) · [Example runtime check](quorum/scripts/check_example_runtime.py)
+Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. CI also requires identical Prague and Osaka runtimes, EIP-170 size and no `CLZ` opcode for the `delegated-owner`, `safe-9of12`, `fp4-bench`, `fp4-erc8569`, `direct-slh`, `direct-leansphincs` and `merge-tree-l2` example builds, while `single-l2-erc8569` is checked by the main quorum runtime checker. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py) · [Example runtime check](quorum/scripts/check_example_runtime.py)
 
 The controller prevents replay and authorizes roster or policy changes through permissionless, STARK-proven `ROTATE_TAG` rotations with sequential rotation nonces and strictly increasing epochs. These replace the former `ROSTER_ADMIN`. The roster root is a 48-byte `[Fp; 6]` Poseidon2 digest. Its ~128-bit quantum BHT collision estimate covers the roster hash only. The prover streams `C = 128` proofs through resumable checkpoints. See [off-chain proving](quorum/README.md#off-chain-proving) for proving stages and checkpoints. [Controller](quorum/contracts/src/ZeroDkgQuorumController.sol) · [Quorum profile](quorum/PROFILE.md)
 
@@ -112,6 +112,12 @@ The controller prevents replay and authorizes roster or policy changes through p
 ### Multi-Backend PQ Signatures & Quorum Bridges
 
 Alongside FIPS 205 `SLH-DSA-SHA2-128s`, `v0.6.0` adds [`DirectLeanSphincsQuorumErc8569Verifier`](quorum/examples/DirectLeanSphincsQuorumErc8569Verifier.sol) (direct `leanSPHINCS-160` ERC-8569 verification for `k <= 12`), the optional stateful [`balanced-fors`](crates/balanced-fors/) signer crate, zero-dependency [`ML-DSA-65`](crates/ml-dsa-65/) (FIPS 204, [benchmark](docs/ml-dsa-65-benchmark.md)) and integer-only [`Falcon-512`](crates/falcon-512/) ([benchmark](docs/falcon-512-benchmark.md)) verifier crates, and the `lean-sphincs-quorum` `SCHEME_ID = 0x02` L0-to-L1a bridge ([comparison](quorum/docs/leansphincs-stark-quorum.md)).
+
+### Added in `v0.8.0`
+
+- [Single-statement L2 ERC-8569 adapter and Safe 1.5.0 signer](quorum/examples/single-l2-erc8569/README.md): Safe 1.5.0 `execTransaction` measures `9.38M–9.42M` EIP-7623 gas across C16–C128 (`7.36M–7.40M` below Osaka's cap). Its `171.5–172.1 KB` wire exceeds Geth's 128 KiB txpool limit, and the Safe benchmark rows use a fixture-digest test subclass.
+- [Streaming Merkle commitments in `quorum-zk`](quorum/docs/streaming-merkle-zk.md): L2 coset and FRI commitments stream through `StreamingMerkleTree`, reducing calculated Merkle digest array peaks by `99.95%–99.98%` across the four L2 profiles (excluding FFT buffers, coefficients and FRI field data).
+- [Merge Tree L2 wrap and Solidity verifier](quorum/docs/merge-tree-l2.md): two-contract verifier (`MergeTreeL2Verifier` and `MergeTreeL2AirEval`) with committed Compact K320 keys for `C16`–`C16384`. The measured Compact C16 K320 proof uses `12.01M` direct EIP-7623 gas (`734 gas/sig` amortized across `C16384` records; `217,649 B` wire exceeds 128 KiB; transparent merge over externally authenticated records).
 
 ### Added in `v0.7.0`
 
