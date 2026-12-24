@@ -64,7 +64,9 @@ cargo build --release --locked --offline --manifest-path quorum/Cargo.toml \
   -p quorum-prover --target-dir quorum/target
 ```
 
-`bench` never builds anything. A missing tool or binary is an error.
+`bench` never builds anything. A missing tool or binary is an error. For
+OpenSSL, put the real installation's `bin` directory on `PATH`. The launcher,
+tool and artifact paths must be free of symlinks.
 
 ## Running the gas probes alone
 
@@ -93,10 +95,11 @@ and signing. `verify_ms` is the prover's own check of its final proof.
 
 Direct gas (`DirectGas.t.sol`):
 
-- All six schemes, 1 and 2 signers, through each scheme's ERC-8569 adapter.
-- `Falcon-512` uses the repository's **weak test keys**. Anyone can sign for
-  them. Verification follows the real equation, but the sparse keys have more
-  zero bytes than genuine keys, so calldata gas is lower than for real signers.
+- The default probes cover five schemes at 1 and 2 signers through their
+  ERC-8569 adapters, subject to the gas cap.
+- The `Falcon-512` direct gas probe uses deliberately weak test keys with more
+  zero bytes than genuine keys. It runs with `V1_BENCHMARK_SYNTHETIC=1` and
+  labels every emitted row as synthetic.
 - A call above the EIP-7825 cap of 16,777,216 gas is logged and not emitted.
 
 L2 gas (`StarkGas.t.sol`). A row exists only for the signer count a committed
@@ -115,9 +118,11 @@ The capacity schema knows two verifier labels. Every single-statement verifier
 is filed under `fp4-single-statement-l2`, including the three `Fp3` ones. Their
 `model_id` contains `ext3`.
 
-The merge-tree proof covers **synthetic records and verifies no signature**. It
-is always verified. A row marked synthetic is emitted only with
-`V1_BENCHMARK_SYNTHETIC=1`.
+The merge-tree proof covers **synthetic records and verifies no signature**.
+The probe runs with `V1_BENCHMARK_SYNTHETIC=1`. The committed fixture has a
+scheme tag outside the campaign, so the probe verifies it and omits its row and
+model. Repeated-witness Forge runs are unsupported. The `bench` launcher
+rejects both `--repeat` and `--synthetic`.
 
 Native timings (`bench direct`):
 

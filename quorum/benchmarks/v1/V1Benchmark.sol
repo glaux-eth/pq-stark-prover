@@ -5,6 +5,7 @@ interface BenchVm {
     function envOr(string calldata name, string calldata defaultValue) external view returns (string memory);
     function etch(address target, bytes calldata code) external;
     function exists(string calldata path) external view returns (bool);
+    function getCode(string calldata artifact) external view returns (bytes memory);
     function lastCallGas() external view returns (uint64, uint64, uint64, int64, uint64);
     function parseJsonBytes(string calldata json, string calldata key) external pure returns (bytes memory);
     function parseJsonBytes32(string calldata json, string calldata key) external pure returns (bytes32);
@@ -31,6 +32,25 @@ abstract contract V1Probe {
         uint256 calldataBytes;
         uint256 zeroBytes;
         uint256 txGas;
+    }
+
+    function setUp() public view {
+        require(bytes(vm.envOr("V1_BENCHMARK_REPEAT", "")).length == 0, "V1 probe: repeated witnesses are unsupported");
+        string memory synthetic = vm.envOr("V1_BENCHMARK_SYNTHETIC", "");
+        require(bytes(synthetic).length == 0 || _syntheticEnabled(), "V1 probe: invalid synthetic flag");
+    }
+
+    function _syntheticEnabled() internal view returns (bool) {
+        return keccak256(bytes(vm.envOr("V1_BENCHMARK_SYNTHETIC", ""))) == keccak256("1");
+    }
+
+    /// @dev Load the compiled artifact so large child initcodes do not enlarge the probe runtime.
+    function _deploy(string memory name, bytes memory args) internal returns (address deployed) {
+        bytes memory init = bytes.concat(vm.getCode(string.concat(name, ".sol:", name)), args);
+        assembly ("memory-safe") {
+            deployed := create(0, add(init, 32), mload(init))
+        }
+        require(deployed != address(0), "V1 probe: deployment failed");
     }
 
     /// @dev Must be read immediately after the measured call.

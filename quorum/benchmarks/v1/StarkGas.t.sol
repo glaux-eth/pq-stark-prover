@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {V1Probe} from "./V1Benchmark.sol";
 import {IQuorumVerifier} from "../../examples/IQuorumVerifier.sol";
-import {QuorumSingleL2AirEval} from "../../contracts/src/QuorumSingleL2AirEval.sol";
+import {QuorumSingleL2AirEval} from "../../contracts/src/generated/QuorumSingleL2AirEval.sol";
 import {QuorumSingleL2RecursiveVerifier} from "../../contracts/src/QuorumSingleL2RecursiveVerifier.sol";
 import {SingleL2Erc8569Adapter} from "../../examples/single-l2-erc8569/SingleL2Erc8569Adapter.sol";
 import {LeanSphincsL2AirEval} from "../../examples/leansphincs-stark-l2/LeanSphincsL2AirEval.sol";
@@ -114,8 +114,8 @@ abstract contract StarkProbe is V1Probe {
 /// @notice One real `SLH-DSA` approval with repeated inactive padding, 129.20 bits.
 contract StarkSlhGasProbe is StarkProbe {
     function testStarkSlh() public {
-        address evaluator = address(new QuorumSingleL2AirEval());
-        address verifier = address(new QuorumSingleL2RecursiveVerifier(evaluator));
+        address evaluator = _deploy("QuorumSingleL2AirEval", "");
+        address verifier = _deploy("QuorumSingleL2RecursiveVerifier", abi.encode(evaluator));
         address adapter = address(new SingleL2Erc8569Adapter(verifier));
         bytes memory proof = _proofFile("fp4-single-l2-c16-test.bin");
         bytes32 root = keccak256(abi.encodePacked(_word(proof, 0), bytes16(_word(proof, 32))));
@@ -143,8 +143,8 @@ contract StarkSlhGasProbe is StarkProbe {
 /// @notice One active `leanSPHINCS-160` signature with repeated inactive witnesses, transparent `Fp3`.
 contract StarkLeanSphincsGasProbe is StarkProbe {
     function testStarkLeanSphincs() public {
-        address evaluator = address(new LeanSphincsL2AirEval());
-        LeanSphincsL2Verifier verifier = new LeanSphincsL2Verifier(evaluator);
+        address evaluator = _deploy("LeanSphincsL2AirEval", "");
+        LeanSphincsL2Verifier verifier = LeanSphincsL2Verifier(_deploy("LeanSphincsL2Verifier", abi.encode(evaluator)));
         address adapter = address(new LeanSphincsStarkErc8569Adapter(verifier));
         bytes memory proof = _proofFile("leansphincs-l2-c16.bin");
         require(uint8(proof[34]) == 1, "V1 probe: unexpected leanSPHINCS signer count");
@@ -170,8 +170,8 @@ contract StarkLeanSphincsGasProbe is StarkProbe {
 /// @notice One Round-3 KAT approval with inactive padding, 129.20 bits.
 contract StarkFalconGasProbe is StarkProbe {
     function testStarkFalcon() public {
-        address evaluator = address(new Falcon512L2AirEval());
-        address verifier = address(new Falcon512L2Verifier(evaluator));
+        address evaluator = _deploy("Falcon512L2AirEval", "");
+        address verifier = _deploy("Falcon512L2Verifier", abi.encode(evaluator));
         address adapter = address(new Falcon512StarkErc8569Adapter(verifier));
         bytes memory proof = _proofFile("falcon512-l2-c16.bin");
         bytes32 root = keccak256(_slice(proof, 0, 48));
@@ -198,7 +198,8 @@ contract StarkFalconGasProbe is StarkProbe {
 ///         model for that point only and never a row.
 contract StarkMlDsaGasProbe is StarkProbe {
     function testStarkMlDsa() public {
-        MlDsa65L2Verifier verifier = new MlDsa65L2Verifier(address(new MlDsa65L2AirEval()));
+        address evaluator = _deploy("MlDsa65L2AirEval", "");
+        MlDsa65L2Verifier verifier = MlDsa65L2Verifier(_deploy("MlDsa65L2Verifier", abi.encode(evaluator)));
         address adapter = address(new MlDsa65StarkErc8569Adapter(verifier));
         bytes memory proof = _proofFile("mldsa65-l2-c16.bin");
         require(uint8(proof[34]) == 4, "V1 probe: unexpected ML-DSA signer count");
@@ -212,7 +213,7 @@ contract StarkMlDsaGasProbe is StarkProbe {
                 modelId: "mldsa65-ext3-c16",
                 soundnessField: "",
                 signingPathField: "",
-                evaluator: address(0),
+                evaluator: evaluator,
                 verifier: address(verifier),
                 adapter: adapter,
                 root: root,
@@ -227,11 +228,16 @@ contract StarkMlDsaGasProbe is StarkProbe {
 /// @notice Two Calendar-SHRINCS signers, one on each signing path, transparent `Fp3`.
 contract StarkCalendarGasProbe is StarkProbe {
     function testStarkCalendar() public {
-        address evaluator = address(new CalendarShrincsL2AirEval());
-        CalendarShrincsL2Verifier verifier = new CalendarShrincsL2Verifier(
-            evaluator,
-            keccak256("calendar-shrincs.c16.example.domain"),
-            _proofFile("calendar-shrincs-l2-c16.vk")
+        address evaluator = _deploy("CalendarShrincsL2AirEval", "");
+        CalendarShrincsL2Verifier verifier = CalendarShrincsL2Verifier(
+            _deploy(
+                "CalendarShrincsL2Verifier",
+                abi.encode(
+                    evaluator,
+                    keccak256("calendar-shrincs.c16.example.domain"),
+                    _proofFile("calendar-shrincs-l2-c16.vk")
+                )
+            )
         );
         address adapter = address(new CalendarShrincsStarkErc8569Adapter(verifier));
         bytes memory proof = _proofFile("calendar-shrincs-l2-c16.bin");
@@ -269,8 +275,8 @@ contract StarkCalendarGasProbe is StarkProbe {
 /// @notice Sixteen distinct leanXMSS signers, transparent `Fp4`, 129.82 bits.
 contract StarkLeanXmssGasProbe is StarkProbe {
     function testStarkLeanXmss() public {
-        address evaluator = address(new LeanXmssL2AirEval());
-        address verifier = address(new LeanXmssL2Verifier(evaluator));
+        address evaluator = _deploy("LeanXmssL2AirEval", "");
+        address verifier = _deploy("LeanXmssL2Verifier", abi.encode(evaluator));
         address adapter = address(new LeanXmssStarkErc8569Adapter(verifier));
         bytes memory proof = _proofFile("lean-xmss-l2-c16.bin");
         _measure(
@@ -306,14 +312,15 @@ contract StarkLeanXmssGasProbe is StarkProbe {
 }
 
 /// @notice The committed merge-tree proof covers SYNTHETIC records and verifies NO signature.
-/// @dev It is always verified, but a row and a model are emitted only when the campaign asks for synthetic
-///      evidence through `V1_BENCHMARK_SYNTHETIC=1`, and both are marked synthetic.
+/// @dev With `V1_BENCHMARK_SYNTHETIC=1` the probe verifies the fixture.
+///      A synthetic row and model require a matching campaign scheme and an unused slot.
 contract StarkMergeTreeGasProbe is V1Probe {
     function testStarkMergeTreeSynthetic() public {
+        if (!_syntheticEnabled()) return;
         bytes memory vk = vm.readFileBinary("quorum/vectors/quorum/merge-compact-c16-k320.vk");
         bytes memory proof = vm.readFileBinary("quorum/vectors/quorum/merge-compact-c16-k320.bin");
-        address evaluator = address(new MergeTreeL2AirEval());
-        MergeTreeL2Verifier verifier = new MergeTreeL2Verifier(evaluator, vk);
+        address evaluator = _deploy("MergeTreeL2AirEval", "");
+        MergeTreeL2Verifier verifier = MergeTreeL2Verifier(_deploy("MergeTreeL2Verifier", abi.encode(evaluator, vk)));
         bytes32 h = keccak256(
             abi.encodePacked(
                 keccak256("glaux.quorum.merge.l2.v1"), _slice(proof, 0, 273), _slice(vk, vk.length - 96, 96)
@@ -322,14 +329,14 @@ contract StarkMergeTreeGasProbe is V1Probe {
         bool valid = verifier.verifyMergeProof(h, proof);
         uint256 used = _lastGas();
         require(valid, "V1 probe: the verifier rejected the committed merge proof");
-        if (keccak256(bytes(vm.envOr("V1_BENCHMARK_SYNTHETIC", ""))) != keccak256("1")) {
-            emit log_string("note: the merge-tree proof is synthetic, so no row is emitted");
-            return;
-        }
         uint256 scheme = uint32(bytes4(_word(proof, 112)));
         require(uint32(bytes4(_word(proof, 116))) == 16, "V1 probe: unexpected merge signer count");
+        if (scheme < 1 || scheme > 6) {
+            emit log_string("note: the synthetic merge-tree fixture has no campaign scheme");
+            return;
+        }
         // Scheme 6 already has a real row at sixteen signers.
-        if (scheme < 1 || scheme > 5) {
+        if (scheme == 6) {
             emit log_string("note: no free campaign slot for the synthetic merge-tree row");
             return;
         }
@@ -363,8 +370,7 @@ contract StarkMergeTreeGasProbe is V1Probe {
             ',"proof_bytes":',
             vm.toString(proofBytes)
         );
-        // Calendar rows are only usable with a signing path, and synthetic records have none.
-        _emitRow(row, string.concat(sizes, ',"signature_verification":"external"'));
+        _emitRow(row, sizes);
         _emitSyntheticModel(scheme, priced, proofBytes);
     }
 

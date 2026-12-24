@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 import bench_full_6schemes_capacity as capacity
 import run_v1_full_benchmark_suite as suite
+import v1_schema_adapter as adapter
 
 ROOT = Path(__file__).resolve().parents[2]
 PROBES = ROOT / "quorum/benchmarks/v1"
@@ -114,6 +115,12 @@ class ArgumentTests(TemporaryRepository):
         link = self.root / "quorum/benchmarks/v1/alias"
         link.symlink_to(self.launcher)
         self.launcher = link
+        self.assert_refused(self.launch("direct"), "symlink")
+
+    def test_launcher_through_symlinked_directory_is_refused(self):
+        link = self.root / "alias"
+        link.symlink_to(self.launcher.parent, target_is_directory=True)
+        self.launcher = link / "bench"
         self.assert_refused(self.launch("direct"), "symlink")
 
 
@@ -217,6 +224,25 @@ class ProveTests(TemporaryRepository):
         self.assertIsNone(metrics["conjectured_bits"])
         self.assertEqual(metrics["verifier"], bench.PROVER_VERIFIER)
 
+        scheme = "slh-dsa-sha2-128s"
+        host = {
+            "cpu_model": "fixture CPU", "logical_cores": 1, "os": "Linux",
+            "os_release": "fixture", "arch": "x86_64", "ram_gib": 1.0,
+        }
+        receipt = harness.new_receipt(host, ("1" * 40, False))
+        sample = {
+            "exit_code": 0, "evidence_dir": "sample/artifacts",
+            "total_s": 0.02, "l0_s": report.l0_s, "l1_s": report.l1_s, "l2_s": report.l2_s,
+            "proof_bytes": report.proof_bytes, "l0_proof_bytes": report.l0_proof_bytes,
+            "peak_rss_mb": 10.0, "load_avg_1m": 0.0, "stdout_sha256": "1" * 64,
+            "stderr_sha256": "2" * 64, "artifact": harness.hash_artifacts(self.artifacts),
+        }
+        receipt["schemes"][scheme] = harness.build_entry(
+            scheme, ["./quorum/benchmarks/v1/bench", *self.ARGS], "override", [report], [sample]
+        )
+        mapped, _ = adapter.convert_offchain(receipt, executive=True)
+        self.assertEqual(mapped[scheme]["C2"]["soundness_bits"], report.soundness_bits)
+
     def test_missing_binary_is_refused(self):
         self.assert_refused(self.prove(), "missing quorum/target/release/quorum-prover")
 
@@ -238,10 +264,28 @@ class ProveTests(TemporaryRepository):
         self.assert_refused(self.prove(dotenv), ".env paths")
         link = self.root / "link"
         link.symlink_to(self.artifacts, target_is_directory=True)
-        self.assert_refused(self.prove(link), "real directory")
-        self.assert_refused(self.prove(link / "."), "real directory")
+        self.assert_refused(self.prove(link), "symlinks are not allowed")
+        self.assert_refused(self.prove(link / "."), "symlinks are not allowed")
         (self.artifacts / "l0-0.bin").write_bytes(b"resume me")
         self.assert_refused(self.prove(), "must be empty")
+
+    def test_external_artifact_paths_check_all_components(self):
+        self.install()
+        with tempfile.TemporaryDirectory() as external:
+            base = Path(external).resolve()
+            artifacts = base / "real/artifacts"
+            artifacts.mkdir(parents=True)
+            link = base / "alias"
+            link.symlink_to(artifacts.parent, target_is_directory=True)
+            self.assert_refused(self.prove(link / artifacts.name), "symlinks are not allowed")
+            self.assertEqual(list(artifacts.iterdir()), [])
+            result = self.prove(artifacts)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_dotenv_component_is_rejected_before_io(self):
+        self.install()
+        path = self.root / ".ENV.example"
+        self.assert_refused(self.prove(path), ".env paths")
 
     def test_symlinked_binary_is_refused(self):
         real = self.write("elsewhere/quorum-prover", "#!/bin/sh\n", 0o755)
@@ -257,6 +301,8 @@ class ProveTests(TemporaryRepository):
             ({"l0_real_proved": 0}, "l0_real_proved"),
             ({"distinct_keys": None}, "distinct_keys"),
             ({"skip_l2": True}, "skip_l2"),
+            ({"synthetic": True}, "synthetic evidence"),
+            ({"repeat": True}, "repeat evidence"),
             ({"pubkey_digests": repeated}, "repeated"),
             ({"wire_bytes": 100}, "L2 proof size"),
         ):
@@ -266,6 +312,11 @@ class ProveTests(TemporaryRepository):
                 self.write("override.json", json.dumps(override))
                 self.assert_refused(self.prove(), message)
                 self.assertFalse((self.artifacts / "metrics.json").exists())
+
+    def test_empty_l0_proof_is_refused(self):
+        body = FAKE_PROVER.replace('b"x" * (10 + slot)', 'b""')
+        self.write("quorum/target/release/quorum-prover", f"#!{sys.executable}\n{body}", 0o755)
+        self.assert_refused(self.prove(), "empty proof file l0-")
 
 
 FAKE_OPENSSL = """\
@@ -325,6 +376,8 @@ class DirectTests(TemporaryRepository):
         document = json.loads(result.stdout)
         self.assertEqual(document["schema_version"], 1)
         rows = suite.indexed_rows(document["rows"], suite.DIRECT, "direct timing")
+        _, _, offchain, _, _ = capacity.load_evidence({"offchain": document})
+        self.assertEqual(set(offchain), {(scheme, "direct", n) for scheme, n in rows})
         self.assertEqual(
             set(rows),
             {("slh-dsa-sha2-128s", 1), ("slh-dsa-sha2-128s", 2), ("ml-dsa-65", 1), ("ml-dsa-65", 2),
@@ -341,6 +394,14 @@ class DirectTests(TemporaryRepository):
 
     def test_missing_openssl_is_refused(self):
         self.assert_refused(self.launch("direct"), "openssl is not on PATH")
+
+    def test_symlinked_openssl_is_refused(self):
+        self.install()
+        openssl = self.bin / "openssl"
+        real = openssl.with_name("real-openssl")
+        openssl.rename(real)
+        openssl.symlink_to(real)
+        self.assert_refused(self.launch("direct"), "symlinks are not allowed")
 
     def test_openssl_without_post_quantum_support_is_refused(self):
         self.write("bin/openssl", "#!/bin/sh\nexit 1\n", 0o755)
@@ -381,6 +442,16 @@ class StageTests(TemporaryRepository):
         link.symlink_to(real)
         self.assert_refused(self.launch("stage"), "symlinks are not allowed")
 
+    def test_symlinked_second_destination_stages_nothing(self):
+        self.write(self.XMSS, "xmss")
+        self.write(self.CALENDAR, "{}")
+        original = self.write(f"{self.STAGED}/lean-xmss-quorum-2of3.bin", "original")
+        real = self.write("elsewhere", "unchanged")
+        original.with_name("calendar-shrincs-fixtures.json").symlink_to(real)
+        self.assert_refused(self.launch("stage"), "symlinks are not allowed")
+        self.assertEqual(original.read_text(), "original")
+        self.assertEqual(real.read_text(), "unchanged")
+
 
 class PrerequisiteTests(TemporaryRepository):
     def check(self):
@@ -418,9 +489,37 @@ class SoliditySourceTests(unittest.TestCase):
         for name, source in self.sources.items():
             with self.subTest(source=name):
                 self.assertIn("pragma solidity 0.8.30;", source)
-                imports = re.findall(r'(?:^import |\} from )[^;]*?"([^"]+\.sol)"', source, re.MULTILINE)
+                imports = re.findall(r'^import\b[^;]*?"([^"]+\.sol)"\s*;', source, re.MULTILINE)
+                self.assertEqual(len(imports), len(re.findall(r"^import\b", source, re.MULTILINE)))
                 for target in imports:
                     self.assertTrue((PROBES / target).is_file(), target)
+
+    def test_synthetic_calls_require_opt_in_and_label_the_rows(self):
+        direct = self.sources["DirectGas.t.sol"]
+        falcon = direct.split("contract DirectFalconGasProbe", 1)[1].split("\ncontract ", 1)[0]
+        self.assertRegex(falcon, r'if \(!_syntheticEnabled\(\)\) return;\s+DirectFalcon512Verifier')
+        self.assertRegex(falcon, r'_measure\(\s*Case\("falcon-512",[^;]+,\s*true\s*\);')
+        self.assertIn("""if (synthetic) row = string.concat(row, ',"synthetic":true');""", direct)
+        merge = self.sources["StarkGas.t.sol"].split("contract StarkMergeTreeGasProbe", 1)[1]
+        self.assertRegex(merge, r'function testStarkMergeTreeSynthetic\(\) public \{\s+if \(!_syntheticEnabled\(\)\) return;')
+        self.assertEqual(merge.count('"synthetic":true'), 2)
+
+    def test_merge_fixture_is_not_attributed_to_a_campaign_scheme(self):
+        proof = (ROOT / "quorum/vectors/quorum/merge-compact-c16-k320.bin").read_bytes()
+        self.assertGreater(int.from_bytes(proof[112:116], "big"), len(suite.SCHEMES))
+        self.assertRegex(
+            self.sources["StarkGas.t.sol"],
+            r'if \(scheme < 1 \|\| scheme > 6\) \{[^}]*return;\s*\}',
+        )
+
+    def test_stark_probe_deployments_use_imported_artifacts(self):
+        stark = self.sources["StarkGas.t.sol"]
+        large_contracts = set(re.findall(r"^import \{(\w+(?:AirEval|Verifier))\} from ", stark, re.MULTILINE))
+        large_contracts.remove("IQuorumVerifier")
+        artifact_names = set(re.findall(r'_deploy\(\s*"(\w+)"', stark))
+        self.assertGreaterEqual(len(large_contracts), 14)
+        self.assertEqual(artifact_names, large_contracts)
+        self.assertNotRegex(stark, rf"\bnew (?:{'|'.join(sorted(large_contracts))})\b")
 
     def test_log_lines_open_a_row_or_a_model(self):
         openings = []

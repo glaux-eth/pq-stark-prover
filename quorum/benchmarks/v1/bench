@@ -31,7 +31,8 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+LAUNCHER = Path(__file__).absolute()
+ROOT = LAUNCHER.parents[3]
 ARTIFACT_ENV = "OFFCHAIN_BENCH_ARTIFACT_DIR"
 PROTOCOL_PREFIX = "OFFCHAIN_BENCH "
 
@@ -78,8 +79,10 @@ STAGED = {
     ),
     "calendar-shrincs-fixtures.json": (
         "quorum/target/calendar-shrincs-fixtures.json",
-        "cargo run --release --locked --offline -p calendar-shrincs-bench "
-        "--example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json",
+        (
+            "cargo run --release --locked --offline -p calendar-shrincs-bench "
+            "--example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json"
+        ),
     ),
 }
 
@@ -99,7 +102,12 @@ def require(condition, message: str) -> None:
 def check_parts(parts, label: str) -> None:
     for part in parts:
         require(part != "..", f"{label}: path traversal is not allowed")
-        require(not part.startswith(".env"), f"{label}: .env paths are not allowed")
+        require(not part.casefold().startswith(".env"), f"{label}: .env paths are not allowed")
+
+
+def reject_symlinks(path: Path, label: str) -> None:
+    for component in (*reversed(path.parents), path):
+        require(not component.is_symlink(), f"{label}: symlinks are not allowed")
 
 
 def repo_path(relative: str) -> Path:
@@ -107,10 +115,8 @@ def repo_path(relative: str) -> Path:
     pure = Path(relative)
     require(not pure.is_absolute() and bool(pure.parts), f"{relative}: not a repository path")
     check_parts(pure.parts, relative)
-    path = ROOT
-    for part in pure.parts:
-        path /= part
-        require(not path.is_symlink(), f"{relative}: symlinks are not allowed")
+    path = ROOT / pure
+    reject_symlinks(path, relative)
     return path
 
 
@@ -132,9 +138,8 @@ def artifact_directory() -> Path:
     path = Path(value)
     require(path.is_absolute(), f"{ARTIFACT_ENV} must be absolute")
     check_parts(path.parts, ARTIFACT_ENV)
-    require(not path.is_symlink() and path.is_dir(), f"{ARTIFACT_ENV} must be a real directory")
-    if path.is_relative_to(ROOT):
-        repo_path(path.relative_to(ROOT).as_posix())
+    reject_symlinks(path, ARTIFACT_ENV)
+    require(path.is_dir(), f"{ARTIFACT_ENV} must be a real directory")
     # A checkpoint left here would be resumed, and its proofs would not be timed.
     require(not any(path.iterdir()), f"{ARTIFACT_ENV} must be empty")
     return path
@@ -202,6 +207,8 @@ def prover_capacity(scheme: str, n: int) -> int:
 def check_report(report, n: int, capacity: int) -> list:
     """Accept a quorum-prover report only for a fresh run with N distinct keys."""
     require(isinstance(report, dict), "quorum-prover did not print a JSON object")
+    for flag in ("repeat", "synthetic"):
+        require(report.get(flag, False) is False, f"quorum-prover reported {flag} evidence")
     expected = {
         "capacity": capacity,
         "approvals": n,
@@ -251,7 +258,9 @@ def prove(scheme: str, n: int) -> None:
     def proof_size(name: str) -> int:
         path = artifacts / name
         require(path.is_file() and not path.is_symlink(), f"missing proof file {name}")
-        return path.stat().st_size
+        size = path.stat().st_size
+        require(size > 0, f"empty proof file {name}")
+        return size
 
     require(proof_size("l2-proof.bin") == report["wire_bytes"], "L2 proof size disagrees")
     l0_bytes = max(proof_size(f"l0-{slot}.bin") for slot in range(n))
@@ -336,6 +345,10 @@ def find_openssl() -> str:
     """Return an OpenSSL that has both post-quantum algorithms (3.5 or newer)."""
     openssl = shutil.which("openssl")
     require(openssl is not None, "openssl is not on PATH; OpenSSL 3.5 or newer is required")
+    executable_path = Path(openssl).absolute()
+    check_parts(executable_path.parts, "openssl")
+    reject_symlinks(executable_path, "openssl")
+    openssl = str(executable_path)
     with tempfile.TemporaryDirectory() as directory:
         for algorithm in OPENSSL_ALGORITHMS.values():
             try:
@@ -419,12 +432,17 @@ def stage() -> None:
         name: regular_file(source, hint).read_bytes() for name, (source, hint) in STAGED.items()
     }
     directory = repo_path(STAGE_DIR)
+    targets = {name: repo_path(f"{STAGE_DIR}/{name}") for name in sources}
+    for name, target in targets.items():
+        require(not target.exists() or target.is_file(), f"{name}: destination must be a regular file")
     directory.mkdir(parents=True, exist_ok=True)
-    for name, data in sources.items():
-        target = repo_path(f"{STAGE_DIR}/{name}")
-        temporary = directory / f".{name}.{os.getpid()}"
-        write_new(temporary, data)
-        os.replace(temporary, target)
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=directory) as staging:
+        temporary = Path(staging)
+        for name, data in sources.items():
+            write_new(temporary / name, data)
+        for name, target in targets.items():
+            os.replace(temporary / name, target)
+    for name in targets:
         print(f"staged {STAGE_DIR}/{name}")
 
 
@@ -439,7 +457,7 @@ def parse_args(argv: list) -> tuple:
             "--repeat and --synthetic are not allowed: every slot needs its own key",
         )
         require("/" not in arg and "\\" not in arg, "paths are not accepted as arguments")
-        require(".." not in arg and not arg.startswith(".env"), "paths are not accepted as arguments")
+        require(".." not in arg and not arg.casefold().startswith(".env"), "paths are not accepted as arguments")
     if argv in (["direct"], ["stage"]):
         return (argv[0],)
     require(
@@ -455,7 +473,8 @@ def parse_args(argv: list) -> tuple:
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
-        require(not Path(__file__).is_symlink(), "bench must not be run through a symlink")
+        check_parts(LAUNCHER.parts, "bench")
+        reject_symlinks(LAUNCHER, "bench")
         command, *values = parse_args(argv)
         {"direct": direct, "prove": prove, "stage": stage}[command](*values)
     except (ProbeError, OSError, UnicodeError, subprocess.TimeoutExpired) as exc:

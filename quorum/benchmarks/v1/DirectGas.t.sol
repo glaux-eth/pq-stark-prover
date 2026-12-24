@@ -63,6 +63,10 @@ abstract contract DirectProbe is V1Probe {
     }
 
     function _measure(Case memory c) internal {
+        _measure(c, false);
+    }
+
+    function _measure(Case memory c, bool synthetic) internal {
         uint256 policy = _policy(c.n);
         bool valid = IQuorumVerifier(c.adapter).verifyQuorum(c.root, c.digest, policy, c.proof);
         uint256 used = _lastGas();
@@ -71,10 +75,9 @@ abstract contract DirectProbe is V1Probe {
             _price(used, abi.encodeCall(IQuorumVerifier.verifyQuorum, (c.root, c.digest, policy, c.proof)));
         if (!_fits(priced, c.scheme)) return;
         uint256 runtimeBytes = c.inner.code.length + c.adapter.code.length;
-        _emitRow(
-            _rowFields(c.scheme, c.n, priced, c.adapter),
-            string.concat('"runtime_bytes":', vm.toString(runtimeBytes), c.dossierExtra)
-        );
+        string memory row = _rowFields(c.scheme, c.n, priced, c.adapter);
+        if (synthetic) row = string.concat(row, ',"synthetic":true');
+        _emitRow(row, string.concat('"runtime_bytes":', vm.toString(runtimeBytes), c.dossierExtra));
     }
 }
 
@@ -173,6 +176,7 @@ contract DirectFalconGasProbe is DirectProbe {
     }
 
     function _run(uint256 k) private {
+        if (!_syntheticEnabled()) return;
         DirectFalcon512Verifier inner = new DirectFalcon512Verifier();
         address adapter = address(new DirectFalcon512QuorumErc8569Verifier(inner));
         for (uint256 i; i < 3; ++i) {
@@ -185,7 +189,7 @@ contract DirectFalconGasProbe is DirectProbe {
             proof = bytes.concat(proof, _record(i, digest, 1000 * k + i));
         }
         emit log_string("note: Falcon-512 direct rows use deliberately weak test keys");
-        _measure(Case("falcon-512", k, address(inner), adapter, tree[1], digest, proof, ""));
+        _measure(Case("falcon-512", k, address(inner), adapter, tree[1], digest, proof, ""), true);
     }
 
     function _record(uint256 member, bytes32 digest, uint256 salt) private view returns (bytes memory) {
