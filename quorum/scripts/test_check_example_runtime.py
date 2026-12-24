@@ -220,16 +220,65 @@ class ExampleRuntimeChecks(unittest.TestCase):
     def test_fp4_erc8569_requires_concrete_adapter_and_signer(self):
         example = self.examples / "fp4-erc8569"
         example.mkdir()
-        (example / "Fp4Compact128Erc8569Adapter.sol").touch()
-        (example / "SafeFp4Compact128Signer.sol").touch()
-        (example / "Fp4Compact128Safe.t.sol").touch()
+        for source in (
+            "Fp4Compact128Erc8569Adapter.sol",
+            "SafeFp4Compact128Signer.sol",
+            "Fp4Compact128Safe.t.sol",
+            "Fp4Compact128V2Erc8569Adapter.sol",
+            "SafeFp4Compact128V2Signer.sol",
+            "Fp4Compact128V2Safe.t.sol",
+        ):
+            (example / source).touch()
+        adapter_src = "quorum/examples/fp4-erc8569/Fp4Compact128Erc8569Adapter.sol"
+        call_map = f"0:{len(checker.FP4_STATIC[1])}:1"
+        (example / "Fp4Compact128Erc8569Adapter.sol").write_text(checker.FP4_STATIC[1], encoding="utf-8")
         # A library stub alone must not satisfy the adapter requirement.
-        self.both("Fp4Compact128Erc8569Adapter.sol", "Fp4VerifierCall", "5f5ffd")
-        self.both("SafeFp4Compact128Signer.sol", "SafeFp4Compact128Signer", "00")
+        self.write_hardened(
+            "demo",
+            "Fp4Compact128Erc8569Adapter.sol",
+            "Fp4VerifierCall",
+            "5f5ffd",
+            source_id=1,
+            compilation_target={adapter_src: "Fp4VerifierCall"},
+        )
+        self.write_hardened(
+            "demo",
+            "SafeFp4Compact128Signer.sol",
+            "SafeFp4Compact128Signer",
+            "fa",
+            mapping=call_map,
+            source_id=2,
+        )
+        self.write_hardened(
+            "demo",
+            "Fp4Compact128V2Erc8569Adapter.sol",
+            "Fp4Compact128V2Erc8569Adapter",
+            "fa",
+            mapping=call_map,
+            source_id=3,
+        )
         with self.assertRaisesRegex(ValueError, "Fp4Compact128Erc8569Adapter"):
             self.check(example.name)
-        self.both("Fp4Compact128Erc8569Adapter.sol", "Fp4Compact128Erc8569Adapter", "00")
-        self.assertEqual(self.check(example.name), 3)
+        self.write_hardened(
+            "demo",
+            "Fp4Compact128Erc8569Adapter.sol",
+            "Fp4Compact128Erc8569Adapter",
+            "fa",
+            mapping=call_map,
+            source_id=1,
+            compilation_target={adapter_src: "Fp4Compact128Erc8569Adapter"},
+        )
+        with self.assertRaisesRegex(ValueError, "SafeFp4Compact128V2Signer"):
+            self.check(example.name)
+        self.write_hardened(
+            "demo",
+            "SafeFp4Compact128V2Signer.sol",
+            "SafeFp4Compact128V2Signer",
+            "fa",
+            mapping=call_map,
+            source_id=4,
+        )
+        self.assertEqual(self.check(example.name), 5)
 
     def test_delegated_owner_requires_imported_signer(self):
         example = self.examples / "delegated-owner"
@@ -467,7 +516,7 @@ class ExampleRuntimeChecks(unittest.TestCase):
                 for idx, (contract_name, target) in enumerate(calls.items()):
                     filename, expression = target
                     base = example_dir if filename.startswith(("Calendar", "LeanXmss")) else self.examples
-                    if filename == "CalendarShrincsStarkErc8569Adapter.sol":
+                    if filename in {"CalendarShrincsStarkErc8569Adapter.sol", "Fp4Compact128Erc8569Adapter.sol"}:
                         base = example_dir
                     if filename == checker.ADAPTER_SOURCE:
                         base = self.examples

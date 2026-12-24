@@ -1,23 +1,31 @@
-# Fp4Compact128 ERC-8569 Adapter and Safe 1.5.0 Signer
+# Fp4Compact128 (V1 & V2) ERC-8569 Adapters and Safe 1.5.0 Signers
 
 **Unaudited research prototype. Do not use it to authorize real funds or upgrades.**
 
-This standalone example wires [`QuorumCompact128RecursiveVerifier`](../../contracts/src/QuorumCompact128RecursiveVerifier.sol) (`Fp4Compact128`, `< 128 KiB` execute wire, `130.14` finite classical Johnson bits at `C = 16`, `64`, `128`) into a draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400) `IQuorumVerifier` adapter and an [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) Safe 1.5.0 contract owner.
+This standalone example wires two `< 128 KiB` recursive STARK verifiers into draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400) `IQuorumVerifier` adapters and [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) Safe 1.5.0 contract owners:
+
+- **V1 (`Fp4Compact128`)**: [`QuorumCompact128RecursiveVerifier`](../../contracts/src/QuorumCompact128RecursiveVerifier.sol) (`< 128 KiB` execute wire, `130.14` finite classical Johnson bits at `C = 16`, `64`, `128`, wire tags `0x90..0x92`).
+- **V2 (`Fp4Compact128 V2`)**: [`QuorumCompact128V2RecursiveVerifier`](../../contracts/src/QuorumCompact128V2RecursiveVerifier.sol) (mixed-radix `(8, 8, 4)` K320 FRI, `123,033 B` analytical execute wire bound, `129.16` finite classical Johnson bits at `C = 64` and `C = 128`, wire tags `0xb0..0xb2`; **`C = 16` is explicitly rejected**).
 
 | File | Role |
 | --- | --- |
-| [`Fp4Compact128Erc8569Adapter.sol`](Fp4Compact128Erc8569Adapter.sol) | `IQuorumVerifier` (`0xcf61b5e4`) and `IERC165` (`0x01ffc9a7`) adapter pinning `QuorumCompact128RecursiveVerifier` by `EXTCODEHASH` and `PROGRAM_ID` |
-| [`SafeFp4Compact128Signer.sol`](SafeFp4Compact128Signer.sol) | Stateless ERC-1271 (`0x1626ba7e`) Safe 1.5.0 owner pinning the ERC-8569 adapter by `EXTCODEHASH` and `IERC165`, plus `safe9of12Policy(epoch)` |
-| [`Fp4Compact128Safe.t.sol`](Fp4Compact128Safe.t.sol) | Foundry unit, negative, revert-isolation, 9-of-12 Safe wire-binding, and live Safe 1.5.0 `execTransaction` gas benchmark tests |
+| [`Fp4Compact128Erc8569Adapter.sol`](Fp4Compact128Erc8569Adapter.sol) | V1 `IQuorumVerifier` (`0xcf61b5e4`) and `IERC165` (`0x01ffc9a7`) adapter pinning `QuorumCompact128RecursiveVerifier` by `EXTCODEHASH` and `PROGRAM_ID`, plus shared `Fp4VerifierCall` library |
+| [`SafeFp4Compact128Signer.sol`](SafeFp4Compact128Signer.sol) | V1 stateless ERC-1271 (`0x1626ba7e`) Safe 1.5.0 owner pinning the V1 adapter by `EXTCODEHASH` and `IERC165`, plus `safe9of12Policy(epoch)` (`C = 16`) |
+| [`Fp4Compact128Safe.t.sol`](Fp4Compact128Safe.t.sol) | V1 Foundry unit, negative, revert-isolation, 9-of-12 Safe wire-binding, and live Safe 1.5.0 `execTransaction` gas benchmark tests |
+| [`Fp4Compact128V2Erc8569Adapter.sol`](Fp4Compact128V2Erc8569Adapter.sol) | V2 `IQuorumVerifier` (`0xcf61b5e4`) and `IERC165` (`0x01ffc9a7`) adapter pinning `QuorumCompact128V2RecursiveVerifier` by `EXTCODEHASH` and `QuorumCompact128V2Wire.PROGRAM_ID`, enforcing `C = 64` or `C = 128` |
+| [`SafeFp4Compact128V2Signer.sol`](SafeFp4Compact128V2Signer.sol) | V2 standalone stateless ERC-1271 (`0x1626ba7e`) Safe 1.5.0 owner pinning the V2 adapter by `EXTCODEHASH` and `IERC165`, rejecting `C = 16`, plus `safe9of12PolicyV2(epoch)` (`C = 64`) |
+| [`Fp4Compact128V2Safe.t.sol`](Fp4Compact128V2Safe.t.sol) | V2 Foundry unit, negative (`C = 16`, cross-profile, delegated EOA, code-hash drift), 9-of-12 `C = 64` Safe wire-binding, and live `C = 64` / `C = 128` Safe 1.5.0 `execTransaction` gas benchmark tests |
 
 ## Design invariants
 
-- **Code-hash and program-ID pinning.** `Fp4Compact128Erc8569Adapter` rejects EOAs and `0xef01`-prefixed delegation indicators (including EIP-7702 `0xef0100 || address`), verifies `verifier.PROGRAM_ID() == QuorumCompact128Wire.PROGRAM_ID` at deployment, and rechecks `PROOF_VERIFIER.codehash == VERIFIER_CODE_HASH` before every `STATICCALL`. `QuorumCompact128RecursiveVerifier` itself pins and rechecks all six helper code hashes on every call.
-- **Revert isolation.** Both `Fp4Compact128Erc8569Adapter.verifyQuorum` and `SafeFp4Compact128Signer.isValidSignature` execute their downstream call through low-level `staticcall` and accept only a successful, canonical 32-byte ABI `true`. Reverts in the verifier or any helper, malformed/padded return data, code-hash drift, and delegated execution (`address(this) != SELF`) cleanly return `false` or `0xffffffff`.
-- **Statement and window binding.** `Fp4Compact128Erc8569Adapter` checks the 113-byte prefix, `Fp4Compact128` tag range (`0x90..0x92`), canonical 48-byte Poseidon2 roster root, `rosterRoot`, `actionDigest`, `policy`, and `QuorumCompact128Wire.PROGRAM_ID`. `SafeFp4Compact128Signer` accepts only `TAG_EXECUTE` (`0x90`), enforces a 16-byte big-endian `(validAfter, validUntil)` signature prefix with `validUntil != 0 && validAfter <= block.timestamp <= validUntil`, and binds `safeTxHash` inside the 448-byte `QuorumCompact128Wire` execute preimage.
-- **Safe 1.5.0 only.** Only `isValidSignature(bytes32,bytes)` (`0x1626ba7e`) is implemented; the legacy Safe 1.4.1 `isValidSignature(bytes,bytes)` (`0x20c13b0b`) overload is absent.
+- **Code-hash and program-ID pinning.** Both `Fp4Compact128Erc8569Adapter` and `Fp4Compact128V2Erc8569Adapter` reject EOAs and `0xef01`-prefixed delegation indicators (including EIP-7702 `0xef0100 || address`), verify `verifier.PROGRAM_ID()` against their respective wire library (`QuorumCompact128Wire.PROGRAM_ID` for V1; `QuorumCompact128V2Wire.PROGRAM_ID = keccak256("glaux.quorum.stark.zk.v1.fp4.compact128.v2.k320")` for V2) at deployment, and recheck `PROOF_VERIFIER.codehash == VERIFIER_CODE_HASH` before every `STATICCALL`. Both recursive verifiers pin and recheck all six helper code hashes on every call.
+- **Revert isolation.** All four concrete contracts execute their single runtime downstream call through `Fp4VerifierCall.check` (low-level `staticcall` copying at most 32 bytes and accepting only canonical ABI `true`). Reverts in the verifier or any helper, malformed/padded return data, code-hash drift, and delegated execution (`address(this) != SELF`) cleanly return `false` or `0xffffffff`.
+- **Statement, capacity, and window binding.** V1 accepts `0x90..0x92` at `C = 16`, `64`, `128`. V2 accepts `0xb0..0xb2` and **explicitly enforces `C = 64` or `C = 128`** in both `Fp4Compact128V2Erc8569Adapter.verifyQuorum` and `SafeFp4Compact128V2Signer`'s constructor (reverting `InvalidPolicy()` on `C = 16` or epoch `0`). Both signers accept only `TAG_EXECUTE` (`0x90` for V1, `0xb0` for V2), enforce a 16-byte big-endian `(validAfter, validUntil)` signature prefix with `validUntil != 0 && validAfter <= block.timestamp <= validUntil`, and bind `safeTxHash` inside the 448-byte execute preimage.
+- **Safe 1.5.0 only.** Only `isValidSignature(bytes32,bytes)` (`0x1626ba7e`) is implemented; the legacy Safe 1.4.1 `isValidSignature(bytes,bytes)` (`0x20c13b0b`) overload is absent in both V1 and V2 signers.
 
 ## Measured gas and wire sizes
+
+### V1 (`Fp4Compact128`, `C = 16`)
 
 Measurements use the committed production-L2 `Fp4Compact128` C16 vector [`fp4-compact128-c16-test.bin`](../../vectors/quorum/fp4-compact128-c16-test.bin) (`125,985 B`, Keccak-256 `0xfd59c17dfcfcef222dd67ddd172a87f8f994762fe777d290ed13cf56d17862a1`) and vendored Safe 1.5.0 bytecode (`Safe.bin`, `SafeProxy.bin`) on both **Prague** and **Osaka** (identical figures on both forks). Total transaction gas uses EIP-7623: `21,000 + max(execution + 4 * tokens, 10 * tokens)` with `tokens = 4 * calldata_bytes - 3 * zero_bytes`, compared against the Osaka EIP-7825 per-transaction cap of `16,777,216` gas.
 
@@ -39,23 +47,40 @@ Key takeaways from the live Safe 1.5.0 measurement:
   - The Safe path nests four calls above the verifier and needs a gas limit roughly `0.9M` above gas used. Fitting it under the cap requires a verifier saving on the order of `1M` gas, not only the `92,313` gas excess.
   - A `calldata`-only account or controller calling `Fp4Compact128Erc8569Adapter` directly avoids the Safe memory copies. No such integration is implemented or measured here.
 
+### V2 (`Fp4Compact128 V2`, `C = 64` and `C = 128`)
+
+V2 uses the committed production-geometry `K320` `(8, 8, 4)` fixtures [`fp4-compact128-v2-c64-test.bin`](../../vectors/quorum/fp4-compact128-v2-c64-test.bin) (`120,833 B`, Keccak-256 `0x80562a21d09d8eebc76e68a5432ec4f4d62e7fa39a5bdb2295092d3c607cfaa6`) and [`fp4-compact128-v2-c128-test.bin`](../../vectors/quorum/fp4-compact128-v2-c128-test.bin) (`120,473 B`, Keccak-256 `0x0a80561bbc0397d0e4e1ddf1efff0f51d9ac9717e25c4ab28c297d109214c15d`). Both sit over `10 KiB` below the `131,072 B` (128 KiB) mempool limit (`123,033 B` analytical execute wire bound; `123,320 B` signed adapter tx; `123,704 B` Safe envelope).
+
+| Path | Capacity | Wire / Calldata (B) | Execution gas (Prague == Osaka) | Total EIP-7623 tx gas | Delta vs `16,777,216` cap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 64 | 120,833 / 121,028 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
+| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 128 | 120,473 / 120,644 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
+| `SafeFp4Compact128V2Signer.isValidSignature` | 64 | 120,849 / 120,964 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
+| `SafeFp4Compact128V2Signer.isValidSignature` | 128 | 120,489 / 120,612 | _measured via `--isolate`_ | _measured via `--isolate`_ | _under cap (asserted in test)_ |
+| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 64 | 120,833 / 121,380 | _measured via `--isolate`_ | _measured via `--isolate`_ | _see Osaka Safe boundary below_ |
+| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 128 | 120,473 / 121,028 | _measured via `--isolate`_ | _measured via `--isolate`_ | _see Osaka Safe boundary below_ |
+
+- **Direct adapter vs. Safe 1.5.0 on Osaka.** Direct `Fp4Compact128V2Erc8569Adapter.verifyQuorum` and `SafeFp4Compact128V2Signer.isValidSignature` are verified under the `16,777,216` Osaka per-tx cap on both Prague and Osaka (`testV2AdapterLiveVerifyQuorumAndGasC64`, `testV2AdapterLiveVerifyQuorumAndGasC128`). Safe 1.5.0 `execTransaction` adds ~`550k–583k` gas for `bytes memory signatures` copies plus `SafeProxy` delegatecall and requires EIP-150 63/64 nested-call gas-limit headroom. Unless measured below `16,777,216` with sufficient EIP-150 limit headroom on cold `--isolate` runs, [`Single-Statement L2`](../single-l2-erc8569/README.md) remains the documented Osaka-fit Safe 1.5.0 execution path (trading `< 128 KiB` gossipability for ~`9.4M` Safe `execTransaction` gas).
+
 ## Runtime bytecode and fork parity
 
-Built with `solc 0.8.30`, `via_ir = false`, `optimizer_runs = 10000`, `bytecode_hash = "none"`, `cbor_metadata = false`. All 39 compiled non-test runtimes in the build output are byte-for-byte identical across Prague and Osaka, within the `24,576 B` EIP-170 limit, and contain `0 CLZ`, `0 MODEXP`, and `0` storage/state-changing opcodes in the new contracts.
+Built with `solc 0.8.30`, `via_ir = false`, `optimizer_runs = 10000`, `bytecode_hash = "none"`, `cbor_metadata = false`. `quorum/scripts/check_example_runtime.py fp4-erc8569` enforces Prague == Osaka bytecode parity, the `24,576 B` EIP-170 limit, `0 CLZ`, `0 MODEXP`, `0` storage/state-changing opcodes, and `HARDENED_CALLS["fp4-erc8569"]` (exactly one pinned `STATICCALL` through `Fp4VerifierCall` in all four concrete contracts).
 
 | Contract | Runtime (B) | EIP-170 (`<= 24,576 B`) | Prague == Osaka | `CLZ` / `MODEXP` | Artifact runtime Keccak-256 |
 | --- | ---: | --- | --- | --- | --- |
 | `Fp4Compact128Erc8569Adapter` | 2,316 | Pass | Identical | 0 / 0 | `0xb04308b698c00ebf816093171023a97b35103896de4ee0808611aea62030e76b` |
 | `SafeFp4Compact128Signer` | 3,277 | Pass | Identical | 0 / 0 | `0x2234f1cda00856d1bd18391ef160546399d9aa2723f68559c50de988baef6292` |
+| `Fp4Compact128V2Erc8569Adapter` | _measured via build_ | Pass | Identical | 0 / 0 | _measured via build_ |
+| `SafeFp4Compact128V2Signer` | _measured via build_ | Pass | Identical | 0 / 0 | _measured via build_ |
 | `Fp4VerifierCall` (library stub) | 31 | Pass | Identical | 0 / 0 | `0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b` |
 
 Artifact hashes above reflect template runtime bytecode with zeroed immutable slots; deployed instances embed their constructor immutables (`SELF`, verifier address, code hash, roster root, policy word).
 
 ## Honest limits
 
-- **Fixture digest binding in the Safe benchmark.** The committed `fp4-compact128-c16-test.bin` vector signs a fixed test preimage (`C = 16`, threshold `1`, epoch `1`). `testSafeLiveFp4Compact128ExecTransactionAndGas` therefore uses a test-only subclass (`FixtureSafeBenchmarkSigner`) that runs the full `SafeFp4Compact128Signer` window validation and `actionDigest` hashing, remaps only the single expected `safeTxHash` to the fixture digest, and verifies the real 125,985-byte STARK proof through `Fp4Compact128Erc8569Adapter` and all six pinned `QuorumCompact128RecursiveVerifier` helpers. Production 9-of-12 `SafeFp4Compact128Signer` preimage binding (`safe9of12Policy(1)`, `TAG_EXECUTE = 0x90`, 448-byte execute preimage) is exercised end to end against real Safe 1.5.0 in `testSafe9of12WireBindingE2E`.
-- **The hash pins are trust on first use.** Each constructor records whatever code is at the supplied address. `PROGRAM_ID()` and `supportsInterface` are self-reported, so they catch wiring mistakes, not a malicious dependency. Before use, check the deployed adapter and `QuorumCompact128RecursiveVerifier` runtimes, including immutables, and use no proxy for either.
-- **Unaudited prototype.** Neither the `Fp4Compact128` verifier stack nor this example has undergone an external security audit.
+- **Fixture digest binding in the Safe benchmarks.** The committed V1 (`fp4-compact128-c16-test.bin`, `C = 16`) and V2 (`fp4-compact128-v2-c64-test.bin`, `C = 64`; `fp4-compact128-v2-c128-test.bin`, `C = 128`) vectors sign fixed test preimages (threshold `1`, epoch `1`). `testSafeLiveFp4Compact128ExecTransactionAndGas`, `testV2SafeLiveC64ExecTransactionAndGas`, and `testV2SafeLiveC128ExecTransactionAndGas` therefore use test-only subclasses (`FixtureSafeBenchmarkSigner` and `FixtureSafeV2BenchmarkSigner`) that run full window validation and `actionDigest` hashing, remap only the single expected `safeTxHash` to the fixture digest, and verify the real STARK proofs through the respective adapter and all six pinned recursive verifier helpers. Production 9-of-12 execute preimage binding is exercised end to end against real Safe 1.5.0 in `testSafe9of12WireBindingE2E` (V1 `safe9of12Policy(1)`, `C = 16`, `0x90`) and `testV2Safe9of12WireBindingE2E` (V2 `safe9of12PolicyV2(1)`, `C = 64`, `0xb0`).
+- **The hash pins are trust on first use (TOFU).** Each constructor records whatever code is at the supplied address. `PROGRAM_ID()` and `supportsInterface` are self-reported, so they catch wiring mistakes, not a malicious dependency. Before use, independently verify the deployed adapter and recursive verifier runtimes, including immutables, and use no proxy for either.
+- **Unaudited prototype.** Neither the `Fp4Compact128` V1/V2 verifier stacks nor this example has undergone an external security audit.
 
 ## Reproduction
 
@@ -74,12 +99,12 @@ FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/exa
 python3 quorum/scripts/check_example_runtime.py fp4-erc8569
 ```
 
-The cold standalone Safe row needs `--isolate`. Add `FOUNDRY_PROFILE=osaka` and the Osaka output paths above for the second fork:
+Cold standalone gas rows need `--isolate`. Add `FOUNDRY_PROFILE=osaka` and the Osaka output paths above for the second fork:
 
 ```sh
 FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/fp4-erc8569 \
   forge test --offline --isolate --out quorum/target/fp4-erc8569-out \
   --cache-path quorum/target/fp4-erc8569-cache \
   --match-path 'quorum/examples/fp4-erc8569/*.t.sol' \
-  --match-test testSafeLiveFp4Compact128ExecTransactionAndGas -vv
+  --match-test 'testSafeLiveFp4Compact128ExecTransactionAndGas|testV2AdapterLiveVerifyQuorumAndGas|testV2SafeLiveC(64|128)ExecTransactionAndGas' -vv
 ```

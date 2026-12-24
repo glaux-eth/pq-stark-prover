@@ -38,6 +38,8 @@ EXAMPLES = {
     "fp4-erc8569": {
         "Fp4Compact128Erc8569Adapter": "Fp4Compact128Erc8569Adapter.sol",
         "SafeFp4Compact128Signer": "SafeFp4Compact128Signer.sol",
+        "Fp4Compact128V2Erc8569Adapter": "Fp4Compact128V2Erc8569Adapter.sol",
+        "SafeFp4Compact128V2Signer": "SafeFp4Compact128V2Signer.sol",
     },
     "direct-slh": {"DirectSlhQuorumErc8569Verifier": "DirectSlhQuorumErc8569Verifier.sol"},
     "direct-leansphincs": {
@@ -80,8 +82,18 @@ ADAPTER_STATIC = (
     ADAPTER_SOURCE,
     "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)",
 )
+FP4_STATIC = (
+    "Fp4Compact128Erc8569Adapter.sol",
+    "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)",
+)
 # Pinned runtime STATICCALL expressions per hardened example contract.
 HARDENED_CALLS: dict[str, dict[str, tuple[str, str]]] = {
+    "fp4-erc8569": {
+        "Fp4Compact128Erc8569Adapter": FP4_STATIC,
+        "SafeFp4Compact128Signer": FP4_STATIC,
+        "Fp4Compact128V2Erc8569Adapter": FP4_STATIC,
+        "SafeFp4Compact128V2Signer": FP4_STATIC,
+    },
     "calendar-shrincs-stark-l2": {
         "CalendarShrincsL2Verifier": (
             "CalendarShrincsL2Verifier.sol",
