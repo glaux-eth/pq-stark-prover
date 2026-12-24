@@ -21,10 +21,24 @@ pub fn build_rotate_preimage(
     successor: &Roster,
     new_policy: Policy,
 ) -> Result<ActionPreimage> {
-    if Capacity::from_policy(context.old_policy) == Capacity::C16 {
+    if Capacity::from_policy(context.old_policy) == Capacity::C16
+        || Capacity::from_policy(new_policy) == Capacity::C16
+    {
         return Err(crate::WireError::Capacity);
     }
     super::rotate_for(PROGRAM_ID, context, successor, new_policy)
+}
+
+fn check_rotate_capacity(preimage: &[u8]) -> Result<()> {
+    let word: &Word = preimage
+        .get(10 * 32..11 * 32)
+        .and_then(|s| s.try_into().ok())
+        .ok_or(crate::WireError::Preimage)?;
+    let next = Policy::from_bytes(word).map_err(|_| crate::WireError::Preimage)?;
+    if Capacity::from_policy(next) == Capacity::C16 {
+        return Err(crate::WireError::Capacity);
+    }
+    Ok(())
 }
 pub fn statement_hash(statement: &[u8; STATEMENT_BYTES]) -> Word {
     super::hash_for(PROGRAM_ID, statement)
@@ -43,6 +57,9 @@ pub fn verify_quorum_proof(hash: Word, policy: Word, proof: &[u8]) -> Result<()>
     if body.capacity == Capacity::C16 {
         return Err(crate::WireError::Capacity);
     }
+    if proof[STATEMENT_BYTES] == (PROFILE | super::ROTATE) {
+        check_rotate_capacity(&proof[super::PREFIX_BYTES..])?;
+    }
     by_capacity!(body.capacity, verify_body(hash, &body))
 }
 fn verify_body<const M: usize>(hash: Word, body: &Body<'_, CONTEXT_BYTES>) -> Result<()> {
@@ -57,8 +74,7 @@ pub fn max_wire_size(action: &ActionPreimage) -> usize {
     super::fp4::size_for(action, None, compact_v2_key(), HEADER_BYTES).unwrap()
 }
 pub fn prove(request: ProveRequest) -> core::result::Result<QuorumCertificate, crate::ProveError> {
-    let policy =
-        Policy::from_bytes(&request.stmt.policy_word).map_err(|_| crate::ProveError::Policy)?;
+    let policy = crate::prove::policy(&request.stmt)?;
     if Capacity::from_policy(policy) == Capacity::C16 {
         return Err(crate::ProveError::Capacity);
     }
@@ -76,16 +92,22 @@ pub fn wrap(
     certificate: &QuorumCertificate,
     action: &ActionPreimage,
 ) -> core::result::Result<Vec<u8>, crate::WireError> {
+    use quorum_air::encoding::PolicyError;
     use quorum_air::fp4::wrap::prove_compact_v2;
     let stmt = ParentStatement::from_bytes(certificate.statement);
-    let policy = quorum_air::encoding::Policy::from_bytes(&stmt.policy_word)
-        .map_err(|_| crate::WireError::Policy)?;
+    let policy = Policy::from_bytes(&stmt.policy_word).map_err(|error| match error {
+        PolicyError::Capacity => crate::WireError::Capacity,
+        _ => crate::WireError::Policy,
+    })?;
     if certificate.capacity == Capacity::C16
         || Capacity::from_policy(policy) != certificate.capacity
     {
         return Err(crate::WireError::Capacity);
     }
     crate::wire::check_preimage(PROGRAM_ID, action.tag(), &stmt, policy, action.as_bytes())?;
+    if matches!(action, ActionPreimage::Rotate(_)) {
+        check_rotate_capacity(action.as_bytes())?;
+    }
     let hash = statement_hash(&certificate.statement);
     let wrapped = by_capacity!(
         certificate.capacity,
