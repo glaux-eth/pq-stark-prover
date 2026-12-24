@@ -135,19 +135,19 @@ jobs:
             --match-path 'quorum/examples/fp4-erc8569/*.t.sol' -vv
       - run: |
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/direct-slh \
-            forge test --offline --out quorum/target/direct-slh-out --cache-path quorum/target/direct-slh-cache \
+            forge test --offline --isolate --out quorum/target/direct-slh-out --cache-path quorum/target/direct-slh-cache \
             --match-path 'quorum/examples/direct-slh/*.t.sol' -vv
       - run: |
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-slh \
-            forge test --offline --out quorum/target/direct-slh-out-osaka --cache-path quorum/target/direct-slh-cache-osaka \
+            forge test --offline --isolate --out quorum/target/direct-slh-out-osaka --cache-path quorum/target/direct-slh-cache-osaka \
             --match-path 'quorum/examples/direct-slh/*.t.sol' -vv
       - run: |
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/direct-leansphincs \
-            forge test --offline --out quorum/target/direct-leansphincs-out --cache-path quorum/target/direct-leansphincs-cache \
+            forge test --offline --isolate --out quorum/target/direct-leansphincs-out --cache-path quorum/target/direct-leansphincs-cache \
             --match-path 'quorum/examples/direct-leansphincs/*.t.sol' -vv
       - run: |
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-leansphincs \
-            forge test --offline --out quorum/target/direct-leansphincs-out-osaka --cache-path quorum/target/direct-leansphincs-cache-osaka \
+            forge test --offline --isolate --out quorum/target/direct-leansphincs-out-osaka --cache-path quorum/target/direct-leansphincs-cache-osaka \
             --match-path 'quorum/examples/direct-leansphincs/*.t.sol' -vv
       - name: Verify the transparent merge fixtures on both forks
         run: |
@@ -188,10 +188,10 @@ jobs:
           cargo run --release -p calendar-shrincs-bench --example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json
       - name: Test direct Calendar-SHRINCS on Prague
         working-directory: quorum/examples/direct-calendar-shrincs
-        run: forge test --root . --offline -vv
+        run: forge test --root . --offline --isolate -vv
       - name: Test direct Calendar-SHRINCS on Osaka
         working-directory: quorum/examples/direct-calendar-shrincs
-        run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline -vv
+        run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline --isolate -vv
       - name: Verify the Falcon-512 C16 proof on both forks
         env:
           FOUNDRY_CONFIG: quorum/foundry.toml
