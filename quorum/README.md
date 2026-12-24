@@ -122,6 +122,12 @@ cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover
   bench --preset 9-of-12 --json
 ```
 
+### Prover hardware and latency expectations
+
+Direct on-chain verification needs no prover. Full recursive STARK proving (`L0 -> L1 -> L2`) targets **multi-core server or CI hardware** rather than laptops or phones. On an 8-core Apple Silicon laptop (`16 GiB` RAM, Darwin `arm64`, Rust release builds), `leanXMSS` (`H = 32`, `C16`, `16` distinct keys) finished end-to-end in `237.3 s` (`L0 8.65 s`, `L1 178.1 s`, `L2 34.9 s`, `1,114.5 s` CPU, `1.73 GiB` peak RSS). Under a `600 s` sequential cap, `ML-DSA-65` (`2` distinct keys, `L0 76.0 s`, `L1a` preprocess `35.6 s`, `2.61 GiB` peak RSS) and `Calendar-SHRINCS` (`2` distinct keys, `L0 194.3 s`, `2.10 GiB` peak RSS) both timed out past `10 minutes`.
+
+In separate overlapping runs under host load, `Falcon-512` (`2` distinct keys, `L0 438.1 s`, `998.6 MiB` peak RSS) was stopped at `535.1 s` before completing `L1`, and `SLH-DSA-SHA2-128s` (`quorum-prover`, `1` key, `1.73 GiB` peak RSS) was stopped at `280.1 s` inside `L0`. An isolated `leanSPHINCS-160` single-key `L0` bridge test took `183.8 s` (`184.2 s` wall, `2.33 GiB` peak RSS) without `L1`/`L2`. Isolated single-key `L0` micro-benchmarks without `L1` folding finished in medians of `1.41 s` (`Falcon-512`, `38.7 MiB` RSS) and `5.32 s` (`ML-DSA-65`, `141.4 MiB` RSS). See the [full hardware and timing table](../README.md#prover-hardware-and-latency-expectations) in the repository README.
+
 ## Architecture
 
 ### Four-layer recursive STARK

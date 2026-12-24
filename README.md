@@ -28,6 +28,24 @@ The repository includes six Goldilocks L0 STARK AIRs, six direct Solidity ERC-85
 - **`leanXMSS` is stateful and has no stateless fallback.** The Goldilocks Poseidon2-W12 profile has yet to be checked against upstream EIP-8310 vectors. Seed or backup restores and VM rewinds can replay epochs. Reusing a one-time leaf or epoch in either scheme breaks unforgeability. The STARK proof and stateless on-chain verification cannot detect off-chain rollback.
 - **Merge Tree L2 hardening.** `MergeTreeL2Verifier` rejects Smoke keys at construction (`InsufficientSecurityBits()`) and checks canonical Goldilocks child keys. CI checks the committed `C16`–`C16384` `.vk` files.
 
+### Prover hardware and latency expectations
+
+Direct on-chain verification requires no prover. Recursive STARK proving (`L0 -> L1 -> L2`) is CPU- and memory-intensive and targets **multi-core server or CI hardware** rather than laptops or mobile devices. On an 8-core Apple Silicon laptop (`16 GiB` RAM, Darwin `arm64`, Rust release builds), only `leanXMSS` finished an end-to-end `C16` distinct-key proof within a 10-minute wall-time limit.
+
+| Scheme (`C16` / test workload) | Run mode | Active keys | L0 time | End-to-end wall | CPU time | Peak RSS | Outcome |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `leanXMSS` (`H = 32`, `L0+L1+L2`) | Solo | `16` distinct | `8.65 s` | `237.3 s` (`L1 178.1 s`, `L2 34.9 s`) | `1,114.5 s` | `1.73 GiB` | Completed |
+| `ML-DSA-65` (`L0 -> L1 -> L2`) | Sequential, `600 s` cap | `2` distinct | `76.0 s` (`38.3 s` + `37.7 s`) | `> 600 s` (`600.6 s` killed) | `3,310.6 s` | `2.61 GiB` | Timed out after `L1a` preprocess (`35.6 s`) |
+| `Calendar-SHRINCS` (`L0 -> L1 -> L2`) | Sequential, `600 s` cap | `2` distinct | `194.3 s` | `> 600 s` (`600.3 s` killed) | `2,913.7 s` | `2.10 GiB` | Timed out before `L1` finished |
+| `Falcon-512` (`L0 -> L1 -> L2`) | Overlapping, `535 s` cap | `2` distinct | `438.1 s` (`3.5 s` setup) | `535.1 s` (stopped) | `1,197.3 s` | `998.6 MiB` | Incomplete; skipped in sequential pass |
+| `leanSPHINCS-160` (`L0` bridge only) | Solo | `1` | `183.8 s` | `184.2 s` (`L0` only) | `648.2 s` | `2.33 GiB` | Partial (`L1`/`L2` not run) |
+| `SLH-DSA-SHA2-128s` (`quorum-prover`) | Overlapping, `280 s` cap | `1` | incomplete | `280.1 s` (stopped) | `600.3 s` | `1.73 GiB` | Incomplete inside `L0` (`1/1`) |
+
+- Full recursive `L1+L2` proving for `ML-DSA-65` and `Calendar-SHRINCS` exceeded `10 minutes` on the 8-core laptop; `Falcon-512` and `SLH-DSA-SHA2-128s` did not finish within shorter overlapping budgets (`535 s` and `280 s`), and their full sequential laptop timings remain unmeasured. Plan production or CI proving capacity on multi-core servers.
+- In isolated single-key `L0` micro-benchmarks on the same host (without recursive `L1` folding constraints), `Falcon-512` took a median of `1.41 s` (`38.7 MiB` peak RSS) and `ML-DSA-65` took `5.32 s` (`141.4 MiB` peak RSS).
+- The `leanXMSS` `8.65 s` `L0` measurement comes from this host-level `C16` run; the `18.81 s` figure in the table above is from an earlier benchmark run.
+- Peak RSS uses `1,024`-based units (`1 GiB = 1,073,741,824 B`). The separate `SLH-DSA` `--repeat` batch benchmark [below](#off-chain-prover-performance--reproducibility) reuses one `L0` and one `L1a` proof and does not measure distinct-key quorum proving.
+
 ## Live on Ethereum Mainnet
 
 The 128-signature Mainnet demo ran on 2026-12-16 with `v0.3.0` in block `26640928`, checking 128 `SLH-DSA-SHA2-128s` signatures over distinct synthetic operation hashes under one key. Its verifier bytecode is preserved unchanged in the frozen `v0.3.1` core. The verification-only demo held no user funds. Verification used **3,097,972 gas** and the full transaction used **4,899,342 gas**. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
@@ -212,7 +230,7 @@ The frozen `v0.3.1` core verifier checks four-layer (`L0 -> L1a -> L1b -> L2`) r
 
 ### Off-chain prover performance & reproducibility
 
-The `--repeat` benchmark pads **one signature** to each capacity. It reuses one `L0` proof and one `L1a` proof, then proves and verifies `L1b` and `L2` at full capacity. **Full-batch proving benchmarks with distinct keys remain open.** The timings and peak RAM below cover only `--repeat`.
+The `--repeat` benchmark pads **one signature** to each capacity. It reuses one `L0` proof and one `L1a` proof, then proves and verifies `L1b` and `L2` at full capacity. **Full-batch proving benchmarks with distinct keys remain open.** For distinct-key quorum laptop limits and why multi-core server/CI hardware is recommended, see [prover hardware and latency expectations](#prover-hardware-and-latency-expectations). The timings and peak RAM below cover only `--repeat`.
 
 Wall time includes setup and native verification on an 8-core Apple M1 Pro (16 GiB RAM, macOS arm64, Rust 1.100.1).
 
