@@ -150,6 +150,46 @@ class EncodingTests(unittest.TestCase):
     def test_blob_transactions_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "unsupported transaction type"):
             matrix.signed_transaction({"type": "0x3"})
+        with self.assertRaisesRegex(ValueError, "invalid accessList"):
+            matrix.signed_transaction(
+                {
+                    "type": "0x2",
+                    "chainId": "0x1",
+                    "nonce": "0x0",
+                    "maxPriorityFeePerGas": "0x1",
+                    "maxFeePerGas": "0x1",
+                    "gas": "0x5208",
+                    "to": TARGET,
+                    "value": "0x0",
+                    "input": "0x",
+                    "accessList": "bad",
+                    "yParity": "0x0",
+                    "r": "0x1",
+                    "s": "0x1",
+                }
+            )
+
+    def test_mutate_calldata_targets_authenticated_bytes(self):
+        for sel, offset in (
+            (matrix.QUORUM_SELECTOR, 36),
+            (matrix.QUORUM_PROOF_SELECTOR, 4),
+            (matrix.VERIFY_SELECTOR, 36),
+            (matrix.ERC1271_SELECTOR, 4),
+        ):
+            payload = bytes.fromhex(sel[2:]) + b"\xaa" * 100
+            mutated = matrix.mutate_calldata(payload, sel)
+            self.assertIsNotNone(mutated)
+            self.assertEqual(mutated[offset], payload[offset] ^ 0x01)
+            self.assertEqual(mutated[:offset], payload[:offset])
+            self.assertEqual(mutated[offset + 1 :], payload[offset + 1 :])
+        # verifyPure(bytes pk, bytes ctx, bytes m, bytes sig): pk starts at 4 + 128 + 32 = 164
+        vp = bytes.fromhex(matrix.VERIFY_PURE_SELECTOR[2:])
+        heads = (128).to_bytes(32, "big") + (192).to_bytes(32, "big") + (224).to_bytes(32, "big") + (256).to_bytes(32, "big")
+        pk_tail = (32).to_bytes(32, "big") + b"\x55" * 32
+        payload = vp + heads + pk_tail
+        mutated = matrix.mutate_calldata(payload, matrix.VERIFY_PURE_SELECTOR)
+        self.assertEqual(mutated[164], 0x54)
+        self.assertIsNone(matrix.mutate_calldata(b"\xde\xad\xbe\xef", "0xdeadbeef"))
 
     def test_eip7623_tokens(self):
         metrics = matrix.calldata_metrics(bytes(3) + b"\xff" * 7)
@@ -275,6 +315,8 @@ class ValidateTests(unittest.TestCase):
             ({"distinctKeys": 1}, "distinctKeys must be true"),
             ({"proverCommand": "bench --n 16 --repeat"}, "--repeat"),
             ({"proverCommand": "--repeat"}, "--repeat"),
+            ({"proverCommand": 'bench "--repeat"'}, "--repeat"),
+            ({"proverCommand": "bench --repeat-witness"}, "--repeat"),
             ({"fixture_mode": "repeated_witness"}, "require distinctKeys false"),
             ({"fixture_mode": "production"}, "fixture_mode"),
         ):
@@ -297,8 +339,12 @@ class Node:
         self.chain = chain
         self.txs = {}
         self.receipts = {}
+        self.blocks = {}
+        self.valid_inputs = set()
         self.code = "0x60006000"
         self.call_result = "0x" + "00" * 31 + "01"
+        self.tautological = False
+        self.mutated_error = None
         self.methods = []
 
     def add(self, data, gas_used, **receipt):
@@ -318,12 +364,22 @@ class Node:
             "r": "0x" + "11" * 32,
             "s": "0x" + "22" * 32,
         }
+        return self.add_raw(tx, gas_used, **receipt)
+
+    def add_raw(self, tx, gas_used, **receipt):
         digest = "0x" + matrix.keccak256(matrix.signed_transaction(tx)).hex()
+        block_num = receipt.get("blockNumber", "0x10")
+        block_hash = receipt.get("blockHash", "0x" + "ee" * 32)
+        tx = {"hash": digest, "blockNumber": block_num, "blockHash": block_hash, **tx}
         self.txs[digest] = tx
+        self.valid_inputs.add(tx["input"].lower())
+        self.blocks[block_num] = {"number": block_num, "hash": block_hash}
         self.receipts[digest] = {
             "status": "0x1",
             "transactionHash": digest,
-            "blockNumber": "0x10",
+            "blockNumber": block_num,
+            "blockHash": block_hash,
+            "to": tx.get("to"),
             "gasUsed": hex(gas_used),
             **receipt,
         }
@@ -339,15 +395,29 @@ class Node:
             return self.txs.get(params[0])
         if method == "eth_getCode":
             return self.code
+        if method == "eth_getBlockByNumber":
+            return self.blocks.get(params[0])
         if method == "eth_call":
-            return self.call_result
+            call_data = str(params[0].get("data", "")).lower()
+            if self.tautological or call_data in self.valid_inputs:
+                return self.call_result
+            if self.mutated_error is not None:
+                return {"__rpc_error__": self.mutated_error}
+            return "0x" + "00" * 32
         raise AssertionError(f"unexpected method {method}")
 
 
-def quorum_call(threshold):
+def quorum_call(threshold, *, mode=0, cap=16):
     """verifyQuorum calldata whose policy word carries the given threshold."""
-    policy = bytes((1, 0, 7, 16)) + bytes(4) + threshold.to_bytes(4, "big") + bytes(20)
+    policy = bytes((1, mode, 7, cap)) + bytes(4) + threshold.to_bytes(4, "big") + bytes(20)
     return QUORUM + b"\x11" * 32 + b"\x22" * 32 + policy + b"\x33" * 10
+
+
+def quorum_proof_call(threshold, *, mode=0, cap=16):
+    """verifyQuorumProof calldata with a policy word at offset 36."""
+    sel = bytes.fromhex(matrix.QUORUM_PROOF_SELECTOR[2:])
+    policy = bytes((1, mode, 7, cap)) + bytes(4) + threshold.to_bytes(4, "big") + bytes(20)
+    return sel + b"\x11" * 32 + policy + b"\x33" * 40
 
 
 def plan_row(tx, chain, regime, check, **changes):
@@ -419,7 +489,11 @@ class CollectTests(CommandCase):
         node = self.nodes[request.full_url]
         body = json.loads(request.data)
         result = node.reply(body["method"], body["params"])
-        return io.BytesIO(json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode())
+        if isinstance(result, dict) and "__rpc_error__" in result:
+            payload = {"jsonrpc": "2.0", "id": 1, "error": result["__rpc_error__"]}
+        else:
+            payload = {"jsonrpc": "2.0", "id": 1, "result": result}
+        return io.BytesIO(json.dumps(payload).encode())
 
     def arguments(self, urls=None):
         self.save("plan.json", {"schema_version": 1, "rows": self.rows})
@@ -492,13 +566,117 @@ class CollectTests(CommandCase):
         self.fails("http", ["file:///etc/passwd"])
 
     def test_transport_errors_do_not_leak_the_url(self):
-        for error in (
-            urllib.error.HTTPError("https://x/SECRETKEY", 401, "SECRETKEY", None, None),
-            urllib.error.URLError("SECRETKEY"),
-            ValueError("unknown url type: SECRETKEY"),
-        ):
-            with patch.object(matrix.urllib.request, "urlopen", side_effect=error):
-                self.fails("RPC eth_chainId failed")
+        http_err = urllib.error.HTTPError(
+            "https://x/SECRETKEY", 401, "SECRETKEY", None, io.BytesIO()
+        )
+        try:
+            for error in (
+                http_err,
+                urllib.error.URLError("SECRETKEY"),
+                ValueError("unknown url type: SECRETKEY"),
+            ):
+                with patch.object(matrix.urllib.request, "urlopen", side_effect=error):
+                    self.fails("RPC eth_chainId failed")
+        finally:
+            http_err.close()
+
+    def test_counterfactual_eth_call_catches_tautological_verifier(self):
+        self.l1.tautological = True
+        self.fails("tautological verifier")
+        self.l1.tautological = False
+        # Execution revert on mutated input is an accepted rejection.
+        self.l1.mutated_error = {"code": 3, "message": "execution reverted"}
+        self.invoke(*self.arguments())
+        self.out.unlink()
+        # Non-revert RPC error (e.g. rate limit) must still fail closed.
+        self.l1.mutated_error = {"code": -32005, "message": "limit exceeded"}
+        self.fails("limit exceeded")
+
+    def test_reorg_and_receipt_consistency_fail_closed(self):
+        # Pending / mismatched tx blockNumber
+        self.l1.txs[self.direct]["blockNumber"] = None
+        self.fails("blockNumber disagrees")
+        self.l1.txs[self.direct]["blockNumber"] = "0x10"
+        # Forked tx blockHash
+        self.l1.txs[self.direct]["blockHash"] = "0x" + "dd" * 32
+        self.fails("blockHash disagrees")
+        self.l1.txs[self.direct]["blockHash"] = "0x" + "ee" * 32
+        # Receipt target disagrees with tx target
+        self.l1.receipts[self.direct]["to"] = "0x" + "99" * 20
+        self.fails("receipt target disagrees")
+        self.l1.receipts[self.direct]["to"] = TARGET
+        # Canonical block hash changed between receipt fetch and eth_call
+        self.l1.blocks["0x10"] = {"number": "0x10", "hash": "0x" + "ff" * 32}
+        self.fails("canonical block hash changed")
+
+    def test_stark_policy_word_and_short_calldata_guards(self):
+        # Truncated verifyQuorum calldata must not silently shift bit positions.
+        short = self.l1.add(QUORUM + b"\x00" * 70, 50_000)
+        self.rows[0] = plan_row(short, SEPOLIA, "direct_1sig", "returns_true")
+        self.fails("calldata too short")
+        # Direct verifier rejects weighted mode (mode == 1).
+        weighted_direct = self.l1.add(quorum_call(1, mode=1), 1_004_029)
+        self.rows[0] = plan_row(weighted_direct, SEPOLIA, "direct_1sig", "returns_true")
+        self.fails("policy threshold")
+        # STARK verifyQuorumProof: N=2 weighted C=16 passes stark_n2, fails stark_n64.
+        n2_weighted = self.l1.add(quorum_proof_call(0xFFFFFFFF, mode=1, cap=16), 4_915_856)
+        self.rows[0] = plan_row(n2_weighted, SEPOLIA, "stark_n2", "returns_true")
+        self.invoke(*self.arguments())
+        self.out.unlink()
+        self.rows[0] = plan_row(n2_weighted, SEPOLIA, "stark_n64", "returns_true")
+        self.fails("policy capacity 16")
+        # STARK verifyQuorumProof count mode: threshold=2 cannot pass as stark_n16.
+        n2_count = self.l1.add(quorum_proof_call(2, mode=0, cap=16), 4_915_856)
+        self.rows[0] = plan_row(n2_count, SEPOLIA, "stark_n16", "returns_true")
+        self.fails("policy threshold 2")
+        # Count mode threshold=16 on C=16 passes stark_n16.
+        n16_count = self.l1.add(quorum_proof_call(16, mode=0, cap=16), 4_915_856)
+        self.rows[0] = plan_row(n16_count, SEPOLIA, "stark_n16", "returns_true")
+        self.invoke(*self.arguments())
+
+    def test_legacy_eip155_chain_id_and_null_yparity(self):
+        # Type-0 EIP-155 tx with Mainnet v=37 and omitted chainId field must fail closed.
+        legacy_mainnet = {
+            "type": "0x0",
+            "nonce": "0x0",
+            "gasPrice": "0x3b9aca00",
+            "gas": "0x1000000",
+            "from": "0x" + "12" * 20,
+            "to": TARGET,
+            "value": "0x0",
+            "input": "0x" + quorum_call(1).hex(),
+            "v": hex(1 * 2 + 35),
+            "r": "0x" + "11" * 32,
+            "s": "0x" + "22" * 32,
+        }
+        bad_tx = self.l1.add_raw(legacy_mainnet, 1_004_029)
+        self.rows[0] = plan_row(bad_tx, SEPOLIA, "direct_1sig", "returns_true")
+        self.fails("legacy EIP-155 chainId")
+        # Same with Sepolia EIP-155 v passes.
+        legacy_sepolia = {**legacy_mainnet, "v": hex(SEPOLIA * 2 + 35)}
+        good_tx = self.l1.add_raw(legacy_sepolia, 1_004_029)
+        self.rows[0] = plan_row(good_tx, SEPOLIA, "direct_1sig", "returns_true")
+        # Type-2 tx with explicit "yParity": None falls back cleanly to "v".
+        null_yp = {
+            "type": "0x2",
+            "chainId": hex(BASE),
+            "nonce": "0x9",
+            "maxPriorityFeePerGas": "0x3b9aca00",
+            "maxFeePerGas": "0x77359400",
+            "gas": "0x1000000",
+            "from": "0x" + "12" * 20,
+            "to": TARGET,
+            "value": "0x0",
+            "input": "0xdeadbeef" + "44" * 40,
+            "accessList": [],
+            "yParity": None,
+            "v": "0x1",
+            "r": "0x" + "11" * 32,
+            "s": "0x" + "22" * 32,
+        }
+        yp_tx = self.base.add_raw(null_yp, 4_915_856)
+        self.rows[1] = plan_row(yp_tx, BASE, "stark_n16", "reverts_on_failure")
+        self.invoke(*self.arguments())
 
     def test_plan_is_checked_before_any_request(self):
         self.rows[0]["privateKey"] = "0x1"
@@ -589,6 +767,36 @@ class RenderTests(CommandCase):
         self.assertIn("7,777,777", section(report, "## Repeated-witness", "## Table C"))
         self.assertIn("Not distinct-signer evidence", report)
         self.assertIn("**1 of 84**", report)
+        # An L2 repeated-witness receipt alone must not satisfy L2 completeness.
+        l2_repeated = evidence(
+            "stark_n64", BASE, n=10, gas=8_888_888, fixture_mode="repeated_witness", distinctKeys=False
+        )
+        l2_only = matrix.render(manifest(l2_repeated))
+        self.assertIn("**0 of 84**", l2_only)
+        self.assertIn("no L2 Sepolia receipt is recorded", l2_only)
+
+    def test_lean_xmss_end_to_end_and_merge_256plus(self):
+        xmss_direct = evidence("direct_1sig", SEPOLIA, n=21, scheme="lean-xmss-poseidon", gas=250_000, size=3_200)
+        xmss_merge = evidence(
+            "stark_merge_256plus", SEPOLIA, n=22, scheme="lean-xmss-poseidon", gas=6_000_000, size=100_000, signers=256
+        )
+        xmss_prover = {
+            "scheme": "lean-xmss-poseidon",
+            "fixture_mode": "distinct_keys",
+            "approvals": 256,
+            "capacity": 256,
+            "distinct_keys": 256,
+            "l0_prove_s": 12.5,
+            "verify_ms": 9.25,
+            "proof_bytes": 99_000,
+            "hardware": "linux/x86_64",
+        }
+        report = matrix.render(manifest(xmss_direct, xmss_merge), prover(xmss_prover))
+        self.assertIn("`lean-xmss-poseidon` | `direct_1sig` | Ethereum Sepolia | 250,000", report)
+        self.assertIn("`lean-xmss-poseidon` | `stark_merge_256plus` | Ethereum Sepolia | 256 | 6,000,000", report)
+        table_c = section(report, "## Table C", "## Table D")
+        self.assertIn("| `lean-xmss-poseidon` | 256 | 256 | 12.50 |", table_c)
+        self.assertNotIn("| `lean-xmss-poseidon` | Merge 256+ |", table_c)
 
     def test_prover_metrics(self):
         run = {
@@ -624,9 +832,20 @@ class RenderTests(CommandCase):
         self.assertIsNone(run["l0_prove_s"])
         self.assertIsNone(run["l1a_prove_s"])
         self.assertIsNone(run["peak_rss_kib"])
+        # Resumed padding slots also taint l1a_prove_s and peak_rss_kib.
+        (run,) = matrix.prover_runs(bench_output(l0_padding_proved=0))
+        self.assertEqual(run["l0_prove_s"], 120.0)
+        self.assertIsNone(run["l1a_prove_s"])
+        self.assertIsNone(run["peak_rss_kib"])
+        (run,) = matrix.prover_runs(
+            bench_output(hardware={"os": "linux", "arch": "x86_64", "cpu_threads": None})
+        )
+        self.assertEqual(run["hardware"], "linux/x86_64")
         (run,) = matrix.prover_runs(bench_output(skip_l2=True))
         for name in ("l2_prove_s", "verify_ms", "proof_bytes"):
             self.assertIsNone(run[name])
+        with self.assertRaisesRegex(ValueError, "skip_l2 must be a boolean"):
+            matrix.prover_runs(bench_output(skip_l2=0))
 
     def test_prover_claims_fail_closed(self):
         base = {"scheme": SLH, "fixture_mode": "distinct_keys", "approvals": 2}

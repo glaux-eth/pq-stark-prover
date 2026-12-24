@@ -5,7 +5,8 @@
 [`v1_testnet_matrix.py`](../scripts/v1_testnet_matrix.py) turns live receipts into the
 *Glaux Signature Selection* report. You deploy and send with Foundry. The harness only reads:
 `collect` calls `eth_chainId`, `eth_getTransactionReceipt`, `eth_getTransactionByHash`,
-`eth_getCode` and `eth_call`. It takes no private key and does not write RPC URLs to its output.
+`eth_getCode`, `eth_call` and `eth_getBlockByNumber`. It takes no private key and does not write
+RPC URLs to its output.
 
 Run every command from the repository root.
 
@@ -230,8 +231,10 @@ List one transaction per slot in `quorum/target/v1/plan.json`:
 | `proverCommand` | Optional record of how the proof was made |
 
 A view verifier returns `false` without reverting, so `status == 1` alone does not show that
-verification passed. `collect` replays those calls with `eth_call`. Do not declare
-`reverts_on_failure` for your own wrapper unless it really reverts.
+verification passed. `collect` replays those calls with `eth_call`, then sends a second `eth_call`
+with a mutated input byte to reject always-true stub contracts, and checks `eth_getBlockByNumber`
+against the receipt block hash to detect reorgs. Do not declare `reverts_on_failure` for your own
+wrapper unless it really reverts.
 
 **`distinctKeys` is your attestation.** A receipt cannot prove it. A proof made from one signature
 repeated across slots, such as with `--repeat`, must use `"fixture_mode": "repeated_witness"` and

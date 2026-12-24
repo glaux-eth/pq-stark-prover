@@ -12,6 +12,7 @@ measurements are reported as unmeasured and are never interpolated.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
@@ -133,7 +134,7 @@ SCHEMES = {
         (),
         "State must survive backups and never be shared between devices",
         "No floating point; reusing a one-time key breaks security",
-        "EF leanSig research, non-NIST (EIP-8310 as cited by the project)",
+        "EF leanSig research, non-NIST (EIP-8310)",
         "Intended for leanVM aggregation; EVM cost depends on future Poseidon2 support",
     ),
 }
@@ -278,29 +279,47 @@ def signed_transaction(tx: dict) -> bytes:
 
     fees = ("gasPrice",) if kind == 1 else ("maxPriorityFeePerGas", "maxFeePerGas")
     head = [number("chainId"), number("nonce"), *map(number, fees), number("gas")]
-    access = [
-        [
-            rpc_bytes(entry["address"], "access address", 20),
-            [rpc_bytes(key, "storage key", 32) for key in entry["storageKeys"]],
-        ]
-        for entry in tx.get("accessList") or []
-    ]
-    extra = [access]
-    if kind == 4:
-        extra.append(
+    access_raw = tx.get("accessList")
+    if access_raw is None:
+        access_raw = []
+    if type(access_raw) is not list:
+        raise ValueError("RPC returned invalid accessList")
+    access = []
+    for entry in access_raw:
+        if type(entry) is not dict or type(entry.get("storageKeys")) is not list:
+            raise ValueError("RPC returned invalid accessList entry")
+        access.append(
             [
-                [
-                    quantity(auth["chainId"], "authorization chainId"),
-                    rpc_bytes(auth["address"], "authorization address", 20),
-                    quantity(auth["nonce"], "authorization nonce"),
-                    quantity(auth["yParity"], "authorization yParity"),
-                    quantity(auth["r"], "authorization r"),
-                    quantity(auth["s"], "authorization s"),
-                ]
-                for auth in tx.get("authorizationList") or []
+                rpc_bytes(entry.get("address"), "access address", 20),
+                [rpc_bytes(key, "storage key", 32) for key in entry["storageKeys"]],
             ]
         )
-    parity = number("yParity" if "yParity" in tx else "v")
+    extra = [access]
+    if kind == 4:
+        auth_raw = tx.get("authorizationList")
+        if auth_raw is None:
+            auth_raw = []
+        if type(auth_raw) is not list:
+            raise ValueError("RPC returned invalid authorizationList")
+        auth_list = []
+        for auth in auth_raw:
+            if type(auth) is not dict:
+                raise ValueError("RPC returned invalid authorizationList entry")
+            auth_parity = (
+                auth.get("yParity") if auth.get("yParity") is not None else auth.get("v")
+            )
+            auth_list.append(
+                [
+                    quantity(auth.get("chainId"), "authorization chainId"),
+                    rpc_bytes(auth.get("address"), "authorization address", 20),
+                    quantity(auth.get("nonce"), "authorization nonce"),
+                    quantity(auth_parity, "authorization yParity"),
+                    quantity(auth.get("r"), "authorization r"),
+                    quantity(auth.get("s"), "authorization s"),
+                ]
+            )
+        extra.append(auth_list)
+    parity = number("yParity" if tx.get("yParity") is not None else "v")
     return bytes((kind,)) + rlp_encode(head + body + extra + [parity] + signature)
 
 
@@ -333,13 +352,45 @@ def selector(signature: str) -> str:
 
 
 QUORUM_SELECTOR = selector("verifyQuorum(bytes32,bytes32,uint256,bytes)")
+QUORUM_PROOF_SELECTOR = selector("verifyQuorumProof(bytes32,uint256,bytes)")
+VERIFY_PURE_SELECTOR = selector("verifyPure(bytes,bytes,bytes,bytes)")
+VERIFY_SELECTOR = selector("verify(bytes,bytes32,bytes)")
+ERC1271_SELECTOR = selector("isValidSignature(bytes32,bytes)")
 REQUIRED_CHECKS = {
     QUORUM_SELECTOR: "returns_true",
-    selector("verifyQuorumProof(bytes32,uint256,bytes)"): "returns_true",
-    selector("verifyPure(bytes,bytes,bytes,bytes)"): "returns_true",
-    selector("verify(bytes,bytes32,bytes)"): "returns_true",
-    selector("isValidSignature(bytes32,bytes)"): "erc1271",
+    QUORUM_PROOF_SELECTOR: "returns_true",
+    VERIFY_PURE_SELECTOR: "returns_true",
+    VERIFY_SELECTOR: "returns_true",
+    ERC1271_SELECTOR: "erc1271",
 }
+COUNTERFACTUAL_OFFSETS = {
+    QUORUM_SELECTOR: 36,  # actionDigest
+    QUORUM_PROOF_SELECTOR: 4,  # statementHash
+    VERIFY_SELECTOR: 36,  # digest
+    ERC1271_SELECTOR: 4,  # hash
+}
+
+
+def mutate_calldata(data: bytes, function: str) -> bytes | None:
+    """Flip one bit in an authenticated input byte to catch always-true stubs."""
+    if len(data) <= 4:
+        return None
+    mutated = bytearray(data)
+    if function == VERIFY_PURE_SELECTOR and len(data) >= 132:
+        pk_offset = int.from_bytes(data[4:36], "big")
+        pk_head = 4 + pk_offset
+        if pk_head + 32 <= len(data):
+            pk_len = int.from_bytes(data[pk_head : pk_head + 32], "big")
+            if pk_len > 0 and pk_head + 32 < len(data):
+                mutated[pk_head + 32] ^= 0x01
+                return bytes(mutated)
+    index = COUNTERFACTUAL_OFFSETS.get(function)
+    if index is not None and index < len(data):
+        mutated[index] ^= 0x01
+        return bytes(mutated)
+    target = 35 if len(data) >= 36 else len(data) - 1
+    mutated[target] ^= 0x01
+    return bytes(mutated)
 
 
 # --- Strict input handling ---------------------------------------------------
@@ -376,7 +427,7 @@ def read_json(path: Path) -> object:
 
 
 def check_fields(item: object, required: set, optional: set, what: str) -> dict:
-    if not isinstance(item, dict):
+    if type(item) is not dict:
         raise ValueError(f"{what} must be an object")
     missing = sorted(required - item.keys())
     unknown = sorted(item.keys() - required - optional)
@@ -407,7 +458,9 @@ def check_distinct(mode: str, distinct: bool, command: object, what: str) -> Non
     """A repeated witness must be declared. It can never pass as distinct keys."""
     if command is not None and not isinstance(command, str):
         raise ValueError(f"{what}: proverCommand must be a string")
-    repeated = command is not None and re.search(r"(?<!\S)--repeat(?![\w-])", command)
+    repeated = command is not None and re.search(
+        r"(?:^|[\s\"'=])--repeat(?:$|[\s\"'=]|-)", command
+    )
     if mode == "distinct_keys":
         if distinct is not True:
             raise ValueError(
@@ -521,6 +574,18 @@ def validate_plan(plan: object) -> list:
 # --- Collection --------------------------------------------------------------
 
 
+class RpcError(ValueError):
+    """JSON-RPC error response returned by the node."""
+
+    def __init__(self, method: str, code: object, detail: str):
+        self.code = code
+        self.detail = detail
+        super().__init__(f"RPC {method} returned an error: {detail}".rstrip(": "))
+
+    def is_revert(self) -> bool:
+        return self.code == 3 or "revert" in self.detail.lower()
+
+
 class Rpc:
     """Read-only JSON-RPC. Errors never echo the URL, which may hold an API key."""
 
@@ -541,7 +606,7 @@ class Rpc:
                 data = response.read(MAX_RPC_BYTES + 1)
         except urllib.error.HTTPError as exc:
             raise ValueError(f"RPC {method} failed with HTTP {exc.code}") from None
-        except Exception as exc:
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
             raise ValueError(f"RPC {method} failed ({type(exc).__name__})") from None
         if len(data) > MAX_RPC_BYTES:
             raise ValueError(f"RPC {method} response is too large")
@@ -551,9 +616,29 @@ class Rpc:
             raise ValueError(f"RPC {method} returned invalid JSON") from None
         if not isinstance(reply, dict) or reply.get("error") or "result" not in reply:
             error = reply.get("error") if isinstance(reply, dict) else None
+            code = error.get("code") if isinstance(error, dict) else None
             detail = str(error.get("message", ""))[:120] if isinstance(error, dict) else ""
-            raise ValueError(f"RPC {method} returned an error: {detail}".rstrip(": "))
+            raise RpcError(method, code, detail)
         return reply["result"]
+
+
+def _check_policy_word(data: bytes, offset: int, regime: str, signers: int, what: str) -> None:
+    if len(data) < offset + 32:
+        raise ValueError(f"{what}: calldata too short for policy word")
+    policy = int.from_bytes(data[offset : offset + 32], "big")
+    version = policy >> 248
+    mode = (policy >> 240) & 0xFF
+    cap = (policy >> 224) & 0xFF
+    threshold = (policy >> 160) & 0xFFFFFFFF
+    if regime in DIRECT:
+        if version != 1 or mode != 0 or threshold != signers:
+            raise ValueError(f"{what}: policy threshold {threshold} does not match the regime")
+        return
+    if version == 1:
+        if regime != "stark_merge_256plus" and cap in (16, 64, 128) and cap < signers:
+            raise ValueError(f"{what}: policy capacity {cap} is below regime signers {signers}")
+        if mode == 0 and threshold != signers:
+            raise ValueError(f"{what}: policy threshold {threshold} does not match the regime")
 
 
 def collect_row(rpc: Rpc, item: dict) -> dict:
@@ -561,12 +646,14 @@ def collect_row(rpc: Rpc, item: dict) -> dict:
     what = f"transaction {wanted}"
     receipt = rpc.call("eth_getTransactionReceipt", wanted)
     tx = rpc.call("eth_getTransactionByHash", wanted)
-    if not isinstance(receipt, dict) or not isinstance(tx, dict):
+    if type(receipt) is not dict or type(tx) is not dict:
         raise ValueError(f"{what}: no receipt (pending, unknown or wrong chain)")
     if quantity(receipt.get("status"), "status") != 1:
         raise ValueError(f"{what}: receipt status is not 1")
     if str(receipt.get("transactionHash")).lower() != wanted:
         raise ValueError(f"{what}: receipt belongs to another transaction")
+    if "hash" in tx and str(tx.get("hash")).lower() != wanted:
+        raise ValueError(f"{what}: transaction object belongs to another transaction")
     if tx.get("to") is None:
         raise ValueError(f"{what}: contract creation is not a verification")
 
@@ -574,17 +661,38 @@ def collect_row(rpc: Rpc, item: dict) -> dict:
     encoded = signed_transaction(tx)
     if "0x" + keccak256(encoded).hex() != wanted:
         raise ValueError(f"{what}: re-encoded transaction does not hash to txHash")
-    if "chainId" in tx and quantity(tx["chainId"], "chainId") != item["chainId"]:
-        raise ValueError(f"{what}: transaction chainId differs from the plan")
+    tx_type = quantity(tx.get("type", "0x0"), "transaction type")
+    if "chainId" in tx and tx["chainId"] is not None:
+        if quantity(tx["chainId"], "chainId") != item["chainId"]:
+            raise ValueError(f"{what}: transaction chainId differs from the plan")
+    elif tx_type != 0:
+        raise ValueError(f"{what}: transaction is missing chainId")
+    if tx_type == 0:
+        v = quantity(tx.get("v"), "v")
+        if v >= 35 and (v - 35) // 2 != item["chainId"]:
+            raise ValueError(f"{what}: legacy EIP-155 chainId differs from the plan")
 
     block = integer(quantity(receipt.get("blockNumber"), "blockNumber"), "blockNumber", 1)
+    if tx.get("blockNumber") is None or quantity(tx["blockNumber"], "tx blockNumber") != block:
+        raise ValueError(f"{what}: transaction blockNumber disagrees with receipt (pending or reorg)")
+    block_hash = hex_string(receipt.get("blockHash"), 32, f"{what}: receipt blockHash").lower()
+    tx_block_hash = hex_string(tx.get("blockHash"), 32, f"{what}: tx blockHash").lower()
+    if tx_block_hash != block_hash:
+        raise ValueError(f"{what}: transaction blockHash disagrees with receipt (reorg)")
+
     tag = hex(block)
     to = "0x" + rpc_bytes(tx["to"], "to", 20).hex()
+    if "to" in receipt and (
+        receipt["to"] is None or "0x" + rpc_bytes(receipt["to"], "receipt to", 20).hex() != to
+    ):
+        raise ValueError(f"{what}: receipt target disagrees with transaction")
     code = rpc_bytes(rpc.call("eth_getCode", to, tag), "code")
     if not code or code.startswith(b"\xef\x01"):
         raise ValueError(f"{what}: target has no contract code at block {block}")
 
     data = rpc_bytes(tx.get("input"), "input")
+    if not data:
+        raise ValueError(f"{what}: empty calldata")
     function = "0x" + data[:4].hex() if len(data) >= 4 else "0x"
     check = item["successCheck"]
     required = REQUIRED_CHECKS.get(function)
@@ -592,15 +700,15 @@ def collect_row(rpc: Rpc, item: dict) -> dict:
         raise ValueError(f"{what}: selector {function} requires successCheck {required}")
 
     signers = item.get("signers", REGIMES[item["regime"]])
-    if item["regime"] in DIRECT and function == QUORUM_SELECTOR:
-        # Policy bytes 8..11 hold the threshold. Direct verifiers require that many records.
-        threshold = (int.from_bytes(data[68:100], "big") >> 160) & 0xFFFFFFFF
-        if threshold != signers:
-            raise ValueError(f"{what}: policy threshold {threshold} does not match the regime")
+    if function == QUORUM_SELECTOR:
+        _check_policy_word(data, 68, item["regime"], signers, what)
+    elif function == QUORUM_PROOF_SELECTOR:
+        _check_policy_word(data, 36, item["regime"], signers, what)
 
     if CHECK_RESULTS[check] is not None:
+        sender = "0x" + rpc_bytes(tx.get("from"), "from", 20).hex()
         call = {
-            "from": tx.get("from"),
+            "from": sender,
             "to": to,
             "data": tx["input"],
             "gas": tx.get("gas"),
@@ -609,6 +717,29 @@ def collect_row(rpc: Rpc, item: dict) -> dict:
         result = rpc_bytes(rpc.call("eth_call", call, tag), "eth_call result")
         if result != CHECK_RESULTS[check]:
             raise ValueError(f"{what}: eth_call did not return success for {check}")
+        mutated = mutate_calldata(data, function)
+        if mutated is not None:
+            bad_call = {**call, "data": "0x" + mutated.hex()}
+            try:
+                bad_result = rpc_bytes(
+                    rpc.call("eth_call", bad_call, tag), "counterfactual eth_call result"
+                )
+            except RpcError as exc:
+                if not exc.is_revert():
+                    raise
+            else:
+                if bad_result == CHECK_RESULTS[check]:
+                    raise ValueError(
+                        f"{what}: tautological verifier also returned success on mutated input"
+                    )
+
+    canonical = rpc.call("eth_getBlockByNumber", tag, False)
+    if (
+        type(canonical) is not dict
+        or hex_string(canonical.get("hash"), 32, f"{what}: canonical block hash").lower()
+        != block_hash
+    ):
+        raise ValueError(f"{what}: canonical block hash changed during collection (reorg)")
 
     gas_used = integer(quantity(receipt.get("gasUsed"), "gasUsed"), "gasUsed", 1)
     row = {
@@ -624,7 +755,7 @@ def collect_row(rpc: Rpc, item: dict) -> dict:
         "codeBytes": len(code),
         "selector": function,
         "successCheck": check,
-        "txType": quantity(tx.get("type", "0x0"), "transaction type"),
+        "txType": tx_type,
         **calldata_metrics(data),
         "rlpBytes": len(encoded),
         "exceeds128KiB": len(encoded) > GOSSIP_LIMIT,
@@ -695,11 +826,13 @@ def measurement(value: object, what: str) -> int | float | None:
 
 def from_bench(bench: object, what: str) -> dict:
     """Map one `quorum-prover bench --json` object. Skipped or resumed work stays null."""
-    if not isinstance(bench, dict):
+    if type(bench) is not dict:
         raise ValueError(f"{what}: bench must be an object")
     for name in ("approvals", "capacity", "skip_l2"):
         if name not in bench:
             raise ValueError(f"{what}: bench output is missing {name}")
+    if type(bench["skip_l2"]) is not bool:
+        raise ValueError(f"{what}: skip_l2 must be a boolean")
 
     def seconds(name: str) -> float | None:
         value = measurement(bench.get(name), f"{what}: {name}")
@@ -707,21 +840,29 @@ def from_bench(bench: object, what: str) -> dict:
 
     skipped = bench["skip_l2"] is not False
     proved = bench.get("l0_real_proved")
-    resumed = proved is not None and proved != bench["approvals"]
+    resumed = proved is not None and (type(proved) is not int or proved != bench["approvals"])
+    pad_proved = bench.get("l0_padding_proved")
+    padding_resumed = pad_proved is not None and (
+        type(bench["capacity"]) is not int
+        or type(bench["approvals"]) is not int
+        or type(pad_proved) is not int
+        or pad_proved != bench["capacity"] - bench["approvals"]
+    )
     hardware = bench.get("hardware")
     if isinstance(hardware, dict):
         system, arch, threads = (hardware.get(k) for k in ("os", "arch", "cpu_threads"))
-        hardware = f"{system}/{arch}, {threads} threads"
+        base_hw = f"{system}/{arch}" if system and arch else str(system or arch or "")
+        hardware = f"{base_hw}, {threads} threads" if threads is not None else (base_hw or None)
     return {
         "approvals": bench["approvals"],
         "capacity": bench["capacity"],
         "distinct_keys": bench.get("distinct_keys"),
         "hardware": hardware,
         "l0_prove_s": None if resumed else seconds("l0_real_prove_ms"),
-        "l1a_prove_s": None if resumed else seconds("l1a_prove_total_ms"),
+        "l1a_prove_s": None if (resumed or padding_resumed) else seconds("l1a_prove_total_ms"),
         "l1b_prove_s": seconds("l1b_prove_ms"),
         "l2_prove_s": None if skipped else seconds("l2_wrap_prove_ms"),
-        "peak_rss_kib": None if resumed else bench.get("peak_rss_kib"),
+        "peak_rss_kib": None if (resumed or padding_resumed) else bench.get("peak_rss_kib"),
         # With --skip-l2 the bench verifies L1b only, which is a different measurement.
         "verify_ms": None if skipped else bench.get("verify_ms"),
         "proof_bytes": None if skipped else bench.get("wire_bytes"),
@@ -762,7 +903,7 @@ def validate_run(item: object, what: str) -> dict:
 
 
 def prover_runs(data: object) -> list:
-    if isinstance(data, dict) and "l0_prove_total_ms" in data:
+    if isinstance(data, dict) and "l0_prove_total_ms" in data and "runs" not in data:
         data = {
             "schema_version": SCHEMA_VERSION,
             "runs": [
@@ -793,7 +934,7 @@ def break_even_t(stark: int, direct: int, direct_signers: int, base: int) -> int
     return max(1, (stark - base) * direct_signers // marginal + 1)
 
 
-def number(value: int | float | None, digits: int = 0) -> str:
+def number(value: float | None, digits: int = 0) -> str:
     if value is None:
         return UNMEASURED
     # Format wei-sized integers exactly. A float conversion would round them.
@@ -892,7 +1033,7 @@ def stark_rows(slots: dict, networks: list) -> list:
     return result
 
 
-def rss(kib: int | float | None) -> str:
+def rss(kib: float | None) -> str:
     if kib is None:
         return UNMEASURED
     if kib >= 1 << 20:
@@ -954,27 +1095,28 @@ def decision_rows() -> list:
 def render(manifest: object, prover: object = None) -> str:
     rows = sorted(validate_manifest(manifest), key=row_order)
     runs = [] if prover is None else prover_runs(prover)
-    present = {row["chainId"] for row in rows}
+    distinct_rows = [r for r in rows if r["fixture_mode"] == "distinct_keys"]
+    present = {row["chainId"] for row in distinct_rows}
     layer_two = [c for c in NETWORKS if c != SEPOLIA and c in present] or [None]
     networks = [SEPOLIA, *layer_two]
-    slots = {
-        (r["scheme"], r["regime"], r["chainId"]): r
-        for r in rows
-        if r["fixture_mode"] == "distinct_keys"
-    }
+    slots = {(r["scheme"], r["regime"], r["chainId"]): r for r in distinct_rows}
     total = len(SCHEMES) * len(REGIMES) * len(networks)
 
     lines = [
         "# Glaux Signature Selection",
         "",
-        "> **UNAUDITED research evidence.** Do not use any contract, prover or signer measured "
-        "here to protect real funds. `calendar-shrincs` is EXPERIMENTAL / PROTOTYPE / NON-NIST / "
-        "STATEFUL+STATELESS FALLBACK. This report orders no scheme and recommends none.",
+        (
+            "> **UNAUDITED research evidence.** Do not use any contract, prover or signer measured "
+            "here to protect real funds. `calendar-shrincs` is EXPERIMENTAL / PROTOTYPE / NON-NIST / "
+            "STATEFUL+STATELESS FALLBACK. This report orders no scheme and recommends none."
+        ),
         "",
-        f"Distinct-key receipt slots measured: **{len(slots)} of {total}**. "
-        f"Cells marked `{UNMEASURED}` have no measurement and are not interpolated. "
-        "Signer counts and `distinctKeys` are operator attestations; a receipt does not prove them. "
-        "This render checks the manifest's consistency and does not query a chain.",
+        (
+            f"Distinct-key receipt slots measured: **{len(slots)} of {total}**. "
+            f"Cells marked `{UNMEASURED}` have no measurement and are not interpolated. "
+            "Signer counts and `distinctKeys` are operator attestations; a receipt does not prove them. "
+            "This render checks the manifest's consistency and does not query a chain."
+        ),
     ]
     for chain, label in ((SEPOLIA, "Ethereum Sepolia"), (None, "L2 Sepolia")):
         found = SEPOLIA in present if chain else layer_two != [None]
@@ -1024,19 +1166,23 @@ def render(manifest: object, prover: object = None) -> str:
     lines.extend(
         [
             "",
-            "`t*` is the smallest signature count at which direct verification strictly exceeds "
-            "the STARK transaction on the same network. It is a linear model from one direct "
-            "receipt: `t*_gas = floor(k × (G_stark − 21,000) / (G_direct − 21,000)) + 1` and "
-            "`t*_cd = floor(k × C_stark / C_direct) + 1`, where `k` is the direct receipt's "
-            "signature count. Fixed ABI framing is counted as per-signature cost, and contract "
-            "signer caps are ignored. `†` marks a value above the N that receipt proves. On an "
-            "L2, `gasUsed` and `t*_gas` do not price `l1Fee`, and Arbitrum's `gasUsed` includes "
-            "an L1 data component.",
+            (
+                "`t*` is the smallest signature count at which direct verification strictly exceeds "
+                "the STARK transaction on the same network. It is a linear model from one direct "
+                "receipt: `t*_gas = floor(k × (G_stark − 21,000) / (G_direct − 21,000)) + 1` and "
+                "`t*_cd = floor(k × C_stark / C_direct) + 1`, where `k` is the direct receipt's "
+                "signature count. Fixed ABI framing is counted as per-signature cost, and contract "
+                "signer caps are ignored. `†` marks a value above the N that receipt proves. On an "
+                "L2, `gasUsed` and `t*_gas` do not price `l1Fee`, and Arbitrum's `gasUsed` includes "
+                "an L1 data component."
+            ),
             "",
             "## Repeated-witness fixtures",
             "",
-            "**Not distinct-signer evidence.** These receipts are excluded from Tables A and B "
-            "and from every break-even.",
+            (
+                "**Not distinct-signer evidence.** These receipts are excluded from Tables A and B "
+                "and from every break-even."
+            ),
             "",
         ]
     )
@@ -1092,8 +1238,10 @@ def render(manifest: object, prover: object = None) -> str:
     lines.extend(
         [
             "",
-            "Prover figures are copied from the supplied JSON, not reproduced here. L0 is the sum "
-            "over real signers and excludes signing, preprocessing and padding slots.",
+            (
+                "Prover figures are copied from the supplied JSON, not reproduced here. L0 is the sum "
+                "over real signers and excludes signing, preprocessing and padding slots."
+            ),
         ]
     )
     padded = [r for r in runs if r["fixture_mode"] == "repeated_witness"]
@@ -1127,10 +1275,12 @@ def render(manifest: object, prover: object = None) -> str:
     lines.extend(
         [
             "",
-            "Table D comes from specifications and repository documents, not from testnet "
-            "receipts. The alignment column is a forward-looking judgement about proposals that "
-            "can change; check each EIP's current status. The FOCIL ratio covers signature bytes "
-            "only, without the public key or transaction envelope.",
+            (
+                "Table D comes from specifications and repository documents, not from testnet "
+                "receipts. The alignment column is a forward-looking judgement about proposals that "
+                "can change; check each EIP's current status. The FOCIL ratio covers signature bytes "
+                "only, without the public key or transaction envelope."
+            ),
             "",
             "## Receipt provenance",
             "",
