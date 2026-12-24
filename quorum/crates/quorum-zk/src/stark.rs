@@ -380,11 +380,11 @@ impl<H: LeafHasher> Key<H> {
         };
         Ok((t, challenges))
     }
-    fn draws(&self, t: &mut H::Transcript, nonce: u64) -> Result<Vec<usize>> {
-        if !t.valid_nonce(nonce, self.params.grinding) {
+    fn draws(&self, t: &mut H::Transcript, pow_witness: u64) -> Result<Vec<usize>> {
+        if !t.valid_nonce(pow_witness, self.params.grinding) {
             return Err(Error::Grinding);
         }
-        t.absorb_bytes(&nonce.to_be_bytes());
+        t.absorb_bytes(&pow_witness.to_be_bytes());
         let mut ids = Vec::new();
         let bits = (self.n * self.params.blowup).ilog2() as u8;
         while ids.len() < self.params.queries {
@@ -994,12 +994,14 @@ mod tests {
             t.absorb_bytes(&x.to_be_bytes());
         }
         // Nonce 7449395 passes 24 bits but must be rejected under g=28.
-        assert!(t.valid_nonce(7449395, 24));
+        let weak_pow = 7_449_395u64;
+        assert!(t.valid_nonce(weak_pow, 24));
         let mut bad = t.clone();
-        assert_eq!(key.draws(&mut bad, 7449395), Err(Error::Grinding));
+        assert_eq!(key.draws(&mut bad, weak_pow), Err(Error::Grinding));
         // Valid 28-bit nonce yields 19 distinct 26-bit indices.
+        let valid_pow = 38_202_934u64;
         let mut good = t.clone();
-        let ids = key.draws(&mut good, 38202934).unwrap();
+        let ids = key.draws(&mut good, valid_pow).unwrap();
         assert_eq!(ids.len(), 19);
         assert!(ids.iter().all(|&i| i < (1 << 26)));
         let unique: std::collections::HashSet<_> = ids.iter().copied().collect();
@@ -1027,10 +1029,11 @@ mod tests {
             },
             ..small
         };
+        let zero_pow = 0u64;
         let mut t_raw = K320Transcript::init(b"compact-v2-dedup-retry");
         let mut t_dedup = t_raw.clone();
-        let raw = raw_key.draws(&mut t_raw, 0).unwrap();
-        let dedup = small.draws(&mut t_dedup, 0).unwrap();
+        let raw = raw_key.draws(&mut t_raw, zero_pow).unwrap();
+        let dedup = small.draws(&mut t_dedup, zero_pow).unwrap();
         let raw_unique: std::collections::HashSet<_> = raw.iter().copied().collect();
         let dedup_unique: std::collections::HashSet<_> = dedup.iter().copied().collect();
         assert!(
