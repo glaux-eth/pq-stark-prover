@@ -1,5 +1,8 @@
 use super::*;
 
+/// Residuals emitted by [`eval`]. The L2 wrap replaces exactly this block.
+pub const COUNT: usize = 243;
+
 /// A slot hashes the prior chaining value and the exact same public blocks
 /// consumed by the verifier. Carry resets only at the cyclic trace boundary.
 pub fn eval<F: Field>(depth: u8, f: &Frame<'_, F>, s: &[F], p: &[F], emit: &mut impl FnMut(F)) {

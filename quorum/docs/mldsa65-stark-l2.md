@@ -72,7 +72,7 @@ Measured from `c16_mldsa65 --signers 4` (`4` distinct FIPS 204 `ML-DSA-65` signe
   - `MlDsa65L2Verifier`: **`15,652 B`** (`8,924 B` headroom)
   - `MlDsa65L2AirEval`: **`17,878 B`** (`6,698 B` headroom; `codegen --check`: `3,351` operations, `156` constants)
   - `MlDsa65StarkErc8569Adapter`: **`1,204 B`** (`23,372 B` headroom)
-- **Parity & suite gates**: `check_runtime.py` reports `107 identical, 0 CLZ, 0 MODEXP, 0 storage in 17 verifiers, 1 guarded CALL`; Forge `MlDsa65L2Verifier.t.sol` passes `9/9` on Prague (`49.5 ms`) and `9/9` on Osaka (`39.0 ms`); `cargo test --release -p ml-dsa-65-recursion` passes `7/7` (`4/4` `bridge_and_l0` + `3/3` `single_l2`).
+- **Parity & suite gates**: `check_runtime.py` reports `118 identical, 0 CLZ, 0 MODEXP, 0 storage in 17 verifiers, 1 guarded CALL`; Forge `MlDsa65L2Verifier.t.sol` passes `9/9` on Prague (`49.5 ms`) and `9/9` on Osaka (`39.0 ms`); `cargo test --release -p ml-dsa-65-recursion` passes `7/7` (`4/4` `bridge_and_l0` + `3/3` `single_l2`).
 
 ### On-chain EVM verification (`C16`, `4` distinct signers)
 

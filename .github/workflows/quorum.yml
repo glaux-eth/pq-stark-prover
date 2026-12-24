@@ -44,6 +44,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - name: Check the independent merge crate and generated evaluator
+        run: |
+          m=quorum/crates/quorum-merge/Cargo.toml
+          cargo fmt --manifest-path "$m" --check
+          cargo clippy --manifest-path "$m" --all-targets --offline --locked -- -D warnings
+          cargo test --manifest-path "$m" --release --offline --locked
+          cargo run --manifest-path "$m" --release --offline --locked --example codegen -- --check
       - run: cargo clippy --manifest-path quorum/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-air
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-zk
@@ -106,6 +113,14 @@ jobs:
             forge test --offline --out quorum/target/fp4-bench-out-osaka --cache-path quorum/target/fp4-bench-cache-osaka \
             --match-path 'quorum/examples/fp4-bench/*.t.sol' -vv
       - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/fp4-erc8569 \
+            forge test --offline --out quorum/target/fp4-erc8569-out --cache-path quorum/target/fp4-erc8569-cache \
+            --match-path 'quorum/examples/fp4-erc8569/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/fp4-erc8569 \
+            forge test --offline --out quorum/target/fp4-erc8569-out-osaka --cache-path quorum/target/fp4-erc8569-cache-osaka \
+            --match-path 'quorum/examples/fp4-erc8569/*.t.sol' -vv
+      - run: |
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/direct-slh \
             forge test --offline --out quorum/target/direct-slh-out --cache-path quorum/target/direct-slh-cache \
             --match-path 'quorum/examples/direct-slh/*.t.sol' -vv
@@ -121,5 +136,10 @@ jobs:
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-leansphincs \
             forge test --offline --out quorum/target/direct-leansphincs-out-osaka --cache-path quorum/target/direct-leansphincs-cache-osaka \
             --match-path 'quorum/examples/direct-leansphincs/*.t.sol' -vv
+      - name: Verify the transparent merge fixtures on both forks
+        run: |
+          export FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/merge-tree-l2
+          forge test --offline --isolate --out quorum/target/merge-tree-l2-out --cache-path quorum/target/merge-tree-l2-cache -vv
+          FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/merge-tree-l2-out-osaka --cache-path quorum/target/merge-tree-l2-cache-osaka -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
-        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench direct-slh direct-leansphincs
+        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2

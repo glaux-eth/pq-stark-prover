@@ -127,6 +127,20 @@ class ExampleRuntimeChecks(unittest.TestCase):
         self.both("GoldilocksExt4.sol", "GoldilocksExt4Bench", "00")
         self.assertEqual(self.check(example.name), 2)
 
+    def test_fp4_erc8569_requires_concrete_adapter_and_signer(self):
+        example = self.examples / "fp4-erc8569"
+        example.mkdir()
+        (example / "Fp4Compact128Erc8569Adapter.sol").touch()
+        (example / "SafeFp4Compact128Signer.sol").touch()
+        (example / "Fp4Compact128Safe.t.sol").touch()
+        # A library stub alone must not satisfy the adapter requirement.
+        self.both("Fp4Compact128Erc8569Adapter.sol", "Fp4VerifierCall", "5f5ffd")
+        self.both("SafeFp4Compact128Signer.sol", "SafeFp4Compact128Signer", "00")
+        with self.assertRaisesRegex(ValueError, "Fp4Compact128Erc8569Adapter"):
+            self.check(example.name)
+        self.both("Fp4Compact128Erc8569Adapter.sol", "Fp4Compact128Erc8569Adapter", "00")
+        self.assertEqual(self.check(example.name), 3)
+
     def test_delegated_owner_requires_imported_signer(self):
         example = self.examples / "delegated-owner"
         example.mkdir()
@@ -149,6 +163,27 @@ class ExampleRuntimeChecks(unittest.TestCase):
             "00",
         )
         self.assertEqual(self.check(example.name), 2)
+
+    def test_merge_dispatch_and_storage(self):
+        source = self.examples / "demo" / "Demo.sol"
+        source.write_text("MergeTreeL2AirEval(AIR).evaluate(args)")
+        artifact = {
+            "id": 0,
+            "metadata": {"settings": {"evmVersion": "prague"}},
+            "deployedBytecode": {"sourceMap": f"0:{source.stat().st_size}:0"},
+        }
+
+        def check(name: str, op: int) -> None:
+            checker.check_merge_runtime(name, artifact, bytes([op]), "prague", source)
+
+        check("MergeTreeL2Verifier", 0xFA)
+        check("MergeTreeL2AirEval", 0)
+        for opcode in (0x54, 0x55, 0x5C, 0x5D, 0xFA, 0xF1):
+            with self.subTest(opcode=opcode), self.assertRaises(ValueError):
+                check("MergeTreeL2AirEval", opcode)
+        source.write_text("staticcall(gas(),5,0,0,0,0)")
+        with self.assertRaisesRegex(ValueError, "unexpected call"):
+            check("MergeTreeL2Verifier", 0xFA)
 
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))

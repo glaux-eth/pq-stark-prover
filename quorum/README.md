@@ -18,12 +18,23 @@ See the report for the Safe envelope assumptions, grinding budget and privacy bo
 The [single-statement profile](docs/single-statement-l2.md) supports C16, C64 and C128. It verifies one
 K320 proof with a single AIR helper. Its private L1b proof uses a field transcript.
 The six L2 opening trees raise the execute bound to 175,585 bytes, above 128 KiB.
+The [Single-Statement L2 ERC-8569 adapter and Safe 1.5.0 signer](examples/single-l2-erc8569/README.md)
+(`examples/single-l2-erc8569/`) execute Safe 1.5.0 transactions in `9.38M–9.42M`
+EIP-7623 gas across C16–C128, leaving `7.36M–7.40M` gas headroom under Osaka's cap.
+
+The transparent [Merge Tree L2 example](docs/merge-tree-l2.md) (`examples/merge-tree-l2/`)
+verifies a recursive merge of externally authenticated records at capacities 16 through
+16,384, with committed Compact K320 deployment keys across all six depths. Its
+two-contract verifier (`MergeTreeL2Verifier` and `MergeTreeL2AirEval`) accepts a
+Compact C16 K320 fixture with 217,764 bytes of calldata and `12,010,089` direct
+EIP-7623 gas (`734 gas/sig` amortized over `C16384`). Signature checks and roster
+membership remain external.
 
 ## Proof and transaction size
 
 The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.
 
-The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for the cubic `Fp3` quorum baseline (unchanged from `v0.5.1`). In `v0.7.0`, the parallel standalone quartic (`Fp4`) prover and 6-helper verifier live alongside it; see [`docs/fp4-wire.md`](docs/fp4-wire.md) for `Fp4` geometry, runtime hashes and C16 test-domain gas caveats.
+The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for the cubic `Fp3` quorum baseline (unchanged from `v0.5.1`). In `v0.8.0`, the parallel standalone quartic (`Fp4`) prover and 6-helper verifier live alongside it; see [`docs/fp4-wire.md`](docs/fp4-wire.md) for `Fp4` geometry, runtime hashes and C16 test-domain gas caveats.
 
 | Operation | Gas |
 | --- | ---: |
@@ -110,11 +121,11 @@ Initial and successor roots must be nonzero and contain six canonical big-endian
 
 The proof and roster use Poseidon2-W12 over Goldilocks (`p = 2^64 - 2^32 + 1`). The roster uses all six output words (48 bytes). For an ideal digest with $p^6$ outputs the classical birthday and quantum BHT collision estimates are $3\log_2 p \approx 192$ and $2\log_2 p \approx 128$ bits, respectively. These estimates apply only to the roster hash. The proof system also uses [`K384`](../crates/pq-hash/src/k384.rs), a 384-bit hash formed from 32 bytes of one domain-separated Keccak-256 output and 16 bytes of another. Signatures use SHA-256 as instantiated in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
 
-The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. In `v0.7.0`, the parallel standalone quartic extension (`Fp4`) verifier reaches **162.12 / 161.63 / 161.16** finite classical Johnson bits across capacities `16 / 64 / 128` ([quartic wire specification](docs/fp4-wire.md)), while `ZeroDkgQuorumController` and `ZeroDkgQuorumVerifierAdapter` remain on cubic `Fp3`. A [separate ERC-8569 adapter](examples/fp4-erc8569/README.md) serves `Fp4Compact128`. The earlier [extension-field analysis](../docs/security-reduction.md) covers two proposed three-layer core profiles (`129.84` and `129.74` bits).
+The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. In `v0.8.0`, the parallel standalone quartic extension (`Fp4`) verifier reaches **162.12 / 161.63 / 161.16** finite classical Johnson bits across capacities `16 / 64 / 128` ([quartic wire specification](docs/fp4-wire.md)), while `ZeroDkgQuorumController` and `ZeroDkgQuorumVerifierAdapter` remain on cubic `Fp3`. Separate ERC-8569 adapters serve [`Fp4Compact128`](examples/fp4-erc8569/README.md) and [Single-Statement L2](examples/single-l2-erc8569/README.md). The earlier [extension-field analysis](../docs/security-reduction.md) covers two proposed three-layer core profiles (`129.84` and `129.74` bits).
 
 ## Offline reproduction
 
-In `v0.7.0`, the default cubic `Fp3` quorum profile remains unchanged from `v0.5.1`, while quartic (`Fp4`) field arithmetic, domain-separated `K384` transcripts (`0x0f`), and generalized FRI/blinding are shared with the root workspace crates (`crates/pq-field`, `crates/pq-hash`, `crates/stark-core`). The parallel standalone `Fp4` verifier lives under `quorum/` (`codegen --fp4`; see [`docs/fp4-wire.md`](docs/fp4-wire.md)).
+In `v0.8.0`, the default cubic `Fp3` quorum profile remains unchanged from `v0.5.1`, while quartic (`Fp4`) field arithmetic, domain-separated `K384` transcripts (`0x0f`), and generalized FRI/blinding are shared with the root workspace crates (`crates/pq-field`, `crates/pq-hash`, `crates/stark-core`). The parallel standalone `Fp4` verifier lives under `quorum/` (`codegen --fp4`; see [`docs/fp4-wire.md`](docs/fp4-wire.md)).
 
 Run from the repository root with Rust 1.100.1, Foundry, Solidity 0.8.30 and cached dependencies. If the compiler is outside Foundry's cache, set `FOUNDRY_SOLC` to its absolute path. The Rust test verifies the committed proof without regenerating it.
 

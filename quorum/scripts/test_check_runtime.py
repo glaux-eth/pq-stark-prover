@@ -1105,6 +1105,38 @@ class RuntimeChecks(unittest.TestCase):
         self.examples()
         self.assert_accepted()
 
+    def single_l2_examples(self) -> str:
+        location = self.examples()
+        folder = Path(__file__).resolve().parents[1] / "examples" / "single-l2-erc8569"
+        for name in ("SingleL2Erc8569Adapter", "SafeSingleL2Signer"):
+            self.source(name, (folder / f"{name}.sol").read_text(encoding="utf-8"), "../examples/single-l2-erc8569")
+            self.write_artifact(name, bytes.fromhex("60205f835160208501875afa"), location + ";" * 9)
+        for fork in ("prague", "osaka"):
+            self.write_build(fork)
+        return location
+
+    def test_single_l2_requires_both_wrappers(self) -> None:
+        self.single_l2_examples()
+        self.assert_accepted()
+        for fork in ("prague", "osaka"):
+            self.artifact_path("SafeSingleL2Signer", fork).unlink()
+        self.assert_rejected("missing Single L2 example runtimes")
+
+    def test_single_l2_requires_pinned_arguments(self) -> None:
+        self.single_l2_examples()
+        for name, field in (("SingleL2Erc8569Adapter", "PROOF_VERIFIER"),
+                            ("SafeSingleL2Signer", "QUORUM_VERIFIER_CODE_HASH")):
+            path = self.contracts.parent / "examples" / "single-l2-erc8569" / f"{name}.sol"
+            original = path.read_text(encoding="utf-8")
+            path.write_text(original.replace(f"immutable {field};", f"{field};"), encoding="utf-8")
+            self.assert_rejected(f"{field} must be a contract-level immutable")
+            path.write_text(original, encoding="utf-8")
+
+    def test_single_l2_rejects_extra_staticcall(self) -> None:
+        location = self.single_l2_examples()
+        self.write_artifact("SingleL2Erc8569Adapter", bytes.fromhex("875afa875afa"), location + ";" * 5)
+        self.assert_rejected("expected one STATICCALL")
+
     def test_repository_sources_pin_the_compiler(self) -> None:
         # Floating pragmas let a deployment compile examples with an unchecked solc.
         quorum = Path(__file__).resolve().parents[1]
