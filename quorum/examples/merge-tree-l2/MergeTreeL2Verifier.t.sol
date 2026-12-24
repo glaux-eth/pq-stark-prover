@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-import {MergeTreeL2Verifier as Verifier} from "./MergeTreeL2Verifier.sol";
+import {MergeTreeL2Verifier as Verifier, MergeTreeL2VerifierCore as VerifierCore} from "./MergeTreeL2Verifier.sol";
+
+contract MergeTreeL2SmokeHarness is VerifierCore {
+    constructor(address evaluator, bytes memory vk) VerifierCore(evaluator, vk) {
+        if (BITS != 16) revert InvalidKey();
+    }
+}
 
 interface Vm {
     function getCode(string calldata artifact) external view returns (bytes memory);
@@ -22,10 +28,10 @@ contract MergeTreeL2VerifierTest {
     bytes32 private constant SMOKE_INPUT = 0x06442f7a75b227981d088bbf17fa23834025e30f94a8672a77c55ae82fd453a2;
     bytes32 private constant COMPACT_INPUT = 0x20f5c241d4d31db94371cb37aef4a4692d33ca05c35f253565592a6b43a081ee;
     address private air;
-    Verifier private verifier;
+    VerifierCore private verifier;
 
-    function deploy(string memory name, bytes memory args) private returns (address result) {
-        bytes memory init = bytes.concat(vm.getCode(string.concat(name, ".sol:", name)), args);
+    function deploy(string memory artifact, bytes memory args) private returns (address result) {
+        bytes memory init = bytes.concat(vm.getCode(artifact), args);
         assembly ("memory-safe") { result := create(0, add(init, 32), mload(init)) }
         require(result != address(0), "deployment");
     }
@@ -39,12 +45,16 @@ contract MergeTreeL2VerifierTest {
     }
 
     function instance(bytes memory vk) private returns (Verifier) {
-        return Verifier(deploy("MergeTreeL2Verifier", abi.encode(air, vk)));
+        return Verifier(deploy("MergeTreeL2Verifier.sol:MergeTreeL2Verifier", abi.encode(air, vk)));
+    }
+
+    function smokeInstance(bytes memory vk) private returns (VerifierCore) {
+        return VerifierCore(deploy("MergeTreeL2Verifier.t.sol:MergeTreeL2SmokeHarness", abi.encode(air, vk)));
     }
 
     function setUp() public {
-        air = deploy("MergeTreeL2AirEval", "");
-        verifier = instance(key(K384));
+        air = deploy("MergeTreeL2AirEval.sol:MergeTreeL2AirEval", "");
+        verifier = smokeInstance(key(K384));
     }
 
     function hash(bytes memory p, bytes memory vk) private pure returns (bytes32) {
@@ -63,13 +73,16 @@ contract MergeTreeL2VerifierTest {
 
     function testSmoke320() public {
         measure(
-            instance(key(K320)), K320, SMOKE_INPUT, 0x1dba7e8bdb10998a25f7a0d2d650ccddcbc114873fe7a74fd2d979dcf171ea54
+            smokeInstance(key(K320)),
+            K320,
+            SMOKE_INPUT,
+            0x1dba7e8bdb10998a25f7a0d2d650ccddcbc114873fe7a74fd2d979dcf171ea54
         );
     }
 
     function testSmoke320DepthThree() public {
         measure(
-            instance(key(C64)),
+            smokeInstance(key(C64)),
             C64,
             0x6349d1e05f9598ec782b6bfd07fbe7c1faf2eca4821b3ffc2a5746fad624841b,
             0x66046899d5775b4521fe894777d761bed79604016e4b88fcbdb063649b0e5bda
@@ -85,7 +98,7 @@ contract MergeTreeL2VerifierTest {
         );
     }
 
-    function measure(Verifier target, string memory stem, bytes32 h, bytes32 expectedWire) private {
+    function measure(VerifierCore target, string memory stem, bytes32 h, bytes32 expectedWire) private {
         bytes memory p = wire(stem);
         require(keccak256(p) == expectedWire && hash(p, key(stem)) == h, "fixture");
         require(target.verifyMergeProof(h, p), "proof");
@@ -191,7 +204,7 @@ contract MergeTreeL2VerifierTest {
         uint256[5] memory offsets = [uint256(0), 3, 51, 99, 147];
         for (uint256 i; i < 5; ++i) {
             vk[offsets[i]] ^= 0x01;
-            require(!instance(vk).verifyMergeProof(hash(p, vk), p), "key swap");
+            require(!smokeInstance(vk).verifyMergeProof(hash(p, vk), p), "key swap");
             vk[offsets[i]] ^= 0x01;
         }
         require(!verifier.verifyMergeProof(hash(p, vk), wire(K320)), "digest swap");
@@ -233,32 +246,75 @@ contract MergeTreeL2VerifierTest {
         require(!target.verifyMergeProof(COMPACT_INPUT, p), "compact truncation");
     }
 
+    function testProductionRejectsSmokeKeys() public {
+        bytes memory vk320 = key(K320);
+        bytes memory vk384 = key(K384);
+        vm.expectRevert(Verifier.InsufficientSecurityBits.selector);
+        new Verifier(air, vk320);
+        vm.expectRevert(Verifier.InsufficientSecurityBits.selector);
+        new Verifier(air, vk384);
+    }
+
     function testMalformedKey() public {
-        bytes memory vk = key(K320);
+        bytes memory vk = key(COMPACT);
         for (uint256 i; i < 3; ++i) {
             bytes1 old = vk[i];
             vk[i] = 0;
-            vm.expectRevert(Verifier.InvalidKey.selector);
+            vm.expectRevert(VerifierCore.InvalidKey.selector);
             new Verifier(air, vk);
             vk[i] = old;
         }
-        vm.expectRevert(Verifier.InvalidKey.selector);
+        vm.expectRevert(VerifierCore.InvalidKey.selector);
         new Verifier(air, bytes.concat(vk, hex"00"));
+    }
+
+    function testNoncanonicalChildKeyLimbs() public {
+        bytes8 modulus = 0xffffffff00000001;
+        bytes memory vk = key(COMPACT);
+        for (uint256 start = vk.length - 96; start < vk.length; start += 8) {
+            for (uint256 j; j < 8; ++j) {
+                vk[start + j] = modulus[j];
+            }
+            vm.expectRevert(VerifierCore.InvalidKey.selector);
+            new Verifier(air, vk);
+            vk = key(COMPACT);
+        }
+    }
+
+    function testZeroKeyComponents() public {
+        bytes memory vk = key(COMPACT);
+        uint256[5] memory offsets = [uint256(3), 51, vk.length - 96, vk.length - 48, vk.length];
+        for (uint256 i; i < 4; ++i) {
+            for (uint256 j = offsets[i]; j < offsets[i + 1]; ++j) {
+                vk[j] = 0;
+            }
+            vm.expectRevert(VerifierCore.InvalidKey.selector);
+            new Verifier(air, vk);
+            vk = key(COMPACT);
+        }
+    }
+
+    function testOpaqueKeccakKeyComponents() public {
+        bytes memory vk = key(COMPACT);
+        for (uint256 i = 3; i < vk.length - 96; ++i) {
+            vk[i] = 0xff;
+        }
+        instance(vk);
     }
 
     function testCodeReplacementAndDelegation() public {
         bytes memory p = wire(K384);
-        bytes memory vk = key(K384);
-        bytes32 h = hash(p, vk);
+        bytes32 h = hash(p, key(K384));
+        bytes memory vk = key(COMPACT);
         address other = address(0x1234);
         vm.etch(other, air.code);
         vm.etch(air, hex"60015f5260205ff3");
         require(!verifier.verifyMergeProof(h, p));
-        vm.expectRevert(Verifier.InvalidHelper.selector);
+        vm.expectRevert(VerifierCore.InvalidHelper.selector);
         new Verifier(air, vk);
         vm.etch(air, abi.encodePacked(hex"ef0100", other));
         require(!verifier.verifyMergeProof(h, p));
-        vm.expectRevert(Verifier.InvalidHelper.selector);
+        vm.expectRevert(VerifierCore.InvalidHelper.selector);
         new Verifier(air, vk);
     }
 }

@@ -10,6 +10,10 @@ on:
       - 'crates/**'
       - 'contracts/**'
       - 'quorum/**'
+      - 'scripts/**'
+      - 'docs/pq-selection-dossier-schema.md'
+      - 'docs/pq-signature-comparison.md'
+      - 'docs/v1-testnet-deployment-guide.md'
       - '.github/workflows/quorum.yml'
   push:
     paths:
@@ -20,6 +24,10 @@ on:
       - 'crates/**'
       - 'contracts/**'
       - 'quorum/**'
+      - 'scripts/**'
+      - 'docs/pq-selection-dossier-schema.md'
+      - 'docs/pq-signature-comparison.md'
+      - 'docs/v1-testnet-deployment-guide.md'
       - '.github/workflows/quorum.yml'
   workflow_dispatch:
 
@@ -35,6 +43,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s quorum/scripts -p 'test_*.py' -v
+      - run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
+      - run: python3 quorum/scripts/check_v090_scheme_matrix.py --mode report
 
   rust:
     runs-on: ubuntu-latest
@@ -68,6 +78,8 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@b00af27efadbc7b4ca8b82abbd903b17cc874d2a # v1.9.0
         with:
           version: "1.7.1"
+      - name: Check direct leanXMSS Foundry fixture permissions
+        run: python3 -B -m unittest quorum/scripts/test_direct_lean_xmss_config.py
       - name: Cache the quorum compiler before the generator runs Forge offline
         run: |
           mkdir -p "$RUNNER_TEMP/compiler/src"
@@ -79,6 +91,7 @@ jobs:
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- generate --check
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --fp4 --out-dir quorum/target/generated
           cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --fp4 --check
+          cargo run --release --manifest-path quorum/Cargo.toml -p quorum-prover -- codegen --falcon512 --check
           diff -ru quorum/target/generated quorum/contracts/src/generated
       - name: Build both forks before running the bytecode parity test
         run: |
@@ -143,11 +156,67 @@ jobs:
           FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/merge-tree-l2-out-osaka --cache-path quorum/target/merge-tree-l2-cache-osaka -vv
       - run: |
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/direct-mldsa65 \
-            forge test --offline --out quorum/target/direct-mldsa65-out --cache-path quorum/target/direct-mldsa65-cache \
+            forge test --offline --isolate --out quorum/target/direct-mldsa65-out --cache-path quorum/target/direct-mldsa65-cache \
             --match-path 'quorum/examples/direct-mldsa65/*.t.sol' -vv
       - run: |
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/direct-mldsa65 \
-            forge test --offline --out quorum/target/direct-mldsa65-out-osaka --cache-path quorum/target/direct-mldsa65-cache-osaka \
+            forge test --offline --isolate --out quorum/target/direct-mldsa65-out-osaka --cache-path quorum/target/direct-mldsa65-cache-osaka \
             --match-path 'quorum/examples/direct-mldsa65/*.t.sol' -vv
+      - name: Test direct leanXMSS on both forks
+        env:
+          FOUNDRY_CONFIG: quorum/foundry.direct-lean-xmss.toml
+          FOUNDRY_TEST: quorum/examples/direct-lean-xmss
+        run: |
+          forge test --offline --isolate --out quorum/target/direct-lean-xmss-out --cache-path quorum/target/direct-lean-xmss-cache \
+            --match-path 'quorum/examples/direct-lean-xmss/*.t.sol' -vv
+          FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/direct-lean-xmss-out-osaka --cache-path quorum/target/direct-lean-xmss-cache-osaka \
+            --match-path 'quorum/examples/direct-lean-xmss/*.t.sol' -vv
+      - name: Test direct Falcon-512 on both forks
+        # Foundry accepts file permissions from a config file only. This one is
+        # quorum/foundry.toml plus read access to the known-answer vectors.
+        env:
+          FOUNDRY_CONFIG: quorum/foundry.direct-falcon512.toml
+          FOUNDRY_TEST: quorum/examples/direct-falcon512
+        run: |
+          forge test --offline --isolate --out quorum/target/direct-falcon512-out --cache-path quorum/target/direct-falcon512-cache \
+            --match-path 'quorum/examples/direct-falcon512/*.t.sol' -vv
+          FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/direct-falcon512-out-osaka --cache-path quorum/target/direct-falcon512-cache-osaka \
+            --match-path 'quorum/examples/direct-falcon512/*.t.sol' -vv
+      - name: Generate the Calendar-SHRINCS test fixtures
+        run: |
+          mkdir -p quorum/target
+          cargo run --release -p calendar-shrincs-bench --example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json
+      - name: Test direct Calendar-SHRINCS on Prague
+        working-directory: quorum/examples/direct-calendar-shrincs
+        run: forge test --root . --offline -vv
+      - name: Test direct Calendar-SHRINCS on Osaka
+        working-directory: quorum/examples/direct-calendar-shrincs
+        run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline -vv
+      - name: Verify the Falcon-512 C16 proof on both forks
+        env:
+          FOUNDRY_CONFIG: quorum/foundry.toml
+          FOUNDRY_SRC: quorum/examples/falcon512-stark-l2
+          FOUNDRY_TEST: quorum/examples/falcon512-stark-l2
+        run: |
+          forge test --offline --isolate --out quorum/target/falcon512-stark-l2-out --cache-path quorum/target/falcon512-stark-l2-cache -vv
+          FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/falcon512-stark-l2-out-osaka --cache-path quorum/target/falcon512-stark-l2-cache-osaka -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/lean-xmss-stark-l2 \
+            forge test --offline --out quorum/target/lean-xmss-stark-l2-out --cache-path quorum/target/lean-xmss-stark-l2-cache \
+            --match-path 'quorum/examples/lean-xmss-stark-l2/*.t.sol' -vv
+      - run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/lean-xmss-stark-l2 \
+            forge test --offline --out quorum/target/lean-xmss-stark-l2-out-osaka --cache-path quorum/target/lean-xmss-stark-l2-cache-osaka \
+            --match-path 'quorum/examples/lean-xmss-stark-l2/*.t.sol' -vv
+      - name: Test Calendar-SHRINCS L2 verifier on Prague
+        run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
+            forge test --offline --out quorum/target/calendar-shrincs-stark-l2-out --cache-path quorum/target/calendar-shrincs-stark-l2-cache \
+            --match-path 'quorum/examples/calendar-shrincs-stark-l2/*.t.sol' -vv
+      - name: Test Calendar-SHRINCS L2 verifier on Osaka
+        run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
+            forge test --offline --out quorum/target/calendar-shrincs-stark-l2-out-osaka --cache-path quorum/target/calendar-shrincs-stark-l2-cache-osaka \
+            --match-path 'quorum/examples/calendar-shrincs-stark-l2/*.t.sol' -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
-        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2 direct-mldsa65
+        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 calendar-shrincs-stark-l2 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2 direct-mldsa65 direct-falcon512 direct-calendar-shrincs falcon512-stark-l2 lean-xmss-stark-l2 direct-lean-xmss

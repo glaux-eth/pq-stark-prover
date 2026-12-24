@@ -15,6 +15,15 @@ stark-core = { path = "../../../crates/stark-core", features = ["std"] }
 slh-air = { path = "../../../crates/slh-air" }
 slh-dsa = { path = "../../../crates/slh-dsa" }
 quorum-air = { path = "../quorum-air" }
+falcon-512-recursion = { path = "../../../crates/falcon-512-recursion" }
+
+[dev-dependencies]
+falcon-512 = { path = "../../../crates/falcon-512" }
+falcon-512-recursion = { path = "../../../crates/falcon-512-recursion", features = ["fixtures"] }
 
 [features]
-fixtures = ["quorum-zk/fixtures", "quorum-air/fixtures"]
+fixtures = ["quorum-zk/fixtures", "quorum-air/fixtures", "falcon-512-recursion/fixtures"]
+
+[[example]]
+name = "falcon512_c16"
+required-features = ["fixtures"]

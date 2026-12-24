@@ -94,10 +94,14 @@ fn wrap_for<const M: usize>(
     Ok(wire)
 }
 
-/// Sum row bytes and worst-case missing siblings for each of the six trees.
 pub fn max_wire_size(action: &ActionPreimage) -> usize {
+    super::PREFIX_BYTES + action.as_bytes().len() + max_proof_size()
+}
+
+/// Sum row bytes and worst-case missing siblings for each of the six trees.
+pub(super) fn max_proof_size() -> usize {
     let key = key();
-    let mut total = super::PREFIX_BYTES + action.as_bytes().len() + HEADER_BYTES;
+    let mut total = HEADER_BYTES;
     let mut size = key.n * key.params.blowup;
     for (tree, width) in [
         SingleStatementL2::MAIN_COLS,

@@ -12,7 +12,7 @@ The Mainnet FIPS 205 `SLH-DSA-SHA2-128s` 128-signature proof profile has **101.4
 
 The batch verifier rechecks both evaluator runtime code hashes (`codehash`) on every proof verification. Two independent Keccak-256 implementations cross-check all **104 cases** in the header-negative corpus, including four controls. [Verifier source](contracts/src/SlhRecursiveBatchVerifier.sol) · [Header corpus cross-check](vectors/slh/header-negatives/cross_check.py)
 
-**`v0.8.0` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
+**`v0.9.0` · Unaudited research software for testing only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
 
 [Verify Mainnet](#verify-mainnet) · [Try FIPS 205 offline](#try-it) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
 
@@ -58,7 +58,7 @@ See the deployment records and replay commands for the signed transaction size a
 
 Each member generates an independent key and signs the same action digest. A coordinator combines the approvals into one proof. The [four-layer STARK](quorum/README.md#four-layer-recursive-stark) checks each signature, verifies roster membership and counts each signer once. A `t-of-N` policy counts signers or sums their weights. No distributed key generation (DKG) is required.
 
-Rust and Foundry verified the same blinded two-approval proof at capacity 16 under program ID `keccak256("glaux.quorum.stark.zk.v1")`. The Foundry controller test executed the action, rejected replay and checked rollback on target failure. Gas matched on Prague and Osaka. [Quorum tests and reproduction](quorum/README.md#offline-reproduction)
+Rust and Foundry verified the same blinded two-approval proof at capacity 16 under program ID `keccak256("glaux.quorum.stark.zk.v1")`. The Foundry controller test executed the action, rejected replay and checked rollback on target failure. The table uses the historical `v0.5.1` gas baseline for the break-even calculations below. See the quorum README for the current controller measurements. [Quorum gas](quorum/README.md#proof-and-transaction-size) · [Quorum tests and reproduction](quorum/README.md#offline-reproduction)
 
 | Operation | Gas | Basis |
 | --- | ---: | --- |
@@ -77,7 +77,7 @@ The model compares the 4,915,856 gas worst case with raw SLH-DSA transactions co
 | `9-of-12` (measured Safe 1.5.0) | 8,863,653 | 5,364,514 | 1.65× | Local 9-approval proof (`safe-9of12.bin`) including Safe 1.5.0 proxy overhead (estimated `5,349,394` gas with the actual calldata byte mix) |
 | `100-of-100` (modeled controller) | 98,272,700 | 4,915,856 | 19.9910× | Extrapolated from the 2-approval `C = 16` fixture; raw tx exceeds both gas and 128 KiB limits |
 
-The two modeled controller rows extrapolate the measured two-approval `C = 16` controller fixture across thresholds, whereas the Safe 1.5.0 row measures a real local nine-approval proof (`safe-9of12.bin`) including full Safe 1.5.0 proxy overhead (the modeled raw figure excludes keys, ABI encoding, and Safe overhead; the nine-approval controller proof is still pending). **Anonymity limit:** when only one signing set can meet the policy, as with unanimity (`t = N`, such as `100-of-100`) or sufficiently dominant signer weights, the proof provides zero signer-subset anonymity. [Council cost model](quorum/docs/security-council-profiles.md) · [Safe 9-of-12 measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
+The controller rows hold the two-approval `C = 16` fixture fixed across thresholds. The Safe 1.5.0 row uses a local nine-approval proof (`safe-9of12.bin`) and includes the Safe proxy overhead. The raw model excludes keys, ABI encoding and Safe overhead. A policy with only one qualifying signing set, such as unanimity (`t = N`), provides zero signer-subset anonymity. [Council cost model](quorum/docs/security-council-profiles.md) · [Safe 9-of-12 measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
 
 ```sh
 python3 -B quorum/scripts/bench_quorum_comparison.py \
@@ -97,7 +97,7 @@ python3 -B quorum/scripts/bench_quorum_comparison.py \
 
 These are modeled costs with all calldata bytes nonzero. They hold the capacity-16 fixture fixed, although `t > 16` needs a larger, unmeasured capacity. Without multiproof sibling sharing, the crossovers rise to 6 and 9 against raw SLH-DSA, and 20 and 19 against raw `leanSPHINCS` (Prague and 64 gas/B). FIPS 205 covers the member signatures; the STARK that aggregates them is not a NIST standard. Signer anonymity is an unaudited research candidate, and the coordinator still sees who signed. [Council cost model](quorum/docs/security-council-profiles.md#modeled-transactions)
 
-Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. CI also requires identical Prague and Osaka runtimes, EIP-170 size and no `CLZ` opcode for the `delegated-owner`, `safe-9of12`, `fp4-bench`, `fp4-erc8569`, `direct-slh`, `direct-leansphincs` and `merge-tree-l2` example builds, while `single-l2-erc8569` is checked by the main quorum runtime checker. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py) · [Example runtime check](quorum/scripts/check_example_runtime.py)
+Prague and Osaka produce byte-identical batch and quorum verifier runtimes. The six quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. CI also requires identical Prague and Osaka runtimes, EIP-170 size and no `CLZ` opcode for the `delegated-owner`, `safe-9of12`, `calendar-shrincs-stark-l2`, `fp4-bench`, `fp4-erc8569`, `direct-slh`, `direct-leansphincs`, `merge-tree-l2`, `direct-mldsa65`, `direct-falcon512`, `direct-calendar-shrincs`, `falcon512-stark-l2`, `lean-xmss-stark-l2` and `direct-lean-xmss` example builds, while `single-l2-erc8569`, `leansphincs-stark-l2` and `mldsa65-stark-l2` are checked by the main quorum runtime checker. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py) · [Example runtime check](quorum/scripts/check_example_runtime.py)
 
 The controller prevents replay and authorizes roster or policy changes through permissionless, STARK-proven `ROTATE_TAG` rotations with sequential rotation nonces and strictly increasing epochs. These replace the former `ROSTER_ADMIN`. The roster root is a 48-byte `[Fp; 6]` Poseidon2 digest. Its ~128-bit quantum BHT collision estimate covers the roster hash only. The prover streams `C = 128` proofs through resumable checkpoints. See [off-chain proving](quorum/README.md#off-chain-proving) for proving stages and checkpoints. [Controller](quorum/contracts/src/ZeroDkgQuorumController.sol) · [Quorum profile](quorum/PROFILE.md)
 
@@ -113,18 +113,42 @@ The controller prevents replay and authorizes roster or policy changes through p
 
 Alongside FIPS 205 `SLH-DSA-SHA2-128s`, `v0.6.0` adds [`DirectLeanSphincsQuorumErc8569Verifier`](quorum/examples/DirectLeanSphincsQuorumErc8569Verifier.sol) (direct `leanSPHINCS-160` ERC-8569 verification for `k <= 12`), the optional stateful [`balanced-fors`](crates/balanced-fors/) signer crate, zero-dependency [`ML-DSA-65`](crates/ml-dsa-65/) (FIPS 204, [benchmark](docs/ml-dsa-65-benchmark.md)) and integer-only [`Falcon-512`](crates/falcon-512/) ([benchmark](docs/falcon-512-benchmark.md)) verifier crates, and the `lean-sphincs-quorum` `SCHEME_ID = 0x02` L0-to-L1a bridge ([comparison](quorum/docs/leansphincs-stark-quorum.md)).
 
+### Added in `v0.9.0`
+
+`v0.9.0` extends the comparison to **six post-quantum signature schemes**. The unaudited direct Solidity and STARK L2 benchmarks are for local testing and testnets only. They report identical Prague and Osaka runtimes (`<= 24,576 B`, `0 CLZ`, `0` storage). All six L0 AIRs, all six direct Solidity suites (`SLH-DSA-SHA2-128s`, `leanSPHINCS-160`, `Falcon-512`, `ML-DSA-65`, `Calendar-SHRINCS`, `leanXMSS`), and all six STARK L2 verifiers are in-tree. `MergeTreeL2Verifier` rejects Smoke keys at construction and checks canonical Goldilocks child keys, and CI checks the `C16`–`C16384` `.vk` files. [Six-scheme comparison](docs/pq-signature-comparison.md)
+
+Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas (`tx`). `L2 Wire` is the proof payload alone, before ABI framing and the RLP envelope.
+
+| Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (Prague == Osaka) | L2 Wire (B) |
+| --- | --- | --- | --- | ---: |
+| `SLH-DSA-SHA2-128s` (`0x01`, FIPS 205) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` Johnson bits) | `171,545–172,105` |
+| `leanSPHINCS-160` (`0x02`, non-NIST) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` Johnson bits) | `138,483` |
+| `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, deliberately weak test keys) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` Johnson bits) | `171,536` |
+| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` Johnson bits, 4 distinct signers) | `138,911` |
+| `Calendar-SHRINCS` (`0x05`, non-NIST) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
+| `leanXMSS` (`0x06`, Poseidon2 `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` Johnson bits; `18.81 s` L0 for 16 distinct keys) | `198,760` |
+
+The five newer L2 profiles use `C16` fixtures. The historical Mainnet SLH-DSA batch used one key over 128 distinct operation hashes and occupied `105,842 B` as a signed transaction. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
+
+- **Transaction size.** The reported L2 transaction gas is below Osaka's `16.78M` cap. Each proof in the table by itself exceeds Geth's default `128 KiB` (`131,072 B`) limit for a signed transaction.
+- **Fixture provenance.** SLH-DSA Single-Statement L2 uses repeated inactive witnesses. LeanSPHINCS-160 uses one active approval and repeated inactive witnesses. Falcon-512 uses one Round-3 KAT approval with inactive padding. The Calendar-SHRINCS fixture uses two distinct signers, one per mode.
+- **`Calendar-SHRINCS` is experimental.** Its fast path (`0x01`) is stateful, and its fallback path (`0x02`) is a stateless `leanSPHINCS-160` signature.
+- **`leanXMSS` (`H = 32`) is stateful and has no stateless fallback.** Restoring a seed or backup on a second device, or rewinding a VM snapshot, replays epochs.
+- For both stateful paths, reusing a one-time leaf or epoch breaks unforgeability, and stateless on-chain verification cannot detect off-chain state rollback.
+- The `Calendar-SHRINCS` and `leanXMSS` direct figures are execution gas only; no transaction total was logged.
+
 ### Added in `v0.8.0`
 
 - [Single-statement L2 ERC-8569 adapter and Safe 1.5.0 signer](quorum/examples/single-l2-erc8569/README.md): Safe 1.5.0 `execTransaction` measures `9.38M–9.42M` EIP-7623 gas across C16–C128 (`7.36M–7.40M` below Osaka's cap). Its `171.5–172.1 KB` wire exceeds Geth's 128 KiB txpool limit, and the Safe benchmark rows use a fixture-digest test subclass.
 - [Streaming Merkle commitments in `quorum-zk`](quorum/docs/streaming-merkle-zk.md): L2 coset and FRI commitments stream through `StreamingMerkleTree`, reducing calculated Merkle digest array peaks by `99.95%–99.98%` across the four L2 profiles (excluding FFT buffers, coefficients and FRI field data).
-- [Merge Tree L2 wrap and Solidity verifier](quorum/docs/merge-tree-l2.md): two-contract verifier (`MergeTreeL2Verifier` and `MergeTreeL2AirEval`) with committed Compact K320 keys for `C16`–`C16384`. The measured Compact C16 K320 proof uses `12.01M` direct EIP-7623 gas (`734 gas/sig` amortized across `C16384` records; `217,649 B` wire exceeds 128 KiB; transparent merge over externally authenticated records).
+- [Merge Tree L2 wrap and Solidity verifier](quorum/docs/merge-tree-l2.md) uses two contracts and committed Compact K320 keys for `C16`–`C16384`. The measured Compact C16 proof uses `12.01M` direct EIP-7623 gas and `217,649 B` of wire. Dividing the C16 transaction cost across `16,384` externally authenticated records gives a modeled `734 gas/record`, rounded up.
 
 ### Added in `v0.7.0`
 
 - [`Fp4Compact128`](quorum/docs/wire-pack-l2-compact128.md): production-key quartic verifier with an execute wire of at most 128,225 B. A [Safe 1.5.0 `execTransaction` with it exceeds Osaka's per-transaction gas cap](quorum/examples/fp4-erc8569/README.md#measured-gas-and-wire-sizes).
 - [Single-statement L2](quorum/docs/single-statement-l2.md): two-contract quartic verifier at about 8.4M direct transaction gas. Its wire exceeds Geth's 128 KiB pool limit.
-- [`quorum-merge`](quorum/docs/merge-tree-scaling.md): transparent recursive merge tree prototype, with no Solidity verifier.
-- L0 AIRs for [`Falcon-512`](docs/falcon-512-l0-air.md) and [`ML-DSA-65`](docs/ml-dsa-65-l0-air.md), with no recursion or on-chain verification.
+- [`quorum-merge`](quorum/docs/merge-tree-scaling.md): transparent recursive merge tree prototype in Rust. The Solidity verifier arrived in `v0.8.0`.
+- L0 AIRs for [`Falcon-512`](docs/falcon-512-l0-air.md) and [`ML-DSA-65`](docs/ml-dsa-65-l0-air.md). Their recursive proofs and Solidity verifiers arrived in `v0.9.0`.
 - Experimental [`calendar-shrincs-bench`](crates/calendar-shrincs-bench/) and a [post-quantum signature comparison](docs/pq-signature-comparison.md).
 
 Numbers and limits are in the [changelog](CHANGELOG.md).
@@ -135,7 +159,7 @@ The [adapter](quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) advertises a sin
 
 The [worked council example](quorum/examples/safe-9of12/README.md) uses one contract owner. The roster commits to 12 members. The proof policy requires nine distinct approvals at capacity 16. Safe handles execution and the nonce.
 
-A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval proof. It costs an estimated **5,349,394 gas**, or **5,364,514 gas** with all calldata priced as nonzero and no refund (**1.65×** cheaper than the 8,863,653-gas modeled raw SLH-DSA call), on both Prague and Osaka. Separate tests exercise the two-approval weighted proof through the direct-digest signer. The nine-approval controller proof is still pending. [Safe measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
+A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval proof. It costs an estimated **5,349,394 gas**, or **5,364,514 gas** with all calldata priced as nonzero and no refund, on both Prague and Osaka. The modeled raw SLH-DSA call costs **1.65×** the worst-case Safe total (**8,863,653 gas**). Separate tests exercise the two-approval weighted proof through the direct-digest signer. [Safe measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
 
 ## Research / Spec-stage
 
@@ -149,7 +173,7 @@ For the separate 128-signature core batch profile, changing the field alone proj
 
 The [Rust verifier](lean-sphincs/README.md#verification-and-trace) supports Keccak-256 and SHAKE256 padding. The [L0 AIR](lean-sphincs/docs/lean-sphincs-air-spec.md) proves one signature verification. L1a aggregates four L0 proofs, and L1b groups 4, 16 or 32 L1a proofs for batches of 16, 64 or 128 signatures.
 
-The [scheme 2 bridge](quorum/docs/leansphincs-stark-quorum.md) checks native roster membership and weights. The [transparent C16 profile](quorum/docs/leansphincs-stark-l2.md) proves L0 through L2 for an ordered public signer set. Its Solidity verifier and ERC-8569 adapter require unanimity.
+The [full replay test](lean-sphincs/README.md#recursive-verification) proves and verifies L1a, then checks the L1b witness. The `lean-sphincs-quorum` crate adds a `SCHEME_ID = 0x02` L0-to-L1a quorum bridge ([comparative benchmark](quorum/docs/leansphincs-stark-quorum.md)); `v0.9.0` extends this with a [transparent C16 L2 profile](quorum/docs/leansphincs-stark-l2.md), Solidity verifier, and ERC-8569 adapter for an ordered unanimous public signer set (`9.98M` direct / `10.04M` ERC-8569 tx gas, `138,483 B` wire, above Geth's 128 KiB transaction-pool limit, `101.82` classical Johnson bits; see [6-scheme comparison](docs/pq-signature-comparison.md)).
 
 ### `quorum-zk` Blinding
 
@@ -164,8 +188,10 @@ The Rust primitives implement trace masks, salted Merkle leaves and FRI blinding
 | [`crates/ml-dsa-65/`](crates/ml-dsa-65/) · [`crates/falcon-512/`](crates/falcon-512/) | Zero-dependency pure-Rust FIPS 204 ML-DSA-65 and integer-only Falcon-512 verifiers and benchmarks |
 | [`crates/falcon-512-air/`](crates/falcon-512-air/) · [`crates/ml-dsa-65-air/`](crates/ml-dsa-65-air/) | Falcon-512 and ML-DSA-65 L0 STARK AIRs |
 | [`crates/calendar-shrincs-bench/`](crates/calendar-shrincs-bench/) | Experimental Calendar-SHRINCS verification benchmark |
+| [`crates/lean-xmss-poseidon/`](crates/lean-xmss-poseidon/) · [`crates/lean-xmss-air/`](crates/lean-xmss-air/) | Stateful Target-Sum XMSS (`H = 32`, Poseidon2-W12) reference crate and 256-row Goldilocks L0 STARK AIR |
+| [`crates/calendar-shrincs-air/`](crates/calendar-shrincs-air/) · [`crates/falcon-512-recursion/`](crates/falcon-512-recursion/) · [`crates/ml-dsa-65-recursion/`](crates/ml-dsa-65-recursion/) · [`crates/calendar-shrincs-recursion/`](crates/calendar-shrincs-recursion/) · [`crates/lean-xmss-recursion/`](crates/lean-xmss-recursion/) | Experimental Calendar-SHRINCS L0 AIR and `v0.9.0` L2 recursion crates across Falcon-512, ML-DSA-65, Calendar-SHRINCS, and leanXMSS |
 | [`contracts/`](contracts/) | Solidity batch verifiers, Foundry tests and gas checks |
-| [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs (`Fp3` controller and standalone `Fp4` verifiers), Safe/Zodiac and direct ERC-8569 signers |
+| [`quorum/`](quorum/) · [`quorum/examples/`](quorum/examples/) | Threshold proofs (`Fp3` controller, standalone `Fp4` verifiers), Safe/Zodiac, all six direct ERC-8569 suites (`direct-slh`, `direct-leansphincs`, `direct-falcon512`, `direct-mldsa65`, `direct-calendar-shrincs`, `direct-lean-xmss`), and all six STARK L2 suites (`single-l2-erc8569`, `leansphincs-stark-l2`, `falcon512-stark-l2`, `mldsa65-stark-l2`, `calendar-shrincs-stark-l2`, `lean-xmss-stark-l2`) |
 | [`quorum/crates/quorum-merge/`](quorum/crates/quorum-merge/) | Recursive merge tree prototype, in its own Cargo workspace |
 | [`lean-sphincs/`](lean-sphincs/) | Signature verification, Keccak proofs, recursion and `SCHEME_ID = 0x02` L0-to-L1a bridge |
 | [`fp4/`](fp4/) | Standalone `v0.5.0` quartic arithmetic, K384 benchmark and Johnson estimator |

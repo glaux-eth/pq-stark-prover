@@ -238,6 +238,11 @@ impl Program {
         let at_z = p.horner(r, &t.ood[..split]);
         let at_h = p.horner(r, &t.ood[split..]);
         let hz = p.scale(t.z, root(S::ROWS));
+        // Folding maps x to its power by the product of all arities.
+        let folded = S::OPENINGS[4..]
+            .iter()
+            .map(|&(len, _)| (len / E::LIMBS).ilog2() as usize)
+            .sum();
         for q in &t.queries {
             let main = p.packed(r, &q.main, fixed_start);
             let fixed = p.packed(r, &q.fixed, S::Child::PREP_COLS);
@@ -273,7 +278,7 @@ impl Program {
                 let ratio = p.binary(Mul, t.betas[j], f.inverse);
                 expected = p.fold(f.group.clone(), ratio);
             }
-            let point = p.pow2(q.x, (S::ROWS / (S::PARAMS.final_len - 1)).ilog2() as usize);
+            let point = p.pow2(q.x, folded);
             let final_value = p.horner(point, &t.poly);
             p.binary(Equal, expected, final_value);
         }

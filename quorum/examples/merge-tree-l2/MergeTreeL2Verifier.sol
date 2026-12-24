@@ -7,14 +7,14 @@ import {QuorumFp4K384 as Transcript} from "../../contracts/src/QuorumFp4Transcri
 import {MergeTreeL2Fri as Fri} from "./MergeTreeL2Fri.sol";
 import {MergeTreeL2AirEval} from "./MergeTreeL2AirEval.sol";
 
-/// One immutable deployment per trusted level and parameter set.
 /// The caller independently authenticates the records and expected public inputs.
-contract MergeTreeL2Verifier {
+abstract contract MergeTreeL2VerifierCore {
     error InvalidHelper();
     error InvalidKey();
 
     bytes32 public constant PROGRAM_ID = keccak256("glaux.quorum.merge.l2.v1");
     bytes32 private constant AIR_HASH = 0xd267275f7fa95793e208bec29daf1869db35aaa9e0c6894eae7a2980ec5335a7;
+    uint64 private constant P = 0xFFFFFFFF00000001;
     address public immutable AIR;
     uint8 public immutable DEPTH;
     uint8 public immutable BITS;
@@ -51,25 +51,40 @@ contract MergeTreeL2Verifier {
         bytes32 hi;
         uint128 lo;
         bytes32 fixedHash;
-        bytes32 a;
-        bytes32 b;
-        bytes32 c;
+        bool emptyFixedRoot;
         uint256 width = DIGEST;
         assembly ("memory-safe") {
             hi := mload(add(key, 35))
             lo := shr(128, mload(add(key, 67)))
-            fixedHash := keccak256(add(key, 83), width)
+            let fixedRoot := add(key, 83)
+            fixedHash := keccak256(fixedRoot, width)
+            emptyFixedRoot := iszero(or(mload(fixedRoot), shr(mul(sub(64, width), 8), mload(add(fixedRoot, 32)))))
+        }
+        if ((hi == 0 && lo == 0) || emptyFixedRoot) revert InvalidKey();
+        PREFIX_HI = hi;
+        PREFIX_LO = lo;
+        FIXED_HASH = fixedHash;
+        (CHILD0, CHILD1, CHILD2) = decodeChild(key, width);
+    }
+
+    // Both child digests are six big-endian Goldilocks limbs. The outer prefix
+    // and fixed root are opaque Keccak bytes.
+    function decodeChild(bytes memory key, uint256 width) private pure returns (bytes32 a, bytes32 b, bytes32 c) {
+        assembly ("memory-safe") {
             let child := add(add(key, 83), width)
             a := mload(child)
             b := mload(add(child, 32))
             c := mload(add(child, 64))
         }
-        PREFIX_HI = hi;
-        PREFIX_LO = lo;
-        FIXED_HASH = fixedHash;
-        CHILD0 = a;
-        CHILD1 = b;
-        CHILD2 = c;
+        if ((a == 0 && bytes16(b) == 0) || (uint128(uint256(b)) == 0 && c == 0)) revert InvalidKey();
+        if (!canonical(a) || !canonical(b) || !canonical(c)) revert InvalidKey();
+    }
+
+    function canonical(bytes32 word) private pure returns (bool) {
+        for (uint256 shift; shift < 256; shift += 64) {
+            if (uint64(uint256(word) >> shift) >= P) return false;
+        }
+        return true;
     }
 
     /// The hash must be supplied by the relying application from its expected
@@ -182,5 +197,16 @@ contract MergeTreeL2Verifier {
                 i := add(i, eq(ptr, end))
             }
         }
+    }
+}
+
+/// One immutable deployment per trusted level and parameter set.
+contract MergeTreeL2Verifier is MergeTreeL2VerifierCore {
+    error InsufficientSecurityBits();
+
+    constructor(address evaluator, bytes memory key) MergeTreeL2VerifierCore(evaluator, key) {
+        // The supported profiles meeting the 128-bit parameter floor are
+        // Compact (log2(domain) = 24) and Research (log2(domain) = 26).
+        if (BITS != 24 && BITS != 26) revert InsufficientSecurityBits();
     }
 }

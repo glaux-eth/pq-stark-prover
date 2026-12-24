@@ -1,0 +1,27 @@
+[profile.default]
+src = "quorum/contracts/src"
+test = "quorum/contracts/test"
+out = "quorum/out"
+cache_path = "quorum/cache"
+solc_version = "0.8.30"
+via_ir = false
+optimizer = true
+optimizer_runs = 10000
+bytecode_hash = "none"
+cbor_metadata = false
+evm_version = "prague"
+remappings = ["stark-lib/=quorum/target/solidity-deps/lib/", "stark-generated/=quorum/target/solidity-deps/generated/"]
+fs_permissions = [
+    { access = "read", path = "./quorum/out" },
+    { access = "read", path = "./quorum/out-osaka" },
+    { access = "read", path = "./quorum/vectors/quorum" },
+    { access = "read", path = "./quorum/examples/direct-slh/fixtures" },
+    { access = "read", path = "./quorum/examples/direct-leansphincs/fixtures" },
+    { access = "read", path = "./quorum/examples/direct-mldsa65/fixtures" },
+    { access = "read", path = "./quorum/examples/direct-lean-xmss/fixtures" },
+]
+
+[profile.osaka]
+evm_version = "osaka"
+out = "quorum/out-osaka"
+cache_path = "quorum/cache-osaka"

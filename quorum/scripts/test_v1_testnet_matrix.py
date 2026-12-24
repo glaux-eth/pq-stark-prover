@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -35,7 +36,7 @@ def evidence(regime="direct_1sig", chain=SEPOLIA, n=1, *, scheme=SLH, gas=1_004_
         "codeHash": "0x" + "cd" * 32,
         "codeBytes": 2_058,
         "selector": "0x12345678",
-        "successCheck": "reverts_on_failure",
+        "successCheck": "returns_true",
         "txType": 2,
         "calldataBytes": size,
         "zeroBytes": 0,
@@ -175,6 +176,10 @@ class EncodingTests(unittest.TestCase):
             (matrix.QUORUM_PROOF_SELECTOR, 4),
             (matrix.VERIFY_SELECTOR, 36),
             (matrix.ERC1271_SELECTOR, 4),
+            (matrix.L2_PROOF_SELECTOR, 36),
+            (matrix.L2_QUORUM_PROOF_SELECTOR, 36),
+            (matrix.MERGE_PROOF_SELECTOR, 4),
+            (matrix.BATCH_PROOF_SELECTOR, 4),
         ):
             payload = bytes.fromhex(sel[2:]) + b"\xaa" * 100
             mutated = matrix.mutate_calldata(payload, sel)
@@ -189,6 +194,12 @@ class EncodingTests(unittest.TestCase):
         payload = vp + heads + pk_tail
         mutated = matrix.mutate_calldata(payload, matrix.VERIFY_PURE_SELECTOR)
         self.assertEqual(mutated[164], 0x54)
+        # verify(bytes pk, bytes message, bytes sig): pk starts at 4 + 96 + 32 = 132
+        heads = (96).to_bytes(32, "big") + (160).to_bytes(32, "big") + (192).to_bytes(32, "big")
+        payload = bytes.fromhex(matrix.VERIFY_BYTES_SELECTOR[2:]) + heads + pk_tail
+        mutated = matrix.mutate_calldata(payload, matrix.VERIFY_BYTES_SELECTOR)
+        self.assertEqual(mutated[132], 0x54)
+        self.assertEqual(mutated[:132] + mutated[133:], payload[:132] + payload[133:])
         self.assertIsNone(matrix.mutate_calldata(b"\xde\xad\xbe\xef", "0xdeadbeef"))
 
     def test_eip7623_tokens(self):
@@ -207,6 +218,360 @@ class EncodingTests(unittest.TestCase):
             metrics["eip7623FloorGas"],
             bench.transaction(10, 1, zero_bytes=3)["eip7623_floor_gas"],
         )
+
+
+REPOSITORY = Path(__file__).resolve().parent.parent.parent
+EXAMPLES = "quorum/examples/"
+# Solidity declarations of the view verifiers a v1 receipt can call, with the
+# canonical signature each one must have.
+VIEW_VERIFIER_SOURCES = (
+    (EXAMPLES + "direct-falcon512/DirectFalcon512Verifier.sol", "verify", "verify(bytes,bytes,bytes)"),
+    (
+        EXAMPLES + "calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol",
+        "verifyProof",
+        "verifyProof(bytes32,bytes32,uint256,bytes)",
+    ),
+    (
+        EXAMPLES + "mldsa65-stark-l2/MlDsa65L2Verifier.sol",
+        "verifyProof",
+        "verifyProof(bytes32,bytes32,uint256,bytes)",
+    ),
+    (
+        EXAMPLES + "leansphincs-stark-l2/LeanSphincsL2Verifier.sol",
+        "verifyProof",
+        "verifyProof(bytes32,bytes32,uint256,bytes)",
+    ),
+    (
+        EXAMPLES + "lean-xmss-stark-l2/LeanXmssL2Verifier.sol",
+        "verifyQuorumProof",
+        "verifyQuorumProof(bytes32,bytes32,uint256,bytes)",
+    ),
+    (
+        EXAMPLES + "merge-tree-l2/MergeTreeL2Verifier.sol",
+        "verifyMergeProof",
+        "verifyMergeProof(bytes32,bytes)",
+    ),
+    (
+        EXAMPLES + "falcon512-stark-l2/Falcon512L2Verifier.sol",
+        "verifyQuorumProof",
+        "verifyQuorumProof(bytes32,uint256,bytes)",
+    ),
+    (
+        "quorum/contracts/src/QuorumRecursiveVerifier.sol",
+        "verifyQuorumProof",
+        "verifyQuorumProof(bytes32,uint256,bytes)",
+    ),
+    (EXAMPLES + "IQuorumVerifier.sol", "verifyQuorum", "verifyQuorum(bytes32,bytes32,uint256,bytes)"),
+    (EXAMPLES + "ISlhDsaVerifier.sol", "verifyPure", "verifyPure(bytes,bytes,bytes,bytes)"),
+    (EXAMPLES + "ILeanSphincsVerifier.sol", "verify", "verify(bytes,bytes32,bytes)"),
+    (EXAMPLES + "DirectCalendarShrincsVerifier.sol", "verify", "verify(bytes,bytes32,bytes)"),
+    ("contracts/src/IStarkBatchVerifier.sol", "verifyProof", "verifyProof(bytes32,bytes)"),
+)
+# Struct-taking entry points that revert on a rejected proof: file, struct, function.
+REVERTING_SOURCES = (
+    ("quorum/contracts/src/ZeroDkgQuorumController.sol", "Action", "execute"),
+    ("quorum/contracts/src/ZeroDkgQuorumController.sol", None, "cancelNonce"),
+    ("quorum/contracts/src/ZeroDkgQuorumController.sol", "Rotation", "rotateRoster"),
+    ("contracts/test/StarkBatchAggregatorSlh.sol", "BatchHeader", "submitBatch"),
+    ("contracts/test/StarkBatchAggregatorV2.sol", "BatchHeader", "submitBatch"),
+    ("contracts/test/StarkBatchAggregatorScheme3.sol", "BatchHeader", "submitBatch"),
+)
+
+
+def solidity_signatures(path, name, struct=None):
+    """Canonical signatures of every external declaration of `name` in a Solidity file."""
+    source = (REPOSITORY / path).read_text(encoding="utf-8")
+    types = {}
+    if struct is not None:
+        body = re.search(r"\bstruct\s+" + struct + r"\s*\{([^}]*)\}", source).group(1)
+        members = [member.split()[0] for member in body.split(";") if member.strip()]
+        types[struct] = "(" + ",".join(members) + ")"
+    found = set()
+    for arguments, tail in re.findall(
+        r"\bfunction\s+" + name + r"\s*\(([^)]*)\)([^{;]*)", source
+    ):
+        if "external" not in tail and "public" not in tail:
+            continue
+        kinds = [argument.split()[0] for argument in arguments.split(",") if argument.strip()]
+        found.add(f"{name}({','.join(types.get(kind, kind) for kind in kinds)})")
+    return found
+
+
+class SelectorTableTests(unittest.TestCase):
+    def test_every_view_verifier_in_the_tree_requires_returns_true(self):
+        for path, name, expected in VIEW_VERIFIER_SOURCES:
+            with self.subTest(path=path):
+                # Fails if the contract's signature drifts from the table.
+                self.assertEqual(solidity_signatures(path, name), {expected})
+                self.assertIn(expected, matrix.VIEW_SIGNATURES)
+                self.assertEqual(matrix.REQUIRED_CHECKS[matrix.selector(expected)], "returns_true")
+                self.assertNotIn(matrix.selector(expected), matrix.REVERTING_SELECTORS)
+
+    def test_reverting_allowlist_matches_the_solidity_sources(self):
+        derived = set()
+        for path, struct, name in REVERTING_SOURCES:
+            with self.subTest(path=path, name=name):
+                signatures = solidity_signatures(path, name, struct)
+                self.assertEqual(len(signatures), 1)
+                derived |= signatures
+        self.assertEqual(derived, set(matrix.REVERTING_SIGNATURES))
+        for signature in derived:
+            self.assertEqual(
+                matrix.REQUIRED_CHECKS[matrix.selector(signature)], "reverts_on_failure"
+            )
+        self.assertEqual(matrix.EXECUTE_SELECTOR, matrix.selector(matrix.REVERTING_SIGNATURES[0]))
+        self.assertTrue(matrix.REVERTING_SIGNATURES[0].startswith("execute("))
+
+    def test_table_is_complete_and_selectors_are_distinct(self):
+        signatures = (
+            *matrix.VIEW_SIGNATURES,
+            *matrix.REVERTING_SIGNATURES,
+            "isValidSignature(bytes32,bytes)",
+        )
+        selectors = {matrix.selector(signature) for signature in signatures}
+        self.assertEqual(len(selectors), len(signatures))
+        self.assertEqual(set(matrix.REQUIRED_CHECKS), selectors)
+        self.assertEqual(matrix.VIEW_SELECTORS & matrix.REVERTING_SELECTORS, frozenset())
+        # reverts_on_failure is reachable only through the allowlist.
+        reverting = {s for s, check in matrix.REQUIRED_CHECKS.items() if check == "reverts_on_failure"}
+        self.assertEqual(reverting, matrix.REVERTING_SELECTORS)
+        for name in (
+            "QUORUM_SELECTOR",
+            "QUORUM_PROOF_SELECTOR",
+            "L2_PROOF_SELECTOR",
+            "L2_QUORUM_PROOF_SELECTOR",
+            "MERGE_PROOF_SELECTOR",
+            "BATCH_PROOF_SELECTOR",
+            "VERIFY_PURE_SELECTOR",
+            "VERIFY_SELECTOR",
+            "VERIFY_BYTES_SELECTOR",
+        ):
+            self.assertIn(getattr(matrix, name), matrix.VIEW_SELECTORS, name)
+
+    def test_success_check_rules(self):
+        unknown = "0xdeadbeef"
+        self.assertNotIn(unknown, matrix.REQUIRED_CHECKS)
+        for function, check, accepted in (
+            (matrix.L2_PROOF_SELECTOR, "returns_true", True),
+            (matrix.L2_PROOF_SELECTOR, "reverts_on_failure", False),
+            (matrix.L2_PROOF_SELECTOR, "erc1271", False),
+            (matrix.L2_QUORUM_PROOF_SELECTOR, "reverts_on_failure", False),
+            (matrix.MERGE_PROOF_SELECTOR, "reverts_on_failure", False),
+            (matrix.VERIFY_BYTES_SELECTOR, "reverts_on_failure", False),
+            (matrix.BATCH_PROOF_SELECTOR, "reverts_on_failure", False),
+            (matrix.ERC1271_SELECTOR, "erc1271", True),
+            (matrix.ERC1271_SELECTOR, "returns_true", False),
+            (matrix.EXECUTE_SELECTOR, "reverts_on_failure", True),
+            (matrix.EXECUTE_SELECTOR, "returns_true", False),
+            (unknown, "returns_true", True),
+            (unknown, "erc1271", True),
+            (unknown, "reverts_on_failure", False),
+            ("0x", "reverts_on_failure", False),
+            ("0x", "returns_true", True),
+        ):
+            with self.subTest(function=function, check=check):
+                if accepted:
+                    matrix.check_success_check(function, check, "row")
+                else:
+                    with self.assertRaisesRegex(ValueError, "successCheck|allowlisted"):
+                        matrix.check_success_check(function, check, "row")
+
+
+class PolicyTests(unittest.TestCase):
+    """check_policy decodes the policy word by scheme and selector, and fails closed."""
+
+    def check(self, scheme, function, policy, regime, signers=None):
+        signers = matrix.REGIMES[regime] if signers is None else signers
+        # The three-argument verifyQuorumProof has one word before the policy, the rest two.
+        head = 1 if function == matrix.QUORUM_PROOF_SELECTOR else 2
+        data = bytes.fromhex(function[2:]) + b"\x11" * (32 * head) + policy + b"\x33" * 40
+        matrix.check_policy(scheme, function, data, regime, signers, "tx")
+
+    def rejects(self, pattern, *args, **kwargs):
+        with self.assertRaisesRegex(ValueError, pattern):
+            self.check(*args, **kwargs)
+
+    def test_calendar_shrincs_word_is_the_signer_count(self):
+        for function in (matrix.L2_PROOF_SELECTOR, matrix.QUORUM_SELECTOR):
+            self.check(CALENDAR, function, word(16), "stark_n16")
+            self.check(CALENDAR, function, word(2), "stark_n2")
+            self.rejects("policy signer count 2 does not match", CALENDAR, function, word(2), "stark_n16")
+            self.rejects("policy signer count 16 does not match", CALENDAR, function, word(16), "stark_n2")
+            for bad in (0, 17, 1 << 192, (1 << 255) | 16):
+                self.rejects("unknown policy format", CALENDAR, function, word(bad), "stark_n16")
+        # The L2 verifier itself takes no version-1 word. A generic adapter does.
+        self.rejects(
+            "unknown policy format", CALENDAR, matrix.L2_PROOF_SELECTOR, v1_policy(16), "stark_n16"
+        )
+        self.check(CALENDAR, matrix.QUORUM_SELECTOR, v1_policy(16), "stark_n16")
+        self.rejects(
+            "policy threshold 2", CALENDAR, matrix.QUORUM_SELECTOR, v1_policy(2), "stark_n16"
+        )
+
+    def test_leansphincs_count_is_the_low_192_bits(self):
+        for function in (matrix.L2_PROOF_SELECTOR, matrix.QUORUM_SELECTOR):
+            # The last prefix has the leading bytes of a capacity-16 version-1 word.
+            for prefix in (0, LEANSPHINCS_PREFIX, ((1 << 64) - 1) << 192, 0x01000710 << 224):
+                self.check(LEANSPHINCS, function, word(prefix | 16), "stark_n16")
+                self.check(LEANSPHINCS, function, word(prefix | 2), "stark_n2")
+                self.rejects(
+                    "policy signer count 2 does not match",
+                    LEANSPHINCS,
+                    function,
+                    word(prefix | 2),
+                    "stark_n16",
+                )
+                for bad in (0, 17, 1 << 191, 1 << 8):
+                    self.rejects(
+                        "unknown policy format", LEANSPHINCS, function, word(prefix | bad), "stark_n16"
+                    )
+
+    def test_mldsa_and_lean_xmss_use_the_capacity_16_version_1_word(self):
+        for scheme, function in (
+            (MLDSA, matrix.L2_PROOF_SELECTOR),
+            (LEANXMSS, matrix.L2_QUORUM_PROOF_SELECTOR),
+        ):
+            self.check(scheme, function, v1_policy(16), "stark_n16")
+            self.check(scheme, function, v1_policy(2), "stark_n2")
+            self.rejects("policy threshold 2", scheme, function, v1_policy(2), "stark_n16")
+            for name, policy in (
+                ("capacity 64", v1_policy(16, cap=64)),
+                ("version 2", v1_policy(16, version=2)),
+                ("zero epoch", v1_policy(16, epoch=0)),
+                ("compact count", word(16)),
+                ("zero", word(0)),
+            ):
+                with self.subTest(scheme=scheme, name=name):
+                    self.rejects("unknown policy format", scheme, function, policy, "stark_n16")
+        # Weighted policies do not commit to a signer count: ML-DSA rejects mode 1 with
+        # the weighted-policy error, while leanXMSS has no weighted mode at all.
+        self.rejects(
+            "weighted policy does not commit to a signer count",
+            MLDSA,
+            matrix.L2_PROOF_SELECTOR,
+            v1_policy(40, mode=1),
+            "stark_n16",
+        )
+        self.rejects(
+            "unknown policy format",
+            LEANXMSS,
+            matrix.L2_QUORUM_PROOF_SELECTOR,
+            v1_policy(40, mode=1),
+            "stark_n16",
+        )
+        # SLH-DSA and Falcon-512 also reject weighted policies and enforce threshold == signers.
+        for scheme in (SLH, "falcon-512"):
+            self.rejects(
+                "weighted policy does not commit to a signer count",
+                scheme,
+                matrix.QUORUM_PROOF_SELECTOR,
+                v1_policy(40, mode=1),
+                "stark_n16",
+            )
+            self.rejects(
+                "policy threshold 2 does not match the regime",
+                scheme,
+                matrix.QUORUM_PROOF_SELECTOR,
+                v1_policy(2, mode=0),
+                "stark_n16",
+            )
+
+    def test_l2_selector_with_another_scheme_or_a_direct_regime_is_rejected(self):
+        for scheme, function in (
+            (SLH, matrix.L2_PROOF_SELECTOR),
+            ("falcon-512", matrix.L2_PROOF_SELECTOR),
+            (LEANXMSS, matrix.L2_PROOF_SELECTOR),
+            (CALENDAR, matrix.L2_QUORUM_PROOF_SELECTOR),
+            (MLDSA, matrix.L2_QUORUM_PROOF_SELECTOR),
+        ):
+            for policy in (word(16), v1_policy(16)):
+                self.rejects("unknown policy format", scheme, function, policy, "stark_n16")
+        for scheme, function, policy in (
+            (CALENDAR, matrix.L2_PROOF_SELECTOR, word(1)),
+            (LEANSPHINCS, matrix.L2_PROOF_SELECTOR, word(1)),
+            (MLDSA, matrix.L2_PROOF_SELECTOR, v1_policy(1)),
+            (LEANXMSS, matrix.L2_QUORUM_PROOF_SELECTOR, v1_policy(1)),
+        ):
+            self.rejects("unknown policy format", scheme, function, policy, "direct_1sig")
+
+    def test_version_1_selectors_reject_every_other_format(self):
+        for function in (matrix.QUORUM_SELECTOR, matrix.QUORUM_PROOF_SELECTOR):
+            self.check(SLH, function, v1_policy(16), "stark_n16")
+            self.check(SLH, function, v1_policy(64, cap=64), "stark_n64")
+            self.check(SLH, function, v1_policy(1), "direct_1sig")
+            self.rejects("policy capacity 16", SLH, function, v1_policy(9, mode=1), "stark_n64")
+            self.rejects("policy threshold 2", SLH, function, v1_policy(2), "stark_n16")
+            self.rejects("policy threshold 1", SLH, function, v1_policy(1), "direct_2sig")
+            self.rejects("policy threshold 1", SLH, function, v1_policy(1, mode=1), "direct_1sig")
+            for regime in ("stark_n16", "direct_1sig"):
+                for policy in (
+                    word(0),
+                    word(16),
+                    v1_policy(16, version=2),
+                    v1_policy(16, version=0),
+                    v1_policy(16, epoch=0),
+                    v1_policy(16, depth=6),
+                    v1_policy(16, cap=32),
+                    v1_policy(16, reserved=1),
+                    v1_policy(16, low=1),
+                    v1_policy(16, mode=2),
+                    v1_policy(0),
+                ):
+                    self.rejects("unknown policy format", SLH, function, policy, regime)
+        # The three-argument verifyQuorumProof never takes a compact count.
+        for scheme, policy in ((CALENDAR, word(16)), (LEANSPHINCS, word(LEANSPHINCS_PREFIX | 16))):
+            self.rejects(
+                "unknown policy format", scheme, matrix.QUORUM_PROOF_SELECTOR, policy, "stark_n16"
+            )
+
+    def test_short_calldata_and_selectors_without_a_policy_word(self):
+        for function in matrix.POLICY_OFFSETS:
+            offset = matrix.POLICY_OFFSETS[function]
+            data = bytes.fromhex(function[2:]) + bytes(offset + 27)
+            with self.assertRaisesRegex(ValueError, "calldata too short for policy word"):
+                matrix.check_policy(SLH, function, data, "stark_n16", 16, "tx")
+        for function in (matrix.MERGE_PROOF_SELECTOR, matrix.EXECUTE_SELECTOR, "0xdeadbeef", "0x"):
+            matrix.check_policy(SLH, function, b"\x00" * 8, "stark_n16", 16, "tx")
+
+    def test_policy_offsets_follow_the_argument_order(self):
+        # (rosterRoot, actionDigest, policy, proof) and (statementHash, policy, proof).
+        self.assertEqual(
+            matrix.POLICY_OFFSETS,
+            {
+                matrix.QUORUM_SELECTOR: 4 + 2 * 32,
+                matrix.L2_PROOF_SELECTOR: 4 + 2 * 32,
+                matrix.L2_QUORUM_PROOF_SELECTOR: 4 + 2 * 32,
+                matrix.QUORUM_PROOF_SELECTOR: 4 + 32,
+            },
+        )
+
+
+class RedactionTests(unittest.TestCase):
+    URL = "https://user:PASSWORD1@rpc.invalid:8545/v2/SECRETKEY?apikey=QUERYKEY#FRAGMENT"
+
+    def test_every_part_of_the_rpc_url_is_removed(self):
+        text = (
+            "denied https://rpc.invalid:8545/v2/SECRETKEY?apikey=QUERYKEY and rpc.invalid, "
+            "key SECRETKEY, secretkey, QUERYKEY, PASSWORD1, FRAGMENT"
+        )
+        clean = matrix.redact_rpc_text(text, [self.URL])
+        self.assertTrue(clean.startswith("denied [url] and"))
+        for secret in ("SECRETKEY", "QUERYKEY", "PASSWORD1", "FRAGMENT", "rpc.invalid"):
+            self.assertNotIn(secret.lower(), clean.lower())
+
+    def test_text_is_redacted_before_it_is_capped(self):
+        # Capping first would cut the key and leave its first five characters.
+        text = "a" * (matrix.RPC_DETAIL_LIMIT - 5) + "SECRETKEY"
+        clean = matrix.redact_rpc_text(text, [self.URL])
+        self.assertEqual(len(clean), matrix.RPC_DETAIL_LIMIT)
+        self.assertNotIn("SECRE", clean)
+        self.assertLessEqual(len(matrix.redact_rpc_text("x" * 5_000, [self.URL])), 120)
+
+    def test_other_urls_and_control_characters(self):
+        clean = matrix.redact_rpc_text("see wss://other.invalid/OTHERKEY\nnext\x1b[0m", [self.URL])
+        self.assertNotIn("OTHERKEY", clean)
+        self.assertTrue(clean.isprintable())
+        self.assertEqual(matrix.redact_rpc_text("execution reverted", [self.URL]), "execution reverted")
 
 
 class BreakEvenTests(unittest.TestCase):
@@ -282,7 +647,18 @@ class ValidateTests(unittest.TestCase):
             ({"calldataTokens": 1}, "counts disagree"),
             ({"eip7623FloorGas": 1}, "eip7623FloorGas"),
             ({"l1FeeWei": 1}, "only valid on an L2"),
-            ({"selector": "0xcf61b5e4"}, "requires successCheck returns_true"),
+            (
+                {"selector": "0xcf61b5e4", "successCheck": "reverts_on_failure"},
+                "requires successCheck returns_true",
+            ),
+            ({"selector": "0xcf61b5e4", "successCheck": "erc1271"}, "requires successCheck returns_true"),
+            ({"selector": "0x1626ba7e"}, "requires successCheck erc1271"),
+            ({"successCheck": "reverts_on_failure"}, "not an allowlisted reverting entry point"),
+            (
+                {"selector": "0x", "successCheck": "reverts_on_failure"},
+                "not an allowlisted reverting entry point",
+            ),
+            ({"selector": matrix.EXECUTE_SELECTOR}, "requires successCheck reverts_on_failure"),
             ({"successCheck": "trust_me"}, "successCheck"),
             ({"privateKey": "x"}, "unknown fields"),
         ):
@@ -317,6 +693,8 @@ class ValidateTests(unittest.TestCase):
             ({"proverCommand": "--repeat"}, "--repeat"),
             ({"proverCommand": 'bench "--repeat"'}, "--repeat"),
             ({"proverCommand": "bench --repeat-witness"}, "--repeat"),
+            ({"proverCommand": "bench --repeat_witness 16"}, "--repeat"),
+            ({"proverCommand": "bench --repeat=16"}, "--repeat"),
             ({"fixture_mode": "repeated_witness"}, "require distinctKeys false"),
             ({"fixture_mode": "production"}, "fixture_mode"),
         ):
@@ -407,17 +785,47 @@ class Node:
         raise AssertionError(f"unexpected method {method}")
 
 
-def quorum_call(threshold, *, mode=0, cap=16):
+def v1_policy(threshold, *, mode=0, cap=16, version=1, depth=7, reserved=0, epoch=1, low=0):
+    """Version-1 policy word: version, mode, depth, capacity, reserved, threshold, epoch."""
+    return (
+        bytes((version, mode, depth, cap))
+        + reserved.to_bytes(4, "big")
+        + threshold.to_bytes(4, "big")
+        + epoch.to_bytes(8, "big")
+        + low.to_bytes(12, "big")
+    )
+
+
+def word(value):
+    return value.to_bytes(32, "big")
+
+
+def quorum_call(threshold, **fields):
     """verifyQuorum calldata whose policy word carries the given threshold."""
-    policy = bytes((1, mode, 7, cap)) + bytes(4) + threshold.to_bytes(4, "big") + bytes(20)
-    return QUORUM + b"\x11" * 32 + b"\x22" * 32 + policy + b"\x33" * 10
+    return QUORUM + b"\x11" * 32 + b"\x22" * 32 + v1_policy(threshold, **fields) + b"\x33" * 10
 
 
-def quorum_proof_call(threshold, *, mode=0, cap=16):
+def quorum_proof_call(threshold, **fields):
     """verifyQuorumProof calldata with a policy word at offset 36."""
     sel = bytes.fromhex(matrix.QUORUM_PROOF_SELECTOR[2:])
-    policy = bytes((1, mode, 7, cap)) + bytes(4) + threshold.to_bytes(4, "big") + bytes(20)
-    return sel + b"\x11" * 32 + policy + b"\x33" * 40
+    return sel + b"\x11" * 32 + v1_policy(threshold, **fields) + b"\x33" * 40
+
+
+def l2_call(function, policy):
+    """(rosterRoot, actionDigest, policy, proof) calldata for a 4-argument selector."""
+    return bytes.fromhex(function[2:]) + b"\x11" * 32 + b"\x22" * 32 + policy + b"\x33" * 40
+
+
+# A state-changing entry point that reverts on a rejected proof.
+EXECUTE = bytes.fromhex(matrix.EXECUTE_SELECTOR[2:])
+CALENDAR, LEANSPHINCS, MLDSA, LEANXMSS = (
+    "calendar-shrincs",
+    "leansphincs-160",
+    "ml-dsa-65",
+    "lean-xmss-poseidon2",
+)
+# The top 64 bits of a leanSPHINCS-160 L2 policy word are a message prefix, not a count.
+LEANSPHINCS_PREFIX = 0x0123456789ABCDEF << 192
 
 
 def plan_row(tx, chain, regime, check, **changes):
@@ -473,7 +881,7 @@ class CollectTests(CommandCase):
             "https://arb.invalid": self.arb,
         }
         self.direct = self.l1.add(quorum_call(1), 1_004_029, l1Fee="0x5")
-        stark = b"\xde\xad\xbe\xef" + bytes(30) + b"\x44" * 70
+        stark = EXECUTE + bytes(30) + b"\x44" * 70
         self.stark = self.base.add(stark, 4_915_856, l1Fee="0x2386f26fc10000", l1GasUsed="0x640")
         self.nitro = self.arb.add(stark, 5_000_000, gasUsedForL1="0x1f4")
         self.rows = [
@@ -515,10 +923,14 @@ class CollectTests(CommandCase):
         self.assertEqual((base["l1FeeWei"], base["l1GasUsed"]), (10**16, 1_600))
         self.assertEqual(arb["gasUsedForL1"], 500)
         self.assertNotIn("l1FeeWei", arb)
+        # 4 selector bytes, 30 zero bytes and 70 non-zero bytes.
+        zeros = 30 + EXECUTE.count(0)
+        tokens = zeros + 4 * (104 - zeros)
         self.assertEqual(
-            (base["calldataBytes"], base["zeroBytes"], base["calldataTokens"]), (104, 30, 326)
+            (base["calldataBytes"], base["zeroBytes"], base["calldataTokens"]), (104, zeros, tokens)
         )
-        self.assertEqual(base["eip7623FloorGas"], 24_260)
+        self.assertEqual(base["eip7623FloorGas"], 21_000 + 10 * tokens)
+        self.assertEqual(base["selector"], matrix.EXECUTE_SELECTOR)
         self.assertEqual(base["rlpBytes"], len(matrix.signed_transaction(self.base.txs[self.stark])))
         self.assertIs(base["exceeds128KiB"], False)
         self.assertEqual(l1["codeHash"], "0x" + matrix.keccak256(bytes.fromhex("60006000")).hex())
@@ -543,6 +955,145 @@ class CollectTests(CommandCase):
     def test_view_verifier_cannot_skip_the_return_check(self):
         self.rows[0]["successCheck"] = "reverts_on_failure"
         self.fails("requires successCheck returns_true")
+
+    def test_l2_view_verifiers_cannot_skip_the_return_check(self):
+        # Each of these returns false on a bad proof. Recorded as reverts_on_failure,
+        # a successful transaction that carried an invalid proof would pass unseen.
+        calls = {
+            "calendar verifyProof": (CALENDAR, l2_call(matrix.L2_PROOF_SELECTOR, word(16))),
+            "leanSPHINCS verifyProof": (
+                LEANSPHINCS,
+                l2_call(matrix.L2_PROOF_SELECTOR, word(LEANSPHINCS_PREFIX | 16)),
+            ),
+            "ML-DSA verifyProof": (MLDSA, l2_call(matrix.L2_PROOF_SELECTOR, v1_policy(16))),
+            "leanXMSS verifyQuorumProof": (
+                LEANXMSS,
+                l2_call(matrix.L2_QUORUM_PROOF_SELECTOR, v1_policy(16)),
+            ),
+            "merge verifyMergeProof": (
+                SLH,
+                bytes.fromhex(matrix.MERGE_PROOF_SELECTOR[2:]) + b"\x55" * 96,
+            ),
+            "batch verifyProof": (SLH, bytes.fromhex(matrix.BATCH_PROOF_SELECTOR[2:]) + b"\x55" * 96),
+            "Falcon verify": (
+                "falcon-512",
+                bytes.fromhex(matrix.VERIFY_BYTES_SELECTOR[2:]) + b"\x55" * 96,
+            ),
+        }
+        for name, (scheme, data) in calls.items():
+            with self.subTest(name=name):
+                tx = self.base.add(data, 4_915_856)
+                self.base.methods.clear()
+                self.rows[1] = plan_row(tx, BASE, "stark_n16", "reverts_on_failure", scheme=scheme)
+                self.fails("requires successCheck returns_true")
+                # With the required check the result comes from eth_call, so a
+                # verifier that returned false is caught.
+                self.rows[1]["successCheck"] = "returns_true"
+                self.base.call_result = "0x" + "00" * 32
+                self.fails("did not return success")
+                self.assertIn("eth_call", self.base.methods)
+                self.base.call_result = "0x" + "00" * 31 + "01"
+                self.invoke(*self.arguments())
+                self.out.unlink()
+                # An always-true stub fails the mutated-input call.
+                self.base.tautological = True
+                self.fails("tautological verifier")
+                self.base.tautological = False
+
+    def test_unknown_selector_cannot_claim_to_revert(self):
+        unknown = self.base.add(b"\xde\xad\xbe\xef" + bytes(30) + b"\x44" * 70, 4_915_856)
+        self.rows[1] = plan_row(unknown, BASE, "stark_n16", "reverts_on_failure")
+        self.fails("not an allowlisted reverting entry point")
+        self.assertNotIn("eth_call", self.base.methods)
+        # Calldata shorter than a selector is not an allowlisted entry point either.
+        short = self.base.add(b"\xde\xad", 4_915_856)
+        self.rows[1] = plan_row(short, BASE, "stark_n16", "reverts_on_failure")
+        self.fails("not an allowlisted reverting entry point")
+        # The same unknown call is accepted once its result is checked with eth_call.
+        self.rows[1] = plan_row(unknown, BASE, "stark_n16", "returns_true")
+        self.invoke(*self.arguments())
+        self.assertIn("eth_call", self.base.methods)
+
+    def test_allowlisted_entry_point_must_be_recorded_as_reverting(self):
+        self.rows[1]["successCheck"] = "returns_true"
+        self.fails("requires successCheck reverts_on_failure")
+
+    def test_l2_policy_word_must_match_the_regime(self):
+        # A two-signer proof cannot be recorded as a sixteen-signer row.
+        for name, scheme, function, two, sixteen in (
+            ("calendar", CALENDAR, matrix.L2_PROOF_SELECTOR, word(2), word(16)),
+            (
+                "leanSPHINCS",
+                LEANSPHINCS,
+                matrix.L2_PROOF_SELECTOR,
+                word(LEANSPHINCS_PREFIX | 2),
+                word(LEANSPHINCS_PREFIX | 16),
+            ),
+            ("ML-DSA", MLDSA, matrix.L2_PROOF_SELECTOR, v1_policy(2), v1_policy(16)),
+            ("leanXMSS", LEANXMSS, matrix.L2_QUORUM_PROOF_SELECTOR, v1_policy(2), v1_policy(16)),
+            ("calendar adapter", CALENDAR, matrix.QUORUM_SELECTOR, word(2), word(16)),
+            (
+                "leanSPHINCS adapter",
+                LEANSPHINCS,
+                matrix.QUORUM_SELECTOR,
+                word(LEANSPHINCS_PREFIX | 2),
+                word(LEANSPHINCS_PREFIX | 16),
+            ),
+        ):
+            with self.subTest(name=name):
+                tx = self.base.add(l2_call(function, two), 4_915_856)
+                self.rows[1] = plan_row(tx, BASE, "stark_n16", "returns_true", scheme=scheme)
+                self.fails("policy (signer count|threshold) 2 does not match the regime")
+                self.rows[1]["regime"] = "stark_n2"
+                self.invoke(*self.arguments())
+                self.out.unlink()
+                tx = self.base.add(l2_call(function, sixteen), 4_915_856)
+                self.rows[1] = plan_row(tx, BASE, "stark_n16", "returns_true", scheme=scheme)
+                self.invoke(*self.arguments())
+                self.out.unlink()
+
+    def test_stark_policy_word_in_an_unknown_format_is_rejected(self):
+        # Before the fix a STARK row whose word was not version 1 skipped the count check.
+        for name, data in (
+            ("version 2", quorum_proof_call(2, version=2)),
+            ("version 0", quorum_proof_call(2, version=0)),
+            ("zero word", bytes.fromhex(matrix.QUORUM_PROOF_SELECTOR[2:]) + bytes(104)),
+            ("verifyQuorum version 2", quorum_call(2, version=2)),
+            ("zero epoch", quorum_proof_call(16, epoch=0)),
+            ("bad depth", quorum_proof_call(16, depth=6)),
+            ("bad capacity", quorum_proof_call(16, cap=32)),
+            ("reserved bits", quorum_proof_call(16, reserved=1)),
+            ("low bits", quorum_proof_call(16, low=1)),
+            ("mode 2", quorum_proof_call(16, mode=2)),
+            ("zero threshold", quorum_proof_call(0, mode=1)),
+            ("compact count for a v1 scheme", l2_call(matrix.QUORUM_SELECTOR, word(16))),
+        ):
+            with self.subTest(name=name):
+                tx = self.base.add(data, 4_915_856)
+                self.rows[1] = plan_row(tx, BASE, "stark_n16", "returns_true")
+                self.fails("unknown policy format")
+
+    def test_rpc_error_text_does_not_leak_the_url(self):
+        # Gateways echo the request URL, or just the key, in quota and auth errors.
+        for message in (
+            "quota exceeded for https://l1.invalid/v2/SECRETKEY",
+            "quota exceeded for l1.invalid/v2/SECRETKEY",
+            "quota exceeded for key secretkey",
+            "quota exceeded, see wss://other.invalid/v3/OTHERSECRET",
+        ):
+            with self.subTest(message=message):
+                self.l1.mutated_error = {"code": -32005, "message": message}
+                output = self.reject(*self.arguments(), pattern="quota exceeded")
+                for secret in ("secretkey", "othersecret", "l1.invalid", "other.invalid"):
+                    self.assertNotIn(secret, output.lower())
+                self.assertFalse(self.out.exists())
+
+    def test_revert_is_detected_before_the_error_text_is_redacted(self):
+        # "revert" is part of this URL, so redaction removes it from the error text.
+        url = "https://l1.invalid/revert/SECRETKEY"
+        self.nodes = {url: self.l1, **{k: v for k, v in self.nodes.items() if v is not self.l1}}
+        self.l1.mutated_error = {"code": -32000, "message": "execution reverted"}
+        self.invoke(*self.arguments())
 
     def test_threshold_must_match_direct_regime(self):
         self.rows[0]["regime"] = "direct_2sig"
@@ -618,11 +1169,11 @@ class CollectTests(CommandCase):
         weighted_direct = self.l1.add(quorum_call(1, mode=1), 1_004_029)
         self.rows[0] = plan_row(weighted_direct, SEPOLIA, "direct_1sig", "returns_true")
         self.fails("policy threshold")
-        # STARK verifyQuorumProof: N=2 weighted C=16 passes stark_n2, fails stark_n64.
+        # STARK verifyQuorumProof: weighted policy is rejected even when capacity suffices,
+        # and fails capacity first when capacity < signers.
         n2_weighted = self.l1.add(quorum_proof_call(0xFFFFFFFF, mode=1, cap=16), 4_915_856)
         self.rows[0] = plan_row(n2_weighted, SEPOLIA, "stark_n2", "returns_true")
-        self.invoke(*self.arguments())
-        self.out.unlink()
+        self.fails("weighted policy does not commit to a signer count")
         self.rows[0] = plan_row(n2_weighted, SEPOLIA, "stark_n64", "returns_true")
         self.fails("policy capacity 16")
         # STARK verifyQuorumProof count mode: threshold=2 cannot pass as stark_n16.
@@ -667,7 +1218,7 @@ class CollectTests(CommandCase):
             "from": "0x" + "12" * 20,
             "to": TARGET,
             "value": "0x0",
-            "input": "0xdeadbeef" + "44" * 40,
+            "input": matrix.EXECUTE_SELECTOR + "44" * 40,
             "accessList": [],
             "yParity": None,
             "v": "0x1",
@@ -776,12 +1327,12 @@ class RenderTests(CommandCase):
         self.assertIn("no L2 Sepolia receipt is recorded", l2_only)
 
     def test_lean_xmss_end_to_end_and_merge_256plus(self):
-        xmss_direct = evidence("direct_1sig", SEPOLIA, n=21, scheme="lean-xmss-poseidon", gas=250_000, size=3_200)
+        xmss_direct = evidence("direct_1sig", SEPOLIA, n=21, scheme="lean-xmss-poseidon2", gas=250_000, size=3_200)
         xmss_merge = evidence(
-            "stark_merge_256plus", SEPOLIA, n=22, scheme="lean-xmss-poseidon", gas=6_000_000, size=100_000, signers=256
+            "stark_merge_256plus", SEPOLIA, n=22, scheme="lean-xmss-poseidon2", gas=6_000_000, size=100_000, signers=256
         )
         xmss_prover = {
-            "scheme": "lean-xmss-poseidon",
+            "scheme": "lean-xmss-poseidon2",
             "fixture_mode": "distinct_keys",
             "approvals": 256,
             "capacity": 256,
@@ -792,11 +1343,11 @@ class RenderTests(CommandCase):
             "hardware": "linux/x86_64",
         }
         report = matrix.render(manifest(xmss_direct, xmss_merge), prover(xmss_prover))
-        self.assertIn("`lean-xmss-poseidon` | `direct_1sig` | Ethereum Sepolia | 250,000", report)
-        self.assertIn("`lean-xmss-poseidon` | `stark_merge_256plus` | Ethereum Sepolia | 256 | 6,000,000", report)
+        self.assertIn("`lean-xmss-poseidon2` | `direct_1sig` | Ethereum Sepolia | 250,000", report)
+        self.assertIn("`lean-xmss-poseidon2` | `stark_merge_256plus` | Ethereum Sepolia | 256 | 6,000,000", report)
         table_c = section(report, "## Table C", "## Table D")
-        self.assertIn("| `lean-xmss-poseidon` | 256 | 256 | 12.50 |", table_c)
-        self.assertNotIn("| `lean-xmss-poseidon` | Merge 256+ |", table_c)
+        self.assertIn("| `lean-xmss-poseidon2` | 256 | 256 | 12.50 |", table_c)
+        self.assertNotIn("| `lean-xmss-poseidon2` | Merge 256+ |", table_c)
 
     def test_prover_metrics(self):
         run = {
@@ -854,6 +1405,9 @@ class RenderTests(CommandCase):
             (prover(base), "distinctKeys must be true"),
             (prover({**base, "distinct_keys": 1}), "distinct_keys must equal"),
             (prover({**base, "distinct_keys": 2, "command": "x --repeat"}), "--repeat"),
+            (prover({**base, "distinct_keys": 2, "command": "x --repeat|tee out"}), "--repeat"),
+            (prover({**base, "distinct_keys": 2, "command": "x --repeat;true"}), "--repeat"),
+            (prover({**base, "distinct_keys": 2, "command": "(x --repeat)"}), "--repeat"),
             (prover({**base, "distinct_keys": 2, "l0_prove_s": -1}), "non-negative"),
             (prover({**base, "distinct_keys": 2}, {**base, "distinct_keys": 2}), "duplicate"),
         ):

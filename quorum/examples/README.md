@@ -1,6 +1,6 @@
 # Quorum contract signatures
 
-**Unaudited research example. Do not use it to authorize real funds or upgrades.**
+**Unaudited research examples for local testing and testnets only.**
 
 Deploy the [six-contract verifier](../README.md#six-contract-star-verifier-and-controller),
 then deploy `ZeroDkgQuorumVerifierAdapter` with the hub address. Check the deployed
@@ -36,10 +36,15 @@ for a valid proof after the `validUntil` in its preimage has passed, so its call
 
 ## Choosing direct or STARK verification
 
-Three contracts implement `IQuorumVerifier`. The direct verifiers check individual signatures,
-up to four for [SLH-DSA-SHA2-128s](#direct-slh-dsa-sha2-128s-verifier) or twelve for
-[leanSPHINCS-160](#direct-leansphincs-160-verifier). `ZeroDkgQuorumVerifierAdapter` checks
-one STARK proof and supports larger quorums.
+Six direct suites verify individual signatures through `IQuorumVerifier`.
+[SLH-DSA-SHA2-128s](#direct-slh-dsa-sha2-128s-verifier) supports up to four signatures
+and [leanSPHINCS-160](#direct-leansphincs-160-verifier) supports up to twelve.
+The other in-tree suites cover [Falcon-512](direct-falcon512/README.md),
+[ML-DSA-65](direct-mldsa65/README.md), [Calendar-SHRINCS](direct-calendar-shrincs/README.md)
+and [leanXMSS](direct-lean-xmss/README.md).
+`ZeroDkgQuorumVerifierAdapter` checks one STARK proof for the cubic SLH-DSA quorum.
+The quartic profiles have their own adapters.
+[Six-scheme comparison](../../docs/pq-signature-comparison.md) · [Quartic adapters](../README.md#cryptographic-assumptions)
 
 ### Direct SLH-DSA-SHA2-128s verifier
 
@@ -63,8 +68,14 @@ head, proof length, proof header and padding. The estimate prices every calldata
 and covers a call to `verifyQuorum` itself. Consumer execution and signature-dependent gas vary.
 
 The [two-approval capacity-16 STARK controller fixture](../contracts/test/QuorumFullE2E.t.sol)
-measures 3,204,026 execution gas, including the target call. Pricing all 104,388 calldata bytes
-as nonzero and taking no refund gives 4,895,234 gas. The direct SLH-DSA contract caps the threshold at four.
+measures 3,204,345 execution gas on this tree, including verification (`3,090,127` gas) and the
+target call; pricing all 104,388 calldata bytes as nonzero with no refund gives 4,895,553 gas
+(`4,880,021` gas with the actual calldata byte mix and 2,800-gas refund). The top-level
+[README](../../README.md#zero-dkg-stark-quorum), [quorum README](../README.md#proof-and-transaction-size),
+and [comparison script](../scripts/bench_quorum_comparison.py) hold the earlier `v0.5.1` baseline
+fixed (`3,110,749` verify, `3,224,648` execute, `4,915,856` worst-case tx), before the
+−20,622-gas verifier Horner optimization and +319-gas `TargetHasNoCode()` check. The direct
+SLH-DSA contract caps the threshold at four.
 
 Deploy [`DirectSlhQuorumErc8569Verifier`](DirectSlhQuorumErc8569Verifier.sol) with the address of a
 stateless [`ISlhDsaVerifier`](ISlhDsaVerifier.sol) exposing

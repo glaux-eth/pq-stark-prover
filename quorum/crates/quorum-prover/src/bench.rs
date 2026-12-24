@@ -9,8 +9,17 @@
 //! distinct, so no signature can be repeated across slots. Real signer L0
 //! proving and padding-slot L0 proving are reported separately. Padding work
 //! stays inside `l1a_prove_total_ms` for backward compatibility.
+//!
+//! `--json` ends with two fields for external checks. Every digest is `0x`
+//! plus 64 lowercase hex digits.
+//! - `pubkey_digests`: SHA-256 of each active signer's raw 32-byte public key
+//!   (`PK.seed || PK.root`). Entry `i` is the signer proved in `l0-{i}.bin`.
+//!   L1a sorts approvals by `keyId`, so this is not the order inside groups.
+//! - `artifacts`: null without `--checkpoint-dir`. Otherwise the relative file
+//!   name, SHA-256 and byte length of the manifest and each layer's proofs.
 #![forbid(unsafe_code)]
 
+use crate::command::encode;
 use pq_hash::keccak256;
 use quorum_air::{
     Word,
@@ -20,7 +29,7 @@ use quorum_air::{
 };
 use quorum_prover::{
     ActionPreimage, Approval, Capacity, ParentStatement, ProveRequest, by_capacity,
-    checkpoint::Checkpoints,
+    checkpoint::{Artifact, Artifacts, Checkpoints, sha256},
     encode_quorum_proof, prove_streaming, verify, verify_quorum_proof,
     wire::{ACTION_TAG, PROGRAM_ID, statement_hash},
 };
@@ -106,6 +115,22 @@ pub(crate) fn check_distinct_signers<K: AsRef<[u8]>, S: AsRef<[u8]>>(
         return Err(format!("signatures {i} and {j} are identical"));
     }
     Ok(())
+}
+
+/// SHA-256 of each raw public key in slot order. Requires exactly one key per
+/// active approval and no repeated digest.
+fn pubkey_digests(public_keys: &[Word], active: u8) -> Result<Vec<Word>, String> {
+    if public_keys.len() != usize::from(active) {
+        return Err(format!(
+            "{} public keys for {active} active approvals",
+            public_keys.len()
+        ));
+    }
+    let digests: Vec<Word> = public_keys.iter().map(|k| sha256(k.as_slice())).collect();
+    if let Some((i, j)) = first_repeat(&digests) {
+        return Err(format!("public key digests {i} and {j} are identical"));
+    }
+    Ok(digests)
 }
 
 fn parse(args: &[OsString]) -> Result<Options, &'static str> {
@@ -232,6 +257,10 @@ struct Measurements {
     l0_padding_setup_ms: f64,
     l0_padding_prove_ms: f64,
     l0_padding_proved: usize,
+    /// One per active approval, in L0 slot order.
+    pubkey_digests: Vec<Word>,
+    /// Present only with --checkpoint-dir.
+    artifacts: Option<Artifacts>,
 }
 
 fn ms(duration: Duration) -> f64 {
@@ -299,6 +328,8 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         .zip(keys)
         .take(usize::from(opts.approvals))
         .collect();
+    let public_keys: Vec<Word> = signers.iter().map(|(m, _)| m.public_key).collect();
+    let pubkey_digests = pubkey_digests(&public_keys, opts.approvals)?;
     let mut l0_sign_total_ms = 0.0;
     // Distinct-key mode signs every approval before proving, even for slots a
     // checkpoint will resume, so the distinctness check always sees all N.
@@ -317,7 +348,6 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
                 sign_ms.push(ms(start.elapsed()));
             }
             l0_sign_total_ms = sign_ms.iter().sum::<f64>();
-            let public_keys: Vec<Word> = signers.iter().map(|(m, _)| m.public_key).collect();
             let raw: Vec<&[u8]> = signatures.iter().map(|s| s.0.as_slice()).collect();
             check_distinct_signers(&public_keys, &raw)
                 .map_err(|e| format!("distinct keys: {e}"))?;
@@ -411,7 +441,7 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
     let l1a_prove_total_ms = ms(times.l1a);
     let l1b_prove_ms = ms(times.l1b);
 
-    let (l2_wrap_prove_ms, wire_bytes, verify_ms) = if opts.skip_l2 {
+    let (l2_wrap_prove_ms, wire, verify_ms) = if opts.skip_l2 {
         let ((), ms) = timed("verify L1b (L2 skipped)", || verify(&certificate))?;
         (None, None, ms)
     } else {
@@ -423,8 +453,14 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         let ((), ms) = timed("verify L2 wire", || {
             verify_quorum_proof(hash, policy_word, &wire)
         })?;
-        (Some(wrap_ms), Some(wire.len()), ms)
+        (Some(wrap_ms), Some(wire), ms)
     };
+    // Written after verification and outside every timed stage.
+    let artifacts = checkpoints
+        .as_ref()
+        .map(|files| files.publish_proofs(&certificate.l1b.to_bytes(), wire.as_deref()))
+        .transpose()
+        .map_err(|e| format!("checkpoint: {e:?}"))?;
     Ok(Measurements {
         l0_preprocess_ms,
         l0_prove_total_ms,
@@ -433,13 +469,15 @@ fn measure(opts: &Options) -> Result<Measurements, String> {
         l1b_prove_ms,
         l2_wrap_prove_ms,
         verify_ms,
-        wire_bytes,
+        wire_bytes: wire.as_ref().map(Vec::len),
         l0_sign_total_ms,
         l0_real_prove_ms,
         l0_real_proved,
         l0_padding_setup_ms: ms(times.padding_l0_setup),
         l0_padding_prove_ms: ms(times.padding_l0),
         l0_padding_proved: times.padding_l0_proved,
+        pubkey_digests,
+        artifacts,
     })
 }
 
@@ -498,6 +536,32 @@ fn per_slot(total_ms: f64, proved: usize) -> Option<String> {
     (proved > 0).then(|| format!("{:.3}", total_ms / proved as f64))
 }
 
+fn json_list<T>(items: &[T], render: impl Fn(&T) -> String) -> String {
+    let items: Vec<_> = items.iter().map(render).collect();
+    format!("[{}]", items.join(","))
+}
+
+// File names come from fixed ASCII patterns, so they need no JSON escaping.
+fn artifact_json(artifact: &Artifact) -> String {
+    format!(
+        r#"{{"file":"{}","sha256":"{}","bytes":{}}}"#,
+        artifact.file,
+        encode(&artifact.sha256),
+        artifact.bytes
+    )
+}
+
+fn artifacts_json(artifacts: &Artifacts) -> String {
+    format!(
+        r#"{{"manifest":{},"l0":{},"l1a":{},"l1b":{},"l2":{}}}"#,
+        artifact_json(&artifacts.manifest),
+        json_list(&artifacts.l0, artifact_json),
+        json_list(&artifacts.l1a, artifact_json),
+        artifact_json(&artifacts.l1b),
+        nullable(artifacts.l2.as_ref().map(artifact_json))
+    )
+}
+
 impl Measurements {
     fn report(&self, opts: &Options, peak: Option<u64>, threads: Option<usize>) -> String {
         let capacity = opts.capacity as u8;
@@ -519,7 +583,8 @@ impl Measurements {
                     r#""distinct_keys":{},"padding_slots":{},"l0_sign_total_ms":{:.3},"#,
                     r#""l0_real_prove_ms":{:.3},"l0_real_proved":{},"l0_real_prove_per_slot_ms":{},"#,
                     r#""l0_padding_setup_ms":{:.3},"l0_padding_prove_ms":{:.3},"#,
-                    r#""l0_padding_proved":{},"l0_padding_prove_per_slot_ms":{}}}"#,
+                    r#""l0_padding_proved":{},"l0_padding_prove_per_slot_ms":{},"#,
+                    r#""pubkey_digests":{},"artifacts":{}}}"#,
                 ),
                 capacity,
                 opts.approvals,
@@ -549,6 +614,8 @@ impl Measurements {
                 self.l0_padding_prove_ms,
                 self.l0_padding_proved,
                 nullable(padding_per_slot),
+                json_list(&self.pubkey_digests, |d| format!("\"{}\"", encode(d))),
+                nullable(self.artifacts.as_ref().map(artifacts_json)),
             );
         }
         let l2 = match (self.l2_wrap_prove_ms, self.wire_bytes) {
@@ -767,7 +834,112 @@ mod tests {
             l0_padding_setup_ms: 0.5,
             l0_padding_prove_ms: 1.75,
             l0_padding_proved: 14,
+            pubkey_digests: vec![[0x0a; 32], [0xb0; 32]],
+            artifacts: None,
         }
+    }
+
+    #[test]
+    fn pubkey_digests_are_deterministic_ordered_and_unique() {
+        // SHA-256 of 32 zero bytes pins the hash and its input.
+        assert_eq!(
+            encode(&pubkey_digests(&[[0; 32]], 1).unwrap()[0]),
+            "0x66687aadf862bd776c8fc18b8e9f8e20089714856ee233b3902a591d0d5f2925"
+        );
+        for capacity in Capacity::ALL {
+            let n = capacity as u8;
+            let keys: Vec<Word> = (1..=n).map(|i| [i; 32]).collect();
+            let digests = pubkey_digests(&keys, n).unwrap();
+            assert_eq!(digests.len(), usize::from(n));
+            assert_eq!(first_repeat(&digests), None);
+            assert_eq!(pubkey_digests(&keys, n).unwrap(), digests);
+            let mut reversed = keys.clone();
+            reversed.reverse();
+            let mut expected = digests.clone();
+            expected.reverse();
+            assert_eq!(pubkey_digests(&reversed, n).unwrap(), expected);
+
+            let mut repeated = keys.clone();
+            repeated[9] = repeated[4];
+            assert_eq!(
+                pubkey_digests(&repeated, n),
+                Err("public key digests 4 and 9 are identical".into())
+            );
+            assert_eq!(
+                pubkey_digests(&keys[1..], n),
+                Err(format!("{} public keys for {n} active approvals", n - 1))
+            );
+        }
+    }
+
+    #[test]
+    fn json_lists_one_prefixed_lowercase_digest_per_distinct_key() {
+        let opts = options("--capacity 16 --distinct-keys 16 --json").unwrap();
+        let keys: Vec<Word> = (1..=16u8).map(|i| [i; 32]).collect();
+        let mut m = sample_measurements();
+        m.pubkey_digests = pubkey_digests(&keys, opts.approvals).unwrap();
+        let report = m.report(&opts, None, None);
+        let (_, rest) = report.split_once("\"pubkey_digests\":[").unwrap();
+        let (list, rest) = rest.split_once(']').unwrap();
+        assert_eq!(rest, ",\"artifacts\":null}");
+        let digests: Vec<&str> = list
+            .split(',')
+            .map(|item| {
+                item.strip_prefix("\"0x")
+                    .and_then(|d| d.strip_suffix('"'))
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(digests.len(), 16);
+        assert_eq!(first_repeat(&digests), None);
+        for digest in digests {
+            assert_eq!(digest.len(), 64);
+            assert!(
+                digest
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            );
+        }
+    }
+
+    #[test]
+    fn json_describes_every_artifact_and_nulls_a_skipped_l2() {
+        let opts = options("--capacity 16 --approvals 2 --json").unwrap();
+        let artifact = |file: &str, byte: u8, bytes: usize| Artifact {
+            file: file.into(),
+            sha256: [byte; 32],
+            bytes,
+        };
+        let mut artifacts = Artifacts {
+            manifest: artifact("manifest.bin", 0x01, 10),
+            l0: vec![
+                artifact("l0-0.bin", 0x02, 20),
+                artifact("l0-1.bin", 0x03, 30),
+            ],
+            l1a: vec![artifact("l1a-0.bin", 0x04, 40)],
+            l1b: artifact("l1b-proof.bin", 0x05, 50),
+            l2: Some(artifact("l2-proof.bin", 0xab, 103993)),
+        };
+        let [h1, h2, h3, h4, h5, hab] =
+            ["01", "02", "03", "04", "05", "ab"].map(|byte| byte.repeat(32));
+        let expected = format!(
+            "\"artifacts\":{{\
+             \"manifest\":{{\"file\":\"manifest.bin\",\"sha256\":\"0x{h1}\",\"bytes\":10}},\
+             \"l0\":[{{\"file\":\"l0-0.bin\",\"sha256\":\"0x{h2}\",\"bytes\":20}},\
+             {{\"file\":\"l0-1.bin\",\"sha256\":\"0x{h3}\",\"bytes\":30}}],\
+             \"l1a\":[{{\"file\":\"l1a-0.bin\",\"sha256\":\"0x{h4}\",\"bytes\":40}}],\
+             \"l1b\":{{\"file\":\"l1b-proof.bin\",\"sha256\":\"0x{h5}\",\"bytes\":50}},\
+             \"l2\":{{\"file\":\"l2-proof.bin\",\"sha256\":\"0x{hab}\",\"bytes\":103993}}}}}}"
+        );
+        let mut m = sample_measurements();
+        m.artifacts = Some(artifacts.clone());
+        let report = m.report(&opts, None, None);
+        assert!(report.ends_with(&expected), "{report}");
+
+        artifacts.l2 = None;
+        m.artifacts = Some(artifacts);
+        let report = m.report(&opts, None, None);
+        assert!(report.ends_with("\"bytes\":50},\"l2\":null}}"), "{report}");
     }
 
     #[test]
@@ -775,6 +947,7 @@ mod tests {
         let mut opts = options("--capacity 16 --approvals 2 --json --skip-l2").unwrap();
         let mut measurements = sample_measurements();
         let report = measurements.report(&opts, None, Some(8));
+        let [first, second] = ["0a", "b0"].map(|byte| byte.repeat(32));
         // The original 18 fields keep their names and order. New fields follow them.
         assert_eq!(
             report,
@@ -788,7 +961,8 @@ mod tests {
                  \"distinct_keys\":null,\"padding_slots\":14,\"l0_sign_total_ms\":1.000,\
                  \"l0_real_prove_ms\":4.000,\"l0_real_proved\":2,\"l0_real_prove_per_slot_ms\":2.000,\
                  \"l0_padding_setup_ms\":0.500,\"l0_padding_prove_ms\":1.750,\
-                 \"l0_padding_proved\":14,\"l0_padding_prove_per_slot_ms\":0.125}}"
+                 \"l0_padding_proved\":14,\"l0_padding_prove_per_slot_ms\":0.125,\
+                 \"pubkey_digests\":[\"0x{first}\",\"0x{second}\"],\"artifacts\":null}}"
             )
         );
         opts.skip_l2 = false;
@@ -814,7 +988,7 @@ mod tests {
         assert!(report.contains("\"capacity\":16,\"approvals\":9,\"roster_size\":12,"));
         assert!(report.contains("\"distinct_keys\":9,\"padding_slots\":7,"));
         assert!(report.contains("\"l0_real_prove_per_slot_ms\":null,"));
-        assert!(report.ends_with("\"l0_padding_prove_per_slot_ms\":null}"));
+        assert!(report.contains("\"l0_padding_prove_per_slot_ms\":null,\"pubkey_digests\""));
         let original = [
             "capacity",
             "approvals",

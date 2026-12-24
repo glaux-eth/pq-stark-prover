@@ -60,6 +60,14 @@ LEAN_EXAMPLES = {
     "LeanSphincsL2AirEval": LEAN_AIR_FILE,
     "LeanSphincsL2" + "Key": LEAN_AIR_FILE,
 }
+MLDSA_ADAPTER = "MlDsa65StarkErc8569Adapter"
+MLDSA_AIR_SOURCE = "MlDsa65L2AirEval.sol"
+MLDSA_EXAMPLES = {
+    MLDSA_ADAPTER: f"{MLDSA_ADAPTER}.sol",
+    "MlDsa65L2Verifier": "MlDsa65L2Verifier.sol",
+    "MlDsa65L2AirEval": MLDSA_AIR_SOURCE,
+    "MlDsa65L2Key": MLDSA_AIR_SOURCE,
+}
 SIGNER_SOURCE = "SafeQuorumErc1271Signer.sol"
 SINGLE_EXAMPLE = "single-l2-erc8569"
 SINGLE_WRAPPERS = {
@@ -313,8 +321,14 @@ def check_example(
 ) -> CallSite | None:
     """Allow only the exact example source/contract pairs, including compiler stubs."""
     lean = name in LEAN_EXAMPLES
+    mldsa = name in MLDSA_EXAMPLES
     single = name in SINGLE_WRAPPERS and source == examples / SINGLE_EXAMPLE / f"{name}.sol"
-    directory = examples / "leansphincs-stark-l2" if lean else examples
+    if lean:
+        directory = examples / "leansphincs-stark-l2"
+    elif mldsa:
+        directory = examples / "mldsa65-stark-l2"
+    else:
+        directory = examples
     if source != source.resolve() or (source.parent != directory and not single):
         raise ValueError(f"{name}: unexpected example path {source}")
     if EXAMPLE_INTERFACES.get(name) == source.name:
@@ -325,11 +339,15 @@ def check_example(
         if runtime != VERIFIER_CALL_STUB:
             raise ValueError(f"{name}: expected reverting library stub")
         return
-    if not single and (LEAN_EXAMPLES if lean else EXAMPLE_CONTRACTS).get(name) != source.name:
+    expected_map = LEAN_EXAMPLES if lean else (MLDSA_EXAMPLES if mldsa else EXAMPLE_CONTRACTS)
+    if not single and expected_map.get(name) != source.name:
         raise ValueError(f"{name}: unknown example contract in {source}")
 
-    if lean and name != LEAN_ADAPTER:
-        if not runtime or (name == "LeanSphincsL2Key" and runtime != VERIFIER_CALL_STUB):
+    if (lean and name != LEAN_ADAPTER) or (mldsa and name != MLDSA_ADAPTER):
+        stub_lib = ("LeanSphincsL2" + "Key") if lean else "MlDsa65L2Key"
+        air_call = "LeanSphincsL2AirEval(AIR).evaluate(" if lean else "MlDsa65L2AirEval(AIR).evaluate("
+        verifier_name = "LeanSphincsL2Verifier" if lean else "MlDsa65L2Verifier"
+        if not runtime or (name == stub_lib and runtime != VERIFIER_CALL_STUB):
             raise ValueError(f"{name}: missing runtime or invalid library stub")
         calls = []
         for pc, op, location in instructions(name, runtime, artifact["deployedBytecode"]["sourceMap"]):
@@ -337,10 +355,10 @@ def check_example(
                 raise ValueError(f"{name}: forbidden opcode 0x{op:02x} at {pc}")
             if op == 0xFA:
                 site = call_site(name, pc, op, location, sources)
-                if site.path != source or not site.expression.startswith("LeanSphincsL2AirEval(AIR).evaluate("):
+                if site.path != source or not site.expression.startswith(air_call):
                     raise ValueError(f"{name}: unexpected helper call at {pc}")
                 calls.append(site)
-        if len(calls) != int(name == "LeanSphincsL2Verifier"):
+        if len(calls) != int(name == verifier_name):
             raise ValueError(f"{name}: wrong number of helper calls")
         return
 
@@ -428,6 +446,31 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             and op == 0xFA and expression.startswith(("adapter.verifyQuorum(", "adapter.supportsInterface(",
                                                      "adapter.PROGRAM_ID(", "verifier.PROGRAM_ID("))):
         return
+    if (
+        name == "MlDsa65L2VerifierTest"
+        and site.path.name == "MlDsa65L2Verifier.t.sol"
+        and op == 0xFA
+        and expression.startswith((
+            "adapter.verifyQuorum(",
+            "adapter.supportsInterface(",
+            "adapter.PROGRAM_ID(",
+            "adapter.verifier(",
+            "adapter.verifierCodeHash(",
+            "verifier.PROGRAM_ID(",
+            "verifier.actionDigestFor(",
+            "verifier.AIR(",
+            "verifier.airCodeHash(",
+        ))
+    ):
+        return
+    # The statement harness inherits the verifier, including its pinned evaluator call.
+    if op == 0xFA and (
+        (name == "MlDsa65L2StatementHarness" and site.path.name == "MlDsa65L2Verifier.sol"
+         and expression.startswith("MlDsa65L2AirEval(AIR).evaluate("))
+        or (name == "MlDsa65L2StatementTest" and site.path.name == "MlDsa65L2Statement.t.sol"
+            and expression.startswith("harness.statementWords("))
+    ):
+        return
     if name == "Fp4FixtureVerifier" and site.path.name == "QuorumFp4RecursiveVerifier.sol" and op == 0xFA:
         prefixes = {f"{i}({t}).{m}(" for i, (t, m) in FP4_TARGETS.items()}
         if dispatch_prefix(expression, prefixes):
@@ -436,28 +479,28 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             and name in {"QuorumFp4VerifierTest", "QuorumFp4EvaluatorTest"}
             and expression.startswith(("IQuorumFp4WindowEval(windows).evaluate(", "binding.evaluate("))):
         return
-    if site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4VerifierTest" and op == 0xFA:
-        if expression.startswith((
-            "this.absorptions(", "probe.replay(", "production.verifyQuorumProof(",
-            "production.PROGRAM_ID(", "verifier.PROGRAM_ID(", "this.parseCapacity(", "cubic.verifyQuorumProof(",
-        )):
-            return
-    if site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4EvaluatorTest" and op == 0xFA:
-        if expression.startswith((
-            "this.checkEvaluators(", "Fp4FixtureTranscript(fixtureTranscript).run(",
-            "IQuorumFp4RecAirEval(rec).evaluate(", "IQuorumFp4FoldEval(fold).evaluate(",
-        )):
-            return
-    if site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4CanonicalTest" and op == 0xFA:
-        if expression.startswith("this.canonicalLeaf("):
-            return
-    if site.path.name == "QuorumVerifierWire.t.sol" and name == "QuorumControllerTest" and op == 0xF1:
-        if expression in {
-            "vm.deal(address(controller), 1)",
-            'controller.execute{gas: 320_000}(a, "", "")',
-            'controller.execute{gas: 550_000}(a, "", "")',
-        }:
-            return
+    if (site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4VerifierTest" and op == 0xFA
+            and expression.startswith((
+                "this.absorptions(", "probe.replay(", "production.verifyQuorumProof(",
+                "production.PROGRAM_ID(", "verifier.PROGRAM_ID(", "this.parseCapacity(", "cubic.verifyQuorumProof(",
+            ))):
+        return
+    if (site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4EvaluatorTest" and op == 0xFA
+            and expression.startswith((
+                "this.checkEvaluators(", "Fp4FixtureTranscript(fixtureTranscript).run(",
+                "IQuorumFp4RecAirEval(rec).evaluate(", "IQuorumFp4FoldEval(fold).evaluate(",
+            ))):
+        return
+    if (site.path.name == "QuorumFp4Verifier.t.sol" and name == "QuorumFp4CanonicalTest" and op == 0xFA
+            and expression.startswith("this.canonicalLeaf(")):
+        return
+    if (site.path.name == "QuorumVerifierWire.t.sol" and name == "QuorumControllerTest" and op == 0xF1
+            and expression in {
+                "vm.deal(address(controller), 1)",
+                'controller.execute{gas: 320_000}(a, "", "")',
+                'controller.execute{gas: 550_000}(a, "", "")',
+            }):
+        return
     if site.path.name == "SafeQuorumErc1271Signer.t.sol" and op == 0xFA:
         if name == "SafeQuorumErc1271SignerTest" and expression.startswith((
             "signer.isValidSignature(", "other.isValidSignature(", "owner.isValidSignature(",
@@ -1218,7 +1261,7 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
             raise ValueError(f"{owner.decode()}: expected to inherit {parent.decode()}")
         owner = parent
     body = contract_bodies(data)[owner]
-    adapter = source.name == ADAPTER_SOURCE or name in {"SingleL2Erc8569Adapter", LEAN_ADAPTER}
+    adapter = source.name == ADAPTER_SOURCE or name in {"SingleL2Erc8569Adapter", LEAN_ADAPTER, MLDSA_ADAPTER}
     method = b"verifyQuorum" if adapter else b"isValidSignature"
     header, start, end = example_function(data, body, method)
     # Each file has just one call, even when multiple artifacts share the signer method.
@@ -1236,7 +1279,9 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
         raise ValueError(f"{name}: expected VerifierCall.check with immutable verifier arguments")
 
     verifier_type = b"IQuorumProofVerifier" if adapter else b"IQuorumVerifier"
-    if name in SINGLE_WRAPPERS:
+    if name == MLDSA_ADAPTER:
+        verifier_type = b"MlDsa65L2Verifier"
+    elif name in SINGLE_WRAPPERS:
         verifier_type = b"address"
     elif name == LEAN_ADAPTER:
         verifier_type = b"LeanSphincsL2Verifier"
@@ -1347,6 +1392,8 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
     required = VERIFIERS | {CONTROLLER}
     if (examples / "leansphincs-stark-l2").is_dir():
         required.update(LEAN_EXAMPLES)
+    if (examples / "mldsa65-stark-l2").is_dir():
+        required.update(MLDSA_EXAMPLES)
     present = set()
     checked = {}
     example_calls = {"prague": [], "osaka": []}
@@ -1376,7 +1423,7 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
                 site = check_example(examples, source, name, runtime, built, fork_sources)
                 if site is not None:
                     example_calls[fork].append((name, source, site))
-            if name in LEAN_EXAMPLES:
+            if name in LEAN_EXAMPLES or name in MLDSA_EXAMPLES:
                 present.add(name)
             continue
         if not runtime:
@@ -1411,9 +1458,9 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
 
     if missing := required - present:
         raise ValueError(f"missing non-empty production runtimes: {', '.join(sorted(missing))}")
-    if (examples / SINGLE_EXAMPLE).is_dir():
-        if missing := SINGLE_WRAPPERS.keys() - {name for name, _, _ in example_calls["prague"]}:
-            raise ValueError(f"missing Single L2 example runtimes: {', '.join(sorted(missing))}")
+    if ((examples / SINGLE_EXAMPLE).is_dir()
+            and (missing := SINGLE_WRAPPERS.keys() - {name for name, _, _ in example_calls["prague"]})):
+        raise ValueError(f"missing Single L2 example runtimes: {', '.join(sorted(missing))}")
     root = contracts_dir.parent if contracts_dir.parts[-2:] == ("quorum", "contracts") else contracts_dir
     all_paths.update(solidity_paths(root))
     trees = {

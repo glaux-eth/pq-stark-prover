@@ -37,6 +37,13 @@ fn profile<E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     if E::LIMBS == 4 && n == 16384 && p == Layer::SingleStatementL2.params_ext::<E>() {
         return Ok(Layer::SingleStatementL2);
     }
+    if E::LIMBS == 4 {
+        for layer in [Layer::FalconL0, Layer::FalconL1a] {
+            if n == layer.degree_ext::<E>().n() && p == layer.params_ext::<E>() {
+                return Ok(layer);
+            }
+        }
+    }
     let layer = [
         Layer::L0,
         Layer::L1a,

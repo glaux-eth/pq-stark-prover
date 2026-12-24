@@ -25,22 +25,94 @@ class ExampleRuntimeChecks(unittest.TestCase):
         (self.examples / "demo" / "Demo.sol").write_text("")
         (self.examples / "demo" / "Demo.t.sol").write_text("")
 
-    def write(self, fork: str, source: str, name: str, runtime: str, mapping: str | None = None) -> None:
+    def write(
+        self,
+        fork: str,
+        source: str,
+        name: str,
+        runtime: str,
+        mapping: str | None = None,
+        *,
+        example: str = "demo",
+        metadata: dict | None = None,
+        source_id: int | None = None,
+    ) -> None:
         suffix = "-out" if fork == "prague" else "-out-osaka"
-        path = self.target / f"demo{suffix}" / source / f"{name}.json"
+        path = self.target / f"{example}{suffix}" / source / f"{name}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         deployed = {"object": "0x" + runtime}
         if mapping is not None:
             deployed["sourceMap"] = mapping
-        path.write_text(json.dumps({"deployedBytecode": deployed}))
+        payload: dict = {"deployedBytecode": deployed}
+        if metadata is not None:
+            payload["metadata"] = metadata
+        if source_id is not None:
+            payload["id"] = source_id
+        path.write_text(json.dumps(payload))
 
-    def both(self, source: str, name: str, runtime: str, mapping: str | None = None) -> None:
+    def both(
+        self,
+        source: str,
+        name: str,
+        runtime: str,
+        mapping: str | None = None,
+        *,
+        example: str = "demo",
+        source_id: int | None = None,
+        via_ir: bool | None = False,
+        include_metadata: bool = False,
+    ) -> None:
         for fork in ("prague", "osaka"):
-            self.write(fork, source, name, runtime, mapping)
+            metadata = None
+            if include_metadata:
+                settings: dict = {"evmVersion": fork}
+                if via_ir is not None:
+                    settings["viaIR"] = via_ir
+                metadata = {"settings": settings}
+            self.write(
+                fork, source, name, runtime, mapping,
+                example=example, metadata=metadata, source_id=source_id,
+            )
 
-    def check(self, example: str = "demo") -> int:
+    def write_hardened(
+        self,
+        example: str,
+        source: str,
+        name: str,
+        runtime: str = "00",
+        *,
+        mapping: str | None = None,
+        source_id: int = 0,
+        call_target: tuple[str, str] | None = None,
+        target_dir: str | None = None,
+        via_ir: bool | None = False,
+        compilation_target: dict[str, str] | None = None,
+    ) -> None:
+        if mapping is None:
+            if call_target is not None:
+                filename, expression = call_target
+                preferred = self.examples / (target_dir or example) / filename
+                source_file = preferred if preferred.exists() else self.examples / filename
+                source_file.parent.mkdir(parents=True, exist_ok=True)
+                source_file.write_text(expression, encoding="utf-8")
+                mapping = f"0:{len(expression)}:{source_id}"
+            else:
+                count = len(list(checker.opcodes(bytes.fromhex(runtime))))
+                mapping = source_map(count)
+        for fork in ("prague", "osaka"):
+            settings: dict = {"evmVersion": fork}
+            if via_ir is not None:
+                settings["viaIR"] = via_ir
+            if compilation_target is not None:
+                settings["compilationTarget"] = compilation_target
+            self.write(
+                fork, source, name, runtime, mapping,
+                example=example, metadata={"settings": settings}, source_id=source_id,
+            )
+
+    def check(self, example: str = "demo", out_name: str = "demo") -> int:
         return checker.check_example(
-            self.target / "demo-out", self.target / "demo-out-osaka", self.examples / example
+            self.target / f"{out_name}-out", self.target / f"{out_name}-out-osaka", self.examples / example
         )
 
     def test_counts_identical_non_test_runtimes(self):
@@ -56,6 +128,24 @@ class ExampleRuntimeChecks(unittest.TestCase):
         self.both("Demo.sol", "Demo", "5f1e00", source_map(3))
         with self.assertRaisesRegex(ValueError, "CLZ opcode at 1"):
             self.check()
+
+    def test_falcon_disallows_storage_and_unapproved_calls(self):
+        def verify(runtime, name="Falcon512L2AirEval"):
+            artifact = {"deployedBytecode": {"sourceMap": source_map(len(list(checker.opcodes(runtime))))}}
+            checker.check_falcon_calls(name, artifact, runtime, {})
+
+        verify(bytes.fromhex("60546055605c605d60fa00"))
+        for op in checker.STORAGE:
+            with self.assertRaisesRegex(ValueError, "storage"):
+                verify(bytes([op]))
+        for op in checker.CALL_OPS:
+            with self.assertRaisesRegex(ValueError, "unexpected call"):
+                verify(bytes([0x60, 5, 0x5a, op]))
+        with self.assertRaisesRegex(ValueError, "missing pinned"):
+            verify(b"\0", "Falcon512L2Verifier")
+        with self.assertRaisesRegex(ValueError, "unexpected STATICCALL"):
+            checker.check_falcon_calls("Falcon512L2Verifier", {"deployedBytecode": {"sourceMap": "0:1:0"}},
+                                       b"\xfa", {"0": Path(__file__)})
 
     def test_checks_both_source_maps(self):
         self.write("prague", "Demo.sol", "Demo", "00fe1e", source_map(1))
@@ -154,13 +244,25 @@ class ExampleRuntimeChecks(unittest.TestCase):
         example = self.examples / "direct-leansphincs"
         example.mkdir()
         (example / "DirectLeanSphincsQuorum.t.sol").touch()
-        self.both("Unrelated.sol", "DirectLeanSphincsQuorumErc8569Verifier", "00")
+        self.write_hardened(
+            "demo",
+            "Unrelated.sol",
+            "DirectLeanSphincsQuorumErc8569Verifier",
+            "fa",
+            source_id=1,
+            call_target=checker.ADAPTER_STATIC,
+            compilation_target={checker.ADAPTER_SOURCE: "VerifierCall"},
+        )
         with self.assertRaisesRegex(ValueError, "DirectLeanSphincsQuorumErc8569Verifier.sol"):
             self.check(example.name)
-        self.both(
+        self.write_hardened(
+            "demo",
             "DirectLeanSphincsQuorumErc8569Verifier.sol",
             "DirectLeanSphincsQuorumErc8569Verifier",
-            "00",
+            "fa",
+            source_id=1,
+            call_target=checker.ADAPTER_STATIC,
+            compilation_target={checker.ADAPTER_SOURCE: "VerifierCall"},
         )
         self.assertEqual(self.check(example.name), 2)
 
@@ -192,15 +294,265 @@ class ExampleRuntimeChecks(unittest.TestCase):
         (example / "DirectMlDsa65QuorumErc8569Verifier.sol").touch()
         (example / "DirectMlDsa65Bench.t.sol").touch()
         self.both("DirectMlDsa65Verifier.sol", "IMlDsa65Verifier", "")
-        self.both(
+        self.write_hardened(
+            "demo",
             "DirectMlDsa65QuorumErc8569Verifier.sol",
             "DirectMlDsa65QuorumErc8569Verifier",
-            "00",
+            "fa",
+            source_id=1,
+            call_target=checker.ADAPTER_STATIC,
+            compilation_target={checker.ADAPTER_SOURCE: "VerifierCall"},
         )
         with self.assertRaisesRegex(ValueError, "DirectMlDsa65Verifier"):
             self.check(example.name)
-        self.both("DirectMlDsa65Verifier.sol", "DirectMlDsa65Verifier", "00")
+        self.write_hardened(
+            "demo", "DirectMlDsa65Verifier.sol", "DirectMlDsa65Verifier", "00", source_id=2,
+        )
         self.assertEqual(self.check(example.name), 2)
+
+    def test_direct_falcon512_requires_both_concrete_contracts(self):
+        example = self.examples / "direct-falcon512"
+        example.mkdir()
+        (example / "DirectFalcon512Verifier.sol").touch()
+        (example / "DirectFalcon512QuorumErc8569Verifier.sol").touch()
+        (example / "DirectFalcon512Bench.t.sol").touch()
+        self.both("DirectFalcon512Verifier.sol", "IFalcon512Verifier", "")
+        self.write_hardened(
+            "demo",
+            "DirectFalcon512QuorumErc8569Verifier.sol",
+            "DirectFalcon512QuorumErc8569Verifier",
+            "fa",
+            source_id=1,
+            call_target=checker.ADAPTER_STATIC,
+            compilation_target={checker.ADAPTER_SOURCE: "VerifierCall"},
+        )
+        with self.assertRaisesRegex(ValueError, "DirectFalcon512Verifier"):
+            self.check(example.name)
+        self.write_hardened(
+            "demo", "DirectFalcon512Verifier.sol", "DirectFalcon512Verifier", "00", source_id=2,
+        )
+        self.assertEqual(self.check(example.name), 2)
+
+    def test_direct_lean_xmss_requires_both_concrete_contracts(self):
+        example = self.examples / "direct-lean-xmss"
+        example.mkdir()
+        (example / "DirectLeanXmssVerifier.sol").touch()
+        (example / "DirectLeanXmssQuorumErc8569Verifier.sol").touch()
+        (example / "DirectLeanXmssBench.t.sol").touch()
+        self.both("DirectLeanXmssVerifier.sol", "IDirectLeanXmssVerifier", "")
+        self.write_hardened(
+            "demo",
+            "DirectLeanXmssQuorumErc8569Verifier.sol",
+            "DirectLeanXmssQuorumErc8569Verifier",
+            "fa",
+            source_id=1,
+            call_target=checker.ADAPTER_STATIC,
+            compilation_target={checker.ADAPTER_SOURCE: "VerifierCall"},
+        )
+        with self.assertRaisesRegex(ValueError, "DirectLeanXmssVerifier"):
+            self.check(example.name)
+        self.write_hardened(
+            "demo", "DirectLeanXmssVerifier.sol", "DirectLeanXmssVerifier", "00", source_id=2,
+        )
+        self.assertEqual(self.check(example.name), 2)
+
+    def test_hardened_example_preserves_dependency_parity_and_checks_all_local_runtimes(self):
+        example = self.examples / "direct-slh"
+        example.mkdir()
+        (example / "DirectSlhQuorum.t.sol").touch()
+        adapter = "DirectSlhQuorumErc8569Verifier"
+        self.write_hardened(
+            "demo", f"{adapter}.sol", adapter, "fa", source_id=1,
+            call_target=checker.ADAPTER_STATIC,
+            compilation_target={checker.ADAPTER_SOURCE: "VerifierCall"},
+        )
+        controller = "ZeroDkgQuorumController"
+        self.write_hardened("demo", f"{controller}.sol", controller, "54", source_id=2)
+        self.assertEqual(self.check(example.name), 2)
+
+        self.write("osaka", f"{controller}.sol", controller, "00")
+        with self.assertRaisesRegex(ValueError, "ZeroDkgQuorumController.json.*runtimes differ"):
+            self.check(example.name)
+        self.write_hardened("demo", f"{controller}.sol", controller, "54", source_id=2)
+
+        self.write_hardened("demo", f"{adapter}.sol", "OtherAdapter", "54", source_id=1)
+        with self.assertRaisesRegex(ValueError, "OtherAdapter: storage opcode"):
+            self.check(example.name)
+
+    def test_direct_calendar_shrincs_requires_both_imported_runtimes(self):
+        example = self.examples / "direct-calendar-shrincs"
+        (example / "test").mkdir(parents=True)
+        (example / "test" / "DirectCalendarShrincsVerifier.t.sol").touch()
+        adapter = "DirectCalendarShrincsQuorumErc8569Verifier"
+        verifier = "DirectCalendarShrincsVerifier"
+        self.write_hardened(
+            "demo",
+            f"{adapter}.sol",
+            adapter,
+            "fa",
+            call_target=checker.HARDENED_CALLS[example.name][adapter],
+        )
+        with self.assertRaisesRegex(ValueError, f"{verifier}.sol"):
+            self.check(example.name)
+        self.write_hardened("demo", f"{verifier}.sol", verifier, "00")
+        self.assertEqual(self.check(example.name), 2)
+
+    def test_lean_xmss_stark_l2_requires_all_concrete_contracts(self):
+        example = self.examples / "lean-xmss-stark-l2"
+        example.mkdir()
+        (example / "LeanXmssL2AirEval.sol").touch()
+        (example / "LeanXmssL2Verifier.sol").touch()
+        (example / "LeanXmssStarkErc8569Adapter.sol").touch()
+        (example / "LeanXmssL2Verifier.t.sol").touch()
+        self.both("LeanXmssL2AirEval.sol", "ILeanXmssL2AirEval", "")
+        self.both("LeanXmssL2Verifier.sol", "ILeanXmssL2Verifier", "")
+        self.write_hardened("demo", "LeanXmssL2AirEval.sol", "LeanXmssL2AirEval", "00", source_id=0)
+        self.write_hardened(
+            "demo",
+            "LeanXmssL2Verifier.sol",
+            "LeanXmssL2Verifier",
+            "fa",
+            source_id=1,
+            target_dir=example.name,
+            call_target=checker.HARDENED_CALLS[example.name]["LeanXmssL2Verifier"],
+            compilation_target={"LeanXmssL2Verifier.sol": "LeanXmssL2Verifier"},
+        )
+        with self.assertRaisesRegex(ValueError, "LeanXmssStarkErc8569Adapter"):
+            self.check(example.name)
+        self.write_hardened(
+            "demo",
+            "LeanXmssStarkErc8569Adapter.sol",
+            "LeanXmssStarkErc8569Adapter",
+            "fa",
+            source_id=2,
+            target_dir=example.name,
+            call_target=checker.HARDENED_CALLS[example.name]["LeanXmssStarkErc8569Adapter"],
+            compilation_target={"LeanXmssStarkErc8569Adapter.sol": "LeanXmssStarkErc8569Adapter"},
+        )
+        self.assertEqual(self.check(example.name), 3)
+
+    def test_calendar_requires_the_evaluator_alongside_its_key_library(self):
+        example = self.examples / "calendar-shrincs-stark-l2"
+        example.mkdir()
+        for idx, name in enumerate(
+            ("CalendarShrincsL2Verifier", "CalendarShrincsL2Fri", "CalendarShrincsStarkErc8569Adapter")
+        ):
+            (example / f"{name}.sol").touch()
+            call_target = checker.HARDENED_CALLS[example.name].get(name)
+            compilation_target = {call_target[0]: name} if call_target else None
+            self.write_hardened(
+                "demo",
+                f"{name}.sol",
+                name,
+                "fa" if call_target else "00",
+                source_id=idx,
+                target_dir=example.name,
+                call_target=call_target,
+                compilation_target=compilation_target,
+            )
+        source = "CalendarShrincsL2AirEval.sol"
+        (example / source).touch()
+        self.write_hardened("demo", source, "CalendarShrincsL2Key", "5f5ffd", source_id=10)
+        with self.assertRaisesRegex(ValueError, "CalendarShrincsL2AirEval.json"):
+            self.check(example.name)
+        self.write_hardened("demo", source, "CalendarShrincsL2AirEval", "00", source_id=10)
+        self.assertEqual(self.check(example.name), 5)
+
+    def test_hardened_examples_enforce_storage_calls_and_via_ir(self):
+        for example_name, calls in checker.HARDENED_CALLS.items():
+            with self.subTest(example=example_name):
+                example_dir = self.examples / example_name
+                example_dir.mkdir(parents=True, exist_ok=True)
+                target_file = self.root / "tmp-unused.sol"
+                for idx, (contract_name, target) in enumerate(calls.items()):
+                    filename, expression = target
+                    base = example_dir if filename.startswith(("Calendar", "LeanXmss")) else self.examples
+                    if filename == "CalendarShrincsStarkErc8569Adapter.sol":
+                        base = example_dir
+                    if filename == checker.ADAPTER_SOURCE:
+                        base = self.examples
+                    target_file = base / filename
+                    target_file.write_text(expression, encoding="utf-8")
+                    paths = {str(idx): target_file}
+                    valid = {
+                        "id": idx,
+                        "metadata": {"settings": {"evmVersion": "prague", "viaIR": False}},
+                        "deployedBytecode": {"sourceMap": f"0:{len(expression)}:{idx}"},
+                    }
+                    checker.check_hardened_runtime(example_name, contract_name, valid, b"\xfa", "prague", paths)
+                    for op in checker.STORAGE:
+                        with self.assertRaisesRegex(ValueError, "storage opcode"):
+                            checker.check_hardened_runtime(
+                                example_name, contract_name, valid, bytes([op]), "prague", paths,
+                            )
+                    for op in (0xF1, 0xF2, 0xF4):
+                        with self.assertRaisesRegex(ValueError, "forbidden opcode|unexpected call"):
+                            checker.check_hardened_runtime(
+                                example_name, contract_name, valid, bytes([op]), "prague", paths,
+                            )
+                    with self.assertRaisesRegex(ValueError, "forbidden opcode"):
+                        checker.check_hardened_runtime(
+                            example_name, contract_name, valid, bytes([0xF0]), "prague", paths,
+                        )
+                    with self.assertRaisesRegex(ValueError, "expected 1 pinned STATICCALL"):
+                        checker.check_hardened_runtime(
+                            example_name, contract_name, valid, b"\x00", "prague", paths,
+                        )
+                    via_ir_true = {
+                        "id": idx,
+                        "metadata": {"settings": {"evmVersion": "prague", "viaIR": True}},
+                        "deployedBytecode": {"sourceMap": f"0:{len(expression)}:{idx}"},
+                    }
+                    with self.assertRaisesRegex(ValueError, "wrong compiler settings"):
+                        checker.check_hardened_runtime(
+                            example_name, contract_name, via_ir_true, b"\xfa", "prague", paths,
+                        )
+                    missing_meta = {"id": idx, "deployedBytecode": {"sourceMap": f"0:{len(expression)}:{idx}"}}
+                    with self.assertRaisesRegex(ValueError, "missing compiler settings"):
+                        checker.check_hardened_runtime(
+                            example_name, contract_name, missing_meta, b"\xfa", "prague", paths,
+                        )
+                    wrong_expr_file = example_dir / "Wrong.sol"
+                    wrong_expr_file.write_text("staticcall(gas(), 5, 0, 0, 0, 0)", encoding="utf-8")
+                    wrong_map = {
+                        "id": idx,
+                        "metadata": {"settings": {"evmVersion": "prague"}},
+                        "deployedBytecode": {"sourceMap": f"0:31:{idx}"},
+                    }
+                    with self.assertRaisesRegex(ValueError, "unexpected STATICCALL"):
+                        checker.check_hardened_runtime(
+                            example_name, contract_name, wrong_map, b"\xfa", "prague", {str(idx): wrong_expr_file},
+                        )
+                    # Non-pinned sibling contract must have zero calls.
+                    with self.assertRaisesRegex(ValueError, "unexpected call"):
+                        checker.check_hardened_runtime(
+                            example_name, "NonCaller", valid, b"\xfa", "prague", paths,
+                        )
+
+    def test_example_paths_resolves_compilation_target_across_files(self):
+        examples = self.root / "custom" / "examples"
+        example_dir = examples / "direct-slh"
+        example_dir.mkdir(parents=True)
+        adapter = examples / checker.ADAPTER_SOURCE
+        expression = checker.ADAPTER_STATIC[1]
+        adapter.write_text(expression, encoding="utf-8")
+        other_checkout = self.root / "quorum" / "examples" / checker.ADAPTER_SOURCE
+        other_checkout.parent.mkdir(parents=True)
+        other_checkout.touch()
+        build = {
+            Path(f"{checker.ADAPTER_SOURCE}/VerifierCall.json"): {
+                "id": 52,
+                "metadata": {
+                    "settings": {
+                        "compilationTarget": {f"quorum/examples/{checker.ADAPTER_SOURCE}": "VerifierCall"},
+                    },
+                },
+            },
+        }
+        paths = checker.example_paths(example_dir, build)
+        self.assertEqual(paths, {"52": adapter})
+        adapter.unlink()
+        self.assertEqual(checker.example_paths(example_dir, build), {})
 
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
@@ -223,6 +575,14 @@ class ExampleRuntimeChecks(unittest.TestCase):
         self.assertTrue(command)
         for name in checker.EXAMPLES:
             with self.subTest(example=name):
+                if name == "direct-calendar-shrincs":
+                    project = workflow.parents[2] / "quorum" / "examples" / name
+                    self.assertEqual(before.count(f"working-directory: quorum/examples/{name}"), 2)
+                    for config, suffix in (("foundry.toml", ""), ("foundry.osaka.toml", "-osaka")):
+                        self.assertIn(
+                            f'out = "../../target/{name}-out{suffix}"', (project / config).read_text("utf-8")
+                        )
+                    continue
                 self.assertIn(f"--out quorum/target/{name}-out ", before)
                 self.assertIn(f"--out quorum/target/{name}-out-osaka ", before)
 

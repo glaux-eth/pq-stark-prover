@@ -26,9 +26,48 @@ The transparent [Merge Tree L2 example](docs/merge-tree-l2.md) (`examples/merge-
 verifies a recursive merge of externally authenticated records at capacities 16 through
 16,384, with committed Compact K320 deployment keys across all six depths. Its
 two-contract verifier (`MergeTreeL2Verifier` and `MergeTreeL2AirEval`) accepts a
-Compact C16 K320 fixture with 217,764 bytes of calldata and `12,010,089` direct
-EIP-7623 gas (`734 gas/sig` amortized over `C16384`). Signature checks and roster
-membership remain external.
+Compact C16 K320 fixture with 217,649 bytes of wire, 217,764 bytes of calldata and
+`12,010,089` direct EIP-7623 gas. Holding the C16 transaction cost fixed gives a
+modeled `734 gas/record` at `C16384`, rounded up. Signature checks and roster
+membership remain external. The `v0.9.0` hardening rejects Smoke keys at
+construction with `InsufficientSecurityBits()` and checks canonical Goldilocks child keys.
+
+### Six-scheme `v0.9.0` comparison (direct Solidity and STARK L2)
+
+`v0.9.0` compares six post-quantum signature schemes across direct ERC-8569 Solidity
+verification and STARK L2 aggregation. The unaudited benchmarks are for local testing
+and testnets only. They report identical Prague and Osaka runtimes
+(`<= 24,576 B`, `0 CLZ`, `0` storage). All six direct suites and all six STARK L2 suites
+are in-tree. [Six-scheme comparison](../docs/pq-signature-comparison.md)
+
+Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas (`tx`),
+and `bits` are classical Johnson soundness bits. `L2 Wire` is the proof payload alone,
+before ABI framing and the RLP envelope. The reported L2 transaction gas is below
+Osaka's `16.78M` cap. Each wire proof alone exceeds Geth's default `128 KiB`
+(`131,072 B`) limit for a signed transaction. The new L2 figures use `C16` fixtures.
+
+- **`Calendar-SHRINCS` is experimental.** Its fast path (`0x01`) is stateful, and its
+  fallback path (`0x02`) is a stateless `leanSPHINCS-160` signature.
+- **`leanXMSS` (`H = 32`) is stateful and has no stateless fallback.** Restoring a seed or
+  backup on a second device, or rewinding a VM snapshot, replays epochs.
+- For both stateful paths, reusing a one-time leaf or epoch breaks unforgeability, and
+  stateless on-chain verification cannot detect off-chain state rollback.
+- The `Calendar-SHRINCS` and `leanXMSS` direct figures are execution gas only; no
+  transaction total was logged.
+
+| Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (Prague == Osaka) | L2 Wire (B) |
+| --- | --- | --- | --- | ---: |
+| `SLH-DSA-SHA2-128s` (`0x01`) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` bits) | `171,545–172,105` |
+| `leanSPHINCS-160` (`0x02`) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` bits) | `138,483` |
+| `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, deliberately weak test keys) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` bits) | `171,536` |
+| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` bits, 4 distinct signers) | `138,911` |
+| `Calendar-SHRINCS` (`0x05`) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
+| `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
+
+SLH-DSA Single-Statement L2 uses repeated inactive witnesses. LeanSPHINCS-160 uses one
+active approval and repeated inactive witnesses. Falcon-512 uses one Round-3 KAT
+approval with inactive padding. The Calendar-SHRINCS fixture uses two distinct signers,
+one per mode. The leanXMSS fixture uses 16 distinct keys.
 
 The [leanSPHINCS-160 C16 verifier](docs/leansphincs-stark-l2.md) uses scheme 2 and a transparent K384 proof. Its ERC-8569 adapter checks a public unanimous roster.
 
@@ -36,7 +75,7 @@ The [leanSPHINCS-160 C16 verifier](docs/leansphincs-stark-l2.md) uses scheme 2 a
 
 The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.
 
-The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for the cubic `Fp3` quorum baseline (unchanged from `v0.5.1`). In `v0.8.0`, the parallel standalone quartic (`Fp4`) prover and 6-helper verifier live alongside it; see [`docs/fp4-wire.md`](docs/fp4-wire.md) for `Fp4` geometry, runtime hashes and C16 test-domain gas caveats.
+The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](contracts/test/QuorumFullE2E.t.sol) give identical results on Prague and Osaka for the cubic `Fp3` quorum baseline (the table below holds the `v0.5.1` modeling baseline fixed). The parallel standalone quartic (`Fp4`) prover and 6-helper verifier live alongside it; see [`docs/fp4-wire.md`](docs/fp4-wire.md) for `Fp4` geometry, runtime hashes and C16 test-domain gas caveats.
 
 | Operation | Gas |
 | --- | ---: |
@@ -45,7 +84,9 @@ The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](
 | Fixture transaction with 1,061 zero bytes and a 2,800 gas refund | 4,900,324 |
 | Worst-case transaction with all calldata priced as nonzero and no refund | 4,915,856 |
 
-The worst case for this fixture uses **29.3%** of the EIP-7825 gas cap. Holding the fixture cost fixed, the [comparison with raw SLH-DSA](docs/security-council-profiles.md#modeled-transactions) first favors the blinded proof at **`t* = 5`** for gas and **`t* = 14`** for calldata.
+On the current tree, `QuorumGasProfile.t.sol` and `QuorumFullE2E.t.sol` measure `3,090,127` verification gas (`−20,622` gas from the deferred-MOD Horner optimization) and `3,204,345` controller execution gas (`+319` gas from the `TargetHasNoCode()` check), giving `4,880,021` fixture / `4,895,553` worst-case transaction gas.
+
+The historical `4,915,856`-gas worst case uses **29.3%** of the EIP-7825 cap. Holding that baseline fixed, the blinded proof first saves gas at **`t* = 5`** and calldata at **`t* = 14`**. [Comparison with raw SLH-DSA](docs/security-council-profiles.md#modeled-transactions)
 
 Masking changes the roots and Fiat–Shamir draws. Multiproof length varies with shared siblings, including between proofs of the same approvals.
 
@@ -67,11 +108,16 @@ cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover
   --checkpoint-dir quorum/target/bench-128
 ```
 
-Use a dedicated directory with one writer. Repeat the command to resume, or omit `--skip-l2` to include wrapping. The manifest binds the statement, capacity, approval and roster counts, and L0 through L1b key and preprocessing commitments. Each completed L0 slot and L1a group is written to a temporary file and renamed. Reload verifies the proof against its expected inputs. An invalid file or mismatched manifest stops the run. Only missing proofs are generated. L1b and L2 are recomputed on each run.
+Use a dedicated directory with one writer. Repeat the command to resume, or omit `--skip-l2` to include wrapping. The manifest binds the statement, capacity, approval and roster counts, and L0 through L1b key and preprocessing commitments. Reload verifies each saved L0 and L1a proof against its expected inputs. An invalid file or mismatched manifest stops the run. Only missing L0 and L1a proofs are generated. The bench recomputes L1b on every run and computes L2 when wrapping is enabled. After verification it publishes `l1b-proof.bin` and, when wrapping is enabled, `l2-proof.bin`. Checkpoint writes use a temporary file and rename.
 
 The JSON field `l1_fold_prove_ms` is the sum of `l1a_prove_total_ms` and `l1b_prove_ms`. The L1a stage includes approval validation, padding and checkpoint I/O. Both stages exclude L1 preprocessing, reported in `l1_caches_ms`. Active L0 signing and proving times count newly generated proofs only.
 
 `--preset 9-of-12` fixes capacity 16, 9 approvals and a 12-member roster. `--distinct-keys N` sets N approvals (it must equal `--approvals` if both are given). In both modes the bench signs all N approvals before proving and stops unless the N public keys and N SLH-DSA signatures are pairwise distinct and none uses the public padding key. Fields appended after `peak_rss_kib` split L0 time into `l0_sign_total_ms`, real signer proving (`l0_real_prove_ms`, `l0_real_proved`) and padding-slot proving (`l0_padding_setup_ms`, `l0_padding_prove_ms`, `l0_padding_proved`). Padding work remains inside `l1a_prove_total_ms`.
+
+The last two JSON fields support external checks. Every digest is `0x` followed by 64 lowercase hex digits.
+
+- `pubkey_digests` holds the SHA-256 of each active signer's raw 32-byte public key (`PK.seed || PK.root`), one per approval in L0 slot order. Entry `i` belongs to the signer proved in `l0-{i}.bin`. L1a groups use a separate ordering by `keyId`. The bench stops on a repeated digest.
+- `artifacts` is `null` without `--checkpoint-dir`. Otherwise it holds `manifest`, `l0` (one entry per physical slot, padding included), `l1a` (one entry per group), `l1b` and `l2`. Each artifact has a `file` path relative to the checkpoint directory, a `sha256` digest and a `bytes` count measured from the file on disk. `l2-proof.bin` is the complete wire proof, so its `bytes` equals `wire_bytes`. With `--skip-l2`, `l2` is `null` and the bench removes any `l2-proof.bin` from an earlier run.
 
 ```sh
 cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover -- \
