@@ -4,7 +4,7 @@ This repository contains **unaudited research software**. Use it only for local 
 
 ## Reporting security issues
 
-Report suspected vulnerabilities privately to `glaux-eth@protonmail.com`. You can also use **Report a vulnerability** in the repository's Security tab when available. Include the affected commit or release tag, reproduction steps with synthetic inputs, and the observed impact. For deployed contracts, include the chain ID and contract address. Please keep details private until a fix or disclosure date is agreed.
+Report suspected vulnerabilities privately to glaux-eth@protonmail.com. You can also use **Report a vulnerability** in the repository's Security tab when available. Include the affected commit or release tag, reproduction steps with synthetic inputs, and the observed impact. For deployed contracts, include the chain ID and contract address. Please keep details private until a fix or disclosure date is agreed.
 
 ## Scope (`v0.9.0`)
 
@@ -19,7 +19,7 @@ Please report issues across all components:
 | --- | --- | --- |
 | `SLH-DSA-SHA2-128s` (`0x01`) | NIST FIPS 205, stateless | Baseline hash-based scheme (SHA-256). |
 | `leanSPHINCS-160` (`0x02`) | Non-NIST draft, stateless within key budget | Keccak-based. The [standard stateless signing profile](crates/balanced-fors/README.md#capacity) has a budget of 130,687 signatures per key. |
-| `Falcon-512` (`0x03`) | Round-3 padded, stateless | Pre-standard (NIST FN-DSA pending). The `v0.9.0` direct quorum benchmarks use deliberately weak test keys. |
+| `Falcon-512` (`0x03`) | Round-3 padded, stateless | Pre-standard (NIST FN-DSA pending). Direct quorum fixtures use distinct Round-3 keys (`v1.0.0` fixtures); the `C16` L2 fixture uses one KAT approval with inactive padding. |
 | `ML-DSA-65` (`0x04`) | NIST FIPS 204, stateless | Module-lattice scheme (Category 3). |
 | `Calendar-SHRINCS` (`0x05`) | **Experimental**, hybrid | **Stateful** fast path (`0x01`) with stateless `leanSPHINCS-160` fallback (`0x02`). |
 | `leanXMSS` (`0x06`, `H = 32`) | Non-NIST Target-Sum XMSS, **strictly stateful** | No stateless fallback; unverified against upstream EIP-8310 test vectors. |
