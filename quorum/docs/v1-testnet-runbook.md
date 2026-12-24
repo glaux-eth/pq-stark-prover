@@ -45,15 +45,18 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
 - **Public mempool `128 KiB` ceiling.** Geth's default transaction pool rejects signed Type-2
   transactions above `128 KiB` (`131,072` B). `run_v1_testnet_campaign.py` enforces the same limit
   (`len(calldata) < 131,072` B and signed Type-2 RLP `<= 131,072` B).
-  - *Fits under `128 KiB` on public L1 txpools:* the `Fp3` SLH-DSA proof
+  - *Fits the `128 KiB` size limit:* the `Fp3` SLH-DSA proof
     (`controller-execute.bin`, `103,993` B payload) and the `Fp4Compact128` C16 proof
     (`fp4-compact128-c16-test.bin`, `125,985` B payload, `126,148` B direct ABI call; modeled
     upper bound `128,225` B execute wire / `128,888` B Safe Type-2 envelope — see
     [wire-pack-l2-compact128.md](wire-pack-l2-compact128.md)). The checked-in `Fp4Compact128`
-    vector is a repeated-witness test fixture, and its C64/C128 bounds are analytical.
+    vector is a repeated-witness test fixture, and its C64/C128 bounds are analytical. The
+    [measured Safe 1.5.0 execution](../examples/fp4-erc8569/README.md#measured-gas-and-wire-sizes)
+    still exceeds the Osaka transaction gas cap.
   - *Exceeds `128 KiB` (requires an L2 sequencer, private builder, or custom node with raised
-    limits):* the checked-in `v0.9.0` single-L2 and Merge Tree C16 proof vectors before ABI framing
-    and RLP overhead: `calendar-shrincs-l2-c16.bin` (`136,587` B), `leansphincs-l2-c16.bin`
+    limits):* the checked-in `v0.9.0` single-L2 vectors (C16, plus SLH-DSA C64 and C128) and the
+    Merge Tree C16 vector before ABI framing and RLP overhead:
+    `calendar-shrincs-l2-c16.bin` (`136,587` B), `leansphincs-l2-c16.bin`
     (`138,483` B), `mldsa65-l2-c16.bin` (`138,911` B), `falcon512-l2-c16.bin` (`171,536` B),
     `fp4-single-l2-c16-test.bin` (`171,705` B), `fp4-single-l2-c64-test.bin` (`171,545` B),
     `fp4-single-l2-c128-test.bin` (`172,105` B), `lean-xmss-l2-c16.bin` (`198,760` B), and
@@ -184,9 +187,11 @@ python3 -B quorum/scripts/run_v1_testnet_campaign.py check-receipts \
 
 Before publishing `v1.0.0` numbers, verify the saved output directory from
 [`run_v1_full_benchmark_suite.py`](../scripts/run_v1_full_benchmark_suite.py) together with the
-raw `run_v1_testnet_campaign.py` receipts, deployment manifest(s), and independent local build
-runtime pins (`--local-build-manifest`, kept in a separate file from `--manifest`). All paths must
-be inside the current working directory, and `--out-json` / `--out-md` must be new files.
+raw `run_v1_testnet_campaign.py` receipts. For each receipt chain, pass a native deployer manifest
+(`--manifest`, with `contracts[]` and `codehash`) and a separate manifest in the same format with
+independent local build runtime pins (`--local-build-manifest`). Both manifests must cover all
+32 roles. All paths must be inside the current working directory, and `--out-json` / `--out-md`
+must be new files.
 
 ```sh
 # Offline preview without live receipts (always watermarked LOCAL PREVIEW — NOT FOR PUBLICATION)
@@ -208,10 +213,11 @@ python3 -B scripts/verify_v1_publication_bundle.py \
   --out-md verdict.md
 ```
 
-`--mode publish` fails closed if any required live receipt or runtime pin is missing, if gas
-parity drifts beyond `--gas-tolerance` (absolute gas units, inclusive; Arbitrum parity excludes
-recorded `gasUsedForL1`), or if any evidence file contains `--repeat`, `--skip-l2`, `--synthetic`,
-non-builtin `--checkpoint-dir`, `repeated_witness`, or `distinctKeys: false` markers.
+`--mode publish` fails closed if any required live receipt or runtime pin is missing, if a
+receipt's signed transaction exceeds `128 KiB`, if gas parity drifts beyond `--gas-tolerance`
+(absolute gas units, inclusive, excluding recorded `gasUsedForL1` on Arbitrum), or if the scanned
+JSON evidence contains `--repeat`, `--skip-l2`, `--synthetic`, non-builtin `--checkpoint-dir`,
+`repeated_witness`, or `distinctKeys: false` markers.
 
 ### 3.4 Manual single-scheme submission (SLH-DSA, leanSPHINCS, and `Fp3`)
 
