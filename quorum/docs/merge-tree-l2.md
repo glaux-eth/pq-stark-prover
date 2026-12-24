@@ -1,4 +1,4 @@
-# Merge Tree L2 wrap for v0.8.0
+# Merge Tree L2 wrap
 
 **Unaudited research implementation.** A real C16 Compact K320 proof verified on Prague and Osaka with **8,575,953 execution gas**. Direct calldata is **217,764 bytes**. The calculated transaction fits the Osaka gas cap but exceeds the 128 KiB Geth txpool limit.
 
@@ -36,7 +36,7 @@ The [finite Johnson calculation](../crates/quorum-merge/src/scaling.rs) uses the
 
 The 128-row base uses the inner parameters. Base and recursive final lengths are 16 and 32. Inner draws allow repetition. Outer draws are distinct and the wrap uses three arity-eight FRI rounds. K320 uses 40-byte Merkle digests and K384 uses 48. Both keep the full 48-byte transcript state. The bounds include the 273-byte statement and all seven multiproofs. They count at most `min(draws, 2^h)` occupied prefixes h bits from the root of each tree.
 
-**Smoke is only an interoperability test.** Its finite estimate is 2.998370 bits for C16 and 0.927982 bits for C64. Compact C16 uses the full Compact parameters and its own level-derived key. The [vectors](../vectors/quorum/) include Compact K320 deployment keys for all six depths. Only C16 has a measured Compact proof. The C64 proof uses Smoke. There are no measured C256–C16384 proofs here.
+**Smoke is only an interoperability test.** Its finite estimate is 2.998370 bits for C16 and 0.927982 bits for C64. The Foundry-only `MergeTreeL2SmokeHarness` runs the Smoke fixtures. Compact C16 uses the full Compact parameters and its own level-derived key. The [vectors](../vectors/quorum/) include Compact K320 deployment keys for all six depths. Only C16 has a measured Compact proof. The C64 proof uses Smoke. There are no measured C256–C16384 proofs here.
 
 The gas columns divide each **C16** transaction total by C, rounded up. They estimate amortization at full occupancy. Actual multiproof sharing and calldata bytes change with the draws and statement. The separate C64 Smoke K320 measurement gives 79,240 gas per record. Gas per signature here means per externally authenticated record and excludes the authentication cost.
 
@@ -53,7 +53,9 @@ Geth's 128 KiB target applies to the serialized transaction. The Compact fixture
 
 ## Trust boundary and encoding
 
-Deploy the evaluator first, then pass its address and a trusted Rust-generated `.vk` file to the verifier constructor. The file is `depth:u8 || log2(domain):u8 || digestBytes:u8 || outerPrefix:48 || outerFixedRoot:D || childVk:48 || childRoot:48`. D is 40 or 48. The deployer must verify the configuration against the intended plan and profile. Constructor shape checks cannot establish the provenance of these bytes. The fixed-root hash, prefix and child identity are immutable. Never take the key or the expected statement from a prover.
+Deploy the evaluator first, then pass its address and a trusted Rust-generated `.vk` file to the verifier constructor. The file is `depth:u8 || log2(domain):u8 || digestBytes:u8 || outerPrefix:48 || outerFixedRoot:D || childVk:48 || childRoot:48`. D is 40 or 48. The constructor enforces the 128-bit parameter floor through the allowlist of Compact (`log2(domain) = 24`) and Research (`26`). Smoke keys (`16`) revert with `InsufficientSecurityBits()`.
+
+The outer prefix and fixed root are opaque Keccak bytes. Each child component contains six big-endian Goldilocks limbs, each strictly below `0xffffffff00000001`. The constructor rejects an all-zero component or a malformed field encoding. The deployer must verify the configuration against the intended plan and profile. Constructor checks cannot establish the provenance of these bytes. The fixed-root hash, prefix and child identity are immutable. Never take the key or the expected statement from a prover.
 
 Call `verifyMergeProof(bytes32 publicInputsHash, bytes proof)` with the hash of the independently expected root node. In Rust, use `key.public_inputs_hash(&expected)`. The prefix and root of the child come from the trusted `Level<Fp4>` derived bottom up. The outer transcript starts with its own key prefix and absorbs the following hash before the 102 public words and main commitment.
 
@@ -79,7 +81,7 @@ All concatenations are packed. Field elements and integers use big-endian bytes.
 
 After the statement come the checked outer fixed root, main, auxiliary and quotient roots, 412 packed Fp4 OOD values, three FRI roots, final coefficients, an eight-byte grinding nonce and the [sorted multiproofs](../examples/merge-tree-l2/MergeTreeL2Fri.sol). Trees are ordered main, fixed, auxiliary, quotient, then FRI rounds 0–2. Leaf widths in bytes are 2,224, 568, 160, 224, 256, 256 and 256. Trace indices use coset order. FRI indices are reduced before deduplication. No salts, trailing bytes or witness-selected keys are accepted.
 
-The [generator](../crates/quorum-merge/src/codegen.rs) traces the Rust constraints symbolically and emits a register program. It uses the shared Poseidon2 taps, binds every public block and checks seven quotient chunks. Tests compare all residuals against the native evaluation, check source parity and regenerate the deployment keys for the four committed proofs before replaying their wires. Foundry exercises statement rebinding, malformed keys, different depths and profiles, mutated commitments and paths, noncanonical limbs, truncation, suffixes, helper replacement and delegation.
+The [generator](../crates/quorum-merge/src/codegen.rs) traces the Rust constraints symbolically and emits a register program. It uses the shared Poseidon2 taps, binds every public block and checks seven quotient chunks. Rust tests compare all residuals against the native evaluation, check source parity, regenerate all six Compact K320 keys and the three Smoke keys, and replay the four committed proofs. Foundry exercises statement rebinding, malformed keys, Smoke rejection in production, different depths and profiles, mutated commitments and paths, noncanonical limbs, truncation, suffixes, helper replacement and delegation.
 
 ## Offline reproduction
 

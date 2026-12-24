@@ -14,12 +14,12 @@ Run every command from the repository root.
 
 | Scheme | Direct 1 and 2 signatures | STARK aggregated |
 | --- | --- | --- |
-| `slh-dsa-sha2-128s` | Yes (section 3) | N = 2, 16, 64, 128. No EVM verifier for merge 256+ |
-| `leansphincs-160` | Yes (section 3) | No L2 wrapper or EVM verifier |
-| `falcon-512` | No EVM verifier in this tree | L0 AIR only |
-| `ml-dsa-65` | No EVM verifier in this tree | L0 AIR only |
-| `calendar-shrincs` (experimental) | `CalendarShrincsVerifier.sol` is not in this tree | None |
-| `lean-xmss-poseidon` | Nothing in this tree | Nothing in this tree |
+| `slh-dsa-sha2-128s` | Yes (`DirectSlhQuorumErc8569Verifier.sol`, section 3) | Yes (`Fp3` N = 2, 16, 64, 128; single-L2 C16/C64/C128). No EVM verifier for merge 256+ |
+| `leansphincs-160` | Yes (`DirectLeanSphincsQuorumErc8569Verifier.sol`, section 3) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/leansphincs-stark-l2/`) |
+| `falcon-512` | Yes (`quorum/examples/direct-falcon512/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/falcon512-stark-l2/`) |
+| `ml-dsa-65` | Yes (`quorum/examples/direct-mldsa65/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/mldsa65-stark-l2/`) |
+| `calendar-shrincs` (experimental) | Yes (`DirectCalendarShrincsVerifier.sol` & `DirectCalendarShrincsQuorumErc8569Verifier.sol`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/calendar-shrincs-stark-l2/`) |
+| `lean-xmss-poseidon2` (stateful) | Yes (`quorum/examples/direct-lean-xmss/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/lean-xmss-stark-l2/`) |
 
 Leave the other slots empty. The report prints them as `TBD (unmeasured)`. The harness accepts rows
 from a verifier you supply yourself; record its source and commit beside your plan.
@@ -226,15 +226,43 @@ List one transaction per slot in `quorum/target/v1/plan.json`:
 | --- | --- |
 | `regime` | `direct_1sig`, `direct_2sig`, `stark_n2`, `stark_n16`, `stark_n64`, `stark_n128`, `stark_merge_256plus` |
 | `chainId` | `11155111` Sepolia, `421614` Arbitrum, `84532` Base, `11155420` OP |
-| `successCheck` | `returns_true` for `verifyQuorum`, `verifyQuorumProof`, `verifyPure` and `verify`; `erc1271` for `isValidSignature`; `reverts_on_failure` for calls such as `execute` that revert on a bad proof |
+| `successCheck` | `returns_true` for every view verifier (see below); `erc1271` for `isValidSignature`; `reverts_on_failure` only for the allowlisted reverting entry points (see below) |
 | `signers` | Required for merge rows (at least 256). Otherwise implied by the regime |
 | `proverCommand` | Optional record of how the proof was made |
 
 A view verifier returns `false` without reverting, so `status == 1` alone does not show that
 verification passed. `collect` replays those calls with `eth_call`, then sends a second `eth_call`
 with a mutated input byte to reject always-true stub contracts, and checks `eth_getBlockByNumber`
-against the receipt block hash to detect reorgs. Do not declare `reverts_on_failure` for your own
-wrapper unless it really reverts.
+against the receipt block hash to detect reorgs.
+
+`successCheck` is fixed by the function selector. `collect`, `validate` and
+`verify_v1_testnet_receipts.py` all reject any other combination, and the receipt verifier rejects
+a record without the field.
+
+| Selector | Required `successCheck` |
+| --- | --- |
+| `verifyQuorum(bytes32,bytes32,uint256,bytes)`, `verifyQuorumProof(bytes32,uint256,bytes)`, `verifyQuorumProof(bytes32,bytes32,uint256,bytes)`, `verifyProof(bytes32,bytes32,uint256,bytes)`, `verifyProof(bytes32,bytes)`, `verifyMergeProof(bytes32,bytes)`, `verifyPure(bytes,bytes,bytes,bytes)`, `verify(bytes,bytes32,bytes)`, `verify(bytes,bytes,bytes)` | `returns_true` |
+| `isValidSignature(bytes32,bytes)` | `erc1271` |
+| `ZeroDkgQuorumController.execute`, `cancelNonce` and `rotateRoster`; `StarkBatchAggregator.submitBatch` | `reverts_on_failure` |
+| Any other selector | `returns_true` or `erc1271`. `reverts_on_failure` is rejected |
+
+`reverts_on_failure` skips the `eth_call` replay, so it is not available for a selector the tool does
+not know. To record a call through your own wrapper, give the wrapper a view function that returns
+`true` and use `returns_true`.
+
+The policy word in the calldata must commit to the signer count of the row's regime. It is decoded
+by scheme and selector, and a word in no known format is rejected.
+
+| Call | Policy word |
+| --- | --- |
+| `verifyQuorum` and the three-argument `verifyQuorumProof` | Version-1 word (`quorum/PROFILE.md`), count mode (`mode = 0`) only: `threshold == signers`, and a STARK row needs `capacity >= signers` (weighted policies are rejected because they do not commit to a signer count) |
+| Calendar-SHRINCS `verifyProof`, or `verifyQuorum` through its adapter | The whole word is the signer count, 1 to 16 |
+| leanSPHINCS-160 `verifyProof`, or `verifyQuorum` through its adapter | The low 192 bits are the signer count, 1 to 16 |
+| ML-DSA-65 `verifyProof` and leanXMSS `verifyQuorumProof(bytes32,bytes32,uint256,bytes)` | Version-1 word with capacity 16, count mode (`mode = 0`) only (`threshold == signers`) |
+
+The four-argument `verifyProof` and `verifyQuorumProof` selectors are accepted only with the scheme
+whose L2 verifier defines them, and never in a direct regime. `verifyMergeProof` and the reverting
+entry points carry no policy word at a fixed offset, so their signer count is not cross-checked.
 
 **`distinctKeys` is your attestation.** A receipt cannot prove it. A proof made from one signature
 repeated across slots, such as with `--repeat`, must use `"fixture_mode": "repeated_witness"` and
@@ -316,7 +344,51 @@ cast call "$TO" "$INPUT" --from "$(cast tx "$TX" from --rpc-url "$RPC")" \
 A direct `verifyQuorum` or `verifyQuorumProof` receipt measures verification only. It carries no
 nonce, replay protection or target action, so it is not the cost of a wallet operation.
 
-## 7. Test the harness
+## 7. Build the dossier input
+
+[`v1_schema_adapter.py`](../scripts/v1_schema_adapter.py) converts a `v1_testnet_matrix.py` manifest
+and/or a `scripts/bench_offchain_distinct_keys.py` receipt into the exact `pq-selection-dossier/1`
+JSON consumed by `scripts/render_pq_selection_dossier.py`. A manifest from `collect` is not enough
+on its own. Copy it, then add these fields to every row you want in the dossier:
+
+| Field | Meaning |
+| --- | --- |
+| `fork` | `prague` or `osaka` |
+| `exec_gas` | Execution gas (`exec_gas + 21,000 <= gasUsed`), or explicit `null` if unmeasured |
+| `source` | Single printable line (`<= 500` chars) saying where the figures came from |
+| `capacity` | Required on `stark_n2` rows (`C16`..`C16384`); optional consistency check on fixed STARK/merge rows |
+| `proof_bytes` | Bare proof payload, smaller than `rlpBytes`. Required on `stark_l2` rows (checked, not emitted in `testnet_receipts`) |
+| `wire_bytes` | Optional cross-check. Must equal `rlpBytes` |
+| `signing_path` | `calendar-shrincs` only: `fast`/`fallback` on direct rows, `fast`/`fallback`/`mixed` on `stark_l2` |
+| `rpc_receipt` | Optional raw `eth_getTransactionReceipt` result. Its transaction hash, gas and status must agree with the manifest, as must its block number and recipient when present. When omitted, the adapter builds a minimal receipt from the manifest |
+
+`collect`, `validate` and `render` reject these extra fields, so keep the original manifest.
+The adapter rejects unknown manifest fields and requires public provenance text. Use
+`lean-xmss-poseidon2` as the scheme ID.
+
+```sh
+python3 -B quorum/scripts/v1_schema_adapter.py \
+  --evidence quorum/target/v1/manifest-annotated.json \
+  --offchain target/offchain-bench/receipt.json \
+  --release v1.0.0 --out quorum/target/v1/dossier_input.json
+```
+
+On-chain rows populate `schemes.<scheme>.testnet_receipts` only (never `direct_1sig`, `direct_2sig`
+or `stark_l2`). Merge rows use the smallest capacity that holds `signers` unless the annotation
+names a fitting merge capacity. Pass `--drop-repeated-witness` to omit repeated-witness rows
+without annotating them. Their manifest fields and transaction identities are still checked.
+The renderer accepts dossier files up to 4 MiB.
+
+`--offchain` expects the exact `pq-stark-prover.offchain-bench.v1` receipt written by
+`scripts/bench_offchain_distinct_keys.py` (`schema_version`, `recorded_utc`, `host`, `git_sha`,
+`git_dirty`, `schemes`). `peak_rss_mb` is already decimal MB (10^6 bytes) and is preserved without
+rescaling. Entries populate `schemes.<scheme>.offchain_prover_distinct_keys.C*` only when `status`
+is `MEASURED`, `slot_count` matches a dossier capacity (`C16`..`C16384`), `distinct_keys_count`
+equals `slot_count`, and `soundness_bits` is present. The adapter checks the summaries against
+successful samples and reports skipped entries on stderr. For a measured `calendar-shrincs`
+entry, pass `--calendar-signing-path`.
+
+## 8. Test the harness
 
 ```sh
 python3 -B -m unittest discover -s quorum/scripts -p 'test_*.py'

@@ -1,6 +1,8 @@
 # Falcon-512 verification and quorum costs
 
-The [v0.7.0 verifier](../crates/falcon-512/src/lib.rs) accepted **16/16** Round-3 padded signatures. Median verification took **18.605 µs** across all 16 inputs. With the existing blinded quorum transaction held fixed, the model first saves gas at **four SHAKE approvals**. Both the Falcon L0 layout and that crossover are projections. The existing on-chain quorum program verifies SLH approvals.
+> **Archived `v0.6.0` / `v0.7.0` measurements and projections.** This page records the Rust verifier benchmark and Round-3 KAT provenance, the `4,096`-row L0 projection and the historical EVM verifier that took a precomputed NTT key. The implemented L0 AIR uses `512` rows. The `v0.9.0` direct verifier takes the canonical key and uses `831,810–879,145` execution gas across 16 Round-3 KATs. Its packed key-and-signature model gives `t* = 6`. The `v0.9.0` C16 STARK L2 fixture has one Round-3 KAT approval with inactive padding and uses `~5.61M` direct execution / `~8.36M` direct tx / `~8.46M` ERC-8569 tx with `171,536 B` of wire. These unaudited benchmarks are for local testing and testnets only. [Implemented L0 AIR](falcon-512-l0-air.md) · [Six-scheme comparison](pq-signature-comparison.md)
+
+The [v0.7.0 verifier](../crates/falcon-512/src/lib.rs) accepted **16/16** Round-3 padded signatures. Median verification took **18.605 µs** across all 16 inputs. The archived signature-only model first saved gas at **four SHAKE approvals** with the historical SLH-DSA controller transaction held fixed.
 
 ## What was measured
 
@@ -78,7 +80,7 @@ The archived `VerifierVectorsTest` ran under Forge 1.7.1, Solidity 0.8.28, optim
 
 The second contract hashes `nonce || digest || uint32_be(counter)` with EVM Keccak-256 starting at zero. This separate suite changes HashToPoint. Its gas cannot be substituted for Round-3 SHAKE verification.
 
-Use the [repository transaction model](../quorum/scripts/bench_quorum_comparison.py) with enrolled keys, packed signatures, all nonzero calldata, no refund and one transaction for t approvals. For execution cost E and signature length B, the marginal cost is `M = max(E + 16B, 40B)`. The raw transaction costs `21,000 + t·M`. The [blinded capacity-16 controller fixture](../README.md#zero-dkg-stark-quorum) costs `21,000 + 3,224,648 + 16 × 104,388 = 4,915,856` gas. Its measured proof verification is 3,110,749 gas, already inside controller execution. Hold the full transaction fixed and compute the first strict savings as `t* = floor((4,915,856 − 21,000) / M) + 1`.
+The archived model assumes enrolled keys, packed signatures, all-nonzero calldata, no refund and one transaction for t approvals. For execution cost E and signature length B, the marginal cost is `M = max(E + 16B, 40B)`. The raw transaction costs `21,000 + t·M`. The `v0.5.1` blinded capacity-16 controller fixture costs `21,000 + 3,224,648 + 16 × 104,388 = 4,915,856` gas, including `3,110,749` gas for proof verification. Holding the full transaction fixed gives first strict savings at `t* = floor((4,915,856 − 21,000) / M) + 1`. [Repository transaction model](../quorum/scripts/bench_quorum_comparison.py) · [Controller fixture](../README.md#zero-dkg-stark-quorum)
 
 | Direct case | Execution per signature | Marginal gas | Projected t* |
 |---|---:|---:|---:|
@@ -89,7 +91,7 @@ Use the [repository transaction model](../quorum/scripts/bench_quorum_comparison
 | Falcon SHAKE, sample maximum | 1,365,693 | 1,376,349 | **4** |
 | Falcon Keccak, sample maximum | 569,267 | 579,923 | **9** |
 
-At three and four SHAKE approvals the raw totals are 4,150,047 and 5,526,396 gas. Using the smallest measured SHAKE frame also gives four. The Keccak crossover likewise stays at nine across its sample. ML has no measured direct verifier here. Its floor-only case bounds the crossover from above under the stated assumptions. Thresholds above 16 exceed the measured fixture capacity. Raw transactions omit key retrieval, ABI framing, authorization and replay checks. Changing the proof program, capacity, sibling sharing or calldata mix can move the crossover.
+At three and four SHAKE approvals the raw totals are 4,150,047 and 5,526,396 gas. Using the smallest measured SHAKE frame also gives four. The Keccak crossover stays at nine across its sample. The illustrative ML-DSA-65 rows predate the direct verifier. The floor-only case gives an upper bound on the crossover under this model. Thresholds above 16 exceed the measured fixture capacity. Raw transactions omit key retrieval, ABI framing, authorization and replay checks. Changing the proof program, capacity, sibling sharing or calldata mix can move the crossover.
 
 The draft [IQuorumVerifier](../quorum/examples/IQuorumVerifier.sol) receives a roster root, action digest, policy and proof. The [adapter](../quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) binds a specific proof program. A Falcon deployment would need an AIR, recursive verifier and distinct program binding including the signature profile. The standalone verifier and cost model leave that interface and its contracts unchanged.
 

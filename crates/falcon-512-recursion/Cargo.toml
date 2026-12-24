@@ -1,0 +1,17 @@
+[package]
+name = "falcon-512-recursion"
+version = "0.9.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+# Synthetic key and signature pairs for tests. Never enable for enrolment.
+fixtures = []
+
+[dependencies]
+air = { path = "../air" }
+falcon-512 = { path = "../falcon-512" }
+pq-field = { path = "../pq-field" }
+pq-hash = { path = "../pq-hash" }
+stark-core = { path = "../stark-core" }

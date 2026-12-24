@@ -24,9 +24,20 @@ fn pack<F: Field>(digits: &[F], radix: u64) -> F {
 }
 
 pub(crate) fn evaluate<F: Field>(frame: &Frame<'_, F>, emit: &mut impl FnMut(F)) {
-    let (c, f) = frame.current.split_at(MAIN_COLS);
-    let next = |col: usize| frame.next[col - SHIFTED];
-    let public = |i: usize| F::lift(frame.public[i]);
+    let public = core::array::from_fn(|i| F::lift(frame.public[i]));
+    eval_symbolic(frame.current, frame.next, &public, emit);
+}
+
+/// Evaluate all 261 row equations over symbolic main/fixed, shifted-next, and public words.
+pub fn eval_symbolic<F: Field>(
+    current: &[F],
+    next_row: &[F],
+    public_words: &[F; PUBLIC_LEN],
+    mut emit: impl FnMut(F),
+) {
+    let (c, f) = current.split_at(MAIN_COLS);
+    let next = |col: usize| next_row[col - SHIFTED];
+    let public = |i: usize| public_words[i];
     let one = int::<F>(1);
 
     let input: [F; 12] = c[..12].try_into().unwrap();

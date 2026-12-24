@@ -1,0 +1,16 @@
+[package]
+name = "lean-xmss-recursion"
+version = "0.9.0"
+edition = "2024"
+rust-version.workspace = true
+license = "MIT"
+publish = false
+description = "Unaudited Goldilocks Fp4 recursive STARK aggregation (L0 -> L1 -> Single-L2) for stateful leanXMSS"
+
+[dependencies]
+air = { path = "../air" }
+lean-xmss-air = { path = "../lean-xmss-air" }
+lean-xmss-poseidon = { path = "../lean-xmss-poseidon" }
+pq-field = { path = "../pq-field" }
+pq-hash = { path = "../pq-hash", features = ["std"] }
+stark-core = { path = "../stark-core", features = ["std"] }

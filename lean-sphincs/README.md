@@ -98,10 +98,10 @@ targeted single-cell mutations. It then proves L1b and verifies it through
 the L2 statement replay. The ignored `upstream_full_replay` test runs the
 same chain on the upstream Keccak fixture.
 
-The [L1b and bridge gate](docs/l1b-and-bridge-gate.md) gives the measurement
-procedure and results. Its independent eight-leaf `BridgeAir` proves that
-a Keccak root and a Poseidon2-W12 root commit to the same ordered scheme,
-public-key hash and message hash triples.
+The [`bridge_gate` module](crates/lean-sphincs-recursion/src/bridge_gate.rs)
+implements the independent eight-leaf `BridgeAir`, which proves that a Keccak
+root and a Poseidon2-W12 root commit to the same ordered scheme, public-key
+hash and message hash triples.
 
 Run these slower checks separately from the repository root. The second
 command rebuilds the pinned roots for both pads and all supported fan-ins.

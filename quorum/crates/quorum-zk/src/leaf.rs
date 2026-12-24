@@ -46,14 +46,25 @@ impl LeafDomain {
     }
 
     pub fn new_ext<E: ExtField>(layer: Layer, tree: Tree) -> Result<Self, Error> {
-        if matches!(layer, Layer::Fp4Compact128 | Layer::SingleStatementL2) && E::LIMBS != 4 {
+        if E::LIMBS != 4
+            && matches!(
+                layer,
+                Layer::Fp4Compact128
+                    | Layer::SingleStatementL2
+                    | Layer::FalconL0
+                    | Layer::FalconL1a
+            )
+        {
             return Err(Error::Parameters);
         }
         let width = match tree {
             Tree::Main => layer.dimensions::<E>().0,
             Tree::Auxiliary => match layer {
                 Layer::L0 => 12 * E::LIMBS,
-                Layer::SingleStatementL2 | Layer::L1a | Layer::L1b(_) => 7 * E::LIMBS,
+                Layer::FalconL0 => 3 * E::LIMBS,
+                Layer::SingleStatementL2 | Layer::L1a | Layer::L1b(_) | Layer::FalconL1a => {
+                    7 * E::LIMBS
+                }
                 Layer::L2 | Layer::Fp4Compact128 => return Err(Error::Shape),
             },
             Tree::Quotient => (crate::CHUNKS + 1) * E::LIMBS,
@@ -211,7 +222,10 @@ pub trait LeafHasher: StarkHasher {
 
 impl LeafHasher for Poseidon2W12 {
     fn supports(layer: Layer) -> bool {
-        matches!(layer, Layer::L0 | Layer::L1a | Layer::L1b(_))
+        matches!(
+            layer,
+            Layer::L0 | Layer::L1a | Layer::L1b(_) | Layer::FalconL0 | Layer::FalconL1a
+        )
     }
 
     fn blinded_leaf(

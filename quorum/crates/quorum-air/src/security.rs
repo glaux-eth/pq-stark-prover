@@ -193,6 +193,66 @@ pub fn budget_single_l2_for<const M: usize>() -> Budget {
     >(Layer::SingleStatementL2)
 }
 
+/// Falcon-512 leaves under the single-slot outer proof. The union charges every
+/// physical slot, all recursive buses and the leaf ring identity.
+pub fn budget_falcon<const M: usize>() -> Budget {
+    use crate::fp4::falcon::*;
+    use pq_field::Fp4;
+    let cap = l1b::Capacity::from_m(M)
+        .expect("supported group count")
+        .zk_capacity();
+    let layers = [
+        report::<falcon_512_recursion::FalconAir, Fp4>(Layer::FalconL0),
+        report::<FalconFoldAir, Fp4>(Layer::FalconL1a),
+        report::<FalconL1bAir<M>, Fp4>(Layer::L1b(cap)),
+        report::<FalconL2<M>, Fp4>(Layer::SingleStatementL2),
+    ];
+    let groups = M as f64;
+    let slots = (l1a::SLOT_COUNT * M) as f64;
+    // The ring identity multiplies two degree-511 polynomials and a linear
+    // factor, so a false equation has at most 1,023 roots.
+    let ring = slots * 1023.0;
+    // The quartic recursive buses use the same degree 60 as the SLH-DSA profile.
+    let bus =
+        |copies: f64, period: usize, public: usize| copies * (60.0 * period as f64 + public as f64);
+    let lookup = bus(slots, FOLD_PERIOD, 36)
+        + bus(groups, crate::fp4::L1B_PERIOD, 18)
+        + bus(1.0, L2_ROWS, 18);
+    let error = slots * layers[0].total_error
+        + groups * layers[1].total_error
+        + layers[2].total_error
+        + layers[3].total_error
+        + (ring + lookup) / Fp4::FIELD.size();
+    Budget {
+        outer: Layer::SingleStatementL2,
+        layers,
+        union_bits: -error.log2(),
+    }
+}
+
+#[test]
+fn falcon_budget() {
+    let budgets = [
+        budget_falcon::<4>(),
+        budget_falcon::<16>(),
+        budget_falcon::<32>(),
+    ];
+    for (mut b, slh) in budgets.into_iter().zip([
+        budget_single_l2_for::<4>(),
+        budget_single_l2_for::<16>(),
+        budget_single_l2_for::<32>(),
+    ]) {
+        let bits = b.layers.each_ref().map(|l| l.proven_johnson_bits);
+        println!("Falcon-512 layers {bits:?} union {:.12}", b.union_bits);
+        assert!(b.meets_minimum());
+        assert_eq!(b.layers[0].rate, 1120.0 / 524_288.0);
+        // Both profiles are limited by the same 21-query outer proof.
+        assert!((b.union_bits - slh.union_bits).abs() < 1e-3);
+        b.union_bits = 127.999;
+        assert!(!b.meets_minimum());
+    }
+}
+
 /// Budget for the live blinded quartic quorum.
 pub fn budget_fp4<const M: usize>() -> Budget {
     use crate::fp4::*;

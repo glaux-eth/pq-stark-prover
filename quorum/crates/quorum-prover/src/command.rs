@@ -33,7 +33,8 @@ fn hex<const N: usize>(value: &str) -> Result<[u8; N], String> {
     }))
 }
 
-fn encode(bytes: &[u8]) -> String {
+/// `0x` followed by lowercase hexadecimal digits.
+pub(crate) fn encode(bytes: &[u8]) -> String {
     let mut out = String::from("0x");
     for b in bytes {
         write!(out, "{b:02x}").unwrap();

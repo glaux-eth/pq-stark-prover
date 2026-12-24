@@ -22,6 +22,8 @@ mod poseidon;
 mod tests;
 mod witness;
 
+pub use constraints::eval_symbolic;
+
 use air::Field;
 use lean_xmss_poseidon::{
     DIMENSION, GoldilocksPoseidon2W12, VERIFIER_STEPS, epoch_in_range, message_words, param_id,
@@ -115,9 +117,23 @@ const NEXT: [usize; UNSHIFTED - SHIFTED] = {
     cols
 };
 pub const NEXT_COLS: usize = NEXT.len();
+pub const NEXT_INDICES: &[usize] = &NEXT;
 pub const CONSTRAINTS: usize = constraints::TOTAL;
 /// Set by the S-box. Every scheme constraint has degree at most two.
 pub const MAX_DEGREE: usize = 7;
+
+/// Trusted fixed selector and tweak columns for one tree height.
+pub fn fixed_columns(height: u32) -> Result<Columns<Fp>> {
+    if !valid_height(height) {
+        return Err(Error::Parameters);
+    }
+    Ok(fixed(height))
+}
+
+/// Build the 244-column main witness trace for `(instance, signature)`.
+pub fn witness_trace(instance: &Instance, signature: &Signature) -> Result<Columns<Fp>> {
+    witness::trace(instance, signature)
+}
 
 fn fp(x: u64) -> Fp {
     Fp::from_canonical_checked(x).unwrap()
@@ -189,6 +205,14 @@ impl Instance {
     /// Root, parameter, five message words, epoch, parameter identifier and one.
     pub fn public_words(&self) -> &[Fp; PUBLIC_LEN] {
         &self.public
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub const fn epoch(&self) -> u32 {
+        self.epoch
     }
 }
 

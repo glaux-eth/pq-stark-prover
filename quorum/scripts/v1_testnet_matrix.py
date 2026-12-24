@@ -33,6 +33,12 @@ MAX_RPC_BYTES = 8 * 1024 * 1024
 MAX_ROWS = 1024
 RPC_TIMEOUT = 60
 UNMEASURED = "TBD (unmeasured)"
+PRIVATE_TEXT_RE = re.compile(
+    r"/(?:Users|home)/[^\s,;\x22\x27]*"
+    r"|\b[DF]-[0-9]+\b"
+    r"|\b(?:claude|codex|gpt|gemini|grok|deepseek|sonnet|opus|haiku)\b",
+    re.IGNORECASE,
+)
 
 SEPOLIA = 11_155_111
 NETWORKS = {
@@ -127,7 +133,7 @@ SCHEMES = {
         "EIP-8141 is scheme-agnostic; EIP-8563 applies to its Keccak hashing; "
         "not a leanVM target",
     ),
-    "lean-xmss-poseidon": Scheme(
+    "lean-xmss-poseidon2": Scheme(
         "EF leanSig / EIP-8310, STATEFUL, Poseidon2",
         "STATEFUL (one-time XMSS keys)",
         None,
@@ -356,19 +362,80 @@ QUORUM_PROOF_SELECTOR = selector("verifyQuorumProof(bytes32,uint256,bytes)")
 VERIFY_PURE_SELECTOR = selector("verifyPure(bytes,bytes,bytes,bytes)")
 VERIFY_SELECTOR = selector("verify(bytes,bytes32,bytes)")
 ERC1271_SELECTOR = selector("isValidSignature(bytes32,bytes)")
+# DirectFalcon512Verifier.
+VERIFY_BYTES_SELECTOR = selector("verify(bytes,bytes,bytes)")
+# CalendarShrincsL2Verifier, MlDsa65L2Verifier and LeanSphincsL2Verifier.
+L2_PROOF_SELECTOR = selector("verifyProof(bytes32,bytes32,uint256,bytes)")
+# LeanXmssL2Verifier.
+L2_QUORUM_PROOF_SELECTOR = selector("verifyQuorumProof(bytes32,bytes32,uint256,bytes)")
+# MergeTreeL2Verifier.
+MERGE_PROOF_SELECTOR = selector("verifyMergeProof(bytes32,bytes)")
+# IStarkBatchVerifier.
+BATCH_PROOF_SELECTOR = selector("verifyProof(bytes32,bytes)")
+
+# View verifiers return false without reverting. Their result must come from eth_call.
+VIEW_SIGNATURES = (
+    "verifyQuorum(bytes32,bytes32,uint256,bytes)",
+    "verifyQuorumProof(bytes32,uint256,bytes)",
+    "verifyQuorumProof(bytes32,bytes32,uint256,bytes)",
+    "verifyProof(bytes32,bytes32,uint256,bytes)",
+    "verifyProof(bytes32,bytes)",
+    "verifyMergeProof(bytes32,bytes)",
+    "verifyPure(bytes,bytes,bytes,bytes)",
+    "verify(bytes,bytes32,bytes)",
+    "verify(bytes,bytes,bytes)",
+)
+# State-changing entry points that revert on a rejected proof. No other selector
+# may declare reverts_on_failure.
+REVERTING_SIGNATURES = (
+    # ZeroDkgQuorumController
+    "execute((uint64,address,uint256,uint64,bytes32,uint64,uint64),bytes,bytes)",
+    "cancelNonce(uint64,uint64,bytes)",
+    "rotateRoster((uint64,bytes32,bytes16,uint256,uint64,uint64),bytes)",
+    # StarkBatchAggregator
+    "submitBatch((uint32,uint64,address,address,uint64,bytes32,uint32,bytes32,uint48,"
+    + "bytes32,bytes32),bytes)",
+)
+VIEW_SELECTORS = frozenset(map(selector, VIEW_SIGNATURES))
+REVERTING_SELECTORS = frozenset(map(selector, REVERTING_SIGNATURES))
+EXECUTE_SELECTOR = selector(REVERTING_SIGNATURES[0])
 REQUIRED_CHECKS = {
-    QUORUM_SELECTOR: "returns_true",
-    QUORUM_PROOF_SELECTOR: "returns_true",
-    VERIFY_PURE_SELECTOR: "returns_true",
-    VERIFY_SELECTOR: "returns_true",
+    **dict.fromkeys(VIEW_SELECTORS, "returns_true"),
     ERC1271_SELECTOR: "erc1271",
+    **dict.fromkeys(REVERTING_SELECTORS, "reverts_on_failure"),
 }
+if len(REQUIRED_CHECKS) != len(VIEW_SIGNATURES) + len(REVERTING_SIGNATURES) + 1:
+    raise RuntimeError("two known function signatures share a selector")
+
 COUNTERFACTUAL_OFFSETS = {
     QUORUM_SELECTOR: 36,  # actionDigest
     QUORUM_PROOF_SELECTOR: 4,  # statementHash
+    L2_PROOF_SELECTOR: 36,  # actionDigest
+    L2_QUORUM_PROOF_SELECTOR: 36,  # actionDigest
+    MERGE_PROOF_SELECTOR: 4,  # publicInputsHash
+    BATCH_PROOF_SELECTOR: 4,  # publicInputsHash
     VERIFY_SELECTOR: 36,  # digest
     ERC1271_SELECTOR: 4,  # hash
 }
+# Selectors whose first argument is a dynamic public key, with their minimum calldata size.
+PUBLIC_KEY_FIRST = {VERIFY_PURE_SELECTOR: 132, VERIFY_BYTES_SELECTOR: 100}
+
+
+def check_success_check(function: str, check: str, what: str) -> None:
+    """Fail unless this selector may be recorded with this successCheck.
+
+    A known selector has exactly one valid check. An unknown selector may not use
+    reverts_on_failure, because nothing shows that it reverts on a bad proof.
+    """
+    required = REQUIRED_CHECKS.get(function)
+    if required is not None:
+        if check != required:
+            raise ValueError(f"{what}: selector {function} requires successCheck {required}")
+    elif check == "reverts_on_failure":
+        raise ValueError(
+            f"{what}: selector {function} is not an allowlisted reverting entry point; "
+            "use returns_true or erc1271"
+        )
 
 
 def mutate_calldata(data: bytes, function: str) -> bytes | None:
@@ -376,7 +443,7 @@ def mutate_calldata(data: bytes, function: str) -> bytes | None:
     if len(data) <= 4:
         return None
     mutated = bytearray(data)
-    if function == VERIFY_PURE_SELECTOR and len(data) >= 132:
+    if function in PUBLIC_KEY_FIRST and len(data) >= PUBLIC_KEY_FIRST[function]:
         pk_offset = int.from_bytes(data[4:36], "big")
         pk_head = 4 + pk_offset
         if pk_head + 32 <= len(data):
@@ -407,6 +474,13 @@ def reject_constant(name: str) -> None:
     raise ValueError(f"non-finite number {name}")
 
 
+def finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    return value
+
+
 def read_json(path: Path) -> object:
     if path.name.startswith(".env") or path.resolve().name.startswith(".env"):
         raise ValueError("refusing to read an environment file")
@@ -421,6 +495,7 @@ def read_json(path: Path) -> object:
             data.decode("utf-8"),
             object_pairs_hook=unique_fields,
             parse_constant=reject_constant,
+            parse_float=finite_float,
         )
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"invalid JSON in {path.name}: {str(exc)[:80]}") from exc
@@ -454,13 +529,15 @@ def choice(value: object, allowed, what: str):
     return value
 
 
+# --repeat, --repeat=N, --repeat-witness and --repeat_witness, bare, quoted, or shell-delimited.
+REPEAT_FLAG_RE = re.compile(r"(?<![A-Za-z0-9_-])--repeat(?![A-Za-z0-9])")
+
+
 def check_distinct(mode: str, distinct: bool, command: object, what: str) -> None:
     """A repeated witness must be declared. It can never pass as distinct keys."""
     if command is not None and not isinstance(command, str):
         raise ValueError(f"{what}: proverCommand must be a string")
-    repeated = command is not None and re.search(
-        r"(?:^|[\s\"'=])--repeat(?:$|[\s\"'=]|-)", command
-    )
+    repeated = command is not None and REPEAT_FLAG_RE.search(command)
     if mode == "distinct_keys":
         if distinct is not True:
             raise ValueError(
@@ -516,9 +593,7 @@ def validate_row(row: object, what: str) -> None:
     integer(row["codeBytes"], f"{what}: codeBytes", 1)
     if row["selector"] != "0x":
         hex_string(row["selector"], 4, f"{what}: selector")
-    required = REQUIRED_CHECKS.get(row["selector"].lower())
-    if required and row["successCheck"] != required:
-        raise ValueError(f"{what}: this selector requires successCheck {required}")
+    check_success_check(row["selector"].lower(), row["successCheck"], what)
     choice(row["txType"], (0, 1, 2, 4), f"{what}: txType")
 
     size = integer(row["calldataBytes"], f"{what}: calldataBytes", 1)
@@ -574,16 +649,44 @@ def validate_plan(plan: object) -> list:
 # --- Collection --------------------------------------------------------------
 
 
+RPC_DETAIL_LIMIT = 120
+URL_TEXT_RE = re.compile(r"[a-z][a-z0-9+.-]*://\S+", re.IGNORECASE)
+
+
+def rpc_url_parts(url: str) -> list:
+    """Host, path, query and userinfo parts of an RPC URL. Any of them may be a key."""
+    rest = url.split("://", 1)[-1]
+    parts = {part for part in re.split(r"[/?&=#@:]", rest) if len(part) >= 4}
+    return sorted(parts, key=len, reverse=True)
+
+
+def redact_rpc_text(text: str, urls: list) -> str:
+    """Strip URLs and every part of the given RPC URLs from node-supplied text.
+
+    Nodes and gateways echo the request URL in quota and auth errors, with or
+    without the scheme. The text is redacted first and capped afterwards, so the
+    cap cannot cut a key in half and leave a prefix behind.
+    """
+    text = URL_TEXT_RE.sub("[url]", text)
+    for url in urls:
+        for part in rpc_url_parts(url):
+            text = re.sub(re.escape(part), "[redacted]", text, flags=re.IGNORECASE)
+    text = "".join(char if char.isprintable() else " " for char in text)
+    return text[:RPC_DETAIL_LIMIT]
+
+
 class RpcError(ValueError):
     """JSON-RPC error response returned by the node."""
 
-    def __init__(self, method: str, code: object, detail: str):
+    def __init__(self, method: str, code: object, detail: str, revert: bool | None = None):
         self.code = code
         self.detail = detail
+        # Decided on the raw node message, before redaction can change it.
+        self.revert = (code == 3 or "revert" in detail.lower()) if revert is None else revert
         super().__init__(f"RPC {method} returned an error: {detail}".rstrip(": "))
 
     def is_revert(self) -> bool:
-        return self.code == 3 or "revert" in self.detail.lower()
+        return self.revert
 
 
 class Rpc:
@@ -617,28 +720,116 @@ class Rpc:
         if not isinstance(reply, dict) or reply.get("error") or "result" not in reply:
             error = reply.get("error") if isinstance(reply, dict) else None
             code = error.get("code") if isinstance(error, dict) else None
-            detail = str(error.get("message", ""))[:120] if isinstance(error, dict) else ""
-            raise RpcError(method, code, detail)
+            message = str(error.get("message", "")) if isinstance(error, dict) else ""
+            revert = code == 3 or "revert" in message.lower()
+            raise RpcError(method, code, redact_rpc_text(message, [self.url]), revert)
         return reply["result"]
 
 
-def _check_policy_word(data: bytes, offset: int, regime: str, signers: int, what: str) -> None:
-    if len(data) < offset + 32:
-        raise ValueError(f"{what}: calldata too short for policy word")
-    policy = int.from_bytes(data[offset : offset + 32], "big")
-    version = policy >> 248
+# Byte offset of the policy word in the calldata of each selector that takes one.
+POLICY_OFFSETS = {
+    QUORUM_SELECTOR: 68,
+    QUORUM_PROOF_SELECTOR: 36,
+    L2_PROOF_SELECTOR: 68,
+    L2_QUORUM_PROOF_SELECTOR: 68,
+}
+# Policy encoding of each scheme's C16 L2 verifier. Its ERC-8569 adapter forwards
+# the word unchanged, so verifyQuorum sees the same encoding.
+#   count         the whole word is the signer count      CalendarShrincsL2Verifier
+#   count192      the low 192 bits are the signer count   LeanSphincsL2Verifier
+#   v1-c16        version-1 word, capacity 16             MlDsa65L2Verifier
+#   v1-c16-count  version-1 word, capacity 16, count mode LeanXmssL2Verifier
+L2_POLICY_FORMATS = {
+    (L2_PROOF_SELECTOR, "calendar-shrincs"): "count",
+    (L2_PROOF_SELECTOR, "leansphincs-160"): "count192",
+    (L2_PROOF_SELECTOR, "ml-dsa-65"): "v1-c16",
+    (L2_QUORUM_PROOF_SELECTOR, "lean-xmss-poseidon2"): "v1-c16-count",
+}
+ADAPTER_COUNT_FORMATS = {"calendar-shrincs": "count", "leansphincs-160": "count192"}
+L2_MAX_SIGNERS = 16
+
+
+def parse_v1_policy(policy: int) -> tuple | None:
+    """Return (mode, capacity, threshold) of a canonical version-1 word, or None.
+
+    Mirrors QuorumWire.capacity: version 1, mode 0 or 1, roster depth 7, capacity
+    16, 64 or 128, zero reserved bits, non-zero threshold and epoch, low 96 bits zero.
+    """
     mode = (policy >> 240) & 0xFF
     cap = (policy >> 224) & 0xFF
     threshold = (policy >> 160) & 0xFFFFFFFF
-    if regime in DIRECT:
-        if version != 1 or mode != 0 or threshold != signers:
+    epoch = (policy >> 96) & 0xFFFFFFFFFFFFFFFF
+    if (
+        policy >> 248 != 1
+        or mode > 1
+        or (policy >> 232) & 0xFF != 7
+        or cap not in (16, 64, 128)
+        or (policy >> 192) & 0xFFFFFFFF != 0
+        or threshold == 0
+        or epoch == 0
+        or policy & ((1 << 96) - 1) != 0
+    ):
+        return None
+    return mode, cap, threshold
+
+
+def check_policy(
+    scheme: str, function: str, data: bytes, regime: str, signers: int | None, what: str
+) -> None:
+    """Fail unless the policy word in the calldata commits to the regime's signer count.
+
+    The word is decoded by scheme and selector. A word in no known format is
+    rejected, never skipped. Selectors without a policy word are left alone.
+    """
+    offset = POLICY_OFFSETS.get(function)
+    if offset is None:
+        return
+    if len(data) < offset + 32:
+        raise ValueError(f"{what}: calldata too short for policy word")
+    policy = int.from_bytes(data[offset : offset + 32], "big")
+    unknown = ValueError(f"{what}: unknown policy format for {scheme} selector {function}")
+
+    if function in (L2_PROOF_SELECTOR, L2_QUORUM_PROOF_SELECTOR):
+        # A C16 STARK L2 verifier: never a direct regime, and one encoding per scheme.
+        layout = L2_POLICY_FORMATS.get((function, scheme))
+        if layout is None or regime in DIRECT:
+            raise unknown
+    elif regime in DIRECT:
+        layout = "v1-count"
+    else:
+        layout = "v1"
+        compact = ADAPTER_COUNT_FORMATS.get(scheme)
+        # A canonical version-1 word has a non-zero epoch above bit 96, so it is
+        # never a valid compact count, and a compact count is never canonical.
+        if function == QUORUM_SELECTOR and compact and parse_v1_policy(policy) is None:
+            layout = compact
+
+    if layout in ("count", "count192"):
+        count = policy if layout == "count" else policy & ((1 << 192) - 1)
+        if not 1 <= count <= L2_MAX_SIGNERS:
+            raise unknown
+        if count != signers:
+            raise ValueError(f"{what}: policy signer count {count} does not match the regime")
+        return
+
+    parsed = parse_v1_policy(policy)
+    if parsed is None:
+        raise unknown
+    mode, cap, threshold = parsed
+    if layout == "v1-count":
+        if mode != 0 or threshold != signers:
             raise ValueError(f"{what}: policy threshold {threshold} does not match the regime")
         return
-    if version == 1:
-        if regime != "stark_merge_256plus" and cap in (16, 64, 128) and cap < signers:
-            raise ValueError(f"{what}: policy capacity {cap} is below regime signers {signers}")
-        if mode == 0 and threshold != signers:
-            raise ValueError(f"{what}: policy threshold {threshold} does not match the regime")
+    if layout in ("v1-c16", "v1-c16-count") and (
+        cap != L2_MAX_SIGNERS or (layout == "v1-c16-count" and mode != 0)
+    ):
+        raise unknown
+    if regime != "stark_merge_256plus" and cap < signers:
+        raise ValueError(f"{what}: policy capacity {cap} is below regime signers {signers}")
+    if mode != 0:
+        raise ValueError(f"{what}: a weighted policy does not commit to a signer count")
+    if threshold != signers:
+        raise ValueError(f"{what}: policy threshold {threshold} does not match the regime")
 
 
 def collect_row(rpc: Rpc, item: dict) -> dict:
@@ -695,15 +886,10 @@ def collect_row(rpc: Rpc, item: dict) -> dict:
         raise ValueError(f"{what}: empty calldata")
     function = "0x" + data[:4].hex() if len(data) >= 4 else "0x"
     check = item["successCheck"]
-    required = REQUIRED_CHECKS.get(function)
-    if required and check != required:
-        raise ValueError(f"{what}: selector {function} requires successCheck {required}")
+    check_success_check(function, check, what)
 
     signers = item.get("signers", REGIMES[item["regime"]])
-    if function == QUORUM_SELECTOR:
-        _check_policy_word(data, 68, item["regime"], signers, what)
-    elif function == QUORUM_PROOF_SELECTOR:
-        _check_policy_word(data, 36, item["regime"], signers, what)
+    check_policy(item["scheme"], function, data, item["regime"], signers, what)
 
     if CHECK_RESULTS[check] is not None:
         sender = "0x" + rpc_bytes(tx.get("from"), "from", 20).hex()
@@ -945,6 +1131,7 @@ def number(value: float | None, digits: int = 0) -> str:
 
 def plain(text: str) -> str:
     """Keep external strings from breaking out of a table cell."""
+    text = PRIVATE_TEXT_RE.sub("redacted", text)
     return re.sub(r"[^\w .,/:()+-]", "", text)[:80]
 
 
@@ -1360,6 +1547,7 @@ def write_output(path: Path, content: str, inputs: list) -> None:
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
+        message = PRIVATE_TEXT_RE.sub("[redacted]", message)
         summary_text = " ".join(message[:240].split())
         self.exit(2, f"{self.prog}: error: {summary_text}\n")
 
@@ -1391,9 +1579,11 @@ def main(argv=None) -> int:
             prover = None if args.prover_json is None else read_json(args.prover_json)
             inputs = [p for p in (args.manifest, args.prover_json) if p is not None]
             write_output(args.out, render(read_json(args.manifest), prover), inputs)
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, OverflowError, RecursionError) as exc:
         parser.error(f"malformed input ({type(exc).__name__}: {exc})")
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        parser.error(exc.strerror or "file operation failed")
+    except ValueError as exc:
         parser.error(str(exc))
     return 0
 

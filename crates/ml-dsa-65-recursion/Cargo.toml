@@ -1,0 +1,14 @@
+[package]
+name = "ml-dsa-65-recursion"
+version = "0.8.0"
+edition = "2024"
+rust-version.workspace = true
+license = "MIT"
+publish = false
+
+[dependencies]
+air = { path = "../air" }
+ml-dsa-65 = { path = "../ml-dsa-65" }
+pq-field = { path = "../pq-field" }
+pq-hash = { path = "../pq-hash" }
+stark-core = { path = "../stark-core", features = ["std"] }
