@@ -10,8 +10,8 @@ both). A passing bundle is internally consistent, nothing more.
 from __future__ import annotations
 
 import json
+import math
 import re
-import statistics
 import sys
 import urllib.parse
 from pathlib import Path
@@ -22,16 +22,18 @@ SCHEMA_VERSION = 1
 BUNDLE_KIND = "glaux-v1-testnet-receipts"
 DEPLOYMENT_KIND = "glaux-v1-testnet-deployments"
 SUMMARY_KIND = "glaux-v1-testnet-receipt-summary"
-OSAKA_TX_GAS_CAP = 1 << 24  # EIP-7825: 16,777,216
+ARBITRUM_SEPOLIA = 421_614
+BASE_SEPOLIA = 84_532
+OP_SEPOLIA = 11_155_420
+OSAKA_TX_GAS_CAP = 1 << 24  # EIP-7825: 16,777,216 (Sepolia, Base Sepolia, OP Sepolia)
+ARBITRUM_L2_TX_GAS_CAP = 32_000_000  # ArbOS 51 L2 execution cap (excludes gasUsedForL1)
+EIP7623_CHAINS = frozenset({matrix.SEPOLIA, BASE_SEPOLIA, OP_SEPOLIA})
+EIP7825_CHAINS = frozenset({matrix.SEPOLIA, BASE_SEPOLIA, OP_SEPOLIA})
 # Larger than the matrix limit because every record carries its raw calldata.
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MODES = ("direct_1sig", "direct_2sig", "stark_l2", "merge_tree")
+SECRET_PATH_PREFIXES = frozenset({"v1", "v2", "v3", "key", "apikey", "api-key", "token"})
 
-# Accepted input spellings. Output always uses the matrix IDs.
-SCHEME_ALIASES = {
-    "lean-sphincs-160": "leansphincs-160",
-    "lean-xmss-poseidon2": "lean-xmss-poseidon",
-}
 FIELD_ALIASES = {
     "scheme_id": "scheme",
     "chain_id": "chainId",
@@ -48,6 +50,9 @@ FIELD_ALIASES = {
     "calldata_tokens": "calldataTokens",
     "eip7623_floor_gas": "eip7623FloorGas",
     "rlp_bytes": "rlpBytes",
+    "l1_fee_wei": "l1FeeWei",
+    "l1_gas_used": "l1GasUsed",
+    "gas_used_for_l1": "gasUsedForL1",
 }
 REQUIRED_FIELDS = {
     "scheme",
@@ -67,15 +72,33 @@ OPTIONAL_FIELDS = (
     matrix.ROW_FIELDS | set(matrix.L2_FIELDS) | {"proverCommand", "contract_name", "rpc_url"}
 ) - REQUIRED_FIELDS
 
-# The lookbehind keeps the scan linear: without it, every letter in a long hex
-# string would start a new match attempt.
-URL = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]*://[^\s\"'<>`]*")
+# Bounded scheme prefix avoids quadratic backtracking; callers pre-check "://".
+URL = re.compile(r"[A-Za-z0-9+.-]{0,32}://[^\s\"'<>`]*")
 # Providers put API keys in the URL path. A segment this long is treated as one.
 SECRET_SEGMENT = 16
 
 
+def scheme_aliases() -> dict[str, str]:
+    """Accepted input aliases that always resolve to the active matrix.SCHEMES IDs."""
+    aliases = {"lean-sphincs-160": "leansphincs-160"}
+    # Bridge pre-PR-#96 matrix.SCHEMES ("lean-xmss-poseidon") to "lean-xmss-poseidon2".
+    # Once matrix.SCHEMES uses "lean-xmss-poseidon2", the legacy spelling is rejected.
+    if "lean-xmss-poseidon2" not in matrix.SCHEMES and "lean-xmss-poseidon" in matrix.SCHEMES:
+        aliases["lean-xmss-poseidon2"] = "lean-xmss-poseidon"
+    return aliases
+
+
+def finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    return value
+
+
 def url_is_safe(url: str) -> bool:
     """True only for a URL with no userinfo, query, fragment or key-like path."""
+    if not url.isprintable():
+        return False
     try:
         parts = urllib.parse.urlsplit(url)
         _ = parts.port  # raises ValueError on a malformed port
@@ -86,7 +109,7 @@ def url_is_safe(url: str) -> bool:
     segments = [segment for segment in parts.path.split("/") if segment]
     if any(len(segment) >= SECRET_SEGMENT for segment in segments):
         return False
-    return not any(segment in ("v2", "v3") for segment in segments[:-1])
+    return not any(segment.lower() in SECRET_PATH_PREFIXES for segment in segments[:-1])
 
 
 def reject_secrets(document: object, what: str) -> None:
@@ -99,7 +122,11 @@ def reject_secrets(document: object, what: str) -> None:
             stack.extend(item.values())
         elif isinstance(item, list):
             stack.extend(item)
-        elif isinstance(item, str) and not all(map(url_is_safe, URL.findall(item))):
+        elif (
+            isinstance(item, str)
+            and "://" in item
+            and not all(map(url_is_safe, URL.findall(item)))
+        ):
             raise ValueError(
                 f"{what} holds a URL with credentials or an API key; remove it and rotate the key"
             )
@@ -108,7 +135,7 @@ def reject_secrets(document: object, what: str) -> None:
 def check_rpc_url(value: object, what: str) -> None:
     if (
         not isinstance(value, str)
-        or not re.fullmatch(r"(?:https?|wss?)://\S+", value)
+        or not re.fullmatch(r"(?:https?|wss?)://\S+", value, re.IGNORECASE)
         or not url_is_safe(value)
     ):
         raise ValueError(f"{what} must be an http(s) or ws(s) URL without credentials or API key")
@@ -128,6 +155,7 @@ def read_json(path: Path) -> object:
             data.decode("utf-8"),
             object_pairs_hook=matrix.unique_fields,
             parse_constant=matrix.reject_constant,
+            parse_float=finite_float,
         )
     except (ValueError, RecursionError):
         raise ValueError(f"invalid JSON or duplicate field in {path.name}") from None
@@ -166,9 +194,31 @@ def check_document(document: object, kind: str, field: str, what: str) -> list:
 
 
 def contract_name(value: object, what: str) -> str:
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"{what}: contract_name must be a non-empty string")
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or value != value.strip()
+        or not value.isprintable()
+    ):
+        raise ValueError(f"{what}: contract_name must be a non-empty printable string")
     return value
+
+
+def normalize_address(value: object, what: str) -> str:
+    """Validate a non-zero 20-byte address, enforcing EIP-55 when mixed-case."""
+    raw = matrix.hex_string(value, 20, what)
+    body = raw[2:]
+    lower = body.lower()
+    if lower == "0" * 40:
+        raise ValueError(f"{what} must not be the zero address")
+    if body != lower and body != body.upper():
+        digest = matrix.keccak256(lower.encode("ascii")).hex()
+        expected = "".join(
+            ch.upper() if int(digest[i], 16) >= 8 else ch for i, ch in enumerate(lower)
+        )
+        if body != expected:
+            raise ValueError(f"{what} has an invalid EIP-55 checksum")
+    return "0x" + lower
 
 
 def load_deployments(document: object) -> dict:
@@ -189,9 +239,7 @@ def load_deployments(document: object) -> dict:
             check_rpc_url(entry["rpc_url"], f"{what}: rpc_url")
         if (chain, name) in deployments:
             raise ValueError(f"{what}: duplicate (chain_id, contract_name)")
-        deployments[(chain, name)] = matrix.hex_string(
-            entry["address"], 20, f"{what}: address"
-        ).lower()
+        deployments[(chain, name)] = normalize_address(entry["address"], f"{what}: address")
     return deployments
 
 
@@ -211,6 +259,8 @@ def check_optional(row: dict, what: str) -> None:
         if name in row:
             if row["chainId"] == matrix.SEPOLIA:
                 raise ValueError(f"{what}: {name} is only valid on an L2")
+            if name == "gasUsedForL1" and row["chainId"] != ARBITRUM_SEPOLIA:
+                raise ValueError(f"{what}: gasUsedForL1 is only valid on Arbitrum")
             matrix.integer(row[name], f"{what}: {name}")
 
 
@@ -219,8 +269,9 @@ def normalize_record(item: object, index: int, deployments: dict | None) -> dict
     row = matrix.check_fields(
         canonical_fields(item, what), REQUIRED_FIELDS, OPTIONAL_FIELDS, what
     )
+    aliases = scheme_aliases()
     declared = row["scheme"]
-    scheme = SCHEME_ALIASES.get(declared, declared) if isinstance(declared, str) else declared
+    scheme = aliases.get(declared, declared) if isinstance(declared, str) else declared
     matrix.choice(scheme, matrix.SCHEMES, f"{what}: scheme_id")
     regime = matrix.choice(row["regime"], matrix.REGIMES, f"{what}: regime")
     chain = matrix.choice(row["chainId"], matrix.NETWORKS, f"{what}: chain_id")
@@ -229,7 +280,7 @@ def normalize_record(item: object, index: int, deployments: dict | None) -> dict
     if type(row["status"]) is not int or row["status"] != 1:
         raise ValueError(f"{what}: status must be 1; a reverted transaction is not evidence")
     gas_used = matrix.integer(row["gasUsed"], f"{what}: gas_used", 1)
-    target = matrix.hex_string(row["to"], 20, f"{what}: to").lower()
+    target = normalize_address(row["to"], f"{what}: to")
     fixture = matrix.choice(row["fixture_mode"], matrix.FIXTURE_MODES, f"{what}: fixture_mode")
     matrix.check_distinct(fixture, row["distinctKeys"], row.get("proverCommand"), what)
     check_optional(row, what)
@@ -252,14 +303,39 @@ def normalize_record(item: object, index: int, deployments: dict | None) -> dict
         if name in row and (type(row[name]) is not int or row[name] != value):
             raise ValueError(f"{what}: declared {name} disagrees with calldata_hex")
 
+    standard_calldata_gas = 4 * metrics["zeroBytes"] + 16 * metrics["nonzeroBytes"]
+    standard_intrinsic = matrix.BASE_GAS + standard_calldata_gas
     floor = metrics["eip7623FloorGas"]
-    if gas_used < floor:
-        raise ValueError(f"{what}: gas_used {gas_used} is below the EIP-7623 floor {floor}")
-    if gas_used > OSAKA_TX_GAS_CAP:
-        raise ValueError(f"{what}: gas_used {gas_used} exceeds the EIP-7825 transaction cap")
+    if chain in EIP7623_CHAINS:
+        if gas_used < floor:
+            raise ValueError(f"{what}: gas_used {gas_used} is below the EIP-7623 floor {floor}")
+    else:
+        # Arbitrum omits EIP-7623 (ArbOS 40/51) and includes gasUsedForL1 in gasUsed.
+        if gas_used < standard_intrinsic:
+            raise ValueError(
+                f"{what}: gas_used {gas_used} is below the standard intrinsic gas floor "
+                f"{standard_intrinsic}"
+            )
+    if chain in EIP7825_CHAINS:
+        if gas_used > OSAKA_TX_GAS_CAP:
+            raise ValueError(f"{what}: gas_used {gas_used} exceeds the EIP-7825 transaction cap")
+    elif "gasUsedForL1" in row:
+        l2_gas = gas_used - row["gasUsedForL1"]
+        if l2_gas < standard_intrinsic:
+            raise ValueError(
+                f"{what}: Arbitrum L2 execution gas {l2_gas} (gas_used - gasUsedForL1) is "
+                f"below the standard intrinsic gas floor {standard_intrinsic}"
+            )
+        if l2_gas > ARBITRUM_L2_TX_GAS_CAP:
+            raise ValueError(
+                f"{what}: Arbitrum L2 execution gas {l2_gas} exceeds the "
+                f"{ARBITRUM_L2_TX_GAS_CAP} ArbOS cap"
+            )
 
     selector = "0x" + data[:4].hex() if len(data) >= 4 else "0x"
-    if "selector" in row and str(row["selector"]).lower() != selector:
+    if "selector" in row and (
+        not isinstance(row["selector"], str) or row["selector"].lower() != selector
+    ):
         raise ValueError(f"{what}: selector disagrees with calldata_hex")
     if "successCheck" in row:
         check = matrix.choice(row["successCheck"], matrix.CHECK_RESULTS, f"{what}: successCheck")
@@ -307,28 +383,36 @@ def normalize_record(item: object, index: int, deployments: dict | None) -> dict
         "tx_hash": tx_hash,
         "gas_used": gas_used,
         "calldata_bytes": metrics["calldataBytes"],
-        "standard_calldata_gas": 4 * metrics["zeroBytes"] + 16 * metrics["nonzeroBytes"],
+        "standard_calldata_gas": standard_calldata_gas,
         "eip7623_floor_gas": floor,
         "over_limit": over_limit,
     }
 
 
 def spread(records: list, name: str) -> dict:
-    values = [record[name] for record in records]
-    middle = statistics.median(values)
-    if middle == int(middle):
-        middle = int(middle)
-    return {"min": min(values), "median": middle, "max": max(values)}
+    ordered = sorted(record[name] for record in records)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        middle = ordered[mid]
+    else:
+        total = ordered[mid - 1] + ordered[mid]
+        middle = total // 2 if total % 2 == 0 else total / 2
+    return {"min": ordered[0], "median": middle, "max": ordered[-1]}
 
 
 def statistics_for(records: list) -> dict:
     gas = spread(records, "gas_used")
+    osaka_headroom = (
+        OSAKA_TX_GAS_CAP - gas["max"]
+        if all(record["chain_id"] in EIP7825_CHAINS for record in records)
+        else None
+    )
     return {
         **gas,
         "calldata_bytes": spread(records, "calldata_bytes"),
         "standard_calldata_gas": spread(records, "standard_calldata_gas"),
         "eip7623_floor_gas": spread(records, "eip7623_floor_gas"),
-        "osaka_headroom": OSAKA_TX_GAS_CAP - gas["max"],
+        "osaka_headroom": osaka_headroom,
         "receipt_count": len(records),
         "over_128kib_count": sum(record["over_limit"] for record in records),
         "verified_tx_hashes": sorted(record["tx_hash"] for record in records),
@@ -398,6 +482,7 @@ def verify(bundle: object, deployments: dict | None = None, strict: bool = False
         "strict": strict,
         "manifest_checked": deployments is not None,
         "osaka_tx_gas_cap": OSAKA_TX_GAS_CAP,
+        "arbitrum_l2_tx_gas_cap": ARBITRUM_L2_TX_GAS_CAP,
         "receipt_count": len(records),
         "scheme_aliases": {
             r["declared_scheme"]: r["scheme"]
@@ -430,9 +515,11 @@ def main(argv=None) -> int:
         inputs = [p for p in (args.input, args.manifest, Path(__file__)) if p is not None]
         text = json.dumps(report, indent=2, sort_keys=True) + "\n"
         matrix.write_output(args.out, text, inputs)
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, OverflowError, RecursionError) as exc:
         parser.error(f"malformed input ({type(exc).__name__})")
-    except (OSError, ValueError) as exc:
+    except OSError as exc:
+        parser.error(exc.strerror or "file operation failed")
+    except ValueError as exc:
         parser.error(str(exc))
     for warning in report["warnings"]:
         print(f"warning: {warning}", file=sys.stderr)

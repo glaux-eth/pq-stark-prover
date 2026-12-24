@@ -6,26 +6,36 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import v1_testnet_matrix as matrix
 import verify_v1_testnet_receipts as verifier
 
 SEPOLIA, ARBITRUM, BASE, OP = 11_155_111, 421_614, 84_532, 11_155_420
 CAP = 16_777_216
+ARB_CAP = 32_000_000
 SLH = "slh-dsa-sha2-128s"
-# Campaign spelling on the left, matrix ID on the right.
+XMSS_CANONICAL = (
+    "lean-xmss-poseidon2" if "lean-xmss-poseidon2" in matrix.SCHEMES else "lean-xmss-poseidon"
+)
+# Campaign spelling on the left, active matrix ID on the right.
 SCHEMES = (
     (SLH, SLH),
     ("lean-sphincs-160", "leansphincs-160"),
     ("falcon-512", "falcon-512"),
     ("calendar-shrincs", "calendar-shrincs"),
     ("ml-dsa-65", "ml-dsa-65"),
-    ("lean-xmss-poseidon2", "lean-xmss-poseidon"),
+    ("lean-xmss-poseidon2", XMSS_CANONICAL),
 )
 TARGET = "0x" + "ab" * 20
 OTHER = "0x" + "99" * 20
-# 100 bytes: 30 zero and 70 nonzero, so 310 tokens and a 24,100 gas floor.
+EIP55_VALID = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
+EIP55_BAD = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"
+ZERO_ADDR = "0x" + "00" * 20
+# 100 bytes: 30 zero and 70 nonzero -> 1,240 std calldata gas, 22,240 std intrinsic,
+# 310 tokens and a 24,100 EIP-7623 gas floor.
 CALLDATA = "0xdeadbeef" + "00" * 30 + "11" * 66
+STD_INTRINSIC = 22_240
 FLOOR = 24_100
 
 
@@ -66,6 +76,13 @@ def quorum_call(threshold):
     return "0x" + (head + policy + b"\x33" * 10).hex()
 
 
+def quorum_proof_call(cap, threshold):
+    """verifyQuorumProof calldata whose policy word carries cap and threshold."""
+    policy = bytes((1, 0, 7, cap)) + bytes(4) + threshold.to_bytes(4, "big") + bytes(20)
+    head = bytes.fromhex(matrix.QUORUM_PROOF_SELECTOR[2:]) + b"\x11" * 32
+    return "0x" + (head + policy + b"\x33" * 10).hex()
+
+
 class VerifyCase(unittest.TestCase):
     def reject(self, data, pattern, **options):
         with self.assertRaisesRegex(ValueError, pattern) as caught:
@@ -86,13 +103,10 @@ class ValidReceiptTests(VerifyCase):
         self.assertEqual(set(report["schemes"]), {canonical for _, canonical in SCHEMES})
         self.assertEqual(set(report["schemes"]), set(matrix.SCHEMES))
         self.assertEqual(report["receipt_count"], 12)
-        self.assertEqual(
-            report["scheme_aliases"],
-            {
-                "lean-sphincs-160": "leansphincs-160",
-                "lean-xmss-poseidon2": "lean-xmss-poseidon",
-            },
-        )
+        expected_aliases = {"lean-sphincs-160": "leansphincs-160"}
+        if XMSS_CANONICAL != "lean-xmss-poseidon2":
+            expected_aliases["lean-xmss-poseidon2"] = XMSS_CANONICAL
+        self.assertEqual(report["scheme_aliases"], expected_aliases)
         for i, (_, canonical) in enumerate(SCHEMES):
             with self.subTest(scheme=canonical):
                 modes = report["schemes"][canonical]
@@ -165,8 +179,57 @@ class ValidReceiptTests(VerifyCase):
         self.assertEqual(report["schemes"]["leansphincs-160"]["direct_1sig"]["receipt_count"], 1)
 
     def test_floor_and_cap_boundaries(self):
-        self.assertEqual(self.stats(receipt(gas=FLOOR))["min"], FLOOR)
-        self.assertEqual(self.stats(receipt(gas=CAP))["osaka_headroom"], 0)
+        for chain in (SEPOLIA, BASE, OP):
+            with self.subTest(chain=chain):
+                self.assertEqual(self.stats(receipt(chain=chain, gas=FLOOR))["min"], FLOOR)
+                self.assertEqual(self.stats(receipt(chain=chain, gas=CAP))["osaka_headroom"], 0)
+
+    def test_arbitrum_chain_aware_gas_accounting(self):
+        # Arbitrum omits EIP-7623 (accepts standard intrinsic floor < EIP-7623 floor)
+        # and includes gasUsedForL1 in gasUsed (total gasUsed may exceed 16,777,216).
+        below_7623 = receipt(1, chain=ARBITRUM, gas=STD_INTRINSIC)
+        spike_with_l1 = receipt(2, chain=ARBITRUM, gas=25_000_000, gas_used_for_l1=20_000_000)
+        spike_no_l1 = receipt(3, chain=ARBITRUM, gas=25_000_000)
+        at_arb_cap = receipt(
+            4, chain=ARBITRUM, gas=ARB_CAP + 5_000_000, gasUsedForL1=5_000_000
+        )
+        report = verifier.verify(
+            bundle(below_7623, spike_with_l1, spike_no_l1, at_arb_cap), strict=True
+        )
+        direct = report["schemes"][SLH]["direct_1sig"]
+        self.assertEqual(direct["min"], STD_INTRINSIC)
+        self.assertEqual(direct["max"], ARB_CAP + 5_000_000)
+        self.assertIsNone(direct["osaka_headroom"])
+        self.assertIsNone(direct["groups"][0]["osaka_headroom"])
+
+    def test_mixed_chain_mode_keeps_osaka_headroom_per_group(self):
+        rows = [
+            receipt(1, "stark_n16", BASE, gas=4_000_000, l1_fee_wei=100, l1_gas_used=1_600),
+            receipt(2, "stark_n16", ARBITRUM, gas=20_000_000, gas_used_for_l1=15_000_000),
+        ]
+        stark = verifier.verify(bundle(*rows), strict=True)["schemes"][SLH]["stark_l2"]
+        self.assertIsNone(stark["osaka_headroom"])
+        groups = {group["chain_id"]: group for group in stark["groups"]}
+        self.assertEqual(groups[BASE]["osaka_headroom"], CAP - 4_000_000)
+        self.assertIsNone(groups[ARBITRUM]["osaka_headroom"])
+
+    def test_pr96_lean_xmss_poseidon2_canonical_alignment(self):
+        pr96_schemes = {
+            ("lean-xmss-poseidon2" if name == "lean-xmss-poseidon" else name): value
+            for name, value in matrix.SCHEMES.items()
+        }
+        with mock.patch.object(matrix, "SCHEMES", pr96_schemes):
+            report = verifier.verify(
+                bundle(
+                    receipt(1, scheme="lean-xmss-poseidon2"),
+                    receipt(2, scheme="lean-sphincs-160"),
+                ),
+                strict=True,
+            )
+            self.assertIn("lean-xmss-poseidon2", report["schemes"])
+            self.assertNotIn("lean-xmss-poseidon", report["schemes"])
+            self.assertEqual(report["scheme_aliases"], {"lean-sphincs-160": "leansphincs-160"})
+            self.reject(bundle(receipt(3, scheme="lean-xmss-poseidon")), "scheme_id")
 
     def test_repeated_witness_is_separated(self):
         repeated = receipt(
@@ -193,10 +256,43 @@ class RejectionTests(VerifyCase):
             ({"status": True}, "status must be 1"),
             ({"gas_used": FLOOR - 1}, "below the EIP-7623 floor"),
             ({"gas_used": CAP + 1}, "EIP-7825"),
+            ({"chain_id": BASE, "gas_used": FLOOR - 1}, "below the EIP-7623 floor"),
+            ({"chain_id": BASE, "gas_used": CAP + 1}, "EIP-7825"),
+            ({"chain_id": OP, "gas_used": FLOOR - 1}, "below the EIP-7623 floor"),
+            ({"chain_id": OP, "gas_used": CAP + 1}, "EIP-7825"),
+            ({"chain_id": ARBITRUM, "gas_used": STD_INTRINSIC - 1}, "standard intrinsic gas floor"),
+            (
+                {"chain_id": ARBITRUM, "gas_used": 100_000, "gasUsedForL1": 100_000},
+                "Arbitrum L2 execution gas",
+            ),
+            (
+                {"chain_id": ARBITRUM, "gas_used": 100_000, "gasUsedForL1": 150_000},
+                "Arbitrum L2 execution gas",
+            ),
+            (
+                {
+                    "chain_id": ARBITRUM,
+                    "gas_used": 100_000,
+                    "gasUsedForL1": 100_000 - STD_INTRINSIC + 1,
+                },
+                "Arbitrum L2 execution gas",
+            ),
+            (
+                {
+                    "chain_id": ARBITRUM,
+                    "gas_used": ARB_CAP + 1_000_001,
+                    "gasUsedForL1": 1_000_000,
+                },
+                "ArbOS cap",
+            ),
+            ({"chain_id": BASE, "gasUsedForL1": 100}, "only valid on Arbitrum"),
+            ({"chain_id": OP, "gas_used_for_l1": 100}, "only valid on Arbitrum"),
             ({"gas_used": True}, "gas_used"),
             ({"gas_used": "0x5208"}, "gas_used"),
             ({"block_number": 0}, "block_number"),
+            ({"block_number": True}, "block_number"),
             ({"chain_id": 1}, "chain_id"),
+            ({"chain_id": True}, "chain_id"),
             ({"chain_id": str(SEPOLIA)}, "chain_id"),
             ({"tx_hash": "1" * 64}, "tx_hash"),
             ({"tx_hash": "0x" + "1" * 63}, "tx_hash"),
@@ -204,19 +300,45 @@ class RejectionTests(VerifyCase):
             ({"tx_hash": "0x" + "g" * 64}, "tx_hash"),
             ({"tx_hash": None}, "tx_hash"),
             ({"to": "0x12"}, "to must be"),
+            ({"to": ZERO_ADDR}, "zero address"),
+            ({"to": EIP55_BAD}, "EIP-55"),
             ({"calldata_hex": "0x"}, "calldata_hex"),
             ({"calldata_hex": "0x123"}, "calldata_hex"),
             ({"calldata_hex": "deadbeef"}, "calldata_hex"),
             ({"calldata_bytes": 99}, "disagrees with calldata_hex"),
+            ({"calldata_bytes": True}, "disagrees with calldata_hex"),
+            ({"zero_bytes": False}, "disagrees with calldata_hex"),
             ({"eip7623_floor_gas": 21_000}, "disagrees with calldata_hex"),
             ({"selector": "0x00000000"}, "selector disagrees"),
+            ({"selector": 123}, "selector disagrees"),
             ({"regime": "stark_l2"}, "regime"),
             ({"signers": 2}, "exactly 1"),
+            ({"signers": True}, "signers"),
             ({"distinct_keys": False}, "repeated_witness"),
+            ({"distinct_keys": 1}, "distinctKeys must be true"),
+            ({"fixture_mode": "repeated_witness", "distinct_keys": True}, "distinctKeys false"),
+            ({"fixture_mode": "repeated_witness", "distinct_keys": 0}, "distinctKeys false"),
+            ({"proverCommand": "prove --repeat 16"}, "--repeat"),
+            ({"proverCommand": 123}, "proverCommand"),
+            ({"txType": 3}, "txType"),
+            ({"txType": True}, "txType"),
+            ({"codeHash": "0x1234"}, "codeHash"),
+            ({"codeBytes": 0}, "codeBytes"),
+            ({"codeBytes": True}, "codeBytes"),
+            ({"contract_name": "   "}, "contract_name"),
+            ({"contract_name": " Verifier "}, "contract_name"),
+            ({"contract_name": "Verifier\n"}, "contract_name"),
             ({"chainId": SEPOLIA}, "given twice"),
             ({"private_key": "x"}, "unknown fields"),
             ({"l1FeeWei": 1}, "only valid on an L2"),
+            ({"chain_id": BASE, "l1FeeWei": True}, "l1FeeWei"),
+            ({"chain_id": ARBITRUM, "gasUsedForL1": True}, "gasUsedForL1"),
+            ({"chain_id": ARBITRUM, "gasUsedForL1": -1}, "gasUsedForL1"),
             ({"rlp_bytes": 100}, "must exceed calldata_bytes"),
+            ({"rlp_bytes": True}, "rlp_bytes"),
+            ({"exceeds128KiB": False}, "exceeds128KiB"),
+            ({"rlp_bytes": 200, "exceeds128KiB": True}, "exceeds128KiB"),
+            ({"rlp_bytes": 200, "exceeds128KiB": 0}, "exceeds128KiB"),
         ):
             with self.subTest(changes=changes):
                 row = receipt()
@@ -233,7 +355,9 @@ class RejectionTests(VerifyCase):
         del row["calldata_hex"]
         self.reject(bundle(row), "calldata_hex")
         self.reject({"schema_version": 2, "receipts": []}, "schema_version")
+        self.reject({"schema_version": True, "receipts": []}, "schema_version")
         self.reject(bundle(kind="other"), "kind")
+        self.reject(bundle(rpc_urls="https://sepolia.invalid/rpc"), "rpc_urls")
         self.reject({"schema_version": 1}, "receipts")
 
     def test_merge_needs_256_signers(self):
@@ -256,6 +380,10 @@ class RejectionTests(VerifyCase):
         self.reject(bundle(row), "policy threshold 1")
         row = receipt(calldata_hex=quorum_call(1), successCheck="reverts_on_failure")
         self.reject(bundle(row), "requires successCheck returns_true")
+        row = receipt(regime="stark_n64", calldata_hex=quorum_proof_call(16, 64))
+        self.reject(bundle(row), "policy capacity 16")
+        row = receipt(regime="stark_n16", calldata_hex=quorum_proof_call(16, 2))
+        self.reject(bundle(row), "policy threshold 2")
 
     def test_p2p_ceiling_warns_and_fails_strict(self):
         at_limit = receipt(1, gas=6_000_000, calldata_hex="0x" + "11" * 131_072)
@@ -277,12 +405,22 @@ class RejectionTests(VerifyCase):
 
 
 class ManifestTests(VerifyCase):
-    def test_address_match_ignores_hex_case(self):
+    def test_address_match_ignores_hex_case_and_accepts_valid_eip55(self):
         known = verifier.load_deployments(
-            deployments(deployment(address="0x" + "AB" * 20), deployment(BASE, address=OTHER))
+            deployments(
+                deployment(address="0x" + "AB" * 20),
+                deployment(BASE, name="Checksummed", address=EIP55_VALID),
+            )
         )
-        report = verifier.verify(bundle(receipt(contract_name="Verifier")), known)
+        report = verifier.verify(
+            bundle(
+                receipt(1, contract_name="Verifier"),
+                receipt(2, chain=BASE, to=EIP55_VALID.lower(), contract_name="Checksummed"),
+            ),
+            known,
+        )
         self.assertIs(report["manifest_checked"], True)
+        self.assertEqual(report["receipt_count"], 2)
 
     def test_mismatches_are_rejected(self):
         known = verifier.load_deployments(deployments(deployment()))
@@ -302,6 +440,9 @@ class ManifestTests(VerifyCase):
             (None, "must be an object"),
             (deployments(deployment(), deployment(address=OTHER)), "duplicate"),
             (deployments(deployment(address="0x1")), "address"),
+            (deployments(deployment(address=ZERO_ADDR)), "zero address"),
+            (deployments(deployment(address=EIP55_BAD)), "EIP-55"),
+            (deployments(deployment(name="   ")), "contract_name"),
             (deployments(deployment(chain=1)), "chainId"),
         ):
             with self.subTest(pattern=pattern), self.assertRaisesRegex(ValueError, pattern):
@@ -311,6 +452,9 @@ class ManifestTests(VerifyCase):
 class SecretTests(VerifyCase):
     LEAKS = (
         "https://sepolia.invalid/v3/SECRETKEY",
+        "https://sepolia.invalid/V3/SECRETKEY",
+        "https://sepolia.invalid/v1/SECRETKEY",
+        "https://sepolia.invalid/apikey/SECRETKEY",
         "https://sepolia.invalid/SECRETKEY0123456789abcdef/",
         "https://user:SECRETKEY@sepolia.invalid",
         "https://sepolia.invalid?apikey=SECRETKEY",
@@ -324,6 +468,7 @@ class SecretTests(VerifyCase):
                 bundle(receipt(rpc_url=url)),
                 bundle(receipt(), rpc_urls=[url]),
                 bundle(receipt(proverCommand=f"prove --rpc-url {url}")),
+                bundle(receipt(proverCommand=f"prove -u{url}")),
             ):
                 with self.subTest(url=url, data=list(data)):
                     self.assertNotIn("SECRETKEY", self.reject(data, "API key"))
@@ -333,6 +478,8 @@ class SecretTests(VerifyCase):
     def test_rpc_field_must_be_a_url(self):
         row = receipt(rpc_url="sepolia.invalid/v3/SECRETKEY")
         self.assertNotIn("SECRETKEY", self.reject(bundle(row), "rpc_url"))
+        bad_ctrl = receipt(rpc_url="https://sepolia.invalid/rpc\x00")
+        self.reject(bundle(bad_ctrl), "API key")
 
     def test_keyless_urls_pass_and_are_not_copied(self):
         urls = ["https://sepolia-rollup.invalid/rpc", "https://rpc.invalid:8545"]
@@ -393,6 +540,8 @@ class CommandTests(unittest.TestCase):
             "--input", source, "--manifest", null, "--out", self.out, pattern="must be an object"
         )
         source.write_text('{"receipts": [], "receipts": []}', encoding="utf-8")
+        self.reject("--input", source, "--out", self.out, pattern="invalid JSON")
+        source.write_text('{"schema_version": 1, "receipts": [1e400]}', encoding="utf-8")
         self.reject("--input", source, "--out", self.out, pattern="invalid JSON")
         env = self.save(".env", bundle())
         self.reject("--input", env, "--out", self.out, pattern="environment file")
