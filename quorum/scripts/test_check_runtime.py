@@ -51,6 +51,12 @@ SIGNER = "SafeQuorumErc1271Signer"
 SAFE_TX = "ZeroDkgSafeTxSigner"
 DIGEST_SIGNER = "ZeroDkgErc1271DigestSigner"
 EXAMPLE_STATIC = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
+LEAN_DIRECTORY = "leansphincs-stark-l2"
+LEAN_VERIFIER = "LeanSphincsL2Verifier"
+LEAN_AIR = "LeanSphincsL2AirEval"
+LEAN_VK_NAME = "LeanSphincsL2" + "Key"
+LEAN_ADAPTER = "LeanSphincsStarkErc8569Adapter"
+LEAN_CALL = "LeanSphincsL2AirEval(AIR).evaluate(p[OOD:FRI], r.z, r.gamma, r.beta, r.publicEval, r.alpha)"
 OTHER_STATIC = (
     "function other(address target, bytes memory input) view returns (bool ok) "
     f"{{ assembly {{ ok := {EXAMPLE_STATIC} }} }}"
@@ -1316,6 +1322,82 @@ class RuntimeChecks(unittest.TestCase):
         location = self.examples()
         self.write_artifact(ADAPTER, bytes.fromhex("875afafe55"), location + ";;")
         self.assert_rejected("source map does not cover runtime")
+
+    def lean_examples(self, *, edit: tuple[str, str] | None = None) -> str:
+        """Add the scheme 2 example sources, optionally editing the adapter."""
+        location = self.examples()
+        directory = Path(__file__).resolve().parents[1] / "examples" / LEAN_DIRECTORY
+        for name in (LEAN_AIR, LEAN_VERIFIER, LEAN_ADAPTER):
+            text = (directory / f"{name}.sol").read_text(encoding="utf-8")
+            if edit and name == LEAN_ADAPTER:
+                self.assertIn(edit[0], text)
+                text = text.replace(*edit, 1)
+            self.source(name, text, f"../examples/{LEAN_DIRECTORY}")
+            self.sources[str(self.ids[name])] = f"quorum/examples/{LEAN_DIRECTORY}/{name}.sol"
+        for fork in ("prague", "osaka"):
+            self.write_build(fork)
+        stub = bytes.fromhex("73" + "00" * 20 + "301460806040525f5ffd")
+        self.write_artifact(LEAN_VK_NAME, stub, "0:1:0:-:0" + ";" * 8, source=LEAN_AIR)
+        self.write_artifact(LEAN_AIR, b"\x00", "0:1:0:-:0")
+        self.write_artifact(LEAN_VERIFIER, b"\xfa", self.locations(LEAN_VERIFIER, (LEAN_CALL,)))
+        self.write_artifact(LEAN_ADAPTER, bytes.fromhex("60205f835160208501875afa"), location + ";" * 9)
+        return location
+
+    def test_lean_example_artifacts(self) -> None:
+        self.lean_examples()
+        self.assert_accepted()
+
+    def test_lean_example_requires_every_artifact(self) -> None:
+        for name, source in ((LEAN_VK_NAME, LEAN_AIR), (LEAN_AIR, LEAN_AIR), (LEAN_VERIFIER, LEAN_VERIFIER),
+                             (LEAN_ADAPTER, LEAN_ADAPTER)):
+            with self.subTest(name=name):
+                self.lean_examples()
+                for fork in ("prague", "osaka"):
+                    self.artifact_path(name, fork, source).unlink()
+                self.assert_rejected(f"missing non-empty production runtimes: {name}")
+
+    def test_lean_example_disallowed_opcodes(self) -> None:
+        for name in (LEAN_AIR, LEAN_VERIFIER, LEAN_ADAPTER):
+            location = self.lean_examples()
+            for op in (0x1E, 0x54, 0x55, 0x5C, 0x5D, 0xF0, 0xF1, 0xF2, 0xF4, 0xF5, 0xFF):
+                with self.subTest(name=name, op=op):
+                    self.write_artifact(name, bytes([op]), location)
+                    self.assert_rejected(f"{name}: forbidden opcode 0x{op:02x}")
+
+    def test_lean_example_helper_calls(self) -> None:
+        self.lean_examples()
+        call = self.locations(LEAN_VERIFIER, (LEAN_CALL,))
+        other = self.locations(LEAN_VERIFIER, ("_verifyFri(p, r)",))
+        for runtime, mapping, reason in (
+            (b"\x00", call, "wrong number of helper calls"),
+            (b"\xfa\xfa", call + ";", "wrong number of helper calls"),
+            (b"\xfa", other, "unexpected helper call"),
+        ):
+            with self.subTest(runtime=runtime, reason=reason):
+                self.write_artifact(LEAN_VERIFIER, runtime, mapping)
+                self.assert_rejected(f"{LEAN_VERIFIER}: {reason}")
+        self.lean_examples()
+        self.write_artifact(LEAN_AIR, b"\xfa", self.locations(LEAN_AIR, ("F.mul(z, z)",)))
+        self.assert_rejected(f"{LEAN_AIR}: unexpected helper call")
+
+    def test_lean_example_library_stub(self) -> None:
+        self.lean_examples()
+        self.write_artifact(LEAN_VK_NAME, b"\x00", "0:1:0:-:0", source=LEAN_AIR)
+        self.assert_rejected(f"{LEAN_VK_NAME}: missing runtime or invalid library stub")
+
+    def test_lean_adapter_requires_pinned_verifier_call(self) -> None:
+        location = self.lean_examples()
+        self.write_artifact(LEAN_ADAPTER, bytes.fromhex("60055afa"), location + ";;")
+        self.assert_rejected("expected DUP8 GAS")
+        for old, new, reason in (
+            ("immutable verifier;", "verifier;", "verifier must be a contract-level immutable"),
+            ("immutable verifierCodeHash;", "verifierCodeHash;", "verifierCodeHash must be a contract-level immutable"),
+            ("address(verifier)", "address(5)", "VerifierCall.check"),
+            ("verifierCodeHash, input", "bytes32(0), input", "VerifierCall.check"),
+        ):
+            with self.subTest(replacement=new):
+                self.lean_examples(edit=(old, new))
+                self.assert_rejected(reason)
 
     def test_safe_harness_staticcalls_are_scoped(self) -> None:
         self.check_signer_calls(f"{SIGNER}Test", (

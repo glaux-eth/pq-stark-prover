@@ -52,6 +52,14 @@ DISPATCH = {f"{interface}({target}).{method}(" for interface, (target, method) i
 CTRL_STATIC = "staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)"
 CTRL_CALL = "call(requestedGas, target, value, add(data, 32), mload(data), 0, 0)"
 ADAPTER_SOURCE = "ZeroDkgQuorumVerifierAdapter.sol"
+LEAN_ADAPTER = "LeanSphincsStarkErc8569Adapter"
+LEAN_AIR_FILE = "LeanSphincsL2AirEval.sol"
+LEAN_EXAMPLES = {
+    LEAN_ADAPTER: f"{LEAN_ADAPTER}.sol",
+    "LeanSphincsL2Verifier": "LeanSphincsL2Verifier.sol",
+    "LeanSphincsL2AirEval": LEAN_AIR_FILE,
+    "LeanSphincsL2" + "Key": LEAN_AIR_FILE,
+}
 SIGNER_SOURCE = "SafeQuorumErc1271Signer.sol"
 SINGLE_EXAMPLE = "single-l2-erc8569"
 SINGLE_WRAPPERS = {
@@ -304,8 +312,10 @@ def check_example(
     examples: Path, source: Path, name: str, runtime: bytes, artifact: dict, sources: dict[str, Path],
 ) -> CallSite | None:
     """Allow only the exact example source/contract pairs, including compiler stubs."""
+    lean = name in LEAN_EXAMPLES
     single = name in SINGLE_WRAPPERS and source == examples / SINGLE_EXAMPLE / f"{name}.sol"
-    if source != source.resolve() or (source.parent != examples and not single):
+    directory = examples / "leansphincs-stark-l2" if lean else examples
+    if source != source.resolve() or (source.parent != directory and not single):
         raise ValueError(f"{name}: unexpected example path {source}")
     if EXAMPLE_INTERFACES.get(name) == source.name:
         if runtime:
@@ -315,8 +325,24 @@ def check_example(
         if runtime != VERIFIER_CALL_STUB:
             raise ValueError(f"{name}: expected reverting library stub")
         return
-    if not single and EXAMPLE_CONTRACTS.get(name) != source.name:
+    if not single and (LEAN_EXAMPLES if lean else EXAMPLE_CONTRACTS).get(name) != source.name:
         raise ValueError(f"{name}: unknown example contract in {source}")
+
+    if lean and name != LEAN_ADAPTER:
+        if not runtime or (name == "LeanSphincsL2Key" and runtime != VERIFIER_CALL_STUB):
+            raise ValueError(f"{name}: missing runtime or invalid library stub")
+        calls = []
+        for pc, op, location in instructions(name, runtime, artifact["deployedBytecode"]["sourceMap"]):
+            if op in NEVER | STORAGE | {0xF1}:
+                raise ValueError(f"{name}: forbidden opcode 0x{op:02x} at {pc}")
+            if op == 0xFA:
+                site = call_site(name, pc, op, location, sources)
+                if site.path != source or not site.expression.startswith("LeanSphincsL2AirEval(AIR).evaluate("):
+                    raise ValueError(f"{name}: unexpected helper call at {pc}")
+                calls.append(site)
+        if len(calls) != int(name == "LeanSphincsL2Verifier"):
+            raise ValueError(f"{name}: wrong number of helper calls")
+        return
 
     # All wrappers inline the same codehash-checked call from the adapter file.
     calls = []
@@ -398,6 +424,10 @@ def check_harness_call(name: str, pc: int, site: CallSite) -> None:
             "RecAirEval(REC).evaluate(", "WrapBindingAndAir(WRAP).evaluate(",
             "staticcall(gas(), verifier,", "verifier.verifyQuorumProof(",
         ))
+    if (name == "LeanSphincsL2VerifierTest" and site.path.name == "LeanSphincsL2Verifier.t.sol"
+            and op == 0xFA and expression.startswith(("adapter.verifyQuorum(", "adapter.supportsInterface(",
+                                                     "adapter.PROGRAM_ID(", "verifier.PROGRAM_ID("))):
+        return
     if name == "Fp4FixtureVerifier" and site.path.name == "QuorumFp4RecursiveVerifier.sol" and op == 0xFA:
         prefixes = {f"{i}({t}).{m}(" for i, (t, m) in FP4_TARGETS.items()}
         if dispatch_prefix(expression, prefixes):
@@ -1188,7 +1218,7 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
             raise ValueError(f"{owner.decode()}: expected to inherit {parent.decode()}")
         owner = parent
     body = contract_bodies(data)[owner]
-    adapter = source.name == ADAPTER_SOURCE or name == "SingleL2Erc8569Adapter"
+    adapter = source.name == ADAPTER_SOURCE or name in {"SingleL2Erc8569Adapter", LEAN_ADAPTER}
     method = b"verifyQuorum" if adapter else b"isValidSignature"
     header, start, end = example_function(data, body, method)
     # Each file has just one call, even when multiple artifacts share the signer method.
@@ -1208,6 +1238,8 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
     verifier_type = b"IQuorumProofVerifier" if adapter else b"IQuorumVerifier"
     if name in SINGLE_WRAPPERS:
         verifier_type = b"address"
+    elif name == LEAN_ADAPTER:
+        verifier_type = b"LeanSphincsL2Verifier"
     for group, field, expected in (("verifier", target, verifier_type), ("verifierCodeHash", code_hash, b"bytes32")):
         member = immutable(project, source, body, field, expected)
         if field == code_hash and member["type"] != expected:
@@ -1313,6 +1345,8 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
     if extra := sorted(osaka.keys() - prague.keys()):
         raise ValueError(f"{extra[0]}: missing Prague artifact")
     required = VERIFIERS | {CONTROLLER}
+    if (examples / "leansphincs-stark-l2").is_dir():
+        required.update(LEAN_EXAMPLES)
     present = set()
     checked = {}
     example_calls = {"prague": [], "osaka": []}
@@ -1342,6 +1376,8 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
                 site = check_example(examples, source, name, runtime, built, fork_sources)
                 if site is not None:
                     example_calls[fork].append((name, source, site))
+            if name in LEAN_EXAMPLES:
+                present.add(name)
             continue
         if not runtime:
             continue

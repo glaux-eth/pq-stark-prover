@@ -79,7 +79,7 @@ Poseidon2 chip and LogUp bus are adapted from the parent workspace's
   preprocessing from before this change. `L1b::new` checks the L1a key.
   `L2Statement::replay` checks both keys against the batch pad and fan-in,
   verifies L1b and derives the header hash and twelve post-nonce limbs for
-  the outer verifier. The outer AIR remains separate from the statement bridge below.
+  the outer verifier. The [C16 single-statement profile](../quorum/docs/leansphincs-stark-l2.md) uses a separate Poseidon2-W12 L1b transcript and an 8,192-row K384 outer AIR. The table below describes the older hybrid transcript and wrapper sizing.
 
 | Children per L1b | Signatures | L2 slots per query | Four-layer Johnson bits |
 | ---: | ---: | ---: | ---: |

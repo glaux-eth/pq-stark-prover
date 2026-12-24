@@ -9,7 +9,9 @@ pub trait Spec: Sync {
     const PARAMS: Params;
     const ROWS: usize;
     const CHILD_PERIOD: usize;
-    const AUX_START: usize = MAIN_WIDTH + FIXED_WIDTH + (Self::PERIOD > 8192) as usize;
+    const SINGLE_L2: bool = false;
+    const AUX_START: usize =
+        MAIN_WIDTH + FIXED_WIDTH + (Self::PERIOD > 8192) as usize + Self::SINGLE_L2 as usize;
     const BITS: usize = (Self::ROWS * Self::PARAMS.blowup).ilog2() as usize;
     fn layout() -> Result<Vec<(usize, usize)>> {
         openings::<Self::Child>(Self::ROWS, Self::CHILD_PERIOD, Self::PARAMS)
@@ -116,7 +118,7 @@ impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
         &self.budget
     }
 
-    fn compile(pad: DomainPad, root: Digest, vk: Digest) -> Result<Self> {
+    pub(crate) fn compile(pad: DomainPad, root: Digest, vk: Digest) -> Result<Self> {
         let (steps, program, budget) = Self::plan(pad)?;
         let mut counts = vec![0u64; 4 * S::PERIOD + 1];
         for lane in &program.lanes {
@@ -141,7 +143,10 @@ impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
             flags[OFFSET] = step.offset;
             p[CONSTANT] = step.constant;
             p[RANGE] = fp(r as u64);
-            if D > RANGE13 {
+            if S::SINGLE_L2 {
+                p[D - 1] = fp(step.has(PAD1) as u64);
+            }
+            if S::PERIOD > 8192 {
                 p[RANGE13] = fp((r & 8191) as u64);
             }
             for j in 0..2 {
@@ -188,7 +193,12 @@ impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
         Self::plan(pad).map(|(_, _, budget)| budget)
     }
     fn plan(pad: DomainPad) -> Result<(Vec<Step>, Program, Budget)> {
-        if MAIN_WIDTH + D != S::AUX_START || !matches!(M, 4 | 16 | 32) {
+        let valid_fan_in = if S::SINGLE_L2 {
+            M == 1
+        } else {
+            matches!(M, 4 | 16 | 32)
+        };
+        if MAIN_WIDTH + D != S::AUX_START || !valid_fan_in {
             return Err(Error::Parameters);
         }
         let openings = S::layout()?;
@@ -234,7 +244,10 @@ impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
         }
         logup::eval::<S, _>(&f, &ops, &mut emit);
     }
-    fn commit(&self, p: Params) -> Result<PreprocessedCommit<S::Hasher>> {
+    pub(crate) fn commit<H: pq_hash::StarkHasher>(
+        &self,
+        p: Params,
+    ) -> Result<PreprocessedCommit<H>> {
         let cols = (0..Self::PREP_COLS)
             .map(|i| self.fixed.iter().map(|r| r[i]).collect())
             .collect();

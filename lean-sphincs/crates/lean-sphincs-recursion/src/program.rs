@@ -142,20 +142,30 @@ impl Program {
                     current, next, &public, challenges, emit,
                 );
             } else {
-                let key = Profile::Recursive.key(pad);
-                L1a::evaluate(
-                    &key.root.ok_or(Error::Parameters)?,
-                    &Profile::Recursive.prefix(pad)?.state(),
-                    Frame {
-                        x: reg(t.z),
-                        current,
-                        next,
-                        public: &[],
-                        challenges,
-                        public_eval: reg(public_eval),
-                    },
-                    emit,
-                );
+                let frame = Frame {
+                    x: reg(t.z),
+                    current,
+                    next,
+                    public: &[],
+                    challenges,
+                    public_eval: reg(public_eval),
+                };
+                if S::SINGLE_L2 {
+                    let key = L1a::key(pad);
+                    L1b::<4>::evaluate(
+                        &key.root.ok_or(Error::Parameters)?,
+                        &key.prefix::<L1a>()?.state(),
+                        frame,
+                        emit,
+                    );
+                } else {
+                    L1a::evaluate(
+                        &Profile::Recursive.key(pad).root.ok_or(Error::Parameters)?,
+                        &Profile::Recursive.prefix(pad)?.state(),
+                        frame,
+                        emit,
+                    );
+                }
             }
         }
         assert_eq!(residuals.len(), S::Child::NUM_CONSTRAINTS);
