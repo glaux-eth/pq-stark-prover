@@ -141,10 +141,15 @@ jobs:
           export FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/merge-tree-l2
           forge test --offline --isolate --out quorum/target/merge-tree-l2-out --cache-path quorum/target/merge-tree-l2-cache -vv
           FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/merge-tree-l2-out-osaka --cache-path quorum/target/merge-tree-l2-cache-osaka -vv
-      - name: Build Calendar-SHRINCS runtimes on both forks
+      - name: Test Calendar-SHRINCS L2 verifier on Prague
         run: |
-          export FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2
-          forge build --offline --out quorum/target/calendar-shrincs-stark-l2-out --cache-path quorum/target/calendar-shrincs-stark-l2-cache
-          FOUNDRY_PROFILE=osaka forge build --offline --out quorum/target/calendar-shrincs-stark-l2-out-osaka --cache-path quorum/target/calendar-shrincs-stark-l2-cache-osaka
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
+            forge test --offline --out quorum/target/calendar-shrincs-stark-l2-out --cache-path quorum/target/calendar-shrincs-stark-l2-cache \
+            --match-path 'quorum/examples/calendar-shrincs-stark-l2/*.t.sol' -vv
+      - name: Test Calendar-SHRINCS L2 verifier on Osaka
+        run: |
+          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
+            forge test --offline --out quorum/target/calendar-shrincs-stark-l2-out-osaka --cache-path quorum/target/calendar-shrincs-stark-l2-cache-osaka \
+            --match-path 'quorum/examples/calendar-shrincs-stark-l2/*.t.sol' -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
         run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 calendar-shrincs-stark-l2 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2
