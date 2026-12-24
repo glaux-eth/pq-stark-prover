@@ -94,7 +94,10 @@ pub struct Budget {
 impl Budget {
     pub fn meets_minimum(&self) -> bool {
         if self.layers[0].field == ChallengeField::Quartic {
-            let min = if matches!(self.outer, Layer::Fp4Compact128 | Layer::SingleStatementL2) {
+            let min = if matches!(
+                self.outer,
+                Layer::Fp4Compact128 | Layer::Fp4Compact128V2 | Layer::SingleStatementL2
+            ) {
                 128.0
             } else {
                 160.0
@@ -377,6 +380,14 @@ fn report_tracks_widened_quartic_air_ood_openings() {
 
 /// Reuse all three blinded inner budgets, including their lookup multiplicities.
 pub fn budget_compact128<const M: usize>() -> Budget {
+    compact_budget::<M>(Layer::Fp4Compact128)
+}
+
+pub fn budget_compact128_v2<const M: usize>() -> Budget {
+    compact_budget::<M>(Layer::Fp4Compact128V2)
+}
+
+fn compact_budget<const M: usize>(outer: Layer) -> Budget {
     use crate::fp4::*;
     budget_projected::<
         M,
@@ -386,7 +397,7 @@ pub fn budget_compact128<const M: usize>() -> Budget {
         wrap::QuorumWrapAir<M>,
         pq_field::Fp4,
         pq_field::Fp4,
-    >(Layer::Fp4Compact128)
+    >(outer)
 }
 
 #[test]
@@ -401,5 +412,21 @@ fn compact128_budget() {
         assert_eq!(b.layers[3].rate, 33024.0 / 33554432.0);
         b.union_bits = 127.999;
         assert!(!b.meets_minimum());
+    }
+}
+
+#[test]
+fn compact128_v2_budget() {
+    for (b, expected) in [
+        (budget_compact128_v2::<16>(), 129.164766045832),
+        (budget_compact128_v2::<32>(), 129.164766045738),
+    ] {
+        assert!(b.meets_minimum());
+        assert!((b.union_bits - expected).abs() < 1e-11);
+        let outer = &b.layers[3];
+        assert_eq!(outer.rate, 33024.0 / 67108864.0);
+        let no_work =
+            2f64.powf(-b.union_bits) + 2f64.powf(-outer.finite_query_bits) * (2f64.powi(28) - 1.0);
+        assert!(no_work > 2f64.powi(-128));
     }
 }

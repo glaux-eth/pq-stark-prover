@@ -575,6 +575,24 @@ pub fn prove_compact<const M: usize>(
     prove_with::<M, K320>(statement, hash, proof, compact_key())
 }
 
+pub fn compact_v2_key() -> Key<K320> {
+    Key {
+        params: Layer::Fp4Compact128V2.params_ext::<Fp4>(),
+        ..compact_key()
+    }
+}
+
+pub fn prove_compact_v2<const M: usize>(
+    statement: &Statement,
+    hash: Word,
+    proof: &L1Proof,
+) -> Result<Vec<u8>> {
+    if !matches!(M, 16 | 32) {
+        return Err(Error::Parameters);
+    }
+    prove_with::<M, K320>(statement, hash, proof, compact_v2_key())
+}
+
 fn prove_with<const M: usize, H: quorum_zk::stark::OuterHasher>(
     statement: &Statement,
     hash: Word,

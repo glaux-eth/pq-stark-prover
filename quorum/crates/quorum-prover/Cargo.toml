@@ -18,6 +18,8 @@ quorum-air = { path = "../quorum-air" }
 falcon-512-recursion = { path = "../../../crates/falcon-512-recursion" }
 
 [dev-dependencies]
+# Reduced, test-domain-only LDE for the integration round trip.
+quorum-zk = { path = "../quorum-zk", features = ["fixtures"] }
 falcon-512 = { path = "../../../crates/falcon-512" }
 falcon-512-recursion = { path = "../../../crates/falcon-512-recursion", features = ["fixtures"] }
 

@@ -341,6 +341,7 @@ fn streaming_fri_matches_full_layers() {
     check::<K384, Fp3>(crate::Layer::L2);
     check::<K384, Fp4>(crate::Layer::L2);
     check::<K320, Fp4>(crate::Layer::Fp4Compact128);
+    check::<K320, Fp4>(crate::Layer::Fp4Compact128V2);
     check::<K320, Fp4>(crate::Layer::SingleStatementL2);
     check::<Poseidon2W12, Fp3>(crate::Layer::L1a);
     check::<Poseidon2K384, Fp4>(crate::Layer::L1b(Capacity::C16));
@@ -411,4 +412,54 @@ fn streaming_fri_hashes_leaves_on_workers() {
         .min(16);
     let parts = 4096usize.div_ceil(4096usize.div_ceil(workers));
     assert_eq!(calls.into_iter().collect::<HashSet<_>>().len(), parts);
+}
+
+#[test]
+fn compact_v2_fold_against_direct_dft() {
+    use pq_field::Fp4;
+    assert_eq!(root(1 << 26).pow(1 << 23), root(8));
+    assert_eq!(root(8).pow(2).as_u64(), 1 << 48);
+    let beta = Fp4([2, 3, 5, 7].map(Fp::from));
+    let mut seed = 43u32;
+    for r in rounds(crate::Layer::Fp4Compact128V2, 1 << 26) {
+        let k = r.k;
+        let omega = root(8).pow((8 / k) as u64);
+        let inv = Fft::new(k, true);
+        let scale = Fp::from(k as u32).inv().unwrap();
+        for case in 0..k + 10 {
+            let mut row = [Fp4::ZERO; 16];
+            if case < k {
+                row[case] = Fp4::ONE;
+            } else if case == k + 1 {
+                row[..k].fill(Fp4([-Fp::ONE; 4]));
+            } else if case > k + 1 {
+                for y in &mut row[..k] {
+                    *y = Fp4(core::array::from_fn(|_| {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        Fp::from(seed)
+                    }));
+                }
+            }
+            let mut coeff = vec![Fp4::ZERO; k];
+            for (j, a) in coeff.iter_mut().enumerate() {
+                for (l, y) in row[..k].iter().enumerate() {
+                    *a += y.scale(scale * omega.pow(((k - j) * l) as u64));
+                }
+            }
+            for lane in 0..k {
+                let x = r.point(37 + lane * r.count());
+                let z = beta.scale(x.inv().unwrap() * omega.pow(lane as u64));
+                let expected = coeff.iter().rev().fold(Fp4::ZERO, |v, &a| v * z + a);
+                let actual = r.fold(&inv, row, beta, r.point(37).inv().unwrap());
+                assert_eq!(actual, expected);
+                assert_eq!(x.pow(k as u64), r.point(37).pow(k as u64));
+                if case == k + 2 {
+                    assert_ne!(
+                        actual,
+                        r.fold(&inv, row, beta.scale(omega), r.point(37).inv().unwrap())
+                    );
+                }
+            }
+        }
+    }
 }

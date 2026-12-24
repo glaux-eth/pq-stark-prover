@@ -28,11 +28,19 @@ fn profile<E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     // A reduced LDE only for the isolated fixture AIR below. The verifier
     // always supplies its own key and the production AIR cannot use this key.
     #[cfg(feature = "fixtures")]
+    if E::LIMBS == 4 && n == 32768 && p == compact_v2_fixture_params() {
+        return Ok(Layer::Fp4Compact128V2);
+    }
+    #[cfg(feature = "fixtures")]
     if E::LIMBS == 4 && n == 32768 && p == fixture_params() {
         return Ok(Layer::L2);
     }
-    if E::LIMBS == 4 && n == 32768 && p == Layer::Fp4Compact128.params_ext::<E>() {
-        return Ok(Layer::Fp4Compact128);
+    if E::LIMBS == 4 && n == 32768 {
+        for layer in [Layer::Fp4Compact128, Layer::Fp4Compact128V2] {
+            if p == layer.params_ext::<E>() {
+                return Ok(layer);
+            }
+        }
     }
     if E::LIMBS == 4 && n == 16384 && p == Layer::SingleStatementL2.params_ext::<E>() {
         return Ok(Layer::SingleStatementL2);
@@ -76,9 +84,20 @@ pub fn fixture_params() -> Params {
         ..Layer::L2.params_ext::<pq_field::Fp4>()
     }
 }
+#[cfg(feature = "fixtures")]
+pub fn compact_v2_fixture_params() -> Params {
+    Params {
+        blowup: 2,
+        grinding: 8,
+        ..Layer::Fp4Compact128V2.params_ext::<pq_field::Fp4>()
+    }
+}
+
 fn check<A: Air<E>, H: LeafHasher, E: ExtField>(n: usize, p: Params) -> Result<Layer> {
     #[cfg(feature = "fixtures")]
-    if p == fixture_params() && A::DOMAIN != b"glaux.test.fp4.wrap" {
+    if (p == fixture_params() && A::DOMAIN != b"glaux.test.fp4.wrap")
+        || (p == compact_v2_fixture_params() && A::DOMAIN != b"glaux.test.fp4.compact128.v2")
+    {
         return Err(Error::Parameters);
     }
     let l = profile::<E>(n, p)?;
@@ -171,12 +190,10 @@ impl<H: LeafHasher> Opening<H> {
                 d,
                 size,
                 i as u32,
-                match (l, self.salt) {
-                    (Layer::Fp4Compact128 | Layer::SingleStatementL2, None) => [0; 32],
-                    (Layer::Fp4Compact128 | Layer::SingleStatementL2, Some(_)) | (_, None) => {
-                        return Err(Error::Shape);
-                    }
-                    (_, Some(s)) => s,
+                match (l.unsalted(), self.salt) {
+                    (true, None) => [0; 32],
+                    (false, Some(s)) => s,
+                    _ => return Err(Error::Shape),
                 },
                 &self.row,
                 &self.path,
@@ -254,6 +271,22 @@ impl<H: LeafHasher, E: ExtField> Proof<H, E> {
     }
 }
 impl<H: LeafHasher> Key<H> {
+    /// Resolve a production quartic profile from trusted dimensions, parameters and backend.
+    pub fn quartic_layer(&self) -> Result<Layer> {
+        let layer = profile::<pq_field::Fp4>(self.n, self.params)?;
+        let fixed = layer.dimensions::<pq_field::Fp4>().1 != 0;
+        if !H::supports(layer)
+            || self.root.is_some() != fixed
+            || !self.period.is_power_of_two()
+            || self.period > self.n
+            || (!fixed && self.period != self.n)
+            || self.params != layer.params_ext::<pq_field::Fp4>()
+        {
+            return Err(Error::Parameters);
+        }
+        Ok(layer)
+    }
+
     /// Transcript immediately before absorbing the statement.
     pub fn prefix<A: Air>(&self) -> Result<H::Transcript> {
         self.prefix_ext::<A, Fp3>()
@@ -261,7 +294,8 @@ impl<H: LeafHasher> Key<H> {
     pub fn prefix_ext<A: Air<E>, E: ExtField>(&self) -> Result<H::Transcript> {
         let p = self.params;
         let layer = check::<A, H, E>(self.n, p)?;
-        if self.root.is_some() != (A::PREP_COLS > 0)
+        if (layer == Layer::Fp4Compact128V2 && self.period != self.n)
+            || self.root.is_some() != (A::PREP_COLS > 0)
             || !self.period.is_power_of_two()
             || self.period > self.n
         {
@@ -271,6 +305,9 @@ impl<H: LeafHasher> Key<H> {
             stark_core::security::ChallengeField::Cubic => b"glaux.quorum.stark.zk.v1",
             stark_core::security::ChallengeField::Quartic if layer == Layer::SingleStatementL2 => {
                 b"glaux.quorum.stark.zk.v1.fp4.single-l2"
+            }
+            stark_core::security::ChallengeField::Quartic if layer == Layer::Fp4Compact128V2 => {
+                b"glaux.quorum.stark.zk.v1.fp4.compact128.v2.k320"
             }
             stark_core::security::ChallengeField::Quartic if layer == Layer::Fp4Compact128 => {
                 b"glaux.quorum.stark.zk.v1.fp4.compact128"
@@ -305,6 +342,13 @@ impl<H: LeafHasher> Key<H> {
         .chain(A::NEXT_COLS)
         {
             t.absorb_bytes(&(*v as u64).to_be_bytes());
+        }
+        if layer == Layer::Fp4Compact128V2 {
+            let folds = layer.folds();
+            t.absorb_bytes(&(folds.len() as u64).to_be_bytes());
+            for &k in folds {
+                t.absorb_bytes(&(k as u64).to_be_bytes());
+            }
         }
         if let Some(r) = self.root {
             t.absorb_digest(r);
@@ -663,6 +707,7 @@ mod tests {
         measure::<K384, Fp3>(Layer::L2);
         measure::<K384, Fp4>(Layer::L2);
         measure::<K320, Fp4>(Layer::Fp4Compact128);
+        measure::<K320, Fp4>(Layer::Fp4Compact128V2);
         measure::<K320, Fp4>(Layer::SingleStatementL2);
     }
 
