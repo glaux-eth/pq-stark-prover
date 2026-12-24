@@ -10,6 +10,7 @@ on:
       - 'crates/**'
       - 'contracts/**'
       - 'quorum/**'
+      - 'scripts/**'
       - '.github/workflows/quorum.yml'
   push:
     paths:
@@ -20,6 +21,7 @@ on:
       - 'crates/**'
       - 'contracts/**'
       - 'quorum/**'
+      - 'scripts/**'
       - '.github/workflows/quorum.yml'
   workflow_dispatch:
 
@@ -35,6 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s quorum/scripts -p 'test_*.py' -v
+      - run: python3 -B -m unittest discover -s scripts -p 'test_deploy_v1_testnet_verifiers.py' -v
 
   rust:
     runs-on: ubuntu-latest
