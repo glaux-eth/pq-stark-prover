@@ -2,7 +2,7 @@
 
 At 2^20 leaves, a K384 tree retained **98,256 bytes** with 1,024-leaf chunks and **6,096 bytes** with 16,384-leaf chunks. The full tree held 100,663,248 bytes of digests. The smaller chunks also made the batch of 26 openings faster. At L2 scale, 16,384-leaf chunks keep each upper tree below 1 MiB.
 
-[StreamingMerkleTree](../crates/stark-core/src/merkle_stream.rs) is an opt-in prover component. Existing prover entry points still use their original trees. L2 figures below are storage projections. This run measured neither end-to-end proving time nor process peak RSS.
+[StreamingMerkleTree](../crates/stark-core/src/merkle_stream.rs) is an opt-in prover component. The transparent prover entry points still use their original trees. The blinded quorum prover [now streams its trees](../quorum/docs/streaming-merkle-zk.md). L2 figures below are storage projections. This run measured neither end-to-end proving time nor process peak RSS.
 
 ## Reproduce
 
@@ -77,7 +77,7 @@ Both packed runs took longer. The packed code stays in the example. All Merkle m
 
 ## Integration path for the blinded L2 prover
 
-These are follow-up steps for the existing quorum implementation. No quorum files or verifier logic changed.
+This was the plan when the component landed. The [quorum integration](../quorum/docs/streaming-merkle-zk.md) follows it with one chunk per coset and FRI chunks of at most 4,096 leaves.
 
 1. Follow [prove_wrap](../quorum/crates/quorum-air/src/fp4/wrap.rs) through `prove_blinded_ext` to [prove_slot_ext](../quorum/crates/quorum-zk/src/stark.rs). The quartic L2 AIR has no fixed or auxiliary columns. Replace the main and joint quotient tree allocations there. Preserve the final mask column of `joint`, the existing oracle-specific leaf keys and the transcript absorption order.
 2. In [coset.rs](../quorum/crates/quorum-zk/src/coset.rs), supply `StreamingMerkleTree::<K384>::commit_from_hashes(n * b, 14, leaf)`. For physical position `j`, evaluate coset `j / n` at shift `W * root(n * b)^(j / n)`, read row `j % n` and append column limbs in the existing order. Reuse the current coset routine including its high coefficients. Cache one evaluated coset across successive chunks. Return the existing `LeafKey::hash::<K384>(j as u32, &row)` digest for that oracle. Preserve the same blinded coefficients and key for replay.
