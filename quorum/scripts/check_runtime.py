@@ -53,6 +53,16 @@ CTRL_STATIC = "staticcall(gas(), verifier, add(input, 32), mload(input), 0, 32)"
 CTRL_CALL = "call(requestedGas, target, value, add(data, 32), mload(data), 0, 0)"
 ADAPTER_SOURCE = "ZeroDkgQuorumVerifierAdapter.sol"
 SIGNER_SOURCE = "SafeQuorumErc1271Signer.sol"
+SINGLE_EXAMPLE = "single-l2-erc8569"
+SINGLE_WRAPPERS = {
+    "SingleL2Erc8569Adapter": (b"PROOF_VERIFIER", b"VERIFIER_CODE_HASH"),
+    "SafeSingleL2Signer": (b"QUORUM_VERIFIER", b"QUORUM_VERIFIER_CODE_HASH"),
+}
+SINGLE_TEST = "SafeSingleL2.t.sol"
+SINGLE_HARNESS = {
+    "ISafe", "SingleL2Vm", "SafeRuntime", "SingleL2Base", "SingleL2WireProbe",
+    "SingleL2FixtureSigner", "SafeSingleL2Test", "SingleL2GuardsTest", "SingleL2DeploymentTest",
+}
 EXAMPLE_CONTRACTS = {
     "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
     "SafeQuorumErc1271Signer": SIGNER_SOURCE,
@@ -294,7 +304,8 @@ def check_example(
     examples: Path, source: Path, name: str, runtime: bytes, artifact: dict, sources: dict[str, Path],
 ) -> CallSite | None:
     """Allow only the exact example source/contract pairs, including compiler stubs."""
-    if source != source.resolve() or source.parent != examples:
+    single = name in SINGLE_WRAPPERS and source == examples / SINGLE_EXAMPLE / f"{name}.sol"
+    if source != source.resolve() or (source.parent != examples and not single):
         raise ValueError(f"{name}: unexpected example path {source}")
     if EXAMPLE_INTERFACES.get(name) == source.name:
         if runtime:
@@ -304,7 +315,7 @@ def check_example(
         if runtime != VERIFIER_CALL_STUB:
             raise ValueError(f"{name}: expected reverting library stub")
         return
-    if EXAMPLE_CONTRACTS.get(name) != source.name:
+    if not single and EXAMPLE_CONTRACTS.get(name) != source.name:
         raise ValueError(f"{name}: unknown example contract in {source}")
 
     # All wrappers inline the same codehash-checked call from the adapter file.
@@ -334,6 +345,30 @@ def check_example(
 def check_harness_call(name: str, pc: int, site: CallSite) -> None:
     """Allow only the baseline and quorum test call expressions."""
     op, expression = site.op, site.expression
+    if site.path.name == SINGLE_TEST and name in {"SafeSingleL2Test", "SingleL2GuardsTest"}:
+        if op == 0xFA and expression.startswith((
+            "adapter.supportsInterface(", "adapter.verifyQuorum(", "adapter.verifyQuorum{gas: EXECUTION_LIMIT}(",
+            "adapter.PROGRAM_ID(", "adapter.SELF(", "adapter.PROOF_VERIFIER(", "adapter.VERIFIER_CODE_HASH(",
+            "signer.PROGRAM_ID(", "signer.SELF(", "signer.QUORUM_VERIFIER(", "signer.QUORUM_VERIFIER_CODE_HASH(",
+            "signer.ROSTER_ROOT(", "signer.POLICY_WORD(", "signer.capacity(", "signer.threshold(", "signer.epoch(",
+            "signer.actionPreimage(", "signer.actionDigest(", "signer.isValidSignature(",
+            "safe.VERSION(", "safe.masterCopy(", "safe.getOwners(", "safe.getThreshold(", "safe.nonce(",
+            "safe.getModulesPaginated(", "safe.getTransactionHash(", "QuorumActionTarget(payable(TARGET)).calls(",
+        )):
+            return
+        if op == 0xF1 and expression.startswith((
+            "mock.mockCall(", "mock.mockCallRevert(", "vm.deal(address(safe), 1)", "this.measureSafe(",
+            "safe.setup(", "address(safe).call(", "address(safe).call{gas: EXECUTION_LIMIT}(",
+        )):
+            return
+        if op == 0xF4 and name == "SingleL2GuardsTest" and "".join(expression.split()) in {
+            "address(adapter).delegatecall(abi.encodeCall(IQuorumVerifier.verifyQuorum,(f.root,f.digest,f.policy,f.proof)))",
+            "address(signer).delegatecall(abi.encodeCall(IERC1271.isValidSignature,(ROOT,sig)))",
+        }:
+            return
+    if (name == "SingleL2FixtureSigner" and site.path.name == ADAPTER_SOURCE
+            and op == 0xFA and expression == EXAMPLE_STATIC):
+        return
     if op == 0xF1:
         allowed = expression.startswith((
             "vm.skip(", "vm.warp(", "vm.chainId(", "vm.etch(", "vm.expectRevert(", "vm.readLine(",
@@ -1153,22 +1188,32 @@ def check_example_wrapper(project: Project, ast: Ast, source: Path, name: str) -
             raise ValueError(f"{owner.decode()}: expected to inherit {parent.decode()}")
         owner = parent
     body = contract_bodies(data)[owner]
-    adapter = source.name == ADAPTER_SOURCE
+    adapter = source.name == ADAPTER_SOURCE or name == "SingleL2Erc8569Adapter"
     method = b"verifyQuorum" if adapter else b"isValidSignature"
     header, start, end = example_function(data, body, method)
     # Each file has just one call, even when multiple artifacts share the signer method.
     uses = list(re.finditer(rb"(?<![\w$])VerifierCall\s*\.\s*check(?![\w$])", data))
-    call = EXAMPLE_CHECK.match(data, uses[0].start(), end) if len(uses) == 1 else None
+    pattern = EXAMPLE_CHECK
+    target, code_hash = b"verifier", b"verifierCodeHash"
+    if name in SINGLE_WRAPPERS:
+        target, code_hash = SINGLE_WRAPPERS[name]
+        pattern = re.compile(
+            rb"VerifierCall\s*\.\s*check\s*\(\s*(?P<verifier>" + target
+            + rb")\s*,\s*(?P<verifierCodeHash>" + code_hash + rb")\s*,\s*input\s*\)"
+        )
+    call = pattern.match(data, uses[0].start(), end) if len(uses) == 1 else None
     if not call or call.start() <= start:
         raise ValueError(f"{name}: expected VerifierCall.check with immutable verifier arguments")
 
     verifier_type = b"IQuorumProofVerifier" if adapter else b"IQuorumVerifier"
-    for field, expected in ((b"verifier", verifier_type), (b"verifierCodeHash", b"bytes32")):
+    if name in SINGLE_WRAPPERS:
+        verifier_type = b"address"
+    for group, field, expected in (("verifier", target, verifier_type), ("verifierCodeHash", code_hash, b"bytes32")):
         member = immutable(project, source, body, field, expected)
-        if field == b"verifierCodeHash" and member["type"] != expected:
-            raise ValueError(f"{name}: verifierCodeHash must be bytes32")
+        if field == code_hash and member["type"] != expected:
+            raise ValueError(f"{name}: {field.decode()} must be bytes32")
         # Without a compiler AST, disallow even a parameter or local shadowing the field.
-        offset = call.start(field.decode())
+        offset = call.start(group)
         occurrences = [token.start() for token in SOURCE_TOKEN.finditer(data, header, end) if token[0] == field]
         if occurrences != [offset]:
             raise ValueError(f"{name}: ambiguous reference to immutable {field.decode()}")
@@ -1289,6 +1334,11 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
             for fork, built, fork_sources in (
                 ("prague", artifact, sources), ("osaka", osaka[path], osaka_sources),
             ):
+                if source == resolved == examples / SINGLE_EXAMPLE / SINGLE_TEST and name in SINGLE_HARNESS:
+                    if runtime:
+                        check_instructions(name, runtime, built["deployedBytecode"]["sourceMap"],
+                                           fork_sources, None, True)
+                    continue
                 site = check_example(examples, source, name, runtime, built, fork_sources)
                 if site is not None:
                     example_calls[fork].append((name, source, site))
@@ -1325,6 +1375,9 @@ def check_runtime(prague_out: Path, osaka_out: Path, contracts_dir: Path) -> int
 
     if missing := required - present:
         raise ValueError(f"missing non-empty production runtimes: {', '.join(sorted(missing))}")
+    if (examples / SINGLE_EXAMPLE).is_dir():
+        if missing := SINGLE_WRAPPERS.keys() - {name for name, _, _ in example_calls["prague"]}:
+            raise ValueError(f"missing Single L2 example runtimes: {', '.join(sorted(missing))}")
     root = contracts_dir.parent if contracts_dir.parts[-2:] == ("quorum", "contracts") else contracts_dir
     all_paths.update(solidity_paths(root))
     trees = {
