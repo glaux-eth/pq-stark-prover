@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Tests for calc_128bit_envelope.py. Run with pytest or python3 -m unittest."""
 
 from __future__ import annotations
@@ -9,10 +8,11 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import calc_128bit_envelope as env  # noqa: E402
+import calc_128bit_envelope as env
 
 BY_NAME = {c.name: c for c in env.CANDIDATES}
 
@@ -115,7 +115,7 @@ class Fp4Baseline(unittest.TestCase):
 
 
 class Candidates(unittest.TestCase):
-    PINS = {
+    PINS: ClassVar[dict[str, tuple[int, int, int, int]]] = {
         # name: (tight, widened tight, fixed Safe RLP, max RLP)
         "A-48B-B4096": (127_617, 129_137, 128_280, 129_816),
         "B-40B-B1024": (127_089, 128_801, 127_768, 129_464),

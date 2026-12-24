@@ -4,7 +4,6 @@ import math
 import unittest
 from fractions import Fraction as Q
 
-
 P = 2**64 - 2**32 + 1
 FIELD = P**4
 
