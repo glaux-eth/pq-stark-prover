@@ -414,16 +414,19 @@ class DirectTests(TemporaryRepository):
 
 class StageTests(TemporaryRepository):
     XMSS = "quorum/examples/direct-lean-xmss/fixtures/quorum-2of3.bin"
+    FALCON = "crates/falcon-512/tests/vectors/real-quorum-vectors.txt"
     CALENDAR = "quorum/target/calendar-shrincs-fixtures.json"
     STAGED = "quorum/out-osaka/v1-bench-fixtures"
 
     def test_missing_export_stages_nothing(self):
         self.write(self.XMSS, "xmss")
+        self.write(self.FALCON, "falcon")
         self.assert_refused(self.launch("stage"), "export_solidity_fixtures")
         self.assertFalse((self.root / self.STAGED).exists())
 
-    def test_copies_both_fixtures_and_can_run_again(self):
+    def test_copies_all_fixtures_and_can_run_again(self):
         self.write(self.XMSS, "xmss")
+        self.write(self.FALCON, "falcon")
         self.write(self.CALENDAR, "{}")
         for _ in range(2):
             result = self.launch("stage")
@@ -431,10 +434,15 @@ class StageTests(TemporaryRepository):
         staged = self.root / self.STAGED
         self.assertEqual(
             {path.name: path.read_text() for path in staged.iterdir()},
-            {"lean-xmss-quorum-2of3.bin": "xmss", "calendar-shrincs-fixtures.json": "{}"},
+            {
+                "lean-xmss-quorum-2of3.bin": "xmss",
+                "falcon-512-real-quorum-vectors.txt": "falcon",
+                "calendar-shrincs-fixtures.json": "{}",
+            },
         )
 
     def test_symlinked_source_is_refused(self):
+        self.write(self.FALCON, "falcon")
         self.write(self.CALENDAR, "{}")
         real = self.write("elsewhere", "xmss")
         link = self.root / self.XMSS
@@ -444,6 +452,7 @@ class StageTests(TemporaryRepository):
 
     def test_symlinked_second_destination_stages_nothing(self):
         self.write(self.XMSS, "xmss")
+        self.write(self.FALCON, "falcon")
         self.write(self.CALENDAR, "{}")
         original = self.write(f"{self.STAGED}/lean-xmss-quorum-2of3.bin", "original")
         real = self.write("elsewhere", "unchanged")
@@ -496,9 +505,11 @@ class SoliditySourceTests(unittest.TestCase):
 
     def test_synthetic_calls_require_opt_in_and_label_the_rows(self):
         direct = self.sources["DirectGas.t.sol"]
+        self.assertNotIn("WeakFalcon512", direct)
         falcon = direct.split("contract DirectFalconGasProbe", 1)[1].split("\ncontract ", 1)[0]
-        self.assertRegex(falcon, r'if \(!_syntheticEnabled\(\)\) return;\s+DirectFalcon512Verifier')
-        self.assertRegex(falcon, r'_measure\(\s*Case\("falcon-512",[^;]+,\s*true\s*\);')
+        self.assertNotIn("_syntheticEnabled()", falcon)
+        self.assertRegex(falcon, r'_measure\(Case\("falcon-512",[^;]+,\s*""\)\);')
+        self.assertNotRegex(falcon, r'_measure\(\s*Case\("falcon-512",[^;]+,\s*true\s*\);')
         self.assertIn("""if (synthetic) row = string.concat(row, ',"synthetic":true');""", direct)
         merge = self.sources["StarkGas.t.sol"].split("contract StarkMergeTreeGasProbe", 1)[1]
         self.assertRegex(merge, r'function testStarkMergeTreeSynthetic\(\) public \{\s+if \(!_syntheticEnabled\(\)\) return;')
@@ -577,6 +588,8 @@ class SoliditySourceTests(unittest.TestCase):
         for name in ("leansphincs-verifier-runtime.bin", "real-leansphincs-k9.bin"):
             self.assertIn(name, direct)
             self.assertTrue((ROOT / "quorum/examples/direct-leansphincs/fixtures" / name).is_file(), name)
+        falcon_source = bench.STAGED["falcon-512-real-quorum-vectors.txt"][0]
+        self.assertTrue((ROOT / falcon_source).is_file(), falcon_source)
 
     def test_staged_names_agree_with_the_launcher(self):
         for name in bench.STAGED:

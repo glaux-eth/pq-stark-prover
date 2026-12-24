@@ -11,7 +11,6 @@ import {DirectFalcon512Verifier} from "../../examples/direct-falcon512/DirectFal
 import {
     DirectFalcon512QuorumErc8569Verifier
 } from "../../examples/direct-falcon512/DirectFalcon512QuorumErc8569Verifier.sol";
-import {WeakFalcon512} from "../../examples/direct-falcon512/DirectFalcon512Bench.t.sol";
 import {DirectMlDsa65Verifier} from "../../examples/direct-mldsa65/DirectMlDsa65Verifier.sol";
 import {DirectMlDsa65QuorumErc8569Verifier} from "../../examples/direct-mldsa65/DirectMlDsa65QuorumErc8569Verifier.sol";
 import {DirectCalendarShrincsVerifier} from "../../examples/DirectCalendarShrincsVerifier.sol";
@@ -163,10 +162,14 @@ contract DirectLeanSphincsGasProbe is DirectProbe {
     }
 }
 
-/// @notice `Falcon-512` with the repository's WEAK test keys, because the KAT secret keys cannot sign a digest.
-/// @dev Signatures pass the real verification equation. The sparse public keys have more zero bytes than genuine
-///      keys, so calldata gas is lower than it would be for genuine signers.
+/// @notice `Falcon-512` with the committed Round-3 reference vectors. Needs `bench stage` first, see README.md.
 contract DirectFalconGasProbe is DirectProbe {
+    string private constant STAGED = "quorum/out-osaka/v1-bench-fixtures/falcon-512-real-quorum-vectors.txt";
+    uint256 private constant MEMBERS = 3;
+    uint256 private constant QUORUM_SIGNATURES = 9;
+    uint256 private constant PK_BYTES = 897;
+    uint256 private constant SIG_BYTES = 666;
+
     function testDirectFalconOne() public {
         _run(1);
     }
@@ -176,26 +179,51 @@ contract DirectFalconGasProbe is DirectProbe {
     }
 
     function _run(uint256 k) private {
-        if (!_syntheticEnabled()) return;
+        require(vm.exists(STAGED), "V1 probe: missing Falcon-512 vectors, run quorum/benchmarks/v1/bench stage");
         DirectFalcon512Verifier inner = new DirectFalcon512Verifier();
         address adapter = address(new DirectFalcon512QuorumErc8569Verifier(inner));
-        for (uint256 i; i < 3; ++i) {
-            _enroll(i, WeakFalcon512.publicKey(101 * (i + 1)));
+        string[] memory vectors = vm.split(vm.readFile(STAGED), "\n");
+        require(vectors.length >= MEMBERS + QUORUM_SIGNATURES, "V1 probe: unexpected Falcon-512 vectors");
+        bytes[MEMBERS] memory keys;
+        for (uint256 i; i < MEMBERS; ++i) {
+            keys[i] = vm.parseBytes(string.concat("0x", vectors[i]));
+            require(keys[i].length == PK_BYTES && keys[i][0] == 0x09, "V1 probe: unexpected Falcon-512 public key");
+            for (uint256 j; j < i; ++j) {
+                require(keccak256(keys[i]) != keccak256(keys[j]), "V1 probe: duplicate Falcon-512 key");
+            }
+            _enroll(i, keys[i]);
         }
         _seal();
         bytes32 digest = _digest("glaux.quorum.direct.falcon512.action.v1", k, ACTION_HASH);
         bytes memory proof = abi.encodePacked(ACTION_HASH);
         for (uint256 i; i < k; ++i) {
-            proof = bytes.concat(proof, _record(i, digest, 1000 * k + i));
+            bytes memory sig = _signature(vectors, digest, i);
+            proof = bytes.concat(proof, abi.encodePacked(uint8(i), keys[i], _path(i), sig));
         }
-        emit log_string("note: Falcon-512 direct rows use deliberately weak test keys");
-        _measure(Case("falcon-512", k, address(inner), adapter, tree[1], digest, proof, ""), true);
+        _measure(Case("falcon-512", k, address(inner), adapter, tree[1], digest, proof, ""));
     }
 
-    function _record(uint256 member, bytes32 digest, uint256 salt) private view returns (bytes memory) {
-        uint256 shift = 101 * (member + 1);
-        (bytes memory signature,) = WeakFalcon512.sign(shift, abi.encodePacked(digest), salt);
-        return abi.encodePacked(uint8(member), WeakFalcon512.publicKey(shift), _path(member), signature);
+    function _signature(string[] memory vectors, bytes32 digest, uint256 member)
+        private
+        pure
+        returns (bytes memory sig)
+    {
+        for (uint256 i; i < QUORUM_SIGNATURES; ++i) {
+            string[] memory fields = vm.split(vectors[MEMBERS + i], " ");
+            require(fields.length == 3, "V1 probe: unexpected Falcon-512 vector row");
+            uint256 rowMember = vm.parseUint(fields[0]);
+            bytes memory message = vm.parseBytes(fields[1]);
+            bytes memory candidate = vm.parseBytes(fields[2]);
+            require(
+                rowMember < MEMBERS && message.length == 32 && candidate.length == SIG_BYTES,
+                "V1 probe: invalid Falcon-512 vector"
+            );
+            if (rowMember == member && bytes32(message) == digest) {
+                require(sig.length == 0, "V1 probe: duplicate Falcon-512 vector");
+                sig = candidate;
+            }
+        }
+        require(sig.length == SIG_BYTES, "V1 probe: missing Falcon-512 signature");
     }
 }
 

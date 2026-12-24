@@ -33,8 +33,8 @@ cargo run --release --locked --offline --manifest-path quorum/Cargo.toml \
   -p quorum-prover -- generate --out-dir quorum/target/generated
 ```
 
-`DirectGas.t.sol` also needs two fixtures that the frozen `quorum/foundry.toml`
-cannot read. Export the Calendar-SHRINCS vectors, then copy both into
+`DirectGas.t.sol` also needs three fixtures that the frozen `quorum/foundry.toml`
+cannot read. Export the Calendar-SHRINCS vectors, then copy all three into
 `quorum/out-osaka/v1-bench-fixtures/`, which is ignored by git:
 
 ```sh
@@ -95,11 +95,12 @@ and signing. `verify_ms` is the prover's own check of its final proof.
 
 Direct gas (`DirectGas.t.sol`):
 
-- The default probes cover five schemes at 1 and 2 signers through their
+- The default probes cover all six schemes at 1 and 2 signers through their
   ERC-8569 adapters, subject to the gas cap.
-- The `Falcon-512` direct gas probe uses deliberately weak test keys with more
-  zero bytes than genuine keys. It runs with `V1_BENCHMARK_SYNTHETIC=1` and
-  labels every emitted row as synthetic.
+- The `Falcon-512` direct gas probe uses the committed Round-3 reference test
+  vectors (`crates/falcon-512/tests/vectors/real-quorum-vectors.txt`, public
+  deterministic seeds), staged via `bench stage`, and emits non-synthetic rows
+  without `V1_BENCHMARK_SYNTHETIC=1`.
 - A call above the EIP-7825 cap of 16,777,216 gas is logged and not emitted.
 
 L2 gas (`StarkGas.t.sol`). A row exists only for the signer count a committed
