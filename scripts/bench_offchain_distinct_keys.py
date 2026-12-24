@@ -461,6 +461,17 @@ parse_falcon = l0_test_parser(
 parse_ml_dsa = l0_test_parser(
     r" prove=" + DURATION + r" verifier_setup=\S+ verify=\S+ bytes=(?P<bytes>\d+)"
 )
+parse_calendar_shrincs = l0_test_parser(
+    r"(?<!\S)path=fast rows=\d+ slots=\d+ permutations=\d+ main=\d+ fixed=\d+ aux=0 "
+    r"shifted=\d+ constraints=\d+ degree=\d+ setup_ms=\d+(?:\.\d+)? "
+    r"prove_(?P<unit>ms)=" + NUMBER + r" verify_ms=\d+(?:\.\d+)? "
+    r"bytes=(?P<bytes>[1-9]\d*)(?!\S)"
+)
+parse_lean_xmss = l0_test_parser(
+    r"(?<!\S)rows=\d+ main=\d+ fixed=\d+ aux=0 next=\d+ constraints=\d+ degree=\d+ "
+    r"setup_ms=\d+(?:\.\d+)? prove_(?P<unit>ms)=" + NUMBER + r" verify_ms=\d+(?:\.\d+)? "
+    r"bytes=(?P<bytes>[1-9]\d*) johnson_bits=\d+(?:\.\d+)?(?!\S)"
+)
 
 
 def parse_protocol(stdout: str, stderr: str, artifact: dict | None) -> Report:
@@ -598,20 +609,28 @@ SCHEMES = {
         standard="non-NIST prototype, stateful with a stateless fallback",
         stateful=True,
         experimental=True,
-        anchors=(("crates/calendar-shrincs-bench/Cargo.toml", 'name = "calendar-shrincs-bench"'),),
-        blocker=(
-            "L0/L2 STARK provers exist in v0.9.0, but await distinct-key bench wiring and "
-            "runs in this harness (calendar-shrincs-bench times native verification only)."
+        anchors=(
+            ("crates/calendar-shrincs-air/src/tests.rs", "fn measured_fast_proof()"),
+            ("crates/calendar-shrincs-air/src/tests.rs", 'measured::<Fast>("fast");'),
         ),
+        parser=parse_calendar_shrincs,
+        **{
+            **cargo_test(
+                "Cargo.toml",
+                "calendar-shrincs-air",
+                ("--lib",),
+                "tests::measured_fast_proof",
+            ),
+            "coverage": "L0 only, fast path (0x01), one proof under one key",
+        },
     ),
     "lean-xmss-poseidon2": Scheme(
         standard="non-NIST stateful XMSS draft with Poseidon2",
         stateful=True,
         experimental=False,
-        blocker=(
-            "Signer, verifier, and L0/L2 STARK provers exist in v0.9.0, but await "
-            "distinct-key bench wiring and runs in this harness."
-        ),
+        anchors=(("crates/lean-xmss-air/src/tests.rs", "fn measured_proof()"),),
+        parser=parse_lean_xmss,
+        **cargo_test("Cargo.toml", "lean-xmss-air", ("--lib",), "tests::measured_proof"),
     ),
 }
 
