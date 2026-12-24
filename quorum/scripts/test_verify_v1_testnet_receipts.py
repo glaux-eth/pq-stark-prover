@@ -562,17 +562,26 @@ class RejectionTests(VerifyCase):
         row = receipt(1, "stark_n16", BASE, scheme="calendar-shrincs", calldata_hex=short)
         self.reject(bundle(row), "calldata too short for policy word")
 
-    def test_p2p_ceiling_warns_and_fails_strict(self):
-        at_limit = receipt(1, gas=6_000_000, calldata_hex="0x" + "11" * 131_072)
+    def test_signed_rlp_ceiling_requires_explicit_builder_for_stark_and_merge(self):
+        limit = matrix.GOSSIP_LIMIT
+        at_limit = receipt(1, rlp_bytes=limit)
         self.assertEqual(verifier.verify(bundle(at_limit), strict=True)["warnings"], [])
-        for row in (
-            receipt(2, gas=6_000_000, calldata_hex="0x" + "11" * 131_073),
-            receipt(3, rlp_bytes=131_073),
-        ):
-            report = verifier.verify(bundle(row))
-            self.assertEqual(len(report["warnings"]), 1)
-            self.assertEqual(report["schemes"][SLH]["direct_1sig"]["over_128kib_count"], 1)
-            self.reject(bundle(row), "P2P ceiling", strict=True)
+        self.reject(bundle(receipt(2, gas=6_000_000, calldata_hex="0x" + "11" * (limit + 1))),
+                    "signed RLP exceeds 128 KiB")
+        for regime, extra in (("stark_n16", {}), ("stark_merge_256plus", {"signers": 256})):
+            with self.subTest(regime=regime):
+                row = receipt(3, regime, rlp_bytes=limit + 1, **extra)
+                self.reject(bundle(row), "signed RLP exceeds 128 KiB")
+                report = verifier.verify(bundle(row), strict=True, allow_over_128kib_builder=True)
+                self.assertEqual(report["warnings"], [])
+                record, = report["verified_receipts"]
+                self.assertIs(record["over_128kib_mempool_cap"], True)
+                self.assertEqual(record["submission_channel"], verifier.BUILDER_CHANNEL)
+                with self.assertRaisesRegex(ValueError, "submission classification"):
+                    verifier.verify(bundle({**row, "over_128kib_mempool_cap": 1}),
+                                    allow_over_128kib_builder=True)
+        with self.assertRaisesRegex(ValueError, "signed RLP exceeds 128 KiB"):
+            verifier.verify(bundle(receipt(4, rlp_bytes=limit + 1)), allow_over_128kib_builder=True)
 
     def test_empty_bundle(self):
         report = verifier.verify(bundle())

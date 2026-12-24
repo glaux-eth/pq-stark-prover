@@ -372,7 +372,10 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
             "schema_version": 1, "kind": "glaux-v1-testnet-receipts", "receipts": rows, **extra,
         }))
         (self.root / "deployments.json").write_text(json.dumps({
-            "schema_version": 1, "kind": "glaux-v1-testnet-deployments", "deployments": [],
+            "schema_version": 1, "kind": "glaux-v1-testnet-deployments", "deployments": [
+                {"chainId": row["chainId"], "contract_name": "Verifier", "address": row["to"]}
+                for row in rows
+            ],
         }))
         return ("--live-testnet", "--receipts", "saved.json", "--manifest", "deployments.json")
 
@@ -480,6 +483,8 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         for dependency in ("v1_testnet_matrix.py", "bench_quorum_comparison.py"):
             path = Path("quorum/scripts") / dependency
             shutil.copyfile(suite.ROOT / path, self.root / path)
+        deploy_path = Path("scripts/deploy_v1_testnet_verifiers.py")
+        shutil.copyfile(suite.ROOT / deploy_path, self.root / deploy_path)
         shutil.copyfile(suite.ROOT / suite.SCRIPTS["offchain"], self.root / "scripts/offchain_fixture.py")
         self.stub(suite.SCRIPTS["offchain"], OFFCHAIN + OFFCHAIN_INTEROP)
         self.shell(

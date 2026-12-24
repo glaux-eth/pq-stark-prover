@@ -45,6 +45,10 @@ SCHEME_GRAPH = {
 }
 MERGE_AIR = "merge-tree-l2.air-eval"
 MERGE_VERIFIER = "merge-tree-l2.verifier"
+OPTIONAL_SLH_VERIFIERS = {
+    "fp3-quorum": "QuorumRecursiveVerifier",
+    "fp4-compact128": "QuorumCompact128RecursiveVerifier",
+}
 MERGE_KEY = "quorum/vectors/quorum/merge-compact-c16-k320.vk"
 CALENDAR_KEY = "quorum/vectors/quorum/calendar-shrincs-l2-c16.vk"
 # The operator must supply a domain hash committing to the chain and host account.
@@ -540,6 +544,13 @@ def validate_header(document, allow_mainnet_dry_run):
     return chain_id
 
 
+def manifest_role_names():
+    return {
+        **{contract.role: contract.name for contract in canonical_dag(SCHEMES) if contract.name},
+        **OPTIONAL_SLH_VERIFIERS,
+    }
+
+
 def validate_manifest(manifest, allow_mainnet_dry_run=False):
     chain_id = validate_header(manifest, allow_mainnet_dry_run)
     entries = manifest.get("contracts")
@@ -552,13 +563,19 @@ def validate_manifest(manifest, allow_mainnet_dry_run=False):
     seen = set()
     for entry in entries:
         contract_role = entry.get("role") if isinstance(entry, dict) else None
-        if not isinstance(contract_role, str) or contract_role not in canonical:
+        if not isinstance(contract_role, str) or (
+            contract_role not in canonical and contract_role not in OPTIONAL_SLH_VERIFIERS
+        ):
             raise ValueError("manifest entry has an unknown contract role")
         if contract_role in seen:
             raise ValueError(f"duplicate role {contract_role}")
         dependencies = entry.get("depends_on")
-        if dependencies != list(canonical[contract_role].dependencies):
+        if contract_role in canonical and dependencies != list(canonical[contract_role].dependencies):
             raise ValueError(f"{contract_role} depends_on does not match the canonical DAG")
+        if not isinstance(dependencies, list) or not all(isinstance(dep, str) for dep in dependencies):
+            raise ValueError(f"{contract_role} depends_on must list manifest roles")
+        if len(set(dependencies)) != len(dependencies):
+            raise ValueError(f"{contract_role} has duplicate dependencies")
         for dependency in dependencies:
             if dependency not in seen:
                 raise ValueError(f"{contract_role} has unresolved or out-of-order dependency {dependency}")

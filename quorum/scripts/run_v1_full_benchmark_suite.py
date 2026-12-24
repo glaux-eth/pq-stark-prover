@@ -47,6 +47,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import verify_v1_testnet_receipts as receipt_verifier
+
 ROOT = Path(__file__).resolve().parents[2]
 RELEASE = "v1.0.0"
 SCHEMES = (
@@ -332,17 +334,14 @@ class Campaign:
     def __init__(self, args, root):
         self.args = args
         self.root = root
-        self.live = args.live_testnet or args.receipts is not None or args.manifest is not None
+        self.live = args.live_testnet or args.receipts is not None or bool(args.manifest)
         require(not (args.offline_only and self.live), "offline mode cannot take receipts")
         self.out = check_path(args.out_dir or Path("quorum/target/v1-campaign"), root,
                               "--out-dir", output=True)
         self.probes = check_path(args.probe_dir, root, "--probe-dir", output=True)
         require(self.probes.is_relative_to(root), "--probe-dir must be in this checkout")
-        self.inputs = {
-            name: check_path(path, root, f"--{name}")
-            for name, path in (("receipts", args.receipts), ("manifest", args.manifest))
-            if path is not None
-        }
+        self.receipts = check_path(args.receipts, root, "--receipts") if args.receipts else None
+        self.manifests = [check_path(path, root, "--manifest") for path in args.manifest]
         self.scripts = {key: root / relpath for key, relpath in SCRIPTS.items()}
         self.synthetic = args.repeat or args.synthetic
 
@@ -372,8 +371,8 @@ class Campaign:
             checks[name] = path.is_file() and not path.is_symlink()
         checks["bench executable"] = os.access(self.probes / "bench", os.X_OK)
         if self.live:
-            for name in ("receipts", "manifest"):
-                checks[f"--{name}"] = name in self.inputs and self.inputs[name].is_file()
+            checks["--receipts"] = self.receipts is not None and self.receipts.is_file()
+            checks["--manifest"] = bool(self.manifests) and all(path.is_file() for path in self.manifests)
         if self.args.require_complete:
             checks["--eth-usd"] = self.args.eth_usd is not None
         return {"ok": all(checks.values()), "checks": checks,
@@ -390,13 +389,18 @@ class Campaign:
         p = self.path
         steps = []
         if self.live:
-            receipts = relative(self.inputs["receipts"], self.root) if "receipts" in self.inputs else "<receipts>"
-            manifest = relative(self.inputs["manifest"], self.root) if "manifest" in self.inputs else "<manifest>"
+            receipts = relative(self.receipts, self.root) if self.receipts else "<receipts>"
+            manifests = [relative(path, self.root) for path in self.manifests] or ["<manifest>"]
+            options = [arg for path in manifests for arg in ("--manifest", path)]
+            if self.args.scope != "all":
+                options += ["--scope", self.args.scope]
+            if self.args.allow_over_128kib_builder:
+                options.append("--allow-over-128kib-builder")
             steps.append(stage(
                 "verify-receipts",
-                self.python("receipts", "--input", receipts, "--manifest", manifest,
+                self.python("receipts", "--input", receipts, *options,
                             "--strict", "--out", p("receipt_verification.json")),
-                [receipts, manifest], [p("receipt_verification.json"), p("receipts.json")],
+                [receipts, *manifests], [p("receipt_verification.json"), p("receipts.json")],
                 "low (saved receipt and deployment evidence)",
             ))
         for kind in ("direct", "stark"):
@@ -614,18 +618,30 @@ class Campaign:
         write_json(self.out / "prover_cpu.json", {"schema_version": 1, "rows": cpu_rows})
 
     def verify_receipts(self, step):
-        digests = {key: sha256(regular_file(path, f"--{key}")) for key, path in self.inputs.items()}
-        bundle = self.accept(read_json(self.inputs["receipts"], "receipt bundle"))
-        self.accept(read_json(self.inputs["manifest"], "deployment manifest"))
+        files = [self.receipts, *self.manifests]
+        digests = {path: sha256(regular_file(path, "receipt input")) for path in files}
+        bundle = self.accept(read_json(self.receipts, "receipt bundle"))
+        manifests = {}
+        for path in self.manifests:
+            document = self.accept(read_json(path, "deployment manifest"))
+            chains = {chain for chain, _ in receipt_verifier.load_deployments(document)}
+            require(not (chains & manifests.keys()), "duplicate chain in deployment manifests")
+            manifests.update({chain: digests[path] for chain in chains})
         self.run_step(step)
         require(
-            all(sha256(self.inputs[key]) == digest for key, digest in digests.items()),
+            all(sha256(path) == digest for path, digest in digests.items()),
             "receipt inputs changed during verification",
         )
         report = read_json(self.out / "receipt_verification.json", "receipt verification summary")
         rows = verified_rows(bundle, report)
         write_json(self.out / "receipts.json", {"schema_version": 1, "rows": [r for r, _ in rows]})
-        return rows, digests
+        input_hashes = {
+            "receipts": digests[self.receipts],
+            "manifests": {str(chain): manifests[chain] for chain in sorted(manifests)},
+        }
+        if len(self.manifests) == 1:
+            input_hashes["manifest"] = digests[self.manifests[0]]
+        return rows, input_hashes
 
     def check_capacity(self):
         report = self.accept(read_json(self.out / "capacity.json", "capacity report"))
@@ -853,7 +869,7 @@ def verified_rows(bundle, summary):
                         require(key not in verified, "duplicate verified receipt")
                         verified[key] = (canonical_scheme(scheme), group["regime"], group["signers"], section)
     rows = []
-    slots, hashes = set(), set()
+    slots = set()
     for raw in records:
         chain = receipt_field(raw, "chainId", "chain_id")
         tx = receipt_field(raw, "txHash", "tx_hash").lower()
@@ -874,9 +890,8 @@ def verified_rows(bundle, summary):
             "receipt is outside the campaign matrix",
         )
         slot = (scheme, kind, n, chain)
-        require(slot not in slots and tx not in hashes, "duplicate campaign receipt slot or hash")
+        require(slot not in slots, "duplicate campaign receipt slot")
         slots.add(slot)
-        hashes.add(tx)
         raw_calldata = receipt_field(raw, "calldata_hex", "calldataHex")
         require(
             isinstance(raw_calldata, str) and HEX_BYTES_0X.fullmatch(raw_calldata) is not None,
@@ -896,6 +911,9 @@ def verified_rows(bundle, summary):
             and type(row["rlp_bytes"]) is int and row["rlp_bytes"] > len(calldata),
             "invalid receipt status or signed size",
         )
+        row.update(receipt_verifier.submission_metadata(
+            row["rlp_bytes"], regime, summary.get("allow_over_128kib_builder") is True
+        ))
         if synthetic:
             row["synthetic"] = True
         if "l1FeeWei" in raw or "l1_fee_wei" in raw:
@@ -972,7 +990,8 @@ def main(argv=None, *, root=ROOT):
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--probe-dir", type=Path, default=Path("quorum/benchmarks/v1"))
     parser.add_argument("--receipts", type=Path)
-    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--manifest", type=Path, action="append", default=[])
+    receipt_verifier.add_submission_options(parser)
     parser.add_argument("--receipt-fork", choices=("osaka", "prague"), default="osaka")
     parser.add_argument("--runs", type=int, default=1, help="timed runs per prover slot (1-100)")
     parser.add_argument("--eth-usd", type=float)
