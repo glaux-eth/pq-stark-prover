@@ -1,6 +1,8 @@
 /target
 .DS_Store
 *.swp
+__pycache__/
 /contracts/out/
 /contracts/out-osaka/
 /contracts/cache/
+/deploy-companions/

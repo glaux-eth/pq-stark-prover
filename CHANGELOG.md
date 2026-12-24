@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - The [direct Falcon-512 benchmark](quorum/examples/direct-falcon512/README.md) now uses three distinct Round-3 keys. Prague and Osaka each measure `942,996` transaction gas for 1-of-3 and `1,763,354` for 2-of-3. The verifier contracts are unchanged.
+- Added direct EIP-7623 transaction gas totals measured with `--isolate` (identical on Prague and Osaka) for [Calendar-SHRINCS](quorum/examples/direct-calendar-shrincs/README.md) (`172,076` fast / `353,752` fallback for 1-of-1; `315,580` fast / `497,490` mixed / `679,532` fallback for 2-of-3) and stateful [leanXMSS](quorum/examples/direct-lean-xmss/README.md) `H = 32` (`7,536,975` standalone, `7,553,067` for 1-of-3, `15,078,005` for 2-of-3).
+- Added the [`quorum/benchmarks/v1/`](quorum/benchmarks/v1/README.md) benchmark harness, the local Anvil runtime-pin manifest generator ([`scripts/generate_v1_local_pins.py`](scripts/generate_v1_local_pins.py)), and the zero-dependency Markdown link and hygiene checker ([`scripts/test_docs_links.py`](scripts/test_docs_links.py)), and enforced `--isolate` across all six direct verifier suites on Prague and Osaka in [`.github/workflows/quorum.yml`](.github/workflows/quorum.yml) with workflow hygiene tests ([`quorum/scripts/test_workflow_hygiene.py`](quorum/scripts/test_workflow_hygiene.py)).
 
 ## [0.9.0] - 2026-12-24
 
