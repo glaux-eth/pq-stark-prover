@@ -80,7 +80,7 @@ LINUX_TIME = """\
 	Page size (bytes): 4096
 	Exit status: 0
 """
-PEAK_MIB = 2258.516
+PEAK_MB = 2368.22528
 
 # Stands in for /usr/bin/time: run the command, then append a fixed report.
 FAKE_TIME = """\
@@ -109,7 +109,7 @@ report = {
     "l0_s": 0.003,
     "l1_s": 0.002,
     "l2_s": 0.001,
-    "wire_bytes": 11,
+    "proof_bytes": 11,
     "l0_proof_bytes": 5,
     "soundness_bits": 100.5,
 }
@@ -163,7 +163,7 @@ def make_sample(index=1, **changes):
         "l2_s": 2.0,
         "total_s": 20.0 + index,
         "peak_rss_mb": 1000.0 + index,
-        "wire_bytes": 103_000 + index,
+        "proof_bytes": 103_000 + index,
         "l0_proof_bytes": 500_000,
         "load_avg_1m": 0.5,
         "exit_code": 0,
@@ -203,11 +203,19 @@ def make_receipt(**entries):
 
 
 class RssTests(unittest.TestCase):
-    def test_macos_bytes_become_mib(self):
-        self.assertEqual(bench.parse_peak_rss_mb(DARWIN_TIME, "Darwin"), PEAK_MIB)
+    def test_macos_bytes_become_decimal_mb(self):
+        self.assertEqual(bench.parse_peak_rss_mb(DARWIN_TIME, "Darwin"), PEAK_MB)
+        self.assertEqual(
+            bench.parse_peak_rss_mb("1048576  maximum resident set size\n", "Darwin"),
+            1.048576,
+        )
 
-    def test_linux_kib_become_mib(self):
-        self.assertEqual(bench.parse_peak_rss_mb(LINUX_TIME, "Linux"), PEAK_MIB)
+    def test_linux_kib_become_decimal_mb(self):
+        self.assertEqual(bench.parse_peak_rss_mb(LINUX_TIME, "Linux"), PEAK_MB)
+        self.assertEqual(
+            bench.parse_peak_rss_mb("Maximum resident set size (kbytes): 1024\n", "Linux"),
+            1.048576,
+        )
 
     def test_formats_are_not_interchangeable(self):
         for text, system in ((DARWIN_TIME, "Linux"), (LINUX_TIME, "Darwin"), ("", "Linux")):
@@ -218,7 +226,7 @@ class RssTests(unittest.TestCase):
 
     def test_last_report_wins_and_zero_is_rejected(self):
         spoof = "1048576  maximum resident set size\n"
-        self.assertEqual(bench.parse_peak_rss_mb(spoof + DARWIN_TIME, "Darwin"), PEAK_MIB)
+        self.assertEqual(bench.parse_peak_rss_mb(spoof + DARWIN_TIME, "Darwin"), PEAK_MB)
         with self.assertRaisesRegex(bench.BenchError, "zero"):
             bench.parse_peak_rss_mb("0  maximum resident set size\n", "Darwin")
 
@@ -327,7 +335,7 @@ class ProverOutputTests(unittest.TestCase):
         report = self.quorum()
         self.assertEqual((report.slot_count, report.distinct_keys_count), (16, 16))
         self.assertEqual((report.l0_s, report.l1_s, report.l2_s), (1600.0, 270.00075, 45.000125))
-        self.assertEqual((report.wire_bytes, report.l0_proof_bytes), (103_993, 10))
+        self.assertEqual((report.proof_bytes, report.l0_proof_bytes), (103_993, 10))
         self.assertEqual(report.soundness_bits, 101.578338)
 
     def test_quorum_rejects_unchecked_keys_padding_and_resumed_proofs(self):
@@ -401,7 +409,7 @@ class ProverOutputTests(unittest.TestCase):
                     self.assertEqual((report.l0_s, report.l0_proof_bytes), (seconds, size))
                     self.assertIsNone(report.l1_s)
                     self.assertIsNone(report.l2_s)
-                    self.assertIsNone(report.wire_bytes)
+                    self.assertIsNone(report.proof_bytes)
                 # A filter that matches no test still exits with status zero.
                 with self.assertRaisesRegex(bench.BenchError, "found 0"):
                     parse("running 0 tests", "", None)
@@ -425,7 +433,7 @@ class ReceiptTests(unittest.TestCase):
         entry = receipt["schemes"]["calendar-shrincs"]
         self.assertEqual(entry["status"], "MEASURED")
         self.assertEqual(entry["peak_rss_mb"], 1003.0)
-        self.assertEqual(entry["wire_bytes"], 103_003)
+        self.assertEqual(entry["proof_bytes"], 103_003)
 
     def test_missing_rss(self):
         receipt = make_receipt()
@@ -451,7 +459,13 @@ class ReceiptTests(unittest.TestCase):
         del receipt["schemes"]["falcon-512"]
         self.reject(receipt, "missing falcon-512")
 
-    def test_calendar_shrincs_requires_experimental_flag(self):
+    def test_canonical_experimental_flags(self):
+        self.assertIs(bench.SCHEMES["slh-dsa-sha2-128s"].experimental, False)
+        self.assertIs(bench.SCHEMES["leansphincs-160"].experimental, False)
+        self.assertIs(bench.SCHEMES["falcon-512"].experimental, False)
+        self.assertIs(bench.SCHEMES["ml-dsa-65"].experimental, False)
+        self.assertIs(bench.SCHEMES["calendar-shrincs"].experimental, True)
+        self.assertIs(bench.SCHEMES["lean-xmss-poseidon2"].experimental, False)
         receipt = make_receipt()
         del receipt["schemes"]["calendar-shrincs"]["experimental"]
         self.reject(receipt, "missing field experimental")
@@ -459,6 +473,11 @@ class ReceiptTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.reject(
                     self.edit("calendar-shrincs", experimental=value), "experimental must be true"
+                )
+        for name in ("leansphincs-160", "lean-xmss-poseidon2"):
+            with self.subTest(scheme=name):
+                self.reject(
+                    self.edit(name, experimental=True), "experimental must be false"
                 )
 
     def test_lean_xmss_requires_stateful_flag(self):
@@ -480,7 +499,7 @@ class ReceiptTests(unittest.TestCase):
         receipt = make_receipt()
         receipt["schemes"]["calendar-shrincs"]["l0_s"]["median"] = 0.5
         self.reject(receipt, "l0_s does not match")
-        self.reject(self.edit("calendar-shrincs", wire_bytes=1), "wire_bytes does not match")
+        self.reject(self.edit("calendar-shrincs", proof_bytes=1), "proof_bytes does not match")
         self.reject(self.edit("calendar-shrincs", status="PARTIAL"), "status does not match")
 
     def test_receipt_accepts_legacy_rounded_medians(self):
@@ -496,13 +515,13 @@ class ReceiptTests(unittest.TestCase):
 
     def test_summaries_reject_boolean_numbers_and_fractional_run_counts(self):
         name = "calendar-shrincs"
-        entry = make_entry(name, samples=[make_sample(l1_s=1.0, wire_bytes=1)])
+        entry = make_entry(name, samples=[make_sample(l1_s=1.0, proof_bytes=1)])
         receipt = make_receipt(**{name: entry})
         for key, value in (("median", True), ("runs", True), ("runs", 1.0)):
             with self.subTest(key=key, value=value), patch.dict(entry["l1_s"], {key: value}):
                 self.reject(receipt, rf"l1_s\.{key} must be")
-        with patch.dict(entry, wire_bytes=True):
-            self.reject(receipt, "invalid wire_bytes summary")
+        with patch.dict(entry, proof_bytes=True):
+            self.reject(receipt, "invalid proof_bytes summary")
 
     def test_evidence_locations_must_be_canonical_and_unique_across_schemes(self):
         receipt = make_receipt()
@@ -520,7 +539,7 @@ class ReceiptTests(unittest.TestCase):
     def test_accounting_boundaries(self):
         for changes, pattern in (
             ({"total_s": 5.0}, "exceed the wall clock"),
-            ({"peak_rss_mb": 17_000.0}, "exceeds physical memory"),
+            ({"peak_rss_mb": 17_200.0}, "exceeds physical memory"),
             ({"exit_code": 1}, "nonzero exit"),
             ({"evidence_dir": "../elsewhere"}, "beside the receipt"),
         ):
@@ -530,13 +549,13 @@ class ReceiptTests(unittest.TestCase):
                 self.reject(receipt, pattern)
 
     def test_partial_results_list_what_is_missing(self):
-        sample = make_sample(l1_s=None, l2_s=None, wire_bytes=None, artifact=None)
+        sample = make_sample(l1_s=None, l2_s=None, proof_bytes=None, artifact=None)
         report = bench.Report(1, 1, "single-slot", l0_s=11.0, l0_proof_bytes=500_000)
         command = list(bench.SCHEMES["falcon-512"].command)
         entry = bench.build_entry("falcon-512", command, "builtin", [report], [sample])
         self.assertEqual(entry["status"], "PARTIAL")
         self.assertEqual(
-            entry["missing"], ["l1_s", "l2_s", "wire_bytes", "soundness_bits", "artifact"]
+            entry["missing"], ["l1_s", "l2_s", "proof_bytes", "soundness_bits", "artifact"]
         )
         receipt = make_receipt(**{"falcon-512": entry})
         bench.validate_receipt(receipt)
@@ -655,7 +674,7 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(receipt["git_sha"], GIT[0])
                 self.assertEqual(receipt["host"]["os"], system)
                 entry = receipt["schemes"]["calendar-shrincs"]
-                self.assertEqual(entry["peak_rss_mb"], PEAK_MIB)
+                self.assertEqual(entry["peak_rss_mb"], PEAK_MB)
                 self.assertEqual(entry["l0_s"]["runs"], 3)
                 self.assertEqual(entry["l1_s"]["median"], 0.002)
                 self.assertGreater(entry["total_s"]["min"], 0)

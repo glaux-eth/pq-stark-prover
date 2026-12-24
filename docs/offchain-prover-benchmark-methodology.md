@@ -9,18 +9,18 @@ A batch prover looks faster than it is if the benchmark proves one signature onc
 | Scheme | Stateful | Experimental | Layers | Slots and keys | Best possible status |
 | --- | --- | --- | --- | ---: | --- |
 | `slh-dsa-sha2-128s` | no | no | L0, L1, L2 | 16 | `MEASURED` |
-| `leansphincs-160` | no | yes | L0 | 1 | `PARTIAL` |
+| `leansphincs-160` | no | no | L0 | 1 | `PARTIAL` |
 | `falcon-512` | no | no | L0 | 1 | `PARTIAL` |
 | `ml-dsa-65` | no | no | L0 | 1 | `PARTIAL` |
 | `calendar-shrincs` | yes | yes | none | – | `UNMEASURED` |
-| `lean-xmss-poseidon2` | yes | yes | none | – | `UNMEASURED` |
+| `lean-xmss-poseidon2` | yes | no | none | – | `UNMEASURED` |
 
 - **SLH-DSA** uses the [quorum prover](../quorum/README.md#off-chain-proving) at capacity 16 with 16 approvals. The `9-of-12` preset is unsuitable here because seven of its 16 slots hold padding proofs under one public dummy key.
 - **leanSPHINCS, Falcon and ML-DSA** each have a Rust test that proves one signature. These tests save no proof file and have no second layer, so their results stay partial. **Do not multiply a one-slot time by a batch size and report it as a batch measurement.**
-- **Calendar-SHRINCS** has a [native verification benchmark](pq-signature-comparison.md#2-instrumented-calendar-shrincs-verification-breakdown) but no STARK prover. It is stateful because its fast path uses one-time keys.
-- **Lean XMSS with Poseidon2** has no code in this repository.
+- **Calendar-SHRINCS** has a [native verification benchmark](pq-signature-comparison.md#2-instrumented-calendar-shrincs-verification-breakdown) and L0/L2 STARK provers in `v0.9.0`, awaiting distinct-key bench wiring and runs in this harness. It is stateful because its fast path uses one-time keys.
+- **Lean XMSS with Poseidon2** has signer, verifier, and L0/L2 STARK provers in `v0.9.0`, awaiting distinct-key bench wiring and runs in this harness.
 
-"Experimental" marks schemes that this repository describes as experimental, or that it does not implement and that have no published standard. An unmarked scheme can still have an unaudited prover. Falcon's standard is a draft.
+"Experimental" matches the canonical selection dossier schema (`calendar-shrincs` only). Unmarked schemes can still have unaudited or draft provers. Falcon's standard is a draft, and leanSPHINCS and lean-xmss-poseidon2 are research drafts.
 
 The status values mean the following.
 
@@ -99,7 +99,7 @@ Each timing has `min`, `median`, `p95`, `max` and `runs`. The median of an even 
 
 ## Memory
 
-`peak_rss_mb` is the largest value over all runs, in MiB (1,048,576 bytes).
+`peak_rss_mb` is the largest value over all runs, in decimal MB (1,000,000 bytes), matching `docs/pq-selection-dossier-schema.md`.
 
 | System | Command | Line used | Unit |
 | --- | --- | --- | --- |
@@ -112,14 +112,14 @@ Resident memory is the part of a process held in physical RAM. Some limits apply
 - **It is a single-process peak.** If a command starts other processes, the figure is the largest one, not their sum. The provers use threads within one process, so their memory is counted together.
 - **It covers the whole command.** It cannot be assigned to one layer. For the one-signature tests it also includes the negative checks that follow the proof.
 
-The script rejects a value above the recorded physical memory plus an 8 MiB allowance for rounding. This catches a common unit error, treating bytes as KiB.
+The script rejects a value above the recorded physical memory (converted from GiB to decimal MB) plus an 8 MB allowance for rounding. This catches a common unit error, treating bytes as KiB.
 
 ## Proof files, size and soundness
 
 The script saves each run's logs and proof files beside the receipt, for example in `receipt.json.evidence/`. When a run directory is present, `--validate` rehashes its files, checks proof file sizes and compares the reported key evidence, layer times, sizes and RSS with the logs. It reports how many runs have no local evidence. The proof file set is bound by the SHA-256 of the `sha256sum` listing in name order.
 
 - For SLH-DSA the saved files are the 16 L0 proofs, the four L1a proofs and a manifest. **The benchmark command does not save the L1b proof or the final L2 proof.** The final size is therefore the prover's own report and is not covered by the digest.
-- `wire_bytes` is the size of the final encoded payload. For SLH-DSA it includes the statement, action and L2 proof. It varies slightly between runs, and the largest value is reported. One-signature tests leave it empty and report `l0_proof_bytes`, because an L0 proof is not the final proof.
+- `proof_bytes` is the size of the bare encoded proof payload (without ABI framing or a signed RLP transaction envelope). For SLH-DSA, `quorum-prover bench --json` reports this field as `wire_bytes`, which the harness normalizes to `proof_bytes` so it does not collide with full RLP transaction `wire_bytes` in the selection dossier schema. It includes the statement, action and L2 proof, varies slightly between runs, and the largest value is reported. One-signature tests leave it empty and report `l0_proof_bytes`, because an L0 proof is not the final proof.
 - `soundness_bits` for SLH-DSA is the capacity-16 value from the [quorum soundness budget](../quorum/README.md#classical-soundness-budget), copied into the script. It is a classical estimate that excludes hash attacks and Fiat–Shamir losses. It is not measured by the run.
 
 Digests detect accidental changes. They do not authenticate a receipt, since anyone who edits the files can compute new digests.
@@ -146,7 +146,7 @@ The program must exit with status zero and print exactly one line that starts wi
   "l0_s": 12.5,
   "l1_s": 3.25,
   "l2_s": 1.5,
-  "wire_bytes": 100000,
+  "proof_bytes": 100000,
   "l0_proof_bytes": 500000,
   "soundness_bits": 100.0
 }

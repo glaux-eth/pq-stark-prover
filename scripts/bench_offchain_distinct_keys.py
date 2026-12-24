@@ -39,17 +39,18 @@ PROTOCOL_PREFIX = "OFFCHAIN_BENCH "
 ARTIFACT_ENV = "OFFCHAIN_BENCH_ARTIFACT_DIR"
 ARTIFACT_ARG = "{artifacts}"
 
-MIB = 1024 * 1024
+MB = 1_000_000
+HASH_BLOCK_BYTES = 1024 * 1024
 MAX_RUNS = 100
 # Provers print rounded times, so allow a small excess over the wall clock.
 LAYER_TOLERANCE_S = 0.01
-# ram_gib is rounded to two decimals, so allow for that when comparing RSS.
-RAM_TOLERANCE_MIB = 8
+# ram_gib is rounded to two decimals, so allow for that when comparing decimal MB RSS.
+RAM_TOLERANCE_MB = 8
 
 LAYERS = ("l0_s", "l1_s", "l2_s")
 TIMINGS = (*LAYERS, "total_s")
 # A scheme is MEASURED only if every one of these was recorded.
-REQUIRED = (*TIMINGS, "peak_rss_mb", "wire_bytes", "soundness_bits", "artifact")
+REQUIRED = (*TIMINGS, "peak_rss_mb", "proof_bytes", "soundness_bits", "artifact")
 METRICS = (
     "command",
     "command_source",
@@ -59,7 +60,7 @@ METRICS = (
     "pubkey_digests",
     *TIMINGS,
     "peak_rss_mb",
-    "wire_bytes",
+    "proof_bytes",
     "l0_proof_bytes",
     "soundness_bits",
     "soundness_source",
@@ -77,7 +78,7 @@ ENTRY_KEYS = {
 SAMPLE_KEYS = {
     *TIMINGS,
     "peak_rss_mb",
-    "wire_bytes",
+    "proof_bytes",
     "l0_proof_bytes",
     "load_avg_1m",
     "exit_code",
@@ -92,7 +93,7 @@ PROTOCOL_KEYS = {
     "slot_count",
     "distinct_keys_count",
     *LAYERS,
-    "wire_bytes",
+    "proof_bytes",
     "l0_proof_bytes",
     "soundness_bits",
 }
@@ -207,7 +208,7 @@ def time_command(system: str) -> list:
 
 
 def parse_peak_rss_mb(text: str, system: str) -> float:
-    """Convert the resident-set line of /usr/bin/time to MiB.
+    """Convert the resident-set line of /usr/bin/time to decimal MB (1,000,000 bytes).
 
     macOS reports bytes and GNU time reports KiB. The timing report follows the
     command's own stderr, so the last matching line is the genuine one.
@@ -221,8 +222,8 @@ def parse_peak_rss_mb(text: str, system: str) -> float:
     size = int(raw)
     require(size < 1 << 63, "invalid resident set size")
     require(size > 0, "/usr/bin/time reported a zero resident set size")
-    mib = size * unit / MIB
-    return round(mib, 3) or mib
+    mb = size * unit / MB
+    return round(mb, 6) or mb
 
 
 def check_distinct_keys(slot_count, distinct_keys_count, digests=None) -> None:
@@ -249,7 +250,7 @@ def check_distinct_keys(slot_count, distinct_keys_count, digests=None) -> None:
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(MIB), b""):
+        for block in iter(lambda: stream.read(HASH_BLOCK_BYTES), b""):
             digest.update(block)
     return digest.hexdigest()
 
@@ -291,7 +292,8 @@ class Report:
     l0_s: float | None
     l1_s: float | None = None
     l2_s: float | None = None
-    wire_bytes: int | None = None
+    # Bare serialized proof payload bytes (not the full signed RLP tx wire_bytes).
+    proof_bytes: int | None = None
     l0_proof_bytes: int | None = None
     soundness_bits: float | None = None
     soundness_source: str | None = None
@@ -340,6 +342,8 @@ def parse_quorum(stdout: str, stderr: str, artifact: dict | None) -> Report:
 
     files = {item["name"]: item["bytes"] for item in artifact["files"]} if artifact else {}
     require(files.keys() == QUORUM_FILES, "unexpected set of quorum proof files")
+    # quorum-prover bench --json labels the bare encoded proof payload "wire_bytes";
+    # normalize it to proof_bytes so it never collides with full RLP tx wire_bytes.
     require(is_int(data.get("wire_bytes"), 1), "quorum-prover wire_bytes must be a positive integer")
     return Report(
         slot_count=data["capacity"],
@@ -348,7 +352,7 @@ def parse_quorum(stdout: str, stderr: str, artifact: dict | None) -> Report:
         l0_s=seconds("l0_real_prove_ms"),
         l1_s=seconds("l1a_prove_total_ms", "l1b_prove_ms"),
         l2_s=seconds("l2_wrap_prove_ms"),
-        wire_bytes=data.get("wire_bytes"),
+        proof_bytes=data.get("wire_bytes"),
         l0_proof_bytes=max(size for name, size in files.items() if name.startswith("l0-")),
         soundness_bits=QUORUM_BITS,
         soundness_source="quorum/README.md, C16 composed classical Johnson estimate",
@@ -408,7 +412,7 @@ def parse_protocol(stdout: str, stderr: str, artifact: dict | None) -> Report:
             f"prover output {key} must be a nonnegative number or null",
         )
     require(data["l0_s"] is not None, "prover output must include an L0 timing")
-    for key in ("wire_bytes", "l0_proof_bytes"):
+    for key in ("proof_bytes", "l0_proof_bytes"):
         value = data[key]
         require(value is None or is_int(value, 1), f"{key} must be a positive integer or null")
     bits = data["soundness_bits"]
@@ -418,7 +422,7 @@ def parse_protocol(stdout: str, stderr: str, artifact: dict | None) -> Report:
         distinct_keys_count=data["distinct_keys_count"],
         evidence="prover-check" if digests is None else "pubkey-digests",
         **{key: None if data[key] is None else round(data[key], 6) for key in LAYERS},
-        wire_bytes=data["wire_bytes"],
+        proof_bytes=data["proof_bytes"],
         l0_proof_bytes=data["l0_proof_bytes"],
         soundness_bits=bits,
         soundness_source=None if bits is None else "reported by the prover",
@@ -483,7 +487,7 @@ SCHEMES = {
     "leansphincs-160": Scheme(
         standard="non-NIST leanSPHINCS draft",
         stateful=False,
-        experimental=True,
+        experimental=False,
         anchors=(
             ("lean-sphincs/README.md", "**Experimental / pre-freeze.**"),
             (
@@ -521,15 +525,18 @@ SCHEMES = {
         experimental=True,
         anchors=(("crates/calendar-shrincs-bench/Cargo.toml", 'name = "calendar-shrincs-bench"'),),
         blocker=(
-            "No STARK prover exists in this repository. "
-            "The calendar-shrincs-bench crate times native verification only."
+            "L0/L2 STARK provers exist in v0.9.0, but await distinct-key bench wiring and "
+            "runs in this harness (calendar-shrincs-bench times native verification only)."
         ),
     ),
     "lean-xmss-poseidon2": Scheme(
         standard="non-NIST stateful XMSS draft with Poseidon2",
         stateful=True,
-        experimental=True,
-        blocker="No signer, verifier or prover for this scheme exists in this repository.",
+        experimental=False,
+        blocker=(
+            "Signer, verifier, and L0/L2 STARK provers exist in v0.9.0, but await "
+            "distinct-key bench wiring and runs in this harness."
+        ),
     ),
 }
 
@@ -635,7 +642,7 @@ def aggregate(samples: list, soundness_bits, where: str) -> dict:
     for key in TIMINGS:
         values = column(samples, key, where)
         result[key] = None if values is None else summarize(values)
-    for key in ("peak_rss_mb", "wire_bytes", "l0_proof_bytes"):
+    for key in ("peak_rss_mb", "proof_bytes", "l0_proof_bytes"):
         values = column(samples, key, where)
         result[key] = None if values is None else max(values)
     present = {
@@ -721,10 +728,10 @@ def validate_sample(sample, host: dict, where: str) -> None:
     require(is_number(rss) and rss > 0, f"{where}: peak_rss_mb must be a positive number")
     # Catches a byte count that was scaled as KiB, which is 1,024 times too large.
     require(
-        rss <= host["ram_gib"] * 1024 + RAM_TOLERANCE_MIB,
+        rss <= host["ram_gib"] * (1024**3) / MB + RAM_TOLERANCE_MB,
         f"{where}: peak_rss_mb exceeds physical memory",
     )
-    for key in ("wire_bytes", "l0_proof_bytes"):
+    for key in ("proof_bytes", "l0_proof_bytes"):
         require(
             sample[key] is None or is_int(sample[key], 1),
             f"{where}: {key} must be a positive integer or null",
@@ -824,7 +831,7 @@ def validate_entry(name: str, entry, host: dict) -> None:
             if value is not None and actual["median"] == round(value["median"], 6):
                 # Earlier v1 receipts rounded the computed median to six decimal places.
                 value = {**value, "median": actual["median"]}
-        if key in ("peak_rss_mb", "wire_bytes", "l0_proof_bytes") and actual is not None:
+        if key in ("peak_rss_mb", "proof_bytes", "l0_proof_bytes") and actual is not None:
             valid = is_number(actual) if key == "peak_rss_mb" else is_int(actual, 1)
             require(valid, f"{name}: invalid {key} summary")
         require(actual == value, f"{name}: {key} does not match the samples")
@@ -889,7 +896,7 @@ def verify_evidence(data: dict, base: Path) -> tuple:
             report = parser(logs["stdout"], logs["stderr"], found)
             for key, value in report_metadata(report).items():
                 require(entry[key] == value, f"{where}: {key} differs from the prover output")
-            for key in (*LAYERS, "wire_bytes", "l0_proof_bytes"):
+            for key in (*LAYERS, "proof_bytes", "l0_proof_bytes"):
                 require(sample[key] == getattr(report, key), f"{where}: {key} differs from prover output")
             rss = parse_peak_rss_mb(logs["stderr"], data["host"]["os"])
             require(sample["peak_rss_mb"] == rss, f"{where}: peak_rss_mb differs from the time report")
@@ -987,7 +994,7 @@ def run_once(argv: list, parser: Callable, run_dir: Path, base: Path, system: st
         **{key: getattr(report, key) for key in LAYERS},
         "total_s": round(total, 6),
         "peak_rss_mb": rss,
-        "wire_bytes": report.wire_bytes,
+        "proof_bytes": report.proof_bytes,
         "l0_proof_bytes": report.l0_proof_bytes,
         "load_avg_1m": round(load, 2),
         "exit_code": code,
