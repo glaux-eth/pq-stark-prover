@@ -341,9 +341,11 @@ class Campaign:
         self.probes = check_path(args.probe_dir, root, "--probe-dir", output=True)
         require(self.probes.is_relative_to(root), "--probe-dir must be in this checkout")
         self.receipts = check_path(args.receipts, root, "--receipts") if args.receipts else None
-        raw_manifests = (
-            (args.manifest,) if isinstance(args.manifest, (str, os.PathLike)) else (args.manifest or ())
-        )
+        raw_manifests = args.manifest
+        if raw_manifests is None or raw_manifests == "":
+            raw_manifests = ()
+        elif isinstance(raw_manifests, (str, os.PathLike)):
+            raw_manifests = (raw_manifests,)
         self.manifests = [check_path(path, root, "--manifest") for path in raw_manifests]
         self.scripts = {key: root / relpath for key, relpath in SCRIPTS.items()}
         self.synthetic = args.repeat or args.synthetic

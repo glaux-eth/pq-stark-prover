@@ -972,6 +972,18 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         self.assertEqual(verify_step["name"], "verify-receipts")
         self.assertIn("--manifest", verify_step["command"])
 
+    def test_campaign_treats_empty_manifest_string_as_omitted(self):
+        args = SimpleNamespace(
+            live_testnet=True, receipts=Path("saved.json"), manifest="", offline_only=False,
+            out_dir=self.out, probe_dir=self.root / "quorum/benchmarks/v1",
+            repeat=False, synthetic=False, allow_synthetic=False, require_complete=False,
+            eth_usd=None, runs=1,
+        )
+        campaign = suite.Campaign(args, self.root)
+        self.assertEqual(campaign.manifests, [])
+        command = campaign.plan({"ok": True, "checks": {}, "missing": []})["steps"][0]["command"]
+        self.assertEqual(command[command.index("--manifest") + 1], "<manifest>")
+
 
 if __name__ == "__main__":
     unittest.main()
