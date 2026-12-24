@@ -877,6 +877,38 @@ class CommandTests(unittest.TestCase):
         self.invoke(*args)
         self.assertEqual(self.out.read_bytes(), first)
 
+    def test_repeatable_manifests_pin_each_of_four_chains(self):
+        chain_ids = (SEPOLIA, BASE, verifier.OP_SEPOLIA, ARBITRUM)
+        paths, records = [], []
+        for index, chain in enumerate(chain_ids, 1):
+            address = f"0x{index:040x}"
+            codehash = f"0x{index:064x}"
+            contract = verifier_contract(SLH_VERIFIER, address, codehash)
+            paths.append(self.save(f"{chain}.json", verifier_manifest(contract, chain_id=chain)))
+            records.append(receipt(index, chain=chain, to=address, contract_name=SLH_VERIFIER,
+                                   codeHash=codehash))
+        source = self.save("receipts.json", bundle(*records))
+        args = ("--input", source, "--out", self.out, "--strict")
+        manifests = [arg for path in paths for arg in ("--manifest", path)]
+        self.assertIn("consistent: 4 receipts", self.invoke(*args, *manifests))
+        first = self.out.read_bytes()
+        self.assertEqual({row["chain_id"]: row["code_hash"]
+                          for row in json.loads(first)["verified_receipts"]},
+                         {row["chain_id"]: row["codeHash"] for row in records})
+        self.invoke(*args, *(arg for path in reversed(paths) for arg in ("--manifest", path)))
+        self.assertEqual(self.out.read_bytes(), first)
+
+        # A conflicting document is rejected even when it contains a disjoint role.
+        conflict = self.save("conflict.json", verifier_manifest(
+            verifier_contract(SLH_AIR, OTHER, OTHER_CODEHASH), chain_id=chain_ids[-1],
+        ))
+        self.reject(*args, *manifests, "--manifest", conflict, pattern="duplicate chain")
+        self.assertEqual(self.out.read_bytes(), first)
+
+        self.save("receipts.json", bundle(*records[:-1], {**records[-1], "codeHash": OTHER_CODEHASH}))
+        self.reject(*args, *manifests, pattern="codeHash.*does not match")
+        self.assertEqual(self.out.read_bytes(), first)
+
     def test_round_trip_with_deploy_verifiers_manifest_cli(self):
         manifest_doc = verifier_manifest(block_number=7_500_000)
         manifest_path = self.save("deploy-manifest.json", manifest_doc)

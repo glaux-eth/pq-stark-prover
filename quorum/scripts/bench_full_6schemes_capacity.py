@@ -878,10 +878,10 @@ def parse_receipts(data: dict) -> dict:
             item["code_hash"], 32, f"{context} code_hash"
         ).lower()
         testnet.integer(item["block_number"], f"{context} block_number", 1)
-        testnet.integer(item["rlp_bytes"], f"{context} rlp_bytes", size + 1)
+        wire = testnet.integer(item["rlp_bytes"], f"{context} rlp_bytes", size + 1)
         submission = {name: item[name] for name in receipt_verifier.SUBMISSION_FIELDS if name in item}
-        if submission and (
-            item["rlp_bytes"] <= GOSSIP_LIMIT or regime != "stark"
+        if (submission or from_summary and wire > GOSSIP_LIMIT) and (
+            wire <= GOSSIP_LIMIT or regime != "stark"
             or submission.get("over_128kib_mempool_cap") is not True
             or submission.get("submission_channel") != receipt_verifier.BUILDER_CHANNEL
         ):

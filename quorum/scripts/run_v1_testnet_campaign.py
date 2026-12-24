@@ -807,19 +807,18 @@ def broadcast_or_resume(client: Rpc, wire: bytes, wanted: str, timeout: int) -> 
 class Journal:
     """An exclusive JSONL log with one durable prepare/confirmation pair per item."""
 
-    def __init__(self, stream, header: dict, size: int):
+    def __init__(self, stream, header: dict, size: int, record_limit: int):
         self.stream = stream
         self.entries = []
-        cap = 2 * matrix.GOSSIP_LIMIT + 8192
         while True:
             offset = stream.tell()
-            line = stream.readline(cap + 1)
+            line = stream.readline(record_limit + 1)
             if not line:
                 break
             complete = line.endswith(b"\n")
             if not complete and not self.entries and not encoded_json(header).encode().startswith(line):
                 raise ValueError("journal belongs to a different campaign or is not a journal")
-            if len(line) > cap:
+            if len(line) > record_limit:
                 raise ValueError("journal exceeds its record limit")
             if not complete:
                 # Only a final unterminated record can be a torn append.
@@ -857,7 +856,7 @@ class Journal:
 
 
 @contextmanager
-def locked_journal(path: Path, header: dict, size: int):
+def locked_journal(path: Path, header: dict, items: list[Item]):
     safe_path(path, new=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, "r+b") as stream:
@@ -869,7 +868,10 @@ def locked_journal(path: Path, header: dict, size: int):
         except BlockingIOError:
             raise ValueError("another campaign process holds the journal") from None
         sync_directory(path.parent)
-        yield Journal(stream, header, size)
+        # A receipt is hex calldata plus a fixed-size envelope. Size the reader
+        # from the pinned plan so builder receipts can be resumed as well.
+        record_limit = max(len(item.row["calldata_hex"]) for item in items) + 8192
+        yield Journal(stream, header, len(items), record_limit)
 
 
 def simulation(item: Item, ordinal: int, blob_fee: int) -> Prepared:
@@ -949,7 +951,7 @@ def execute(items: list[Item], blob_fee: int, clients: dict, signer: CastSigner 
         "kind": JOURNAL_KIND, "schema_version": 1, "dry_run": dry_run, "sender": sender,
         "plan_sha256": hashlib.sha256(encoded_json(plan).encode()).hexdigest(),
     }
-    with locked_journal(journal_path, header, len(items)) as journal:
+    with locked_journal(journal_path, header, items) as journal:
         rows, prepared = restore(journal, items, dry_run, allow_builder)
         # Older journals can contain nonces that went backward when the RPC was stale.
         last = {}

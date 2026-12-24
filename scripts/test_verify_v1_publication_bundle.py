@@ -41,7 +41,7 @@ def policy(n):
     return ((1 << 248) | (7 << 232) | (16 << 224) | (n << 160) | (1 << 96)).to_bytes(32, "big")
 
 
-def deployments(chain):
+def deployments(chain, *, optional_roles=()):
     contracts = []
     for index, (role, contract) in enumerate(gate.ROLES.items(), 1):
         code = bytes((0x60, index, 0x00))
@@ -49,6 +49,12 @@ def deployments(chain):
             "role": role, "address": gate.deploy.checksum_address(f"0x{index:040x}"),
             "codehash": "0x" + gate.deploy.keccak256(code).hex(),
             "runtime_size_bytes": len(code), "depends_on": list(contract.dependencies),
+        })
+    for index, role in enumerate(optional_roles, len(contracts) + 1):
+        contracts.append({
+            "role": role, "address": gate.deploy.checksum_address(f"0x{index:040x}"),
+            "codehash": "0x" + gate.deploy.keccak256(bytes((0x60, index, 0x00))).hex(),
+            "runtime_size_bytes": 3, "depends_on": [],
         })
     return {"schema_version": 1, "chain_id": chain, "contracts": contracts, "block_number": 10}
 
@@ -81,9 +87,40 @@ def refresh_campaign(root, *, capacity_report=True):
     write(path, manifest)
 
 
-def make_fixture(root):
+def add_prover_sample(directory, document, scheme, n, verifier):
+    location = f"prover_n{n}.json.evidence/{scheme}/run-1"
+    profile = {"verifier": verifier, "model_id": verifier,
+               "signature_verification": "external" if verifier == MERGE else "in_proof"}
+    if scheme == "calendar-shrincs":
+        profile["signing_path"] = "fast"
+    metric = {"cpu_s": 1.5, "verify_ms": 2, "johnson_bits": 100, "conjectured_bits": 120,
+              **profile}
+    hash_value, size = write(directory / location / "artifacts/metrics.json", metric)
+    files = [{"name": "metrics.json", "bytes": size, "sha256": hash_value}]
+    sample = {
+        "l0_s": 0.1, "l1_s": 0.2, "l2_s": 0.3, "total_s": 2,
+        "peak_rss_mb": 80, "proof_bytes": 128, "l0_proof_bytes": 100,
+        "load_avg_1m": 0.5, "exit_code": 0, "stdout_sha256": digest(b"stdout"),
+        "stderr_sha256": digest(b"stderr"), "evidence_dir": location,
+        "artifact": {"files": files, "sha256": gate.offchain.manifest_sha256(files)},
+    }
+    pubkeys = [digest(f"{scheme}-{key}".encode()) for key in range(n)]
+    report = gate.offchain.Report(
+        slot_count=n, distinct_keys_count=n, evidence="pubkey-digests",
+        l0_s=0.1, l1_s=0.2, l2_s=0.3, proof_bytes=128, l0_proof_bytes=100,
+        soundness_bits=100, soundness_source="reported by the prover", pubkey_digests=pubkeys,
+    )
+    document["schemes"][scheme] = gate.offchain.build_entry(
+        scheme, ["./quorum/benchmarks/v1/bench", "prove", "--scheme", scheme, "--n", str(n)],
+        "override", [report], [sample],
+    )
+    return profile
+
+
+def make_fixture(root, *, preflight=False):
     directory = root / "campaign"
-    manifest = deployments(SEPOLIA)
+    optional_roles = ("fp4-compact128", "fp3-quorum") if preflight else ()
+    manifest = deployments(SEPOLIA, optional_roles=optional_roles)
     write(root / "manifest.json", manifest)
     write(root / "build.json", manifest)
     deployed = {row["role"]: row for row in manifest["contracts"]}
@@ -101,21 +138,33 @@ def make_fixture(root):
                 calldata = gate.matrix.QUORUM_SELECTOR + "ab" * 64 + policy(n).hex() + "cd" * 32
                 component = gate.deploy.DIRECT_ADAPTER if n <= 2 else gate.deploy.L2_ADAPTER
                 role = gate.deploy.role(scheme, component)
+            if preflight and n == 16 and scheme == "slh-dsa-sha2-128s":
+                calldata = gate.matrix.QUORUM_PROOF_SELECTOR + "ab" * 32 + policy(n).hex() + "cd" * 32
+                role = "fp4-compact128"
+            if preflight and n == 16 and scheme == "falcon-512":
+                calldata += "cd" * gate.matrix.GOSSIP_LIMIT
             template = {"scheme": scheme, "regime": regime, "contract_name": role,
                         "calldata_hex": calldata, "fixture_mode": "distinct_keys", "distinctKeys": True,
-                        "successCheck": "returns_true", "signers": n, "exec_gas": 10_000}
+                        "successCheck": "returns_true", "signers": n,
+                        "exec_gas": 10_000 if n < 256 else 10_000 + 50_000 * n}
+            if preflight:
+                # Exercise the optional role's Solidity-name alias as a campaign target.
+                if role in optional_roles:
+                    template["contract_name"] = gate.ROLE_NAMES[role]
+                write(root / "fixtures" / f"{scheme}-{regime}.json", template)
             parsed, _ = runner.parse_fixture(template)
             deployment = deployed[role]
             call = {
                 "scheme": scheme, "n": n, "calldata_bytes": parsed["calldataBytes"],
                 "zero_bytes": parsed["zeroBytes"], "code_hash": deployment["codehash"],
-                "exec_gas": 10_000 if n < 256 else 10_000 + 50_000 * n,
+                "exec_gas": template["exec_gas"],
             }
             call["tx_gas"] = gate.capacity.eip7623(
                 call["exec_gas"], call["calldata_bytes"], call["zero_bytes"],
             )["tx_gas"]
             target = runner.Deployment(deployment["address"].lower(), deployment["codehash"], 3, "latest")
-            item = runner.make_item(parsed, call["exec_gas"], target, SEPOLIA, 100, 1)
+            item = runner.make_item(parsed, call["exec_gas"], target, SEPOLIA, 100, 1,
+                                    allow_over_128kib_builder=preflight)
             raw.append(runner.receipt_row(item, f"0x{len(raw) + 1:064x}", call["tx_gas"], 20,
                                           bytes(call["calldata_bytes"] + 100), codeBytes=3))
             if n <= 2:
@@ -127,39 +176,19 @@ def make_fixture(root):
             call.update(verifier=verifier, model_id=verifier)
             stark.append(call)
             models.append(model(scheme, verifier, call["calldata_bytes"], call["zero_bytes"]))
-            location = f"prover_n{n}.json.evidence/{scheme}/run-1"
-            profile = {"verifier": verifier, "model_id": verifier,
-                       "signature_verification": "external" if verifier == MERGE else "in_proof"}
-            if scheme == "calendar-shrincs":
-                profile["signing_path"] = "fast"
-            metric = {"cpu_s": 1.5, "verify_ms": 2, "johnson_bits": 100, "conjectured_bits": 120,
-                      **profile}
-            hash_value, size = write(directory / location / "artifacts/metrics.json", metric)
-            files = [{"name": "metrics.json", "bytes": size, "sha256": hash_value}]
-            sample = {
-                "l0_s": 0.1, "l1_s": 0.2, "l2_s": 0.3, "total_s": 2,
-                "peak_rss_mb": 80, "proof_bytes": 128, "l0_proof_bytes": 100,
-                "load_avg_1m": 0.5, "exit_code": 0, "stdout_sha256": digest(b"stdout"),
-                "stderr_sha256": digest(b"stderr"), "evidence_dir": location,
-                "artifact": {"files": files, "sha256": gate.offchain.manifest_sha256(files)},
-            }
-            pubkeys = [digest(f"{scheme}-{key}".encode()) for key in range(n)]
-            report = gate.offchain.Report(
-                slot_count=n, distinct_keys_count=n, evidence="pubkey-digests",
-                l0_s=0.1, l1_s=0.2, l2_s=0.3, proof_bytes=128, l0_proof_bytes=100,
-                soundness_bits=100, soundness_source="reported by the prover", pubkey_digests=pubkeys,
-            )
-            prover[n]["schemes"][scheme] = gate.offchain.build_entry(
-                scheme, ["./quorum/benchmarks/v1/bench", "prove", "--scheme", scheme, "--n", str(n)],
-                "override", [report], [sample],
-            )
+            profile = add_prover_sample(directory, prover[n], scheme, n, verifier)
             timings.append({"scheme": scheme, "regime": "stark", "n": n, "distinct_keys": n,
                             "verify_ms": 2, "johnson_bits": 100, "conjectured_bits": 120,
                             "peak_rss_mb": 80, "prover_wall_s": 2, "model_id": verifier,
                             "verifier": verifier})
             cpu.append({"scheme": scheme, "n": n, "runs": 1, "median_cpu_s": 1.5,
                         "peak_rss_mb": 80, **profile})
-    for n, document in prover.items():
+    if preflight:
+        for n in set(gate.suite.SWEEP) - prover.keys():
+            prover[n] = gate.offchain.new_receipt(host, ("1" * 40, False))
+            for scheme in gate.SCHEMES:
+                add_prover_sample(directory, prover[n], scheme, n, SINGLE if n <= 128 else MERGE)
+    for n, document in sorted(prover.items()):
         document["recorded_utc"] = "2026-01-01T00:00:00Z"
         receipt_hash, _ = write(directory / f"prover_n{n}.json", document)
         for timing in timings:
@@ -607,6 +636,69 @@ class PublicationGateTests(unittest.TestCase):
         ), refresh=True)
         status, verdict, _ = self.invoke()
         self.assertEqual(status, 0, verdict)
+        manifest_digest = digest(Path("manifest.json").read_bytes())
+        self.change("campaign/campaign_manifest.json", lambda doc: doc["input_sha256"].update(
+            manifests={str(SEPOLIA): manifest_digest},
+        ))
+        status, verdict, _ = self.invoke(out="both-manifest-hash-fields")
+        self.assertEqual(status, 0, verdict)
+        self.change("campaign/campaign_manifest.json", lambda doc: doc["input_sha256"].update(
+            manifests={str(SEPOLIA): "1" * 64},
+        ))
+        status, verdict, _ = self.invoke(out="conflicting-manifest-hash-fields")
+        self.assertEqual(status, 1, verdict)
+        self.assertIn("live benchmark campaign inputs disagree", verdict["checks"]["live_evidence"]["reason"])
+
+    def test_conflicting_deployment_and_build_pin_manifests_fail_closed(self):
+        conflict = deployments(SEPOLIA)
+        conflict["contracts"][0]["address"] = gate.deploy.checksum_address(f"0x{100:040x}")
+        write(self.root / "conflict.json", conflict)
+        for option, check in (("--manifest", "deployments"), ("--local-build-manifest", "local_build_pins")):
+            with self.subTest(option=option):
+                status, verdict, _ = self.invoke(out=check, extra=(option, "conflict.json"))
+                self.assertEqual(status, 1, verdict)
+                self.assertEqual(verdict["checks"][check], {
+                    "status": "FAIL", "reason": "duplicate deployment chain",
+                })
+
+    def test_direct_only_scope_requires_each_direct_slot_on_each_chain(self):
+        bundle = json.loads((self.root / "receipts.json").read_bytes())
+        bundle["scope"] = "direct-only"
+        bundle["receipts"] = [row for row in bundle["receipts"] if row["regime"] in gate.matrix.DIRECT]
+        base = gate.receipts.BASE_SEPOLIA
+        bundle["receipts"].extend({**row, "chainId": base} for row in bundle["receipts"][:])
+        for name in ("base.json", "base-build.json"):
+            write(self.root / name, deployments(base))
+        flags = ("--scope", "direct-only", "--manifest", "base.json", "--local-build-manifest", "base-build.json")
+        write(self.root / "receipts.json", bundle)
+        status, verdict, _ = self.invoke(extra=flags)
+        self.assertEqual(status, 0, verdict)
+        self.assertFalse(verdict["publication_ready"])
+        bundle["receipts"].pop()
+        write(self.root / "receipts.json", bundle)
+        status, verdict, _ = self.invoke(out="missing-slot", extra=flags)
+        self.assertEqual(status, 1, verdict)
+        self.assertIn("both Direct regimes for every scheme and chain", verdict["checks"]["live_evidence"]["reason"])
+
+    def test_builder_classifies_oversized_stark_and_merge_but_rejects_direct(self):
+        def oversize_stark_rows(document):
+            for row in document["receipts"]:
+                if row["regime"] in ("stark_n16", "stark_merge_256plus"):
+                    row.update(rlpBytes=gate.matrix.GOSSIP_LIMIT + 1, exceeds128KiB=True)
+
+        self.change("receipts.json", oversize_stark_rows)
+        self.expect_fail("receipt exceeds the signed RLP ceiling")
+        flag = ("--allow-over-128kib-builder",)
+        status, verdict, _ = self.invoke(out="builder", extra=flag)
+        self.assertEqual(status, 0, verdict)
+        self.assertEqual(len(verdict["oversized_receipts"]), len(gate.SCHEMES) * 2)
+        for row in verdict["oversized_receipts"]:
+            self.assertIs(row["over_128kib_mempool_cap"], True)
+            self.assertEqual(row["submission_channel"], gate.receipts.BUILDER_CHANNEL)
+        self.receipt_change(lambda row: row.update(rlpBytes=gate.matrix.GOSSIP_LIMIT + 1, exceeds128KiB=True))
+        status, verdict, _ = self.invoke(out="oversized-direct", extra=flag)
+        self.assertEqual(status, 1, verdict)
+        self.assertIn("receipt exceeds the signed RLP ceiling", gate.encode(verdict))
 
     def test_arbitrum_uses_net_execution_and_standard_intrinsic(self):
         arb = gate.receipts.ARBITRUM_SEPOLIA

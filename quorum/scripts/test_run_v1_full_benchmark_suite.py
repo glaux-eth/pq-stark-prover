@@ -18,7 +18,13 @@ from unittest.mock import patch
 
 import run_v1_full_benchmark_suite as suite
 import run_v1_testnet_campaign as testnet_campaign
-from test_run_v1_testnet_campaign import SENDER, MockNetwork, deployment, fixture
+from test_run_v1_testnet_campaign import (
+    CHAINS,
+    SENDER,
+    MockNetwork,
+    deployment,
+    fixture,
+)
 
 SCHEMES = (
     "slh-dsa-sha2-128s", "leansphincs-160", "falcon-512", "ml-dsa-65",
@@ -172,7 +178,8 @@ VERIFY = """\
 args = sys.argv[1:]
 event("verify-receipts")
 assert "--strict" in args
-assert load(arg(args, "--manifest"))["kind"] == "glaux-v1-testnet-deployments"
+manifests = [load(args[i + 1]) for i, flag in enumerate(args) if flag == "--manifest"]
+assert all(m["kind"] == "glaux-v1-testnet-deployments" for m in manifests)
 if Path("omit-verification").exists():
     raise SystemExit(0)
 records = load(arg(args, "--input"))["receipts"]
@@ -201,7 +208,7 @@ assert all(row["distinct_keys"] == row["n"] for row in offchain)
 receipts = []
 if "--testnet-receipts-json" in args:
     receipts = load(arg(args, "--testnet-receipts-json"))["rows"]
-    assert {r["chain_id"] for r in receipts} == {11155111, 84532}
+    assert {r["chain_id"] for r in receipts} == {r["chainId"] for r in load("saved.json")["receipts"]}
     assert all(r["zero_bytes"] == 2 and r["rlp_bytes"] == 120 for r in receipts)
 report = dict(schema_version=1, kind="glaux-full-6schemes-capacity", stark_sweep=SWEEP,
               schemes={scheme: dict(max_txs_per_stark=16384) for scheme in SCHEMES})
@@ -357,7 +364,7 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
     def load(self, name):
         return json.loads((self.out / name).read_text())
 
-    def receipts(self, **extra):
+    def receipts(self, *, chains=(11_155_111, 84_532), **extra):
         rows = [
             {
                 "scheme": SCHEMES[0], "regime": "direct_1sig", "chainId": chain,
@@ -366,7 +373,7 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
                 "distinctKeys": True, "fixture_mode": "distinct_keys", "successCheck": "returns_true",
                 "rlpBytes": 120, "codeHash": "0x" + "34" * 32,
             }
-            for chain in (11_155_111, 84_532)
+            for chain in chains
         ]
         (self.root / "saved.json").write_text(json.dumps({
             "schema_version": 1, "kind": "glaux-v1-testnet-receipts", "receipts": rows, **extra,
@@ -648,11 +655,45 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
             self.assertEqual(manifest["input_sha256"][key], hashlib.sha256(
                 (self.root / name).read_bytes()
             ).hexdigest())
+        self.assertEqual(manifest["input_sha256"]["manifests"], {
+            str(chain): manifest["input_sha256"]["manifest"] for chain in (11_155_111, 84_532)
+        })
         self.assertEqual(len(self.load("receipts.json")["rows"]), 2)
         receipts = self.load("dossier.json")["schemes"][SCHEMES[0]]["testnet_receipts"]
         self.assertEqual({row["chain_id"] for row in receipts}, {11_155_111, 84_532})
         self.assertTrue(all(row["rpc_receipt"]["gasUsed"] == hex(row["tx_gas_eip7623"])
                             for row in receipts))
+
+    def test_live_pipeline_hashes_four_manifests_and_rejects_duplicate_chains(self):
+        self.probe_data()
+        inputs = self.receipts(chains=CHAINS)
+        merged = json.loads((self.root / "deployments.json").read_bytes())
+        expected = {}
+        manifests = []
+        for row in merged["deployments"]:
+            chain = str(row["chainId"])
+            path = self.root / f"{chain}.json"
+            path.write_text(json.dumps({**merged, "deployments": [row]}))
+            expected[chain] = hashlib.sha256(path.read_bytes()).hexdigest()
+            manifests.extend(("--manifest", path.name))
+        inputs = (*inputs[:-2], *manifests)
+        code, _, stderr = self.invoke(*inputs, "--out-dir", "campaign")
+        self.assertEqual((code, stderr), (0, ""))
+        digest_map = self.assert_manifest("live-testnet")["input_sha256"]
+        self.assertNotIn("manifest", digest_map)
+        self.assertEqual(digest_map["manifests"], expected)
+        self.assertEqual(list(digest_map["manifests"]), sorted(expected))
+        self.assertEqual({row["chain_id"] for row in self.load("receipts.json")["rows"]}, set(CHAINS))
+
+        conflict = self.root / "conflict.json"
+        row = {**merged["deployments"][-1], "address": "0x" + "56" * 20}
+        conflict.write_text(json.dumps({**merged, "deployments": [row]}))
+        events = self.events()
+        code, _, stderr = self.invoke(*inputs, "--manifest", conflict.name, "--out-dir", "conflict")
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate chain in deployment manifests", stderr)
+        self.assertEqual(self.events(), events)
+        self.assertFalse((self.root / "conflict/campaign_manifest.json").exists())
 
     def test_stage_failure_stops_pipeline(self):
         self.probe_data()
