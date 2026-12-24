@@ -193,9 +193,25 @@ class OfflineTests(FundingTest):
                          "invalid arguments", omitted=("redacted-fixture",))
 
     def test_checks_address_case_and_normalizes_output(self):
+        for value in (deploy.checksum_address(ADDRESS), "0x" + "AB" * 20):
+            args = offline_args()
+            args[1] = value
+            with self.subTest(value=value):
+                self.assertEqual(self.report(args)["address"], ADDRESS)
+
+    def test_zero_address_refused(self):
         args = offline_args()
-        args[1] = "0x" + "Ab" * 20
-        self.assertEqual(self.report(args)["address"], ADDRESS)
+        args[1] = "0x" + "0" * 40
+        self.check_error(args, "nonzero 20-byte EVM address", omitted=(args[1],))
+
+    def test_invalid_eip55_checksum_refused_and_redacted(self):
+        valid = deploy.checksum_address(ADDRESS)
+        flipped = valid[:-1] + (valid[-1].lower() if valid[-1].isupper() else valid[-1].upper())
+        for value in ("0x" + "Ab" * 20, flipped):
+            args = offline_args()
+            args[1] = value
+            with self.subTest(value=value):
+                self.check_error(args, "invalid EIP-55 checksum", omitted=(value,))
 
     def test_invalid_safety_multipliers(self):
         for multiplier in ("nan", "inf", "0.9999999999999999999", "10.0000000000000000001",
@@ -373,6 +389,19 @@ class PlanTests(FundingTest):
         os.mkfifo(self.path)
         self.check_error(self.plan_args(), "deployment plan must be a regular file")
 
+    def test_plan_inside_execute_only_parent_directory_succeeds(self):
+        locked = self.root / "exec-only"
+        locked.mkdir()
+        self.addCleanup(lambda: locked.chmod(0o700))
+        plan_path = locked / "plan.json"
+        plan = deploy.make_plan(SEPOLIA, self.SCHEME, root=self.root, allow_mainnet_dry_run=True)
+        deploy.write_plan(plan_path, plan)
+        for contract in self.dag[:2]:
+            self.artifact(contract)
+        locked.chmod(0o111)
+        row = self.report(self.plan_args(path=plan_path))["chains"][0]
+        self.assertEqual(row["deployment_gas_source"], "plan-artifacts")
+
 
 class RpcTests(FundingTest):
     def setUp(self):
@@ -455,6 +484,34 @@ class RpcTests(FundingTest):
         self.check_error(live_args(), "--allow-keyed-rpc", omitted=("fixture-user", "fixture-pass"))
         self.assertEqual(self.requests, [])
 
+    def test_keyed_hostname_label_requires_opt_in(self):
+        for label in ("0123456789abcdef", "sk-fixture-host"):
+            url = f"https://{label}.rpc.example.invalid"
+            with self.subTest(label=label), patch.dict(os.environ, {RPC_ENV: url}):
+                self.check_error(live_args(), "--allow-keyed-rpc", omitted=(label,))
+                self.assertEqual(self.requests, [])
+                report = self.report(live_args("--allow-keyed-rpc"))
+                self.assertEqual(report["mode"], "live")
+                self.requests.clear()
+
+    def test_multiple_at_signs_in_rpc_authority_refused(self):
+        url = "https://fixture-user@extra@rpc.example.invalid"
+        with patch.dict(os.environ, {RPC_ENV: url}):
+            self.check_error(live_args("--allow-keyed-rpc"), "invalid HTTP(S) RPC URL",
+                             omitted=("fixture-user", "extra"))
+        self.assertEqual(self.requests, [])
+
+    def test_remote_plaintext_http_keyed_rpc_refused_but_loopback_allowed(self):
+        for url in ("http://fixture-user:fixture-pass@rpc.example.invalid",
+                    "http://rpc.example.invalid/v3/fixture-route",
+                    "http://0123456789abcdef.rpc.example.invalid"):
+            with self.subTest(url=url), patch.dict(os.environ, {RPC_ENV: url}):
+                self.check_error(live_args("--allow-keyed-rpc"), "require HTTPS",
+                                 omitted=("fixture-user", "fixture-pass", "fixture-route", "0123456789abcdef"))
+        self.assertEqual(self.requests, [])
+        with patch.dict(os.environ, {RPC_ENV: "http://127.0.0.1:8545/rpc"}):
+            self.assertEqual(self.report(live_args("--allow-keyed-rpc"))["mode"], "live")
+
     def test_keyed_rpc_opt_in_requests_url_but_omits_it_from_both_formats(self):
         os.environ[RPC_ENV] = KEYED_URL
         for output in ("json", "markdown"):
@@ -510,11 +567,14 @@ class RpcTests(FundingTest):
         self.assertEqual(self.requests, [])
 
     def test_private_key_variable_name_refused_before_lookup(self):
-        args = live_args()
-        args[-1] = f"{SEPOLIA}=PRIVATE_KEY"
-        with patch.object(funding.os.environ, "get", wraps=os.environ.get) as lookup:
-            self.check_error(args, "RPC URL environment variable name")
-            self.assertNotIn("PRIVATE_KEY", [call.args[0] for call in lookup.call_args_list])
+        for bad_name in ("PRIVATE_KEY", "ab" * 32):
+            args = live_args()
+            args[-1] = f"{SEPOLIA}={bad_name}"
+            with self.subTest(bad_name=bad_name), patch.object(
+                funding.os.environ, "get", wraps=os.environ.get
+            ) as lookup:
+                self.check_error(args, "RPC URL environment variable name", omitted=(bad_name,))
+                self.assertNotIn(bad_name, [call.args[0] for call in lookup.call_args_list])
 
     def test_invalid_rpc_url_is_redacted(self):
         for url in ("file:///bad-fixture", "https://rpc.example.invalid:bad-fixture",

@@ -222,7 +222,7 @@ Pending constructor `address` arguments are priced conservatively at `12 * 4 + 2
 - `deploy-only` covers the deployment DAG, `direct-only` (default) covers direct deployments and the one- and two-signer fixtures, and `full` adds the C16 STARK and Merge Tree checks to the DAG and direct checks.
 - `--plan plan.json` uses that chain's selected schemes and requires its scoped artifacts. Deployment gas uses a static artifact estimate or measured runtime sizes with an initcode size allowance. Verification gas includes modeled costs where only rounded fixture measurements are published.
 - `--safety-multiplier` defaults to `2.0`. Base, OP and Arbitrum treat its extra wei as shared L1 data-fee and fee-variation headroom. Constructor execution and L1 data fees have no separate quote.
-- `--allow-keyed-rpc` opts into credentials, queries and non-root paths. `--format json` selects JSON. Exit codes are `0` for ready, `3` for a deficit and `2` for an invalid input or failed check.
+- `--allow-keyed-rpc` opts into credentials, keyed hosts, queries and non-root paths (HTTPS is required for remote keyed URLs). `--format json` selects JSON. Exit codes are `0` for ready, `3` for a deficit and `2` for an invalid input or failed check.
 
 ## 3. Verify a Deployment Manifest (`verify-manifest`)
 
@@ -309,4 +309,5 @@ python3 scripts/generate_v1_local_pins.py collect-local --plan deployment-plan-s
 
 ```sh
 python3 -B -m unittest discover -s scripts -p 'test_deploy_v1_testnet_verifiers.py' -v
+python3 -B -m unittest discover -s scripts -p 'test_check_v1_testnet_funding.py' -v
 ```

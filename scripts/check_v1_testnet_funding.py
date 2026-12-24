@@ -77,6 +77,18 @@ class ArgumentParser(argparse.ArgumentParser):
         super().error("invalid arguments (see --help)")
 
 
+def public_address(value):
+    if not re.fullmatch(r"0x[0-9a-fA-F]{40}", value):
+        raise CheckError("--address must be a public 0x-prefixed 20-byte EVM address")
+    body = value[2:]
+    lower = body.lower()
+    if lower == "0" * 40:
+        raise CheckError("--address must be a nonzero 20-byte EVM address")
+    if body != lower and body != body.upper() and value != deploy.checksum_address(value):
+        raise CheckError("--address has an invalid EIP-55 checksum")
+    return "0x" + lower
+
+
 def supported_chain(value):
     if value == "1":
         raise CheckError("Ethereum Mainnet is refused")
@@ -126,7 +138,7 @@ def read_regular(path, limit, label):
         raise CheckError(f"unsafe {label} path")
     directory = None
     try:
-        dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        dir_flags = getattr(os, "O_SEARCH", getattr(os, "O_PATH", os.O_RDONLY)) | os.O_DIRECTORY | os.O_NOFOLLOW
         directory = os.open(path.anchor or ".", dir_flags)
         parts = path.parts[1:] if path.anchor else path.parts
         if not parts:
@@ -251,7 +263,8 @@ def gas_budget(scope, schemes, dag, deployment_gas):
 
 
 def rpc_endpoint(env_name, allow_keyed):
-    if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", env_name)
+    if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", env_name)
+            or re.fullmatch(r"[0-9a-fA-F]{64}", env_name)
             or re.search(r"PRIVATE_?KEY|DEPLOYER_?KEY|MNEMONIC|PASSWORD|SECRET|API_?KEY|TOKEN|SEED",
                          env_name, re.IGNORECASE)):
         raise CheckError("--rpc-env needs an RPC URL environment variable name")
@@ -262,6 +275,8 @@ def rpc_endpoint(env_name, allow_keyed):
         raise CheckError("invalid HTTP(S) RPC URL")
     try:
         parts = urlsplit(url)
+        if parts.netloc.count("@") > 1:
+            raise ValueError
         authority = parts.netloc.rsplit("@", 1)[-1]
         if (parts.scheme not in {"http", "https"} or not parts.hostname
                 or not re.fullmatch(r"(?:[a-zA-Z0-9._-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?", authority)
@@ -269,9 +284,16 @@ def rpc_endpoint(env_name, allow_keyed):
             raise ValueError
     except ValueError:
         raise CheckError("invalid HTTP(S) RPC URL") from None
-    if ("@" in parts.netloc or "?" in url or parts.path not in ("", "/")) and not allow_keyed:
-        raise CheckError("RPC URL contains credentials, a query, or a non-root path. "
+    keyed_host = any(
+        re.fullmatch(r"[0-9a-fA-F]{16,}|sk-[0-9a-zA-Z-]+", label)
+        for label in parts.hostname.split(".")
+    )
+    is_keyed = "@" in parts.netloc or "?" in url or parts.path not in ("", "/") or keyed_host
+    if is_keyed and not allow_keyed:
+        raise CheckError("RPC URL contains credentials, a keyed host, a query, or a non-root path. "
                          "Use --allow-keyed-rpc to opt in.")
+    if is_keyed and parts.scheme != "https" and parts.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise CheckError("remote keyed RPC URLs require HTTPS")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if parts.username is not None:
         username = unquote_to_bytes(parts.username)
@@ -384,9 +406,7 @@ def render_markdown(report):
 
 
 def run(args):
-    if not re.fullmatch(r"0x[0-9a-fA-F]{40}", args.address):
-        raise CheckError("--address must be a public 0x-prefixed 20-byte EVM address")
-    address = args.address.lower()
+    address = public_address(args.address)
     chains = sorted(supported_chain(value) for value in args.chain)
     if len(set(chains)) != len(chains):
         raise CheckError("duplicate --chain")
