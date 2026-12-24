@@ -185,6 +185,20 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected call"):
             check("MergeTreeL2Verifier", 0xFA)
 
+    def test_calendar_requires_the_evaluator_alongside_its_key_library(self):
+        example = self.examples / "calendar-shrincs-stark-l2"
+        example.mkdir()
+        for name in ("CalendarShrincsL2Verifier", "CalendarShrincsL2Fri", "CalendarShrincsStarkErc8569Adapter"):
+            (example / f"{name}.sol").touch()
+            self.both(f"{name}.sol", name, "00")
+        source = "CalendarShrincsL2AirEval.sol"
+        (example / source).touch()
+        self.both(source, "CalendarShrincsL2Key", "5f5ffd")
+        with self.assertRaisesRegex(ValueError, "CalendarShrincsL2AirEval.json"):
+            self.check(example.name)
+        self.both(source, "CalendarShrincsL2AirEval", "00")
+        self.assertEqual(self.check(example.name), 5)
+
     def test_main_reports_success_and_failure(self):
         self.both("Demo.sol", "Demo", "00", source_map(1))
         args = ["--target", str(self.target), "--examples-dir", str(self.examples), "demo"]

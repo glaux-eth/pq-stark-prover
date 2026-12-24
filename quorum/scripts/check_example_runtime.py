@@ -16,6 +16,12 @@ EXAMPLES = {
         "Safe9of12QuorumSigner": "Safe9of12QuorumSigner.sol",
         "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
     },
+    "calendar-shrincs-stark-l2": {
+        "CalendarShrincsL2AirEval": "CalendarShrincsL2AirEval.sol",
+        "CalendarShrincsL2Fri": "CalendarShrincsL2Fri.sol",
+        "CalendarShrincsL2Verifier": "CalendarShrincsL2Verifier.sol",
+        "CalendarShrincsStarkErc8569Adapter": "CalendarShrincsStarkErc8569Adapter.sol",
+    },
     "fp4-bench": {"GoldilocksExt4Bench": "GoldilocksExt4.sol"},
     "fp4-erc8569": {
         "Fp4Compact128Erc8569Adapter": "Fp4Compact128Erc8569Adapter.sol",

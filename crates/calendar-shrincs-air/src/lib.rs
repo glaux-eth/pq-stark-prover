@@ -57,6 +57,7 @@ use stark_core::{Air, Columns, Error, Frame, Key, Params, PreprocessedCommit, Pr
 mod constraints;
 mod keccak;
 mod program;
+pub mod recursive;
 #[cfg(test)]
 mod tests;
 mod witness;

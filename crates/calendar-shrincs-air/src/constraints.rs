@@ -104,14 +104,27 @@ fn pack<F: Field>(bits: &[F]) -> F {
 }
 
 pub(crate) fn evaluate<F: Field>(frame: &Frame<'_, F>, emit: &mut impl FnMut(F)) {
-    keccak::constraints(frame, &mut *emit);
-    registers(frame, &mut *emit);
-    machine(frame, &mut *emit);
+    evaluate_words(
+        frame,
+        &frame.current[MAIN_COLS..],
+        |i| F::lift(frame.public[i]),
+        emit,
+    );
 }
 
-fn registers<F: Field>(f: &Frame<'_, F>, emit: &mut impl FnMut(F)) {
+pub(crate) fn evaluate_words<F: Field>(
+    frame: &Frame<'_, F>,
+    fixed: &[F],
+    public: impl Fn(usize) -> F,
+    emit: &mut impl FnMut(F),
+) {
+    keccak::constraints(frame, fixed, &mut *emit);
+    registers(frame, fixed[HOLD], &mut *emit);
+    machine(frame, fixed, public, &mut *emit);
+}
+
+fn registers<F: Field>(f: &Frame<'_, F>, hold: F, emit: &mut impl FnMut(F)) {
     let (c, n) = (f.current, f.next);
-    let hold = c[MAIN_COLS + HOLD];
     let one = konst::<F>(1);
     for &bit in c[SH..DG].iter().chain(&c[G..PREG]) {
         emit(bit * (bit - one));
@@ -126,11 +139,14 @@ fn registers<F: Field>(f: &Frame<'_, F>, emit: &mut impl FnMut(F)) {
     }
 }
 
-fn machine<F: Field>(f: &Frame<'_, F>, emit: &mut impl FnMut(F)) {
+fn machine<F: Field>(
+    f: &Frame<'_, F>,
+    fx: &[F],
+    public: impl Fn(usize) -> F,
+    emit: &mut impl FnMut(F),
+) {
     let (c, n) = (f.current, f.next);
-    let fx = &c[MAIN_COLS..];
     let (zero, one, two) = (F::default(), konst::<F>(1), konst::<F>(2));
-    let public = |i: usize| F::lift(f.public[i]);
 
     // Absorbed rate block: the fresh state, or its XOR against the carried state.
     let mut blk = [zero; 1088];

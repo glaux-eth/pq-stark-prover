@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Bit-level Keccak-f[1600] round constraints and the matching witness round.
 use crate::{
-    DELTA, MAIN_COLS, PARITY,
+    DELTA, PARITY,
     constraints::{konst, xor},
     program::{CONT, FRESH, RC, ROUND},
 };
@@ -74,9 +74,8 @@ pub(crate) fn round(lanes: &mut [u64; 25], r: usize) {
 /// Round rows force the next state to theta, rho, pi, chi and iota of the current one.
 /// A fresh absorption clears the capacity and a continued one carries it. Rate bits of
 /// an absorbing row are bound by the machine constraints instead.
-pub(crate) fn constraints<F: Field>(f: &Frame<'_, F>, emit: &mut impl FnMut(F)) {
+pub(crate) fn constraints<F: Field>(f: &Frame<'_, F>, fixed: &[F], emit: &mut impl FnMut(F)) {
     let a = f.current;
-    let fixed = &a[MAIN_COLS..];
     let one = konst::<F>(1);
     let mut b = [F::default(); 1600];
     for x in 0..5 {
