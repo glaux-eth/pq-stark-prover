@@ -14,6 +14,38 @@ fn round3_padded_known_answers() {
 }
 
 #[test]
+fn real_quorum_and_sponge_vectors() {
+    let mut rows = include_str!("vectors/real-quorum-vectors.txt").lines();
+    let keys: [Vec<u8>; 3] = std::array::from_fn(|_| hex(rows.next().unwrap()));
+    for (i, key) in keys.iter().enumerate() {
+        assert_eq!(key.len(), PK_LEN);
+        assert!(!keys[..i].contains(key));
+        println!(
+            "key {i}: {} nonzero bytes",
+            key.iter().filter(|&&b| b != 0).count()
+        );
+    }
+    assert_eq!(rows.clone().count(), 18);
+    for (i, row) in rows.enumerate() {
+        let mut fields = row.split_whitespace();
+        let member: usize = fields.next().unwrap().parse().unwrap();
+        let mut field = || hex(fields.next().unwrap().strip_prefix("0x").unwrap());
+        let msg = field();
+        let sig = field();
+        assert!(fields.next().is_none());
+        if i < 9 {
+            assert_eq!(msg.len(), 32);
+        }
+        let counts = verify_counted(&keys[member], &msg, &sig).unwrap();
+        println!(
+            "signature {i}: norm² {}, {} permutations",
+            counts.squared_norm, counts.permutations
+        );
+        assert!(verify_padded(&keys[(member + 1) % 3], &msg, &sig).is_err());
+    }
+}
+
+#[test]
 fn signed_wire_norm_boundaries() {
     let rows = kats();
     let mut norms = Vec::new();
