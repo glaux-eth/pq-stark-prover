@@ -776,12 +776,12 @@ class RenderTests(CommandCase):
         self.assertIn("no L2 Sepolia receipt is recorded", l2_only)
 
     def test_lean_xmss_end_to_end_and_merge_256plus(self):
-        xmss_direct = evidence("direct_1sig", SEPOLIA, n=21, scheme="lean-xmss-poseidon", gas=250_000, size=3_200)
+        xmss_direct = evidence("direct_1sig", SEPOLIA, n=21, scheme="lean-xmss-poseidon2", gas=250_000, size=3_200)
         xmss_merge = evidence(
-            "stark_merge_256plus", SEPOLIA, n=22, scheme="lean-xmss-poseidon", gas=6_000_000, size=100_000, signers=256
+            "stark_merge_256plus", SEPOLIA, n=22, scheme="lean-xmss-poseidon2", gas=6_000_000, size=100_000, signers=256
         )
         xmss_prover = {
-            "scheme": "lean-xmss-poseidon",
+            "scheme": "lean-xmss-poseidon2",
             "fixture_mode": "distinct_keys",
             "approvals": 256,
             "capacity": 256,
@@ -792,11 +792,11 @@ class RenderTests(CommandCase):
             "hardware": "linux/x86_64",
         }
         report = matrix.render(manifest(xmss_direct, xmss_merge), prover(xmss_prover))
-        self.assertIn("`lean-xmss-poseidon` | `direct_1sig` | Ethereum Sepolia | 250,000", report)
-        self.assertIn("`lean-xmss-poseidon` | `stark_merge_256plus` | Ethereum Sepolia | 256 | 6,000,000", report)
+        self.assertIn("`lean-xmss-poseidon2` | `direct_1sig` | Ethereum Sepolia | 250,000", report)
+        self.assertIn("`lean-xmss-poseidon2` | `stark_merge_256plus` | Ethereum Sepolia | 256 | 6,000,000", report)
         table_c = section(report, "## Table C", "## Table D")
-        self.assertIn("| `lean-xmss-poseidon` | 256 | 256 | 12.50 |", table_c)
-        self.assertNotIn("| `lean-xmss-poseidon` | Merge 256+ |", table_c)
+        self.assertIn("| `lean-xmss-poseidon2` | 256 | 256 | 12.50 |", table_c)
+        self.assertNotIn("| `lean-xmss-poseidon2` | Merge 256+ |", table_c)
 
     def test_prover_metrics(self):
         run = {

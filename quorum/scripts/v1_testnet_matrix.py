@@ -127,7 +127,7 @@ SCHEMES = {
         "EIP-8141 is scheme-agnostic; EIP-8563 applies to its Keccak hashing; "
         "not a leanVM target",
     ),
-    "lean-xmss-poseidon": Scheme(
+    "lean-xmss-poseidon2": Scheme(
         "EF leanSig / EIP-8310, STATEFUL, Poseidon2",
         "STATEFUL (one-time XMSS keys)",
         None,
