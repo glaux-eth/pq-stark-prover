@@ -41,6 +41,10 @@ EIP7825_CHAINS = frozenset({matrix.SEPOLIA, BASE_SEPOLIA, OP_SEPOLIA})
 # Larger than the matrix limit because every record carries its raw calldata.
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MODES = ("direct_1sig", "direct_2sig", "stark_l2", "merge_tree")
+SCOPES = ("all", "direct-only")
+BUILDER_CHANNEL = "L2_SEQUENCER_OR_PRIVATE_BUILDER_ONLY"
+SUBMISSION_FIELDS = {"submission_channel", "over_128kib_mempool_cap"}
+EXCLUSIONS = "excluded_over_128kib"
 SECRET_PATH_PREFIXES = frozenset({"v1", "v2", "v3", "key", "apikey", "api-key", "token"})
 
 FIELD_ALIASES = {
@@ -81,6 +85,7 @@ REQUIRED_FIELDS = {
 # A matrix manifest row plus calldata_hex is a valid record.
 OPTIONAL_FIELDS = (
     matrix.ROW_FIELDS | set(matrix.L2_FIELDS) | {"proverCommand", "contract_name", "rpc_url"}
+    | SUBMISSION_FIELDS
 ) - REQUIRED_FIELDS
 
 # Bounded scheme prefix avoids quadratic backtracking; callers pre-check "://".
@@ -187,7 +192,10 @@ def canonical_fields(item: object, what: str) -> dict:
 def check_document(document: object, kind: str, field: str, what: str) -> list:
     """Check a bundle or deployment manifest header and return its item list."""
     reject_secrets(document, what)
-    matrix.check_fields(document, {"schema_version", field}, {"kind", "rpc_urls"}, what)
+    optional = {"kind", "rpc_urls"}
+    if kind == BUNDLE_KIND:
+        optional.update((EXCLUSIONS, "scope"))
+    matrix.check_fields(document, {"schema_version", field}, optional, what)
     version = document["schema_version"]
     if type(version) is not int or version != SCHEMA_VERSION:
         raise ValueError(f"{what}: schema_version must be {SCHEMA_VERSION}")
@@ -263,7 +271,7 @@ def _canonical_role_names() -> dict[str, str]:
         mod = importlib.util.module_from_spec(spec)
         sys.modules["deploy_v1_testnet_verifiers"] = mod
         spec.loader.exec_module(mod)
-    return {item.role: item.name for item in mod.canonical_dag(mod.SCHEMES) if item.name}
+    return mod.manifest_role_names()
 
 
 def _load_verifier_manifest(document: dict) -> DeploymentMap:
@@ -378,6 +386,64 @@ def load_deployments(document: object) -> dict:
     return deployments
 
 
+def load_manifest_set(documents) -> DeploymentMap:
+    """Combine deployment files while keeping each chain pinned to one manifest."""
+    deployments = DeploymentMap()
+    chains = set()
+    for document in documents:
+        entries = load_deployments(document)
+        declared = {chain for chain, _ in entries}
+        if chains & declared:
+            raise ValueError("duplicate chain in deployment manifests")
+        chains.update(declared)
+        deployments.update(entries)
+        deployments.codehashes.update(entries.codehashes)
+    return deployments
+
+
+def add_submission_options(parser) -> None:
+    parser.add_argument("--scope", choices=SCOPES, default="all")
+    parser.add_argument(
+        "--allow-over-128kib-builder", action="store_true",
+        help="permit oversized STARK or MergeTree transactions for a sequencer or private builder",
+    )
+
+
+def submission_metadata(size: int, regime: str, allow_builder: bool) -> dict:
+    if size <= matrix.GOSSIP_LIMIT:
+        return {}
+    if regime not in matrix.STARK or not allow_builder:
+        raise ValueError("signed RLP exceeds 128 KiB (131,072 bytes)")
+    return {"over_128kib_mempool_cap": True, "submission_channel": BUILDER_CHANNEL}
+
+
+def check_exclusions(bundle: dict, deployments: dict | None) -> list:
+    rows = bundle.get(EXCLUSIONS, [])
+    if type(rows) is not list or len(rows) > matrix.MAX_ROWS:
+        raise ValueError("invalid oversized fixture exclusions")
+    fields = {"chain_id", "scheme", "regime", "signers", "signed_rlp_upper_bytes",
+              "submission_channel", "over_128kib_mempool_cap"}
+    chains = {chain for chain, _ in deployments} if deployments is not None else matrix.NETWORKS
+    unique = {}
+    for row in rows:
+        matrix.check_fields(row, fields, set(), "oversized fixture exclusion")
+        chain = matrix.choice(row["chain_id"], chains, "exclusion chain")
+        scheme = matrix.choice(row["scheme"], matrix.SCHEMES, "exclusion scheme")
+        regime = matrix.choice(row["regime"], matrix.STARK, "exclusion regime")
+        signers = matrix.integer(row["signers"], "exclusion signers", 1)
+        count = matrix.REGIMES[regime]
+        if (count is None and signers < matrix.MERGE_MIN) or (count is not None and signers != count):
+            raise ValueError("exclusion signer count disagrees with its regime")
+        matrix.integer(row["signed_rlp_upper_bytes"], "exclusion size", matrix.GOSSIP_LIMIT + 1)
+        if row["submission_channel"] != BUILDER_CHANNEL or row["over_128kib_mempool_cap"] is not True:
+            raise ValueError("invalid oversized fixture submission classification")
+        slot = (chain, scheme, regime, signers)
+        if slot in unique:
+            raise ValueError("duplicate oversized fixture exclusion")
+        unique[slot] = row
+    return [unique[slot] for slot in sorted(unique)]
+
+
 def check_optional(row: dict, what: str) -> None:
     """Fields that do not enter the statistics are still not allowed to be malformed."""
     if "codeHash" in row:
@@ -399,7 +465,8 @@ def check_optional(row: dict, what: str) -> None:
             matrix.integer(row[name], f"{what}: {name}")
 
 
-def normalize_record(item: object, index: int, deployments: dict | None) -> dict:
+def normalize_record(item: object, index: int, deployments: dict | None, *,
+                     allow_over_128kib_builder: bool = False) -> dict:
     what = f"receipt {index}"
     row = matrix.check_fields(
         canonical_fields(item, what), REQUIRED_FIELDS, OPTIONAL_FIELDS, what
@@ -488,6 +555,14 @@ def normalize_record(item: object, index: int, deployments: dict | None) -> dict
         "rlpBytes" not in row or row["exceeds128KiB"] is not over_limit
     ):
         raise ValueError(f"{what}: exceeds128KiB needs a matching rlpBytes")
+    submission = submission_metadata(wire_bytes, regime, allow_over_128kib_builder)
+    if submission and "rlpBytes" not in row:
+        raise ValueError(f"{what}: oversized receipts require measured signed RLP size")
+    if ("over_128kib_mempool_cap" in row and row["over_128kib_mempool_cap"] is not over_limit
+        or "submission_channel" in row and row["submission_channel"] != submission.get("submission_channel")
+        or "submission_channel" in row and not submission
+    ):
+        raise ValueError(f"{what}: submission classification disagrees with signed RLP size")
 
     if deployments is not None:
         if "contract_name" not in row:
@@ -533,6 +608,7 @@ def normalize_record(item: object, index: int, deployments: dict | None) -> dict
         "standard_calldata_gas": standard_calldata_gas,
         "eip7623_floor_gas": floor,
         "over_limit": over_limit,
+        **submission,
     }
 
 
@@ -601,10 +677,25 @@ def by_scheme(records: list) -> dict:
     return result
 
 
-def verify(bundle: object, deployments: dict | None = None, strict: bool = False) -> dict:
+def verify(bundle: object, deployments: dict | None = None, strict: bool = False, *,
+           scope: str = "all", allow_over_128kib_builder: bool = False) -> dict:
     """Return the deterministic summary, or raise ValueError on the first bad record."""
     items = check_document(bundle, BUNDLE_KIND, "receipts", "bundle")
-    records = [normalize_record(item, index, deployments) for index, item in enumerate(items)]
+    matrix.choice(scope, SCOPES, "receipt scope")
+    declared_scope = matrix.choice(bundle.get("scope", "all"), SCOPES, "bundle scope")
+    if declared_scope == "direct-only":
+        scope = declared_scope
+    records = [
+        normalize_record(item, index, deployments, allow_over_128kib_builder=allow_over_128kib_builder)
+        for index, item in enumerate(items)
+    ]
+    if scope == "direct-only" and any(record["regime"] not in matrix.DIRECT for record in records):
+        raise ValueError("direct-only scope requires a bundle of Direct receipts")
+    exclusions = check_exclusions(bundle, deployments)
+    received = {(r["chain_id"], r["scheme"], r["regime"], r["signers"]) for r in records}
+    if any((row["chain_id"], row["scheme"], row["regime"], row["signers"]) in received
+           for row in exclusions):
+        raise ValueError("oversized fixture exclusion overlaps a receipt")
     seen = set()
     for record in records:
         key = (record["chain_id"], record["tx_hash"])
@@ -612,11 +703,7 @@ def verify(bundle: object, deployments: dict | None = None, strict: bool = False
             raise ValueError(f"duplicate (chain_id, tx_hash): {key[0]}, {key[1]}")
         seen.add(key)
 
-    warnings = sorted(
-        f"receipt {r['chain_id']}:{r['tx_hash']} exceeds the 131,072-byte P2P ceiling"
-        for r in records
-        if r["over_limit"]
-    )
+    warnings = []
     if not records:
         warnings.append("bundle holds no receipts")
     if strict and warnings:
@@ -640,6 +727,7 @@ def verify(bundle: object, deployments: dict | None = None, strict: bool = False
             "success_check": r["success_check"],
             "fixture_mode": r["fixture_mode"],
             "distinct_keys": r["signers"] if r["distinct_keys"] else None,
+            **submission_metadata(r["rlp_bytes"] or 0, r["regime"], allow_over_128kib_builder),
             **({"l1_fee_wei": r["l1_fee_wei"]} if r["l1_fee_wei"] is not None else {}),
         }
         for r in sorted(
@@ -653,6 +741,9 @@ def verify(bundle: object, deployments: dict | None = None, strict: bool = False
         "kind": SUMMARY_KIND,
         "verification": "offline consistency check; no chain was queried",
         "strict": strict,
+        **({"scope": scope} if scope != "all" else {}),
+        **({EXCLUSIONS: exclusions} if EXCLUSIONS in bundle else {}),
+        **({"allow_over_128kib_builder": True} if allow_over_128kib_builder else {}),
         "manifest_checked": deployments is not None,
         "osaka_tx_gas_cap": OSAKA_TX_GAS_CAP,
         "arbitrum_l2_tx_gas_cap": ARBITRUM_L2_TX_GAS_CAP,
@@ -675,18 +766,19 @@ def verify(bundle: object, deployments: dict | None = None, strict: bool = False
 def main(argv=None) -> int:
     parser = matrix.Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--input", type=Path, required=True, help="JSON receipt bundle")
-    parser.add_argument("--manifest", type=Path, help="JSON deployment manifest")
+    parser.add_argument("--manifest", type=Path, action="append", default=[],
+                        help="JSON deployment manifest (repeat for multiple chains)")
+    add_submission_options(parser)
     parser.add_argument("--out", type=Path, required=True, help="summary JSON to write")
     parser.add_argument(
         "--strict", action="store_true", help="fail on an empty bundle or any warning"
     )
     args = parser.parse_args(argv)
     try:
-        deployments = None
-        if args.manifest is not None:
-            deployments = load_deployments(read_json(args.manifest))
-        report = verify(read_json(args.input), deployments, args.strict)
-        inputs = [p for p in (args.input, args.manifest, Path(__file__)) if p is not None]
+        deployments = load_manifest_set(map(read_json, args.manifest)) if args.manifest else None
+        report = verify(read_json(args.input), deployments, args.strict, scope=args.scope,
+                        allow_over_128kib_builder=args.allow_over_128kib_builder)
+        inputs = [args.input, *args.manifest, Path(__file__)]
         text = json.dumps(report, indent=2, sort_keys=True) + "\n"
         matrix.write_output(args.out, text, inputs)
     except (KeyError, TypeError, OverflowError, RecursionError) as exc:

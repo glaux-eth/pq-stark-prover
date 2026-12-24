@@ -5,11 +5,14 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = ROOT / "scripts"
@@ -26,6 +29,13 @@ import run_v1_testnet_campaign as campaign_runner
 import v1_schema_adapter as schema_adapter
 import v1_testnet_matrix as testnet_matrix
 import verify_v1_testnet_receipts as receipt_verifier
+
+from scripts.test_verify_v1_publication_bundle import (
+    deployments,
+    gate,
+    make_fixture,
+    write,
+)
 
 CANONICAL_SCHEMES = (
     "slh-dsa-sha2-128s",
@@ -509,6 +519,131 @@ class ToolingInteropTests(unittest.TestCase):
                 )
             self.assertEqual(rc_bad, 2)
             self.assertIn("codeHash", err_bad.getvalue())
+
+    def test_four_chain_preflight_to_publication_round_trip(self):
+        chains = (SEPOLIA, BASE, receipt_verifier.OP_SEPOLIA, ARBITRUM)
+        direct = ("--scope", "direct-only")
+        builder = ("--allow-over-128kib-builder",)
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp, chdir(temp):
+            root = Path(temp)
+            make_fixture(root, preflight=True)
+            measurements = root / "campaign"
+            manifests, pins, hashes = [], [], {}
+            for chain in chains:
+                document = deployments(chain, optional_roles=("fp4-compact128", "fp3-quorum"))
+                manifest = f"deploy-{chain}.json"
+                pin = f"pin-{chain}.json"
+                hashes[str(chain)], _ = write(root / manifest, document)
+                write(root / pin, document)
+                self.assertEqual(deploy_planner.main(["verify-manifest", "--manifest", manifest]), 0)
+                manifests.extend(("--manifest", manifest))
+                pins.extend(("--local-build-manifest", pin))
+
+            def read(path):
+                return json.loads((root / path).read_bytes())
+
+            def run_stage(campaign, step):
+                # Only the measurement producers are substituted. Each consumer
+                # runs the CLI command emitted by the benchmark suite.
+                name = step["name"]
+                if name in ("forge-direct", "forge-stark"):
+                    data = read(measurements / f"{name.removeprefix('forge-')}.json")
+                    probes = ([{"row": row} for row in data["rows"]]
+                              + [{"model": model} for model in data.get("models", [])])
+                    return "".join(f"V1_BENCHMARK {json.dumps(row)}\n" for row in probes).encode()
+                if name == "native-sign-verify":
+                    rows = [row for row in read(measurements / "offchain.json")["rows"]
+                            if row["regime"] == "direct"]
+                    return full_suite.json_text({"schema_version": 1, "rows": rows}).encode()
+                if name == "offchain-distinct-keys":
+                    for n in full_suite.SWEEP:
+                        filename = f"prover_n{n}.json"
+                        shutil.copyfile(measurements / filename, campaign.out / filename)
+                        directory = filename + ".evidence"
+                        shutil.copytree(measurements / directory, campaign.out / directory)
+                    return b""
+                scripts = {path: str(ROOT / path) for path in full_suite.SCRIPTS.values()}
+                command = [sys.executable, *(scripts.get(arg, arg) for arg in step["command"][1:])]
+                result = subprocess.run(command, cwd=root, capture_output=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
+                return result.stdout
+
+            for mode, flags, regimes in (
+                ("direct", direct, testnet_matrix.DIRECT),
+                ("builder", builder, (*testnet_matrix.DIRECT, "stark_n16", "stark_merge_256plus")),
+            ):
+                with self.subTest(mode=mode):
+                    source, output = f"{mode}-receipts.json", f"{mode}-benchmark"
+                    selection = ("--regimes", ",".join(regimes))
+                    with patch.object(campaign_runner, "ROOT", root):
+                        self.assertEqual(campaign_runner.main([
+                            "execute", "--dry-run", "--fixtures", "fixtures",
+                            "--out", source, "--journal", f"{mode}.jsonl",
+                            *manifests, *selection, *flags,
+                        ]), 0)
+                    raw = read(source)
+                    expected = {(chain, scheme, regime) for chain in chains
+                                for scheme in CANONICAL_SCHEMES for regime in regimes}
+                    self.assertEqual({(r["chainId"], r["scheme"], r["regime"])
+                                      for r in raw["receipts"]}, expected)
+                    self.assertEqual(len(raw["receipts"]), len(expected))
+
+                    checked = f"{mode}-verification.json"
+                    verify_args = ["--input", source, "--strict", "--out", checked, *manifests]
+                    self.assertEqual(receipt_verifier.main([*verify_args, *flags]), 0)
+                    report = read(checked)
+                    self.assertEqual(report["receipt_count"], len(expected))
+                    self.assertTrue(report["manifest_checked"])
+                    with (
+                        patch.object(full_suite.Campaign, "prereqs", return_value={"ok": True, "missing": []}),
+                        patch.object(full_suite.Campaign, "run_step", run_stage),
+                    ):
+                        self.assertEqual(full_suite.main([
+                            "--live-testnet", "--receipts", source, "--out-dir", output,
+                            "--allow-synthetic", *manifests, *flags,
+                        ], root=root), 0)
+                    self.assertEqual(read(f"{output}/receipt_verification.json"), report)
+                    header = read(f"{output}/campaign_manifest.json")
+                    self.assertEqual(header["input_sha256"], {
+                        "receipts": hashlib.sha256((root / source).read_bytes()).hexdigest(),
+                        "manifests": hashes,
+                    })
+                    self.assertTrue(header["synthetic"])
+
+                    verdict = f"{mode}-verdict.json"
+                    self.assertEqual(gate.main([
+                        "--mode", "local-preview", "--campaign-dir", output, "--receipts", source,
+                        "--out-json", verdict, "--out-md", f"{mode}-verdict.md",
+                        *manifests, *pins, *flags,
+                    ]), 0, read(verdict))
+                    result = read(verdict)
+                    self.assertEqual(result["input_sha256"]["manifests"], hashes)
+                    self.assertFalse(result["publication_ready"])
+                    self.assertEqual(result["checks"]["evidence_mode"]["status"], "WARN")
+                    for scheme in CANONICAL_SCHEMES:
+                        views = result["schemes"][scheme]["measurements"]
+                        for label in ("direct_1sig", "direct_2sig", "stark_l2", "merge_tree_max"):
+                            active = label.startswith("direct") or mode == "builder"
+                            self.assertEqual({row["chain_id"] for row in views[label]["receipt_parity"]},
+                                             set(chains) if active else set())
+                    marked = result["oversized_receipts"] if mode == "builder" else result[receipt_verifier.EXCLUSIONS]
+                    self.assertEqual({(r["chain_id"], r["scheme"], r["regime"]) for r in marked},
+                                     {(chain, "falcon-512", "stark_n16") for chain in chains})
+                    for row in marked:
+                        self.assertIs(row["over_128kib_mempool_cap"], True)
+                        self.assertEqual(row["submission_channel"], receipt_verifier.BUILDER_CHANNEL)
+                    if mode == "builder":
+                        capacity = read(f"{output}/capacity.json")
+                        c16 = next(row for row in capacity["schemes"]["falcon-512"]["stark"] if row["n"] == 16)
+                        self.assertEqual({row["chain_id"] for row in c16["receipts"]}, set(chains))
+                        self.assertTrue(all(row["submission_channel"] == receipt_verifier.BUILDER_CHANNEL
+                                            for row in c16["receipts"]))
+                        oversized = next(row for row in report["verified_receipts"]
+                                         if row.get("over_128kib_mempool_cap"))
+                        for field in receipt_verifier.SUBMISSION_FIELDS:
+                            del oversized[field]
+                        with self.assertRaisesRegex(ValueError, "invalid oversized receipt classification"):
+                            capacity_bench.parse_receipts(report)
 
     def test_verify_summary_without_capacity_required_fields_fails_closed(self):
         minimal = {

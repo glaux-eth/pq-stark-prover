@@ -24,6 +24,7 @@ check-receipts --out writes the verified summary consumed by the capacity benchm
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import hashlib
 import http.client
@@ -43,7 +44,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,6 +67,15 @@ MAX_WORD = (1 << 256) - 1
 ARB_NODE = "0x" + "0" * 38 + "c8"
 ARB_ESTIMATE = matrix.selector("gasEstimateComponents(address,bool,bytes)")
 TX_SIGNATURE_BYTES = 65
+SUPPORTED_REGIMES_BY_SCHEME = {
+    scheme: tuple(
+        regime for regime, count in matrix.REGIMES.items()
+        if scheme in {"slh-dsa-sha2-128s", "falcon-512"}
+        or count is None or count <= matrix.L2_MAX_SIGNERS
+    )
+    for scheme in matrix.SCHEMES
+}
+KEYED_RPC_DOMAINS = ("g.alchemy.com", "infura.io", "quiknode.pro", "rpc.ankr.com")
 
 
 def env_path(name: str) -> bool:
@@ -174,7 +184,7 @@ def load_manifest(document: object, result: dict, *, require_hash: bool = True) 
             verifier.check_rpc_url(url, "deployer manifest: rpc_urls")
         if "block_number" in document:
             block = hex(document["block_number"])
-        names = {item.role: item.name for item in deploy.canonical_dag(deploy.SCHEMES)}
+        names = deploy.manifest_role_names()
         entries = []
         for idx, row in enumerate(document["contracts"]):
             what = f"contract {idx}"
@@ -236,6 +246,8 @@ class Item:
     gas_cap: int
     gas_estimate: int
     wire_bound: int
+    max_fee: int
+    priority_fee: int
 
     @property
     def chain(self) -> int:
@@ -289,8 +301,6 @@ def parse_fixture(document: object) -> tuple[dict, int]:
     data = matrix.rpc_bytes(row["calldata_hex"], "calldata")
     if len(data) < 4:
         raise ValueError("fixture calldata must include a selector")
-    if len(data) >= matrix.GOSSIP_LIMIT:
-        raise ValueError("signed RLP exceeds 128 KiB")
     selector = "0x" + data[:4].hex()
     matrix.check_success_check(selector, mode, "fixture")
     matrix.check_policy(row["scheme"], selector, data, regime, signers, "fixture")
@@ -300,24 +310,34 @@ def parse_fixture(document: object) -> tuple[dict, int]:
     return row, execution + refund
 
 
+def signed_rlp_bound(row: dict, chain: int, cap: int, max_fee: int, priority: int) -> int:
+    # Arbitrum's signed gas limit includes poster gas. Use its full uint64 width.
+    fields = type2_fields(row, MAX_U64, MAX_U64 if chain == ARB else cap, max_fee, priority)
+    return len(type2([*fields, 1, MAX_WORD, MAX_WORD]))
+
+
 def make_item(row: dict, execution: int, deployment: Deployment, chain: int,
-              max_fee: int, priority: int) -> Item:
+              max_fee: int, priority: int, *, allow_over_128kib_builder: bool = False) -> Item:
     row = {**row, "chainId": chain, "to": deployment.address, "codeHash": deployment.code_hash}
     intrinsic = matrix.BASE_GAS + 4 * row["calldataTokens"]
     cap = verifier.ARBITRUM_L2_TX_GAS_CAP if chain == ARB else verifier.OSAKA_TX_GAS_CAP
     floor = intrinsic if chain == ARB else row["eip7623FloorGas"]
     gas = max(floor, intrinsic + execution)
-    # Arbitrum's signed gas limit includes poster gas. Use the full uint64 width there.
-    fields = type2_fields(row, MAX_U64, MAX_U64 if chain == ARB else cap, max_fee, priority)
-    wire = len(type2([*fields, 1, MAX_WORD, MAX_WORD]))
+    wire = signed_rlp_bound(row, chain, cap, max_fee, priority)
     if gas > cap:
         raise ValueError(f"fixture gas exceeds the transaction cap on chain {chain}")
-    if wire > matrix.GOSSIP_LIMIT:
-        raise ValueError("signed RLP exceeds 128 KiB")
-    return Item(row, deployment, floor, cap, gas, wire)
+    verifier.submission_metadata(wire, row["regime"], allow_over_128kib_builder)
+    return Item(row, deployment, floor, cap, gas, wire, max_fee, priority)
 
 
-def build_plan(fixtures: Path, deployments: dict, chains: list[int], fees: tuple) -> list[Item]:
+def build_plan(fixtures: Path, deployments: dict, chains: list[int], fees: tuple, *,
+               regimes=None, chain_fees=None, exclusions=None,
+               allow_over_128kib_builder: bool = False) -> list[Item]:
+    if isinstance(regimes, str):
+        regimes = regimes.split(",")
+    selected = set(matrix.REGIMES if regimes is None else regimes)
+    if not selected or selected - matrix.REGIMES.keys():
+        raise ValueError("select known campaign regimes")
     shared, overrides = {}, {}
     for path in sorted(fixtures.iterdir()):
         if path.is_symlink():
@@ -334,23 +354,49 @@ def build_plan(fixtures: Path, deployments: dict, chains: list[int], fees: tuple
     slots = set(shared) | {key[1:] for key in overrides}
     items = []
     for chain in chains:
+        max_fee, priority = (chain_fees or {}).get(chain, fees[:2])
         coverage = set()
         for slot in sorted(slots):
             fixture = overrides.get((chain, *slot), shared.get(slot))
             if fixture is None:
                 continue
             row, gas = fixture
+            scheme, regime, signers = slot
+            if regime not in selected:
+                if exclusions is not None and regime in matrix.STARK:
+                    cap = verifier.OSAKA_TX_GAS_CAP
+                    # The target always occupies 20 bytes in a type 2 transfer.
+                    envelope = {**row, "chainId": chain, "to": "0x" + "00" * 20}
+                    size = signed_rlp_bound(envelope, chain, cap, max_fee, priority)
+                    if size > matrix.GOSSIP_LIMIT:
+                        exclusions.append({
+                            "chain_id": chain, "scheme": scheme, "regime": regime,
+                            "signers": signers, "signed_rlp_upper_bytes": size,
+                            **verifier.submission_metadata(size, regime, True),
+                        })
+                continue
+            if row["contract_name"] in {
+                *deploy.OPTIONAL_SLH_VERIFIERS, *deploy.OPTIONAL_SLH_VERIFIERS.values()
+            } and not (scheme == "slh-dsa-sha2-128s" and regime in matrix.STARK
+                       and matrix.REGIMES[regime] is not None
+                       and row["selector"] == matrix.QUORUM_PROOF_SELECTOR):
+                raise ValueError("optional SLH-DSA verifier requires SLH-DSA STARK proof calldata")
             deployment = deployments.get((chain, row["contract_name"]))
             if deployment is None:
                 raise ValueError(f"fixture contract is missing from deployments on chain {chain}")
-            items.append(make_item(row, gas, deployment, chain, *fees[:2]))
+            items.append(make_item(row, gas, deployment, chain, max_fee, priority,
+                                   allow_over_128kib_builder=allow_over_128kib_builder))
             coverage.add(slot[:2])
-        for scheme in matrix.SCHEMES:
-            for regime in matrix.REGIMES:
-                if (scheme, regime) not in coverage:
+        for scheme, supported in SUPPORTED_REGIMES_BY_SCHEME.items():
+            for regime in supported:
+                if regime in selected and (scheme, regime) not in coverage:
                     raise ValueError(f"missing fixture for {chain}/{scheme}/{regime}")
+    if not items:
+        raise ValueError("campaign has no transactions")
     if len(items) > matrix.MAX_ROWS:
         raise ValueError("campaign exceeds the receipt reader's record limit")
+    if exclusions is not None and len(exclusions) > matrix.MAX_ROWS:
+        raise ValueError("campaign exceeds the oversized fixture exclusion limit")
     return items
 
 
@@ -369,7 +415,7 @@ def plan_document(items: list[Item], fees: tuple) -> dict:
     rows = []
     for item in items:
         l1 = blob_allowance(item.wire_bound, blob) if item.chain != matrix.SEPOLIA else 0
-        budget = item.gas_estimate * max_fee + l1
+        budget = item.gas_estimate * item.max_fee + l1
         regime = item.row["regime"]
         mode = regime if regime in matrix.DIRECT else (
             "merge_tree" if matrix.REGIMES[regime] is None else "stark_l2"
@@ -381,6 +427,7 @@ def plan_document(items: list[Item], fees: tuple) -> dict:
             "l1_blob_allowance_wei": l1, "estimated_budget_wei": budget,
             "estimated_budget_eth": eth(budget),
             "deployment_block": item.deployment.block, "deployment_code_bytes": item.deployment.size,
+            **verifier.submission_metadata(item.wire_bound, regime, True),
         })
     total = sum(row["estimated_budget_wei"] for row in rows)
     return {
@@ -407,19 +454,30 @@ class RpcError(ValueError):
         super().__init__(f"RPC {method} returned an error")
 
 
-def rpc_url(value: str) -> str:
+def rpc_url(value: str, *, allow_keyed: bool = False) -> str:
     # Allow public endpoint routes. Provider project IDs can also be short or escaped.
     routes = {"", "/", "/rpc", "/sepolia", "/eth_sepolia", "/ethereum/sepolia"}
-    if not re.fullmatch(r"https?://[0-9A-Za-z.:[\]-]+(?:/[a-z_/]*)?", value):
-        raise ValueError("RPC environment must contain an HTTP(S) URL without credentials")
-    parsed = urllib.parse.urlsplit(value)
-    if (
-        not verifier.url_is_safe(value) or parsed.path not in routes
-        or any(re.fullmatch(r"[a-fA-F0-9]{16,}|sk-[a-zA-Z0-9-]+", label)
-               for label in parsed.hostname.split("."))
-    ):
-        raise ValueError("RPC environment must contain an HTTP(S) URL without credentials")
-    return value
+    try:
+        if not re.fullmatch(r"[!-~]+", value) or any(char in value for char in "\\#"):
+            raise ValueError
+        parsed = urllib.parse.urlsplit(value)
+        host = parsed.hostname or ""
+        if (
+            re.fullmatch(r"https?://[0-9A-Za-z.:[\]-]+(?:/[a-z_/]*)?", value)
+            and verifier.url_is_safe(value) and parsed.path in routes
+            and not any(re.fullmatch(r"[a-fA-F0-9]{16,}|sk-[a-zA-Z0-9-]+", label)
+                        for label in host.split("."))
+        ):
+            return value
+        if (
+            allow_keyed and parsed.scheme == "https" and parsed.port in (None, 443)
+            and any(host == domain or host.endswith("." + domain) for domain in KEYED_RPC_DOMAINS)
+            and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*", host)
+        ):
+            return value
+    except ValueError:
+        pass
+    raise ValueError("RPC environment must contain a permitted HTTP(S) endpoint without credentials by default")
 
 
 def environment_value(reference: str) -> str:
@@ -433,14 +491,20 @@ def environment_value(reference: str) -> str:
 
 class Rpc:
     def __init__(self, url: str):
-        self.url = url
+        parsed = urllib.parse.urlsplit(url)
+        # Keep credentials at the HTTP boundary and discard all transport diagnostics.
+        self.headers = {"Content-Type": "application/json"}
+        if parsed.username is not None:
+            credentials = f"{urllib.parse.unquote(parsed.username)}:{urllib.parse.unquote(parsed.password or '')}"
+            self.headers["Authorization"] = "Basic " + base64.b64encode(credentials.encode()).decode("ascii")
+        self.url = parsed._replace(netloc=parsed.netloc.rsplit("@", 1)[-1]).geturl()
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def call(self, method: str, *params: object) -> object:
         data = encoded_json({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
         try:
             request = urllib.request.Request(
-                self.url, data.encode(), {"Content-Type": "application/json"}, method="POST"
+                self.url, data.encode(), self.headers, method="POST"
             )
             with self.opener.open(request, timeout=30) as response:
                 body = response.read(matrix.MAX_RPC_BYTES + 1)
@@ -450,6 +514,11 @@ class Rpc:
                 body, object_pairs_hook=matrix.unique_fields, parse_constant=matrix.reject_constant,
                 parse_float=matrix.finite_float,
             )
+        except urllib.error.URLError as exc:
+            if isinstance(exc, urllib.error.HTTPError) or callable(getattr(exc, "close", None)):
+                with suppress(Exception):
+                    exc.close()
+            raise ValueError(f"RPC {method} returned an unreadable response") from None
         except (OSError, ValueError, http.client.HTTPException, RecursionError):
             raise ValueError(f"RPC {method} returned an unreadable response") from None
         if (
@@ -466,10 +535,10 @@ class Rpc:
         return reply["result"]
 
 
-def connect(references: list[str], chains: list[int]) -> dict[int, Rpc]:
+def connect(references: list[str], chains: list[int], *, allow_keyed: bool = False) -> dict[int, Rpc]:
     if len(references) != len(chains):
         raise ValueError("supply one --rpc-env per selected chain")
-    urls = [rpc_url(environment_value(reference)) for reference in references]
+    urls = [rpc_url(environment_value(reference), allow_keyed=allow_keyed) for reference in references]
     clients = {}
     for url in urls:
         client = Rpc(url)
@@ -623,7 +692,7 @@ class Prepared:
     l1: int
     signature: bytes
 
-    def wire(self, item: Item, fees: tuple) -> bytes:
+    def wire(self, item: Item) -> bytes:
         gas = self.limit - self.l1
         if (
             not 0 <= self.nonce <= MAX_U64 or not 0 <= self.l1 <= self.limit <= MAX_U64
@@ -638,20 +707,27 @@ class Prepared:
             parity -= 27
         if len(self.signature) != TX_SIGNATURE_BYTES or parity not in (0, 1) or not r or not s:
             raise ValueError("invalid type 2 signature")
-        wire = type2([*type2_fields(item.row, self.nonce, self.limit, *fees[:2]), parity, r, s])
-        if len(wire) > item.wire_bound or len(wire) > matrix.GOSSIP_LIMIT:
+        fields = type2_fields(item.row, self.nonce, self.limit, item.max_fee, item.priority_fee)
+        wire = type2([*fields, parity, r, s])
+        if len(wire) > item.wire_bound:
             raise ValueError("signed RLP exceeds its size bound")
         return wire
 
 
-def receipt_bundle(rows: list) -> dict:
-    return {"schema_version": 1, "kind": verifier.BUNDLE_KIND, "receipts": rows}
+def receipt_bundle(rows: list, exclusions: list | None = None, scope: str = "all") -> dict:
+    bundle = {"schema_version": 1, "kind": verifier.BUNDLE_KIND, "receipts": rows}
+    if exclusions is not None:
+        bundle[verifier.EXCLUSIONS] = exclusions
+    if scope != "all":
+        bundle["scope"] = scope
+    return bundle
 
 
 def receipt_row(item: Item, wanted: str, gas: int, block: int, wire: bytes, **extra) -> dict:
     return {
         **item.row, "txHash": wanted, "blockNumber": block, "status": 1, "gasUsed": gas,
-        "txType": 2, "rlpBytes": len(wire), "exceeds128KiB": False, **extra,
+        "txType": 2, "rlpBytes": len(wire), "exceeds128KiB": len(wire) > matrix.GOSSIP_LIMIT,
+        **verifier.submission_metadata(len(wire), item.row["regime"], True), **extra,
     }
 
 
@@ -736,19 +812,18 @@ def broadcast_or_resume(client: Rpc, wire: bytes, wanted: str, timeout: int) -> 
 class Journal:
     """An exclusive JSONL log with one durable prepare/confirmation pair per item."""
 
-    def __init__(self, stream, header: dict, size: int):
+    def __init__(self, stream, header: dict, size: int, record_limit: int):
         self.stream = stream
         self.entries = []
-        cap = 2 * matrix.GOSSIP_LIMIT + 8192
         while True:
             offset = stream.tell()
-            line = stream.readline(cap + 1)
+            line = stream.readline(record_limit + 1)
             if not line:
                 break
             complete = line.endswith(b"\n")
             if not complete and not self.entries and not encoded_json(header).encode().startswith(line):
                 raise ValueError("journal belongs to a different campaign or is not a journal")
-            if len(line) > cap:
+            if len(line) > record_limit:
                 raise ValueError("journal exceeds its record limit")
             if not complete:
                 # Only a final unterminated record can be a torn append.
@@ -786,7 +861,7 @@ class Journal:
 
 
 @contextmanager
-def locked_journal(path: Path, header: dict, size: int):
+def locked_journal(path: Path, header: dict, items: list[Item]):
     safe_path(path, new=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, "r+b") as stream:
@@ -798,29 +873,35 @@ def locked_journal(path: Path, header: dict, size: int):
         except BlockingIOError:
             raise ValueError("another campaign process holds the journal") from None
         sync_directory(path.parent)
-        yield Journal(stream, header, size)
+        # A receipt is hex calldata plus a fixed-size envelope. Size the reader
+        # from the pinned plan so builder receipts can be resumed as well.
+        record_limit = max(len(item.row["calldata_hex"]) for item in items) + 8192
+        yield Journal(stream, header, len(items), record_limit)
 
 
-def simulation(item: Item, ordinal: int, fees: tuple) -> Prepared:
+def simulation(item: Item, ordinal: int, blob_fee: int) -> Prepared:
     # Deterministic placeholder signature, used exclusively by the offline simulator.
     signature = (MAX_WORD - ordinal).to_bytes(32, "big") + (MAX_WORD // 3).to_bytes(32, "big") + b"\x01"
-    l1 = (blob_allowance(item.wire_bound, fees[2]) + fees[0] - 1) // fees[0] if item.chain == ARB else 0
+    l1 = (blob_allowance(item.wire_bound, blob_fee) + item.max_fee - 1) // item.max_fee if item.chain == ARB else 0
     return Prepared(ordinal, item.gas_estimate + l1, l1, signature)
 
 
-def simulated_receipt(item: Item, entry: Prepared, wire: bytes, wanted: str, fees: tuple) -> dict:
+def simulated_receipt(item: Item, entry: Prepared, wire: bytes, wanted: str, blob_fee: int) -> dict:
     extra = {"fixture_mode": "repeated_witness", "distinctKeys": False}
     if item.chain == ARB:
         extra["gasUsedForL1"] = entry.l1
     elif item.chain in OP_STACK:
-        extra["l1FeeWei"] = blob_allowance(len(wire), fees[2])
+        extra["l1FeeWei"] = blob_allowance(len(wire), blob_fee)
     return receipt_row(item, wanted, entry.limit, entry.nonce + 1, wire, **extra)
 
 
 def validate_campaign_receipt(row: object, item: Item, wire: bytes, wanted: str,
-                              limit: int, dry_run: bool) -> None:
-    verifier.normalize_record(row, 0, None)
-    expected = {**item.row, "txHash": wanted, "rlpBytes": len(wire), "txType": 2}
+                              limit: int, dry_run: bool, allow_builder: bool) -> None:
+    verifier.normalize_record(row, 0, None, allow_over_128kib_builder=allow_builder)
+    expected = {
+        **item.row, "txHash": wanted, "rlpBytes": len(wire), "txType": 2,
+        **verifier.submission_metadata(len(wire), item.row["regime"], allow_builder),
+    }
     if dry_run:
         expected.update(fixture_mode="repeated_witness", distinctKeys=False)
     if (
@@ -832,7 +913,8 @@ def validate_campaign_receipt(row: object, item: Item, wire: bytes, wanted: str,
         raise ValueError("journal receipt disagrees with the campaign transaction")
 
 
-def restore(journal: Journal, items: list[Item], fees: tuple, dry_run: bool) -> tuple[list, Prepared | None]:
+def restore(journal: Journal, items: list[Item], dry_run: bool,
+            allow_builder: bool) -> tuple[list, Prepared | None]:
     rows = []
     prepared = None
     for event in journal.entries:
@@ -849,30 +931,33 @@ def restore(journal: Journal, items: list[Item], fees: tuple, dry_run: bool) -> 
                 *(matrix.integer(event[name], "journal quantity") for name in ("nonce", "limit", "l1")),
                 matrix.rpc_bytes(event["signature"], "journal signature", TX_SIGNATURE_BYTES),
             )
-            wire = prepared.wire(items[ordinal], fees)
+            wire = prepared.wire(items[ordinal])
         else:
             matrix.check_fields(event, {"index", "receipt"}, set(), "journal confirmation")
             if type(event["index"]) is not int or event["index"] != ordinal:
                 raise ValueError("journal confirmation is out of order")
             row = event["receipt"]
             validate_campaign_receipt(
-                row, items[ordinal], wire, transaction_hash(wire), prepared.limit, dry_run
+                row, items[ordinal], wire, transaction_hash(wire), prepared.limit, dry_run, allow_builder
             )
             rows.append(row)
             prepared = None
     return rows, prepared
 
 
-def execute(items: list[Item], fees: tuple, clients: dict, signer: CastSigner | None,
+def execute(items: list[Item], blob_fee: int, clients: dict, signer: CastSigner | None,
             journal_path: Path, output: Path, timeout: int, plan: dict) -> int:
     dry_run = signer is None
+    allow_builder = plan.get("allow_over_128kib_builder", False)
+    exclusions = plan.get(verifier.EXCLUSIONS)
+    scope = plan.get("scope", "all")
     sender = None if dry_run else signer.address()
     header = {
         "kind": JOURNAL_KIND, "schema_version": 1, "dry_run": dry_run, "sender": sender,
         "plan_sha256": hashlib.sha256(encoded_json(plan).encode()).hexdigest(),
     }
-    with locked_journal(journal_path, header, len(items)) as journal:
-        rows, prepared = restore(journal, items, fees, dry_run)
+    with locked_journal(journal_path, header, items) as journal:
+        rows, prepared = restore(journal, items, dry_run, allow_builder)
         # Older journals can contain nonces that went backward when the RPC was stale.
         last = {}
         for event in journal.entries:
@@ -880,16 +965,16 @@ def execute(items: list[Item], fees: tuple, clients: dict, signer: CastSigner | 
                 chain = items[event["index"]].chain
                 last[chain] = max(last.get(chain, -1), event["nonce"])
         if output.exists():
-            saved = verifier.check_document(
-                read_document(output), verifier.BUNDLE_KIND, "receipts", "previous output"
-            )
-            if saved != rows[:len(saved)]:
+            previous = read_document(output)
+            saved = verifier.check_document(previous, verifier.BUNDLE_KIND, "receipts", "previous output")
+            if (saved != rows[:len(saved)] or previous.get(verifier.EXCLUSIONS) != exclusions
+                or previous.get("scope", "all") != scope):
                 raise ValueError("existing receipts disagree with this journal")
         for ordinal in range(len(rows), len(items)):
             item = items[ordinal]
             if prepared is None:
                 if dry_run:
-                    prepared = simulation(item, ordinal, fees)
+                    prepared = simulation(item, ordinal, blob_fee)
                 else:
                     client = clients[item.chain]
                     rpc_pending_nonce = matrix.quantity(
@@ -898,28 +983,28 @@ def execute(items: list[Item], fees: tuple, clients: dict, signer: CastSigner | 
                     nonce = max(rpc_pending_nonce, last.get(item.chain, -1) + 1)
                     last[item.chain] = nonce
                     limit, l1 = gas_estimate(client, item, sender)
-                    signature = signer.sign(type2_fields(item.row, nonce, limit, *fees[:2]))
+                    signature = signer.sign(type2_fields(item.row, nonce, limit, item.max_fee, item.priority_fee))
                     prepared = Prepared(nonce, limit, l1, signature)
-                wire = prepared.wire(item, fees)
+                wire = prepared.wire(item)
                 journal.append({
                     "index": ordinal, "nonce": prepared.nonce, "limit": prepared.limit,
                     "l1": prepared.l1, "signature": "0x" + prepared.signature.hex(),
                 })
             else:
-                wire = prepared.wire(item, fees)
+                wire = prepared.wire(item)
             wanted = transaction_hash(wire)
             if dry_run:
-                row = simulated_receipt(item, prepared, wire, wanted, fees)
+                row = simulated_receipt(item, prepared, wire, wanted, blob_fee)
             else:
                 client = clients[item.chain]
                 found = broadcast_or_resume(client, wire, wanted, timeout)
                 row = collect_receipt(client, item, wire, wanted, sender, prepared.limit, found)
-            validate_campaign_receipt(row, item, wire, wanted, prepared.limit, dry_run)
+            validate_campaign_receipt(row, item, wire, wanted, prepared.limit, dry_run, allow_builder)
             journal.append({"index": ordinal, "receipt": row})
             rows.append(row)
             prepared = None
-        bundle = receipt_bundle(rows)
-        verifier.verify(bundle, strict=True)
+        bundle = receipt_bundle(rows, exclusions, scope)
+        verifier.verify(bundle, strict=True, allow_over_128kib_builder=allow_builder)
         write_document(output, bundle)
     return len(rows)
 
@@ -947,6 +1032,23 @@ def gwei(value: str) -> int:
     return wei
 
 
+def chain_gwei(value: str) -> tuple[int, int]:
+    chain, _, price = value.partition("=")
+    if chain not in {str(chain_id) for chain_id in matrix.NETWORKS}:
+        raise argparse.ArgumentTypeError("expected a testnet CHAIN_ID=GWEI")
+    wei = gwei(price)
+    if wei == 0:
+        raise argparse.ArgumentTypeError("per-chain max gas fee must be positive")
+    return int(chain), wei
+
+
+def regime_list(value: str) -> tuple[str, ...]:
+    regimes = tuple(value.split(","))
+    if len(set(regimes)) != len(regimes) or set(regimes) - matrix.REGIMES.keys():
+        raise argparse.ArgumentTypeError("expected a comma-separated list of known regimes")
+    return regimes
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's default diagnostics interpolate arbitrary command-line values.
@@ -965,13 +1067,19 @@ def arguments(argv: list) -> argparse.Namespace:
         command.add_argument("--fixtures", "--fixture-dir", type=Path, required=True)
         command.add_argument("--chain", type=int, choices=matrix.NETWORKS, action="append")
         command.add_argument("--max-fee-gwei", type=gwei, default="10")
+        command.add_argument("--chain-max-fee-gwei", type=chain_gwei, action="append", default=[],
+                             metavar="CHAIN_ID=GWEI")
         command.add_argument("--priority-fee-gwei", type=gwei)
         command.add_argument("--l1-blob-gwei", type=gwei, default="1")
+        verifier.add_submission_options(command)
+        command.add_argument("--regimes", type=regime_list, metavar="REGIME[,REGIME...]")
         if name != "preflight":
             command.add_argument("--out", type=Path)
         if name != "plan":
             command.add_argument("--dry-run", action="store_true")
             command.add_argument("--rpc-env", action="append", default=[])
+            command.add_argument("--allow-keyed-rpc", action="store_true",
+                                 help="allow HTTPS keyed RPC endpoints via environment reference")
         if name == "execute":
             command.add_argument("--key-env")
             command.add_argument("--journal", type=Path)
@@ -980,6 +1088,7 @@ def arguments(argv: list) -> argparse.Namespace:
     check.add_argument("--input", "--receipts", type=Path, required=True)
     check.add_argument("--manifest", type=Path, action="append", default=[])
     check.add_argument("--out", type=Path)
+    verifier.add_submission_options(check)
     return parser.parse_args(argv)
 
 
@@ -1006,9 +1115,18 @@ def run(args: argparse.Namespace) -> None:
     no_environment_files(ROOT, recursive=True)
     manifests = [safe_path(path) for path in args.manifest]
     deployments = {}
+    configured = set()
     for path in manifests:
         no_environment_files(path.parent, recursive=False)
-        load_manifest(read_document(path), deployments, require_hash=args.command != "check-receipts")
+        entries = {}
+        load_manifest(read_document(path), entries, require_hash=args.command != "check-receipts")
+        chains = {chain for chain, _ in entries}
+        if configured & chains:
+            raise ValueError("duplicate chain in deployment manifests")
+        configured.update(chains)
+        deployments.update(entries)
+
+    allow_builder = args.allow_over_128kib_builder
 
     if args.command == "check-receipts":
         source = safe_path(args.input)
@@ -1020,7 +1138,8 @@ def run(args: argparse.Namespace) -> None:
                 dep_map[slot] = row.address
                 if row.code_hash is not None:
                     dep_map.codehashes[slot] = row.code_hash
-        report = verifier.verify(read_document(source), dep_map, strict=True)
+        report = verifier.verify(read_document(source), dep_map, strict=True, scope=args.scope,
+                                 allow_over_128kib_builder=allow_builder)
         if args.out:
             out = output_path(args.out, [source, *manifests], kind=verifier.SUMMARY_KIND)
             write_document(out, report)
@@ -1029,20 +1148,51 @@ def run(args: argparse.Namespace) -> None:
 
     fixtures = safe_path(args.fixtures, directory=True)
     no_environment_files(fixtures, recursive=True)
-    configured = {chain for chain, _ in deployments}
     chains = sorted(args.chain if args.chain else configured)
     if not chains or len(set(chains)) != len(chains) or set(chains) - configured:
         raise ValueError("selected chains must be unique and configured in the manifest")
+    overrides = dict(args.chain_max_fee_gwei)
+    if len(overrides) != len(args.chain_max_fee_gwei) or overrides.keys() - set(chains):
+        raise ValueError("per-chain max fees must name unique selected chains")
+    max_fee = args.max_fee_gwei
     priority = args.priority_fee_gwei
-    if priority is None:
-        priority = min(gwei("0.1"), args.max_fee_gwei // 10)
-    fees = args.max_fee_gwei, priority, args.l1_blob_gwei
-    if not 0 <= fees[1] <= fees[0] or fees[0] == 0:
+    default_priority = min(100_000_000, max_fee // 10) if priority is None else priority
+    fees = max_fee, default_priority, args.l1_blob_gwei
+    chain_fees = {
+        chain: (price, min(100_000_000, price // 10) if priority is None else priority)
+        for chain, price in overrides.items()
+    }
+    if not max_fee or any(
+        tip > price for price, tip in (chain_fees.get(chain, fees[:2]) for chain in chains)
+    ):
         raise ValueError("max gas fee must be positive and cover the priority fee")
-    items = build_plan(fixtures, deployments, chains, fees)
+    regimes = args.regimes
+    if args.scope == "direct-only":
+        if regimes is not None and set(regimes) != set(matrix.DIRECT):
+            raise ValueError("direct-only scope requires both Direct regimes")
+        regimes = matrix.DIRECT
+    exclusions = [] if regimes is not None else None
+    items = build_plan(fixtures, deployments, chains, fees, regimes=regimes,
+                       chain_fees=chain_fees, exclusions=exclusions,
+                       allow_over_128kib_builder=allow_builder)
     if sum(len(item.row["calldata_hex"]) + 1536 for item in items) > verifier.MAX_FILE_BYTES:
         raise ValueError("planned receipt bundle exceeds the receipt reader's size limit")
     plan = plan_document(items, fees)
+    if regimes is not None and set(regimes) == set(matrix.DIRECT):
+        plan["scope"] = "direct-only"
+    if exclusions is not None:
+        plan[verifier.EXCLUSIONS] = exclusions
+    if allow_builder:
+        plan["allow_over_128kib_builder"] = True
+    if chain_fees:
+        plan["fees_by_chain"] = {
+            str(chain): {
+                "max_fee_wei_per_gas": price, "priority_fee_wei_per_gas": tip,
+            }
+            for chain, (price, tip) in (
+                (chain, chain_fees.get(chain, fees[:2])) for chain in chains
+            )
+        }
     if args.command == "plan":
         if args.out:
             write_document(output_path(args.out, manifests, fixtures, PLAN_KIND), plan)
@@ -1075,7 +1225,7 @@ def run(args: argparse.Namespace) -> None:
     if not args.dry_run:
         if args.command == "preflight":
             cast_path()
-        clients = connect(args.rpc_env, chains)
+        clients = connect(args.rpc_env, chains, allow_keyed=args.allow_keyed_rpc)
         checked_targets = set()
         for (chain, _), deployment in sorted(deployments.items()):
             if chain in clients:
@@ -1091,8 +1241,16 @@ def run(args: argparse.Namespace) -> None:
             for item in items:
                 gas_estimate(clients[item.chain], item, None)
         print(f"Preflight passed for {len(items)} transactions across {len(chains)} chains.")
+        for row in exclusions or ():
+            print(f"Excluded {row['chain_id']}/{row['scheme']}/{row['regime']}/{row['signers']} "
+                  f"({row['signed_rlp_upper_bytes']} signed RLP bytes upper bound) "
+                  f"{row['submission_channel']}")
+        for item in items:
+            if item.wire_bound > matrix.GOSSIP_LIMIT:
+                print(f"{item.label} ({item.wire_bound} signed RLP bytes upper bound) "
+                      f"{verifier.BUILDER_CHANNEL}")
         return
-    count = execute(items, fees, clients, signer, journal, out, args.receipt_timeout, plan)
+    count = execute(items, fees[2], clients, signer, journal, out, args.receipt_timeout, plan)
     mode = "Simulated" if args.dry_run else "Collected"
     print(f"{mode} {count} receipts.")
 

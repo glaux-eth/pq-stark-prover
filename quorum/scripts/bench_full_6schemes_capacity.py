@@ -69,6 +69,7 @@ from pathlib import Path
 
 import v1_schema_adapter as schema_adapter
 import v1_testnet_matrix as testnet
+import verify_v1_testnet_receipts as receipt_verifier
 from bench_quorum_comparison import (
     BASE_GAS,
     ENVELOPE,
@@ -659,7 +660,7 @@ def verified_summary_receipts(data: dict) -> list:
             IDENTITY
             | RECEIPT_FIELDS
             | {"regime", "fixture_mode"},
-            {"matrix_regime", "l1_fee_wei", "gas_limit", "verifier"},
+            {"matrix_regime", "l1_fee_wei", "gas_limit", "verifier"} | receipt_verifier.SUBMISSION_FIELDS,
             context,
         )
         for required_field in ("code_hash", "success_check", "rlp_bytes"):
@@ -828,7 +829,7 @@ def parse_receipts(data: dict) -> dict:
         fields(
             item,
             IDENTITY | RECEIPT_FIELDS | {"regime"},
-            FLAGS | {"gas_limit", "l1_fee_wei", "verifier"},
+            FLAGS | {"gas_limit", "l1_fee_wei", "verifier"} | receipt_verifier.SUBMISSION_FIELDS,
             context,
         )
         regime = enum(item["regime"], BATCHES, f"{context} regime")
@@ -877,7 +878,14 @@ def parse_receipts(data: dict) -> dict:
             item["code_hash"], 32, f"{context} code_hash"
         ).lower()
         testnet.integer(item["block_number"], f"{context} block_number", 1)
-        testnet.integer(item["rlp_bytes"], f"{context} rlp_bytes", size + 1)
+        wire = testnet.integer(item["rlp_bytes"], f"{context} rlp_bytes", size + 1)
+        submission = {name: item[name] for name in receipt_verifier.SUBMISSION_FIELDS if name in item}
+        if (submission or from_summary and wire > GOSSIP_LIMIT) and (
+            wire <= GOSSIP_LIMIT or regime != "stark"
+            or submission.get("over_128kib_mempool_cap") is not True
+            or submission.get("submission_channel") != receipt_verifier.BUILDER_CHANNEL
+        ):
+            raise ValueError(f"{context} invalid oversized receipt classification")
         slot = (scheme, regime, n)
         key = (chain, tx_hash)
         entries = result.setdefault(slot, {})
@@ -896,6 +904,7 @@ def parse_receipts(data: dict) -> dict:
             "code_hash": code_hash,
             "synthetic": is_synthetic,
             "input_row": index,
+            **submission,
         }
     return result
 

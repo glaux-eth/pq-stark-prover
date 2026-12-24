@@ -1,12 +1,15 @@
 """Network-free tests of the v1 transaction runner and its consumer schemas."""
 
 import fcntl
+import gc
 import io
 import json
 import os
 import tempfile
 import unittest
+import urllib.error
 import urllib.request
+import warnings
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -244,6 +247,7 @@ class CampaignTests(unittest.TestCase):
             except SystemExit as exc:
                 status = exc.code
         self.assertEqual(status, 0 if success else 2, stderr.getvalue())
+        self.assertEqual(stderr.getvalue() if success else stdout.getvalue(), "")
         return stdout.getvalue() if success else stderr.getvalue()
 
     def execute(self, chain=SEPOLIA, *, dry=False, success=True, extra=()):
@@ -290,6 +294,73 @@ class CampaignTests(unittest.TestCase):
         self.change(merged, signers=1024)
         rows = json.loads(self.invoke("plan", chain=SEPOLIA))["transactions"]
         self.assertIn(1024, {r["signers"] for r in rows})
+
+    def test_c16_only_schemes_do_not_require_larger_single_statement_fixtures(self):
+        larger = {"stark_n64", "stark_n128"}
+        wide_schemes = {"slh-dsa-sha2-128s", "falcon-512"}
+        for path in self.files:
+            row = self.read(path)
+            if row["regime"] in larger and row["scheme"] not in wide_schemes:
+                path.unlink()
+        rows = json.loads(self.invoke("plan", chain=SEPOLIA))["transactions"]
+        expected = {
+            (scheme, regime) for scheme in matrix.SCHEMES for regime in matrix.REGIMES
+            if regime not in larger or scheme in wide_schemes
+        }
+        self.assertEqual({(row["scheme"], row["regime"]) for row in rows}, expected)
+        self.assertEqual(len(rows), len(expected))
+
+    def test_direct_only_scope_selects_both_regimes(self):
+        rows = json.loads(self.invoke(
+            "plan", "--scope", "direct-only", "--regimes", "direct_1sig,direct_2sig",
+            chain=SEPOLIA,
+        ))
+        self.assertEqual(rows["scope"], "direct-only")
+        self.assertEqual({(row["scheme"], row["regime"]) for row in rows["transactions"]},
+                         {(scheme, regime) for scheme in matrix.SCHEMES for regime in matrix.DIRECT})
+        self.assertIn("requires both Direct regimes", self.invoke(
+            "plan", "--scope", "direct-only", "--regimes", "direct_1sig", success=False,
+        ))
+
+    def test_unknown_and_duplicate_regimes_are_rejected(self):
+        for regimes in ("direct_1sig,unknown", "direct_1sig,direct_1sig", "direct_1sig,"):
+            with self.subTest(regimes=regimes):
+                self.invoke("plan", "--regimes", regimes, "--out", self.plan, success=False)
+                self.assertFalse(self.plan.exists())
+
+    def test_chain_fee_overrides_apply_to_budget_and_signed_transactions(self):
+        options = ("--scope", "direct-only", "--chain-max-fee-gwei", f"{BASE}=0.000000019",
+                   "--chain-max-fee-gwei", f"{SEPOLIA}=2.5")
+        plan = json.loads(self.invoke("plan", *options))
+        fees = {SEPOLIA: (2_500_000_000, 100_000_000), BASE: (19, 1),
+                OP: FEES[:2], ARB: FEES[:2]}
+        self.assertEqual(plan["fees_by_chain"], {
+            str(chain): {"max_fee_wei_per_gas": max_fee, "priority_fee_wei_per_gas": tip}
+            for chain, (max_fee, tip) in fees.items()
+        })
+        for row in plan["transactions"]:
+            self.assertEqual(row["estimated_budget_wei"],
+                             row["estimated_worst_case_execution_tx_gas"] * fees[row["chainId"]][0]
+                             + row["l1_blob_allowance_wei"])
+        self.execute(chain=BASE, extra=("--scope", "direct-only", "--chain-max-fee-gwei", f"{BASE}=0.000000019"))
+        self.assertTrue(self.network.signed)
+        self.assertEqual({(tx["maxFeePerGas"], tx["maxPriorityFeePerGas"])
+                          for _, tx in self.network.signed.values()}, {("0x13", "0x1")})
+
+    def test_invalid_chain_fee_overrides_fail_before_writing_plan(self):
+        for value in (f"{SEPOLIA}", f"{SEPOLIA}=NaN", f"{SEPOLIA}=-1", f"{SEPOLIA}=0",
+                      f"{SEPOLIA}=0.0000000001", "1=2", f"{BASE}=2"):
+            with self.subTest(value=value):
+                self.invoke("plan", "--chain-max-fee-gwei", value, "--out", self.plan,
+                            chain=SEPOLIA, success=False)
+                self.assertFalse(self.plan.exists())
+        self.assertIn("unique selected chains", self.invoke(
+            "plan", "--chain-max-fee-gwei", f"{SEPOLIA}=2", "--chain-max-fee-gwei", f"{SEPOLIA}=3",
+            success=False,
+        ))
+        self.assertIn("cover the priority fee", self.invoke(
+            "plan", "--chain-max-fee-gwei", f"{SEPOLIA}=1", "--priority-fee-gwei", "2", success=False,
+        ))
 
     def test_missing_fixture(self):
         self.files[0].unlink()
@@ -377,6 +448,32 @@ class CampaignTests(unittest.TestCase):
         self.change(self.files[0], calldata_hex=calldata, successCheck="reverts_on_failure")
         error = self.invoke("preflight", "--dry-run", chain=SEPOLIA, success=False)
         self.assertIn("signed RLP exceeds 128 KiB", error)
+        error = self.invoke("preflight", "--dry-run", "--allow-over-128kib-builder",
+                            chain=SEPOLIA, success=False)
+        self.assertIn("signed RLP exceeds 128 KiB", error)
+        self.open.assert_not_called()
+
+    def test_oversized_stark_and_merge_are_opt_in_and_resumable(self):
+        regimes = ("stark_n16", "stark_merge_256plus")
+        for path in self.files:
+            row = self.read(path)
+            if row["scheme"] == "slh-dsa-sha2-128s" and row["regime"] in regimes:
+                self.change(path, calldata_hex=row["calldata_hex"] + "ab" * (matrix.GOSSIP_LIMIT + 5000))
+        selected = ("--regimes", ",".join(regimes))
+        self.assertIn("signed RLP exceeds 128 KiB", self.execute(dry=True, extra=selected, success=False))
+        self.assertFalse(self.journal.exists())
+        self.assertFalse(self.output.exists())
+        options = (*selected, "--allow-over-128kib-builder")
+        self.execute(dry=True, extra=options)
+        data = self.read(self.output)
+        over = [row for row in data["receipts"] if row["rlpBytes"] > matrix.GOSSIP_LIMIT]
+        self.assertEqual(sorted(row["regime"] for row in over), sorted(regimes))
+        for row in over:
+            self.assertIs(row["over_128kib_mempool_cap"], True)
+            self.assertEqual(row["submission_channel"], verifier.BUILDER_CHANNEL)
+        saved = self.journal.read_bytes(), self.output.read_bytes()
+        self.execute(dry=True, extra=options)
+        self.assertEqual(saved, (self.journal.read_bytes(), self.output.read_bytes()))
         self.open.assert_not_called()
 
     def test_raw_key_argument_rejected_and_not_echoed(self):
@@ -435,6 +532,88 @@ class CampaignTests(unittest.TestCase):
         error = self.invoke("preflight", "--rpc-env", f"RPC_{SEPOLIA}", chain=SEPOLIA, success=False)
         self.assertNotIn(message, error)
         self.assertIn("eth_chainId", error)
+
+    def test_keyed_rpc_opt_in_keeps_credentials_out_of_errors_and_artifacts(self):
+        fake_key = "fixture-rpc-credential"
+        url = f"https://rpc{SEPOLIA}.g.alchemy.com/v2/{fake_key}?key={fake_key}"
+        opts = ("--scope", "direct-only")
+        with mock.patch.dict(os.environ, {f"RPC_{SEPOLIA}": url}):
+            rejected = self.execute(success=False, extra=opts)
+            self.assertIn("without credentials", rejected)
+            self.open.assert_not_called()
+            self.assertFalse(self.journal.exists())
+            self.assertFalse(self.output.exists())
+
+            opened_fps = []
+
+            def failing_http(request, timeout):
+                if json.loads(request.data)["method"] == "eth_sendRawTransaction":
+                    err = urllib.error.HTTPError(url, 503, fake_key, {}, io.BytesIO(url.encode()))
+                    opened_fps.append(err.fp)
+                    raise err
+                return self.network.open(request, timeout)
+
+            self.open.side_effect = failing_http
+            allowed = (*opts, "--allow-keyed-rpc")
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", ResourceWarning)
+                failure = self.execute(success=False, extra=allowed)
+                self.assertEqual(len(opened_fps), 1)
+                self.assertTrue(opened_fps[0].closed)
+                gc.collect()
+            self.assertEqual(
+                [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)],
+                [],
+            )
+            self.assertIn("eth_sendRawTransaction returned an unreadable response", failure)
+            self.assertFalse(self.output.exists())
+            self.assertTrue(self.journal.exists())
+            self.assertEqual(self.open.call_args.args[0].full_url, url)
+            self.open.side_effect = self.network.open
+            stdout = self.execute(extra=allowed)
+            self.assertIn("Collected 12 receipts", stdout)
+
+        for artifact in (rejected, failure, stdout, self.journal.read_text(), self.output.read_text()):
+            self.assertNotIn(fake_key, artifact)
+            self.assertNotIn(url, artifact)
+            self.assertNotIn("g.alchemy.com", artifact)
+
+    def test_http_error_close_failure_still_returns_sanitized_error(self):
+        fake_key = "fixture-rpc-close-failure"
+        url = f"https://rpc{SEPOLIA}.g.alchemy.com/v2/{fake_key}"
+        err = urllib.error.HTTPError(url, 503, fake_key, {}, io.BytesIO(url.encode()))
+        orig_close = err.close
+        close_called = False
+
+        def failing_close():
+            nonlocal close_called
+            close_called = True
+            raise OSError(f"close failed for {fake_key}")
+
+        err.close = failing_close
+        self.open.side_effect = lambda request, timeout: (_ for _ in ()).throw(err)
+        try:
+            with mock.patch.dict(os.environ, {f"RPC_{SEPOLIA}": url}):
+                failure = self.invoke(
+                    "preflight", "--rpc-env", f"RPC_{SEPOLIA}", "--allow-keyed-rpc",
+                    "--scope", "direct-only", chain=SEPOLIA, success=False,
+                )
+        finally:
+            orig_close()
+        self.assertTrue(close_called)
+        self.assertIn("eth_chainId returned an unreadable response", failure)
+        self.assertNotIn(fake_key, failure)
+        self.assertNotIn(url, failure)
+
+    def test_keyed_rpc_userinfo_is_only_sent_as_an_authorization_header(self):
+        url = f"https://fixture-user:fixture-password@rpc{SEPOLIA}.infura.io/v3/project"
+        with mock.patch.dict(os.environ, {f"RPC_{SEPOLIA}": url}):
+            self.invoke("preflight", "--rpc-env", f"RPC_{SEPOLIA}", "--allow-keyed-rpc",
+                        "--scope", "direct-only", chain=SEPOLIA)
+        request = self.open.call_args.args[0]
+        self.assertEqual(request.full_url, f"https://rpc{SEPOLIA}.infura.io/v3/project")
+        self.assertEqual(request.get_header("Authorization"),
+                         "Basic Zml4dHVyZS11c2VyOmZpeHR1cmUtcGFzc3dvcmQ=")
 
     def test_env_files_rejected_without_opening_them(self):
         for name in (".env", ".envrc", ".env.local"):
