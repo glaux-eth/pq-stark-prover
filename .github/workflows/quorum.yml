@@ -2,15 +2,6 @@ name: Quorum
 
 on:
   pull_request:
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'README.md'
-      - 'CHANGELOG.md'
-      - 'crates/**'
-      - 'contracts/**'
-      - 'quorum/**'
-      - '.github/workflows/quorum.yml'
   push:
     paths:
       - 'Cargo.toml'
@@ -35,6 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B -m unittest discover -s quorum/scripts -p 'test_*.py' -v
+      - run: python3 -B -m unittest discover -s scripts -p 'test_bench_offchain_distinct_keys.py' -v
 
   rust:
     runs-on: ubuntu-latest

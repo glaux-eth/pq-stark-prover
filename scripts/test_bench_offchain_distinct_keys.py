@@ -32,7 +32,7 @@ HOST = {
     "arch": "arm64",
     "ram_gib": 16.0,
 }
-GIT = ("a" * 40, False)
+GIT = ("a" * 40, False, "b" * 64)
 
 # Both reports describe the 2,368,225,280-byte peak in docs/evidence-v3.md.
 DARWIN_TIME = """\
@@ -187,7 +187,9 @@ def make_entry(name, samples=None, digests=None, **changes):
         "pubkey_digests": [digest(i) for i in range(4)] if digests is None else digests,
     }
     values.update(changes)
-    samples = samples or [make_sample(1), make_sample(2), make_sample(3)]
+    samples = samples or [
+        make_sample(i, evidence_dir=f"receipt.json.evidence/{name}/run-{i}") for i in range(1, 4)
+    ]
     reports = [bench.Report(**values)] * len(samples)
     return bench.build_entry(name, ["prover"], "override", reports, samples)
 
@@ -220,6 +222,21 @@ class RssTests(unittest.TestCase):
         with self.assertRaisesRegex(bench.BenchError, "zero"):
             bench.parse_peak_rss_mb("0  maximum resident set size\n", "Darwin")
 
+    def test_rss_requires_one_line_with_a_native_integer(self):
+        for system, line, split in (
+            ("Darwin", "{}  maximum resident set size", "1\nmaximum resident set size"),
+            ("Linux", "Maximum resident set size (kbytes): {}", "Maximum resident set size (kbytes):\n1"),
+        ):
+            with self.subTest(system=system):
+                self.assertGreater(bench.parse_peak_rss_mb(line.format("1") + "\r\n", system), 0)
+                with self.assertRaisesRegex(bench.BenchError, "no maximum resident"):
+                    bench.parse_peak_rss_mb(split, system)
+                for bad in ("-1", "1.5", "１", "9" * 5000):
+                    with self.subTest(value=bad[:12]), self.assertRaisesRegex(
+                        bench.BenchError, "invalid resident set size"
+                    ):
+                        bench.parse_peak_rss_mb(line.format("2") + "\n" + line.format(bad), system)
+
     @unittest.skipUnless(
         platform.system() in bench.TIME_FORMATS and os.access("/usr/bin/time", os.X_OK),
         "/usr/bin/time is not installed",
@@ -233,6 +250,11 @@ class RssTests(unittest.TestCase):
             env={**os.environ, "LC_ALL": "C"},
             check=False,
         )
+        if (
+            system == "Darwin" and result.returncode != 0
+            and "time: sysctl kern.clockrate: Operation not permitted" in result.stderr
+        ):
+            self.skipTest("macOS sandbox denies the clockrate sysctl used by /usr/bin/time -l")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreater(bench.parse_peak_rss_mb(result.stderr, system), 1)
 
@@ -246,6 +268,11 @@ class StatisticsTests(unittest.TestCase):
     def test_odd_and_even_medians_ignore_order(self):
         self.assertEqual(bench.summarize([3.0, 1.0, 2.0])["median"], 2.0)
         self.assertEqual(bench.summarize([4.0, 1.0, 3.0, 2.0])["median"], 2.5)
+
+    def test_median_preserves_half_microseconds_and_stays_finite(self):
+        for values, expected in (([0.0, 0.000001], 0.0000005), ([1e308, 1.6e308], 1.3e308)):
+            with self.subTest(values=values):
+                self.assertEqual(bench.summarize(values)["median"], expected)
 
     def test_p95_uses_nearest_rank(self):
         for n, expected in ((3, 3), (19, 19), (20, 19), (21, 20), (100, 95)):
@@ -270,9 +297,10 @@ class DistinctKeyTests(unittest.TestCase):
 
     def test_rejects_count_mismatch(self):
         for slots, keys in ((16, 1), (16, 15), (1, 16)):
-            with self.subTest(slots=slots, keys=keys):
-                with self.assertRaisesRegex(bench.BenchError, "does not equal"):
-                    bench.check_distinct_keys(slots, keys)
+            with self.subTest(slots=slots, keys=keys), self.assertRaisesRegex(
+                bench.BenchError, "does not equal"
+            ):
+                bench.check_distinct_keys(slots, keys)
 
     def test_rejects_malformed_counts_and_digests(self):
         for slots, keys in ((0, 0), (True, True), (2.0, 2.0), (None, None), ("2", "2")):
@@ -312,6 +340,8 @@ class ProverOutputTests(unittest.TestCase):
             {"skip_l2": True},
             {"l1b_prove_ms": -1},
             {"l2_wrap_prove_ms": None},
+            {"wire_bytes": None},
+            {"wire_bytes": True},
         ):
             with self.subTest(changes=changes), self.assertRaises(bench.BenchError):
                 self.quorum(**changes)
@@ -319,27 +349,47 @@ class ProverOutputTests(unittest.TestCase):
             with self.assertRaisesRegex(bench.BenchError, "proof files"):
                 bench.parse_quorum(json.dumps(QUORUM_JSON), "", files)
 
+    def test_protocol_rejects_null_digests_but_allows_count_only_reports(self):
+        fields = dict.fromkeys(bench.PROTOCOL_KEYS)
+        fields.update(slot_count=2, distinct_keys_count=2, l0_s=0.1)
+        report = bench.parse_protocol(bench.PROTOCOL_PREFIX + json.dumps(fields), "", None)
+        self.assertEqual(report.evidence, "prover-check")
+        fields["pubkey_digests"] = None
+        with self.assertRaisesRegex(bench.BenchError, "pubkey_digests must be a list when present"):
+            bench.parse_protocol(bench.PROTOCOL_PREFIX + json.dumps(fields), "", None)
+
+    def test_quorum_rejects_nonfinite_number_in_unused_field(self):
+        text = json.dumps(QUORUM_JSON).replace('"verify_ms": 11.75', '"verify_ms": 1e9999')
+        with self.assertRaisesRegex(bench.BenchError, "non-finite"):
+            bench.parse_quorum(text, "", artifact(bench.QUORUM_FILES))
+
     def test_single_signature_tests_report_l0_only(self):
         cases = (
             (
                 bench.parse_falcon,
-                "rows=512 main=3046 fixed=25 aux=0 constraints=3085 degree=7 setup_ms=18.921 "
-                "prove_ms=5357.042 verify_ms=184.866 bytes=2914680",
+                (
+                    "rows=512 main=3046 fixed=25 aux=0 constraints=3085 degree=7 setup_ms=18.921 "
+                    "prove_ms=5357.042 verify_ms=184.866 bytes=2914680"
+                ),
                 5.357042,
                 2_914_680,
             ),
             (
                 bench.parse_ml_dsa,
-                "rows=1024 main=4761 fixed=272 aux=15 constraints=6814 degree=8 "
-                "setup=205.0165ms prove=25.130647541s verifier_setup=333.253917ms "
-                "verify=64.909208ms bytes=5394464",
+                (
+                    "rows=1024 main=4761 fixed=272 aux=15 constraints=6814 degree=8 "
+                    "setup=205.0165ms prove=25.130647541s verifier_setup=333.253917ms "
+                    "verify=64.909208ms bytes=5394464"
+                ),
                 25.130648,
                 5_394_464,
             ),
             (
                 bench.parse_lean,
-                "EF key0_0 L0->L1a quorum binding: prove_recursive=161.879s "
-                "bridge_verify=137.850ms l0_proof_bytes=3173576",
+                (
+                    "EF key0_0 L0->L1a quorum binding: prove_recursive=161.879s "
+                    "bridge_verify=137.850ms l0_proof_bytes=3173576"
+                ),
                 161.879,
                 3_173_576,
             ),
@@ -433,6 +483,40 @@ class ReceiptTests(unittest.TestCase):
         self.reject(self.edit("calendar-shrincs", wire_bytes=1), "wire_bytes does not match")
         self.reject(self.edit("calendar-shrincs", status="PARTIAL"), "status does not match")
 
+    def test_receipt_accepts_legacy_rounded_medians(self):
+        name = "calendar-shrincs"
+        samples = [make_sample(1, l1_s=0.0), make_sample(2, l1_s=0.000001)]
+        entry = make_entry(name, samples=samples)
+        receipt = make_receipt(**{name: entry})
+        self.assertEqual(entry["l1_s"]["median"], 0.0000005)
+        entry["l1_s"]["median"] = 0.0
+        bench.validate_receipt(receipt)
+        entry["l1_s"]["median"] = 0.0000004
+        self.reject(receipt, "l1_s does not match the samples")
+
+    def test_summaries_reject_boolean_numbers_and_fractional_run_counts(self):
+        name = "calendar-shrincs"
+        entry = make_entry(name, samples=[make_sample(l1_s=1.0, wire_bytes=1)])
+        receipt = make_receipt(**{name: entry})
+        for key, value in (("median", True), ("runs", True), ("runs", 1.0)):
+            with self.subTest(key=key, value=value), patch.dict(entry["l1_s"], {key: value}):
+                self.reject(receipt, rf"l1_s\.{key} must be")
+        with patch.dict(entry, wire_bytes=True):
+            self.reject(receipt, "invalid wire_bytes summary")
+
+    def test_evidence_locations_must_be_canonical_and_unique_across_schemes(self):
+        receipt = make_receipt()
+        first = receipt["schemes"]["calendar-shrincs"]["samples"][0]
+        second = receipt["schemes"]["lean-xmss-poseidon2"]["samples"][0]
+        for path, error in (
+            (first["evidence_dir"], "runs share an evidence_dir"),
+            ("./" + first["evidence_dir"], "beside the receipt"),
+            (".", "beside the receipt"),
+            ("\0", "beside the receipt"),
+        ):
+            with self.subTest(path=path), patch.dict(second, evidence_dir=path):
+                self.reject(receipt, error)
+
     def test_accounting_boundaries(self):
         for changes, pattern in (
             ({"total_s": 5.0}, "exceed the wall clock"),
@@ -456,6 +540,8 @@ class ReceiptTests(unittest.TestCase):
         )
         receipt = make_receipt(**{"falcon-512": entry})
         bench.validate_receipt(receipt)
+        with patch.dict(entry, distinct_key_evidence="prover-check"):
+            self.reject(receipt, "distinct_key_evidence differs from the registry")
         entry["status"] = "MEASURED"
         self.reject(receipt, "status does not match")
 
@@ -470,9 +556,14 @@ class ReceiptTests(unittest.TestCase):
         self.reject(receipt, "SHA-256 does not match files")
 
     def test_strict_json(self):
-        for text in ('{"a": 1, "a": 2}', '{"a": NaN}', '{"a": Infinity}', "{", "[" * 100_000):
+        for text in (
+            '{"outer": {"a": 1, "\\u0061": 2}}', '{"a": NaN}', '{"a": Infinity}',
+            '{"a": -Infinity}', '{"a": 1e9999}', '{"a": -1e9999}', '"\\ud800"',
+            '"' + b"\x80".decode("utf-8", errors="surrogateescape") + '"', "{", "[" * 100_000,
+        ):
             with self.subTest(text=text[:16]), self.assertRaises(bench.BenchError):
                 bench.strict_json(text)
+        self.assertEqual(bench.strict_json('"\\ud83d\\ude00"'), "😀")
 
 
 class CommandTests(unittest.TestCase):
@@ -613,6 +704,49 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("1 without local evidence", text)
 
+    def test_validate_binds_key_claims_and_metrics_to_the_saved_logs(self):
+        self.assertEqual(self.run_mock()[0], 0)
+        original = self.load()
+        for field in ("keys", "rss", "artifact size"):
+            with self.subTest(field=field):
+                receipt = copy.deepcopy(original)
+                entry = receipt["schemes"]["calendar-shrincs"]
+                sample = entry["samples"][0]
+                if field == "keys":
+                    entry.update(distinct_key_evidence="prover-check", pubkey_digests=None)
+                    message = "distinct_key_evidence differs from the prover output"
+                elif field == "rss":
+                    entry["peak_rss_mb"] = sample["peak_rss_mb"] = 1.0
+                    message = "peak_rss_mb differs from the time report"
+                else:
+                    sample["artifact"]["files"][0]["bytes"] += 1
+                    message = "proof files do not match the receipt"
+                bench.write_receipt(self.out, receipt)
+                code, _, err = self.invoke("--validate", self.out)
+                self.assertEqual(code, 1)
+                self.assertIn(message, err)
+
+    def test_validate_rejects_symlinked_evidence(self):
+        self.assertEqual(self.run_mock()[0], 0)
+        sample = self.load()["schemes"]["calendar-shrincs"]["samples"][0]
+        directory = self.root / sample["evidence_dir"]
+        for path, error in (
+            (directory / "stdout.txt", "invalid stdout.txt"),
+            (directory / "artifacts", "symlink in artifacts"),
+            (directory.parent, "symlink in evidence_dir"),
+        ):
+            with self.subTest(path=path):
+                moved = self.root / "moved"
+                path.rename(moved)
+                path.symlink_to(moved)
+                try:
+                    code, _, err = self.invoke("--validate", self.out)
+                    self.assertEqual(code, 1)
+                    self.assertIn(error, err)
+                finally:
+                    path.unlink()
+                    moved.rename(path)
+
     def test_runs_accumulate_and_need_replace_to_overwrite(self):
         self.assertEqual(self.run_mock()[0], 0)
         self.assertEqual(self.run_mock(scheme="lean-xmss-poseidon2")[0], 0)
@@ -628,10 +762,32 @@ class CommandTests(unittest.TestCase):
 
     def test_receipt_from_another_host_is_not_extended(self):
         self.assertEqual(self.run_mock()[0], 0)
-        self.host["cpu_model"] = "Another CPU"
-        code, _, err = self.run_mock(scheme="lean-xmss-poseidon2")
+        original = self.out.read_bytes()
+        for field, value in (
+            ("cpu_model", "Another CPU"), ("os_release", "2.0"), ("ram_gib", 32.0),
+            ("logical_cores", 16), ("arch", "x86_64"),
+        ):
+            with self.subTest(field=field), patch.dict(self.host, {field: value}):
+                code, _, err = self.run_mock(scheme="lean-xmss-poseidon2", extra=("--replace",))
+                self.assertEqual(code, 1)
+                self.assertIn("another host or commit", err)
+                self.assertEqual(self.out.read_bytes(), original)
+
+    def test_receipt_from_another_commit_is_not_extended(self):
+        self.assertEqual(self.run_mock()[0], 0)
+        with patch.object(bench, "git_state", return_value=("c" * 40, *GIT[1:])):
+            code, _, err = self.run_mock(scheme="lean-xmss-poseidon2")
         self.assertEqual(code, 1)
         self.assertIn("another host or commit", err)
+
+    def test_changes_to_an_already_dirty_worktree_abort_the_run(self):
+        before = (GIT[0], True, GIT[2])
+        after = (GIT[0], True, "c" * 64)
+        with patch.object(bench, "git_state", side_effect=[before, after]):
+            code, _, err = self.run_mock()
+        self.assertEqual(code, 1)
+        self.assertIn("tracked files changed", err)
+        self.assertFalse(self.out.exists())
 
     def test_scheme_without_a_prover_is_refused(self):
         for name in ("calendar-shrincs", "lean-xmss-poseidon2"):
@@ -643,9 +799,44 @@ class CommandTests(unittest.TestCase):
 
     def test_second_benchmark_cannot_start(self):
         with bench.exclusive_lock():
-            code, _, err = self.run_mock()
-        self.assertEqual(code, 1)
-        self.assertIn("another off-chain benchmark is running", err)
+            for mode in ("run", "dry-run"):
+                with self.subTest(mode=mode):
+                    code, _, err = (
+                        self.run_mock() if mode == "run" else self.invoke("--dry-run", "--out", self.out)
+                    )
+                    self.assertEqual(code, 1)
+                    self.assertIn("another off-chain benchmark is running", err)
+        self.assertEqual(self.run_mock()[0], 0)
+
+    def test_lock_rejects_symlinks_and_nonprivate_files(self):
+        target = self.root / "other"
+        target.write_text("untouched", encoding="utf-8")
+        bench.LOCK_PATH.symlink_to(target)
+        with self.assertRaises(OSError), bench.exclusive_lock():
+            self.fail("acquired a symlinked lock")
+        bench.LOCK_PATH.unlink()
+        os.link(target, bench.LOCK_PATH)
+        target.chmod(0o600)
+        with self.assertRaisesRegex(bench.BenchError, "private regular file"), bench.exclusive_lock():
+            self.fail("acquired a hard-linked lock")
+        bench.LOCK_PATH.unlink()
+        bench.LOCK_PATH.touch()
+        bench.LOCK_PATH.chmod(0o644)
+        with self.assertRaisesRegex(bench.BenchError, "private regular file"), bench.exclusive_lock():
+            self.fail("acquired a nonprivate lock")
+        self.assertEqual(target.read_text(encoding="utf-8"), "untouched")
+
+    def test_default_lock_path_is_per_user_and_independent_of_tmpdir(self):
+        script = "import bench_offchain_distinct_keys as bench; print(bench.LOCK_PATH)"
+        expected = f"/tmp/pq-stark-prover-offchain-bench-{os.getuid()}.lock"
+        for directory in (self.root, bench.ROOT):
+            with self.subTest(tmpdir=directory):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", script], cwd=bench.ROOT / "scripts",
+                    env={**os.environ, "TMPDIR": str(directory)},
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
 
     def test_recorded_command_hides_local_directories(self):
         home = str(Path.home())

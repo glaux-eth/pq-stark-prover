@@ -1,6 +1,6 @@
 # Off-chain prover benchmark methodology
 
-**This document contains no new measurements.** It explains how [`bench_offchain_distinct_keys.py`](../scripts/bench_offchain_distinct_keys.py) records prover time and memory for the `v1.0.0` benchmark receipt, and what this repository can and cannot measure today. The provers are unaudited research code.
+[`bench_offchain_distinct_keys.py`](../scripts/bench_offchain_distinct_keys.py) records prover time and memory for benchmarks with one key per slot. The provers are unaudited research code.
 
 A batch prover looks faster than it is if the benchmark proves one signature once and copies the proof into every slot. The [recursive SLH-DSA measurements](evidence-v3.md#off-chain-prover-timing-and-memory) use such a `--repeat` mode and say so. This benchmark requires a different key in every slot and records nothing otherwise.
 
@@ -62,11 +62,11 @@ python3 -B -m unittest discover -s scripts -p 'test_bench_offchain_distinct_keys
 
 ## One job at a time
 
-The provers use all available cores, so a second job changes both results. The script runs its repetitions in sequence and holds a lock that stops the same user from starting a second benchmark. It cannot stop other programs. It records the one-minute load average before each run and warns when that exceeds a quarter of the logical cores. In a sequence, the previous run also raises this figure.
+The provers can use all available cores, so running two jobs together can affect both results. The script runs its repetitions in sequence and holds a per-user lock in `/tmp` across checkouts and output paths. It records the one-minute load average before each run and warns when that exceeds a quarter of the logical cores. In a sequence, the previous run can also raise this figure.
 
 Before a long run, close other work, connect power and prevent the machine from sleeping. Temperature, power settings and background load still affect the results.
 
-The script discards a run if Cargo compiled code during it, since compiler time and memory would be counted. It also stops if the commit or any tracked file changes. The receipt records the commit and whether tracked files had local edits. Untracked files are not detected.
+The script discards a run if Cargo compiled code during it, since compiler time and memory would be counted. It compares the commit and tracked changes before and after the benchmark. The receipt records the commit and whether tracked files had local edits. The comparison excludes untracked files.
 
 ## Distinct keys
 
@@ -112,14 +112,14 @@ Resident memory is the part of a process held in physical RAM. Some limits apply
 - **It is a single-process peak.** If a command starts other processes, the figure is the largest one, not their sum. The provers use threads within one process, so their memory is counted together.
 - **It covers the whole command.** It cannot be assigned to one layer. For the one-signature tests it also includes the negative checks that follow the proof.
 
-A value larger than the machine's physical memory is rejected. This catches a common unit error, treating bytes as KiB.
+The script rejects a value above the recorded physical memory plus an 8 MiB allowance for rounding. This catches a common unit error, treating bytes as KiB.
 
 ## Proof files, size and soundness
 
-The script saves the output of each run beside the receipt in `receipt.json.evidence/` and records SHA-256 digests. `--validate` hashes these files again if they are present, and reports how many runs had no local files. For a set of proof files, the recorded digest is the SHA-256 of the `sha256sum` listing in name order.
+The script saves each run's logs and proof files beside the receipt, for example in `receipt.json.evidence/`. When a run directory is present, `--validate` rehashes its files, checks proof file sizes and compares the reported key evidence, layer times, sizes and RSS with the logs. It reports how many runs have no local evidence. The proof file set is bound by the SHA-256 of the `sha256sum` listing in name order.
 
 - For SLH-DSA the saved files are the 16 L0 proofs, the four L1a proofs and a manifest. **The benchmark command does not save the L1b proof or the final L2 proof.** The final size is therefore the prover's own report and is not covered by the digest.
-- `wire_bytes` is the size of the final proof. It varies slightly between runs, and the largest value is reported. One-signature tests leave it empty and report `l0_proof_bytes`, because an L0 proof is not the final proof.
+- `wire_bytes` is the size of the final encoded payload. For SLH-DSA it includes the statement, action and L2 proof. It varies slightly between runs, and the largest value is reported. One-signature tests leave it empty and report `l0_proof_bytes`, because an L0 proof is not the final proof.
 - `soundness_bits` for SLH-DSA is the capacity-16 value from the [quorum soundness budget](../quorum/README.md#classical-soundness-budget), copied into the script. It is a classical estimate that excludes hash attacks and Fiat–Shamir losses. It is not measured by the run.
 
 Digests detect accidental changes. They do not authenticate a receipt, since anyone who edits the files can compute new digests.
@@ -130,7 +130,7 @@ A prover outside this repository can be measured by adding its command after `--
 
 ```sh
 python3 -B scripts/bench_offchain_distinct_keys.py --run --scheme lean-xmss-poseidon2 \
-  --runs 3 --out target/offchain-bench/receipt.json -- ./my-prover --slots 16
+  --runs 3 --out target/offchain-bench/receipt.json -- ./my-prover --slots 2
 ```
 
 The program must exit with status zero and print exactly one line that starts with `OFFCHAIN_BENCH`, followed by a space and a JSON object on the same line. The object is shown here over several lines for readability.
@@ -139,7 +139,10 @@ The program must exit with status zero and print exactly one line that starts wi
 {
   "slot_count": 2,
   "distinct_keys_count": 2,
-  "pubkey_digests": ["<64 hex digits>", "<64 hex digits>"],
+  "pubkey_digests": [
+    "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+    "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"
+  ],
   "l0_s": 12.5,
   "l1_s": 3.25,
   "l2_s": 1.5,
@@ -149,7 +152,7 @@ The program must exit with status zero and print exactly one line that starts wi
 }
 ```
 
-Only `pubkey_digests` may be omitted. Use `null` for a layer, size or soundness value that does not apply. The keys must be the same in every run. To have its proof hashed, the program writes it to the directory named by the `OFFCHAIN_BENCH_ARTIFACT_DIR` environment variable. Any `{artifacts}` in the command is replaced by that directory.
+Use the same keys in every run. If `pubkey_digests` is present, it must be a list of lowercase SHA-256 digests in slot order and must match across repetitions. Omitting it records a count supplied by the prover. Only this field may be omitted. `l0_s` is required. Use `null` for L1 or L2 time, proof size or soundness when those values are unavailable. JSON fields must be unique and numbers must be finite. To have its proof hashed, the program writes it to the directory named by `OFFCHAIN_BENCH_ARTIFACT_DIR`. Any `{artifacts}` in the command is replaced by that directory.
 
 Such results have `command_source` set to `override`. The script checks their format and consistency, but it cannot tell whether the program implements the named scheme.
 
@@ -157,4 +160,4 @@ Such results have `command_source` set to `override`. The script checks their fo
 
 The receipt is a JSON file with `schema_version` set to `pq-stark-prover.offchain-bench.v1`. It always lists all six schemes, and each entry states `stateful` and `experimental` explicitly. The host section records the CPU model, logical cores, operating system, architecture and RAM. It omits the host name, and recorded commands have the home and repository paths replaced. **The saved program output is not filtered,** so review it before publishing.
 
-One receipt covers one machine and one commit. The script refuses to add a result from another.
+Extending a receipt requires the same recorded host specifications, commit and dirty flag. Two machines with identical recorded specifications can match, so use a separate receipt for each machine.

@@ -20,21 +20,21 @@ import os
 import platform
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Callable, Optional
 
 SCHEMA_VERSION = "pq-stark-prover.offchain-bench.v1"
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = "scripts/bench_offchain_distinct_keys.py"
 DEFAULT_OUT = "target/offchain-bench/receipt.json"
-LOCK_PATH = Path(tempfile.gettempdir()) / "pq-stark-prover-offchain-bench.lock"
+LOCK_PATH = Path("/tmp") / f"pq-stark-prover-offchain-bench-{os.getuid()}.lock"
 PROTOCOL_PREFIX = "OFFCHAIN_BENCH "
 ARTIFACT_ENV = "OFFCHAIN_BENCH_ARTIFACT_DIR"
 ARTIFACT_ARG = "{artifacts}"
@@ -103,12 +103,12 @@ FILE_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 # Pattern, bytes per reported unit and flag for each supported /usr/bin/time.
 TIME_FORMATS = {
     "Darwin": (
-        re.compile(r"^\s*(\d+)\s+maximum resident set size\s*$", re.MULTILINE),
+        re.compile(r"^[ \t]*(\S+)[ \t]+maximum resident set size[ \t]*\r?$", re.MULTILINE),
         1,
         "-l",
     ),
     "Linux": (
-        re.compile(r"^\s*Maximum resident set size \(kbytes\):\s*(\d+)\s*$", re.MULTILINE),
+        re.compile(r"^[ \t]*Maximum resident set size \(kbytes\):[ \t]*(\S+)[ \t]*\r?$", re.MULTILINE),
         1024,
         "-v",
     ),
@@ -152,8 +152,18 @@ def strict_json(text: str):
     def constant(name):
         raise BenchError(f"non-finite JSON number {name}")
 
+    def finite_float(token):
+        value = float(token)
+        require(math.isfinite(value), "non-finite JSON number")
+        return value
+
     try:
-        return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+        value = json.loads(
+            text, object_pairs_hook=pairs, parse_constant=constant, parse_float=finite_float
+        )
+        # Reject unpaired Unicode surrogates, including those from JSON escapes.
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+        return value
     except (ValueError, RecursionError) as exc:
         raise BenchError("invalid JSON") from exc
 
@@ -175,11 +185,16 @@ def summarize(values: list) -> dict:
     ordered = sorted(values)
     n = len(ordered)
     middle = n // 2
-    median = ordered[middle] if n % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+    median = ordered[middle]
+    if n % 2 == 0:
+        lower, upper = ordered[middle - 1], median
+        median = (lower + upper) / 2
+        if math.isinf(median):
+            median = lower / 2 + upper / 2
     rank = (95 * n + 99) // 100
     return {
         "min": ordered[0],
-        "median": round(median, 6),
+        "median": median,
         "p95": ordered[rank - 1],
         "max": ordered[-1],
         "runs": n,
@@ -201,9 +216,13 @@ def parse_peak_rss_mb(text: str, system: str) -> float:
     pattern, unit, _ = TIME_FORMATS[system]
     matches = pattern.findall(text)
     require(bool(matches), "no maximum resident set size in the /usr/bin/time output")
-    size = int(matches[-1])
+    raw = matches[-1]
+    require(len(raw) <= 19 and raw.isascii() and raw.isdecimal(), "invalid resident set size")
+    size = int(raw)
+    require(size < 1 << 63, "invalid resident set size")
     require(size > 0, "/usr/bin/time reported a zero resident set size")
-    return round(size * unit / MIB, 3)
+    mib = size * unit / MIB
+    return round(mib, 3) or mib
 
 
 def check_distinct_keys(slot_count, distinct_keys_count, digests=None) -> None:
@@ -241,7 +260,9 @@ def manifest_sha256(files: list) -> str:
     return hashlib.sha256(listing.encode()).hexdigest()
 
 
-def hash_artifacts(directory: Path) -> Optional[dict]:
+def hash_artifacts(directory: Path) -> dict | None:
+    require(not directory.is_symlink(), "symlink in artifacts")
+    require(directory.is_dir(), "artifacts is not a directory")
     files = []
     for path in sorted(directory.iterdir(), key=lambda p: p.name):
         require(FILE_NAME.fullmatch(path.name) is not None, "unsupported artifact file name")
@@ -250,6 +271,11 @@ def hash_artifacts(directory: Path) -> Optional[dict]:
         require(size > 0, f"{path.name}: empty artifact")
         files.append({"name": path.name, "bytes": size, "sha256": sha256_file(path)})
     return {"sha256": manifest_sha256(files), "files": files} if files else None
+
+
+def read_log(path: Path, where: str) -> bytes:
+    require(not path.is_symlink() and path.is_file(), f"{where}: invalid {path.name}")
+    return path.read_bytes()
 
 
 # Prover output parsers
@@ -262,14 +288,14 @@ class Report:
     slot_count: int
     distinct_keys_count: int
     evidence: str
-    l0_s: Optional[float]
-    l1_s: Optional[float] = None
-    l2_s: Optional[float] = None
-    wire_bytes: Optional[int] = None
-    l0_proof_bytes: Optional[int] = None
-    soundness_bits: Optional[float] = None
-    soundness_source: Optional[str] = None
-    pubkey_digests: Optional[list] = None
+    l0_s: float | None
+    l1_s: float | None = None
+    l2_s: float | None = None
+    wire_bytes: int | None = None
+    l0_proof_bytes: int | None = None
+    soundness_bits: float | None = None
+    soundness_source: str | None = None
+    pubkey_digests: list | None = None
 
 
 QUORUM_SLOTS = 16
@@ -281,9 +307,9 @@ QUORUM_FILES = {
 }
 
 
-def parse_quorum(stdout: str, stderr: str, artifact: Optional[dict]) -> Report:
+def parse_quorum(stdout: str, stderr: str, artifact: dict | None) -> Report:
     """Read `quorum-prover bench --json` for a full capacity-16 quorum."""
-    lines = [line for line in stdout.splitlines() if line.strip()]
+    lines = [line for line in stdout.split("\n") if line.strip()]
     require(len(lines) == 1, "expected one JSON line from quorum-prover")
     data = strict_json(lines[0])
     require(isinstance(data, dict), "expected a JSON object from quorum-prover")
@@ -314,6 +340,7 @@ def parse_quorum(stdout: str, stderr: str, artifact: Optional[dict]) -> Report:
 
     files = {item["name"]: item["bytes"] for item in artifact["files"]} if artifact else {}
     require(files.keys() == QUORUM_FILES, "unexpected set of quorum proof files")
+    require(is_int(data.get("wire_bytes"), 1), "quorum-prover wire_bytes must be a positive integer")
     return Report(
         slot_count=data["capacity"],
         distinct_keys_count=data["distinct_keys"],
@@ -337,7 +364,7 @@ def l0_test_parser(pattern: str) -> Callable:
     """Build a parser for a Rust test that proves one signature at L0."""
     compiled = re.compile(pattern)
 
-    def parse(stdout: str, stderr: str, artifact: Optional[dict]) -> Report:
+    def parse(stdout: str, stderr: str, artifact: dict | None) -> Report:
         matches = list(compiled.finditer(stdout + "\n" + stderr))
         require(len(matches) == 1, f"expected one L0 measurement, found {len(matches)}")
         found = matches[0]
@@ -363,20 +390,29 @@ parse_ml_dsa = l0_test_parser(
 )
 
 
-def parse_protocol(stdout: str, stderr: str, artifact: Optional[dict]) -> Report:
+def parse_protocol(stdout: str, stderr: str, artifact: dict | None) -> Report:
     """Read the line printed by a prover supplied on the command line."""
-    lines = [line for line in stdout.splitlines() if line.startswith(PROTOCOL_PREFIX)]
+    lines = [line for line in stdout.split("\n") if line.startswith(PROTOCOL_PREFIX)]
     require(len(lines) == 1, f"expected one {PROTOCOL_PREFIX.strip()} line, found {len(lines)}")
     data = strict_json(lines[0][len(PROTOCOL_PREFIX) :])
     require(isinstance(data, dict), "prover output must be a JSON object")
     exact_keys(data, PROTOCOL_KEYS | ({"pubkey_digests"} & data.keys()), "prover output")
     digests = data.get("pubkey_digests")
+    if "pubkey_digests" in data:
+        require(isinstance(digests, list), "pubkey_digests must be a list when present")
+    check_distinct_keys(data["slot_count"], data["distinct_keys_count"], digests)
     for key in LAYERS:
         value = data[key]
         require(
             value is None or (is_number(value) and value >= 0),
             f"prover output {key} must be a nonnegative number or null",
         )
+    require(data["l0_s"] is not None, "prover output must include an L0 timing")
+    for key in ("wire_bytes", "l0_proof_bytes"):
+        value = data[key]
+        require(value is None or is_int(value, 1), f"{key} must be a positive integer or null")
+    bits = data["soundness_bits"]
+    require(bits is None or (is_number(bits) and bits > 0), "soundness_bits must be positive or null")
     return Report(
         slot_count=data["slot_count"],
         distinct_keys_count=data["distinct_keys_count"],
@@ -384,8 +420,8 @@ def parse_protocol(stdout: str, stderr: str, artifact: Optional[dict]) -> Report
         **{key: None if data[key] is None else round(data[key], 6) for key in LAYERS},
         wire_bytes=data["wire_bytes"],
         l0_proof_bytes=data["l0_proof_bytes"],
-        soundness_bits=data["soundness_bits"],
-        soundness_source=None if data["soundness_bits"] is None else "reported by the prover",
+        soundness_bits=bits,
+        soundness_source=None if bits is None else "reported by the prover",
         pubkey_digests=digests,
     )
 
@@ -402,7 +438,7 @@ class Scheme:
     anchors: tuple = ()
     build: tuple = ()
     command: tuple = ()
-    parser: Optional[Callable] = None
+    parser: Callable | None = None
     slots: int = 0
     coverage: str = ""
     # Why the repository cannot measure this scheme.
@@ -545,14 +581,19 @@ def detect_host(system: str) -> dict:
 
 
 def git_state() -> tuple:
-    """Return the commit and whether tracked files differ from it."""
+    """Return the commit, dirty flag and fingerprint of tracked changes."""
     sha = command_output(["git", "rev-parse", "HEAD"])
     changes = command_output(["git", "status", "--porcelain", "--untracked-files=no"])
-    return sha, bool(changes)
+    diff = subprocess.run(
+        ["git", "diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--"],
+        cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, check=False,
+    )
+    require(diff.returncode == 0, "git diff failed")
+    return sha, bool(changes), hashlib.sha256(diff.stdout).hexdigest()
 
 
-def utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def utc_now(fmt: str = "%Y-%m-%dT%H:%M:%SZ") -> str:
+    return time.strftime(fmt, time.gmtime())
 
 
 def empty_entry(name: str) -> dict:
@@ -580,7 +621,7 @@ def new_receipt(host: dict, git: tuple) -> dict:
     }
 
 
-def column(samples: list, key: str, where: str) -> Optional[list]:
+def column(samples: list, key: str, where: str) -> list | None:
     """Collect one field over all runs. It must be present in all or none."""
     values = [sample[key] for sample in samples]
     absent = sum(value is None for value in values)
@@ -607,20 +648,21 @@ def aggregate(samples: list, soundness_bits, where: str) -> dict:
     return result
 
 
-def build_entry(name: str, command: list, source: str, reports: list, samples: list) -> dict:
-    def identity(report):
-        return (
-            report.slot_count,
-            report.distinct_keys_count,
-            report.evidence,
-            report.pubkey_digests,
-            report.soundness_bits,
-            report.soundness_source,
-        )
+def report_metadata(report: Report) -> dict:
+    return {
+        "slot_count": report.slot_count,
+        "distinct_keys_count": report.distinct_keys_count,
+        "distinct_key_evidence": report.evidence,
+        "pubkey_digests": report.pubkey_digests,
+        "soundness_bits": report.soundness_bits,
+        "soundness_source": report.soundness_source,
+    }
 
-    first = reports[0]
+
+def build_entry(name: str, command: list, source: str, reports: list, samples: list) -> dict:
+    metadata = report_metadata(reports[0])
     require(
-        all(identity(report) == identity(first) for report in reports),
+        all(report_metadata(report) == metadata for report in reports),
         f"{name}: runs disagree on slots, keys or soundness",
     )
     entry = empty_entry(name)
@@ -628,15 +670,10 @@ def build_entry(name: str, command: list, source: str, reports: list, samples: l
         reason=None,
         command=command,
         command_source=source,
-        slot_count=first.slot_count,
-        distinct_keys_count=first.distinct_keys_count,
-        distinct_key_evidence=first.evidence,
-        pubkey_digests=first.pubkey_digests,
-        soundness_bits=first.soundness_bits,
-        soundness_source=first.soundness_source,
+        **metadata,
         samples=samples,
     )
-    entry.update(aggregate(samples, first.soundness_bits, name))
+    entry.update(aggregate(samples, metadata["soundness_bits"], name))
     return entry
 
 
@@ -703,7 +740,8 @@ def validate_sample(sample, host: dict, where: str) -> None:
     require(is_text(location), f"{where}: evidence_dir must be nonempty text")
     path = PurePosixPath(location)
     require(
-        not path.is_absolute() and ".." not in path.parts,
+        bool(path.parts) and not path.is_absolute() and ".." not in path.parts
+        and "\0" not in location and location == path.as_posix(),
         f"{where}: evidence_dir must stay beside the receipt",
     )
 
@@ -755,6 +793,10 @@ def validate_entry(name: str, entry, host: dict) -> None:
     if entry["command_source"] == "builtin":
         require(command == list(scheme.command), f"{name}: command differs from the registry")
         require(slots == scheme.slots, f"{name}: slot_count differs from the registry")
+        expected = "single-slot" if scheme.slots == 1 else "prover-check"
+        require(evidence == expected, f"{name}: distinct_key_evidence differs from the registry")
+    else:
+        require(evidence != "single-slot", f"{name}: an override must report its key count")
 
     bits = entry["soundness_bits"]
     if bits is None:
@@ -774,7 +816,18 @@ def validate_entry(name: str, entry, host: dict) -> None:
     require(len(set(locations)) == len(locations), f"{name}: runs share an evidence_dir")
 
     for key, value in aggregate(samples, bits, name).items():
-        require(entry[key] == value, f"{name}: {key} does not match the samples")
+        actual = entry[key]
+        if key in TIMINGS and isinstance(actual, dict):
+            for statistic in ("min", "median", "p95", "max"):
+                require(is_number(actual.get(statistic)), f"{name}: {key}.{statistic} must be a number")
+            require(is_int(actual.get("runs"), 1), f"{name}: {key}.runs must be an integer")
+            if value is not None and actual["median"] == round(value["median"], 6):
+                # Earlier v1 receipts rounded the computed median to six decimal places.
+                value = {**value, "median": actual["median"]}
+        if key in ("peak_rss_mb", "wire_bytes", "l0_proof_bytes") and actual is not None:
+            valid = is_number(actual) if key == "peak_rss_mb" else is_int(actual, 1)
+            require(valid, f"{name}: invalid {key} summary")
+        require(actual == value, f"{name}: {key} does not match the samples")
     require(entry["l0_s"] is not None, f"{name}: no L0 timing")
 
 
@@ -801,27 +854,45 @@ def validate_receipt(data) -> None:
     require(not missing, f"schemes: missing {', '.join(missing)}")
     for name, entry in schemes.items():
         validate_entry(name, entry, data["host"])
+    locations = [sample["evidence_dir"] for entry in schemes.values() for sample in entry["samples"]]
+    require(len(set(locations)) == len(locations), "receipt: runs share an evidence_dir")
 
 
 def verify_evidence(data: dict, base: Path) -> tuple:
-    """Rehash logs and proofs kept beside a receipt. Return (checked, absent)."""
+    """Rehash files and cross-check the measurements they report."""
     checked = absent = 0
+    base = base.resolve()
     for name, entry in data["schemes"].items():
         for index, sample in enumerate(entry["samples"], 1):
             where = f"{name} run {index}"
-            directory = base / sample["evidence_dir"]
-            if not directory.is_dir():
+            directory = base
+            for part in PurePosixPath(sample["evidence_dir"]).parts:
+                directory /= part
+                require(not directory.is_symlink(), f"{where}: symlink in evidence_dir")
+            if not directory.exists():
                 absent += 1
                 continue
+            require(directory.is_dir(), f"{where}: evidence_dir is not a directory")
+            logs = {}
             for stream in ("stdout", "stderr"):
                 path = directory / f"{stream}.txt"
+                content = read_log(path, where)
                 require(
-                    path.is_file() and sha256_file(path) == sample[f"{stream}_sha256"],
+                    hashlib.sha256(content).hexdigest() == sample[f"{stream}_sha256"],
                     f"{where}: {stream}.txt does not match the receipt",
                 )
+                logs[stream] = content.decode("utf-8", errors="surrogateescape")
             artifacts = directory / "artifacts"
-            found = hash_artifacts(artifacts) if artifacts.is_dir() else None
+            found = hash_artifacts(artifacts) if artifacts.is_symlink() or artifacts.exists() else None
             require(found == sample["artifact"], f"{where}: proof files do not match the receipt")
+            parser = parse_protocol if entry["command_source"] == "override" else SCHEMES[name].parser
+            report = parser(logs["stdout"], logs["stderr"], found)
+            for key, value in report_metadata(report).items():
+                require(entry[key] == value, f"{where}: {key} differs from the prover output")
+            for key in (*LAYERS, "wire_bytes", "l0_proof_bytes"):
+                require(sample[key] == getattr(report, key), f"{where}: {key} differs from prover output")
+            rss = parse_peak_rss_mb(logs["stderr"], data["host"]["os"])
+            require(sample["peak_rss_mb"] == rss, f"{where}: peak_rss_mb differs from the time report")
             checked += 1
     return checked, absent
 
@@ -859,7 +930,14 @@ def write_receipt(path: Path, data: dict) -> None:
 @contextmanager
 def exclusive_lock():
     """Allow one benchmark at a time for this user on this host."""
-    with LOCK_PATH.open("a", encoding="utf-8") as stream:
+    fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        require(
+            stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+            and not (info.st_mode & 0o077),
+            "benchmark lock must be a private regular file owned by the current user",
+        )
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -895,7 +973,8 @@ def run_once(argv: list, parser: Callable, run_dir: Path, base: Path, system: st
         ).returncode
         total = time.perf_counter() - start
     require(code == 0, f"prover exited with status {code}, see {paths['stderr']}")
-    out, err = (path.read_text(encoding="utf-8", errors="replace") for path in paths.values())
+    logs = {stream: read_log(path, run_dir.name) for stream, path in paths.items()}
+    out, err = (logs[stream].decode("utf-8", errors="surrogateescape") for stream in ("stdout", "stderr"))
     require(
         re.search(r"^\s*Compiling ", err, re.MULTILINE) is None,
         "cargo compiled code inside the measured command, so the run is invalid",
@@ -912,8 +991,8 @@ def run_once(argv: list, parser: Callable, run_dir: Path, base: Path, system: st
         "l0_proof_bytes": report.l0_proof_bytes,
         "load_avg_1m": round(load, 2),
         "exit_code": code,
-        "stdout_sha256": sha256_file(paths["stdout"]),
-        "stderr_sha256": sha256_file(paths["stderr"]),
+        "stdout_sha256": hashlib.sha256(logs["stdout"]).hexdigest(),
+        "stderr_sha256": hashlib.sha256(logs["stderr"]).hexdigest(),
         "artifact": artifact,
         "evidence_dir": run_dir.relative_to(base).as_posix(),
     }
@@ -949,7 +1028,7 @@ def run_scheme(name: str, runs: int, out: Path, override: list, replace: bool, b
         if out.exists():
             receipt = read_receipt(out)
             require(
-                receipt["host"] == host and (receipt["git_sha"], receipt["git_dirty"]) == git,
+                receipt["host"] == host and (receipt["git_sha"], receipt["git_dirty"]) == git[:2],
                 "the existing receipt is from another host or commit, so choose a new --out",
             )
             require(
@@ -967,7 +1046,7 @@ def run_scheme(name: str, runs: int, out: Path, override: list, replace: bool, b
             require(code == 0, f"build exited with status {code}")
 
         # Every invocation gets new directories, so no proof can be resumed.
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = utc_now("%Y%m%dT%H%M%SZ")
         parent = out.with_name(out.name + ".evidence")
         parent.mkdir(parents=True, exist_ok=True)
         evidence = Path(tempfile.mkdtemp(prefix=f"{name}-{stamp}-", dir=parent))
@@ -1057,8 +1136,9 @@ def main(argv=None) -> int:
             if args.out is None:
                 print(json.dumps(receipt, indent=2, allow_nan=False))
             else:
-                require(not args.out.exists(), f"{args.out} already exists")
-                write_receipt(args.out, receipt)
+                with exclusive_lock():
+                    require(not args.out.exists(), f"{args.out} already exists")
+                    write_receipt(args.out, receipt)
         elif args.run:
             run_scheme(
                 args.scheme, args.runs, args.out, override, args.replace, not args.skip_build
