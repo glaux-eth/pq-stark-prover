@@ -597,3 +597,172 @@ fn cli_signing_domains() {
         previous = Some(hash);
     }
 }
+
+#[test]
+fn c16_rotation_and_api_guards() {
+    use quorum_prover::RotationContext;
+
+    let roster = || {
+        Roster::new(&[Member {
+            public_key: [3; 32],
+            weight: 1,
+        }])
+        .unwrap()
+    };
+    let successor = roster();
+    let c16_old = Policy::new(Mode::Unweighted, 16, 1, 1).unwrap();
+    let c16_next = Policy::new(Mode::Unweighted, 16, 1, 2).unwrap();
+    let c64_old = Policy::new(Mode::Unweighted, 64, 1, 1).unwrap();
+    let c64_next = Policy::new(Mode::Unweighted, 64, 1, 2).unwrap();
+    let c128_next = Policy::new(Mode::Unweighted, 128, 1, 2).unwrap();
+
+    let (stmt64, exec64) =
+        sample_capacity(encode_hash(successor.root()), v2::PROGRAM_ID, Capacity::C64);
+    let ActionPreimage::Execute(words64) = &exec64 else {
+        unreachable!()
+    };
+
+    // Old C16 policy must be rejected by build_rotate_preimage.
+    let ctx_c16 = RotationContext {
+        chain_id: words64[1],
+        controller: [1; 20],
+        old_root: stmt64.roster_root,
+        old_policy: c16_old,
+        rotation_nonce: 1,
+        valid_after: 1,
+        valid_until: 2,
+    };
+    assert_eq!(
+        v2::build_rotate_preimage(ctx_c16, &successor, c64_next),
+        Err(WireError::Capacity)
+    );
+
+    // Rotating from C64 into C16 would brick an immutable V2 controller and must be rejected.
+    let ctx_c64 = RotationContext {
+        old_policy: c64_old,
+        ..ctx_c16
+    };
+    assert_eq!(
+        v2::build_rotate_preimage(ctx_c64, &successor, c16_next),
+        Err(WireError::Capacity)
+    );
+    // Rotating between supported V2 capacities (C64 -> C128) remains valid.
+    let c64_to_c128 = v2::build_rotate_preimage(ctx_c64, &successor, c128_next).unwrap();
+
+    // Craft a raw 0xb2 rotate wire from C64 to C16 (as a malicious prover could assemble).
+    let mut raw_rotate = [[0u8; 32]; 13];
+    raw_rotate[0] = wire::ROTATE_TAG;
+    raw_rotate[1] = ctx_c64.chain_id;
+    raw_rotate[2][12..].copy_from_slice(&ctx_c64.controller);
+    raw_rotate[3] = v2::PROGRAM_ID;
+    raw_rotate[4..6].as_flattened_mut()[..48].copy_from_slice(&stmt64.roster_root);
+    raw_rotate[6] = c64_old.to_bytes();
+    raw_rotate[7][24..].copy_from_slice(&ctx_c64.rotation_nonce.to_be_bytes());
+    raw_rotate[8..10].as_flattened_mut()[..48].copy_from_slice(&encode_hash(successor.root()));
+    raw_rotate[10] = c16_next.to_bytes();
+    raw_rotate[11][24..].copy_from_slice(&ctx_c64.valid_after.to_be_bytes());
+    raw_rotate[12][24..].copy_from_slice(&ctx_c64.valid_until.to_be_bytes());
+    let mut rot_stmt = stmt64;
+    rot_stmt.action_digest = keccak256(raw_rotate.as_flattened());
+    let mut rot_wire = Vec::with_capacity(113 + 13 * 32 + CONTEXT_BYTES + v2::HEADER_BYTES);
+    rot_wire.extend_from_slice(&rot_stmt.to_bytes());
+    rot_wire.push(v2::PROFILE | 2);
+    rot_wire.extend_from_slice(raw_rotate.as_flattened());
+    rot_wire.resize(rot_wire.len() + CONTEXT_BYTES + v2::HEADER_BYTES, 0);
+    // Must fail with WireError::Capacity BEFORE reaching canonical/transcript checks.
+    assert_eq!(
+        v2::verify_quorum_proof(
+            v2::statement_hash(&rot_stmt.to_bytes()),
+            rot_stmt.policy_word,
+            &rot_wire
+        ),
+        Err(WireError::Capacity)
+    );
+
+    // Reject C16 and invalid capacity in prove/verify/wrap and cross-profile actions in wrap.
+    let (stmt16, exec16) =
+        sample_capacity(encode_hash(successor.root()), v2::PROGRAM_ID, Capacity::C16);
+    assert_eq!(
+        v2::prove(v2::ProveRequest {
+            stmt: stmt16,
+            roster: roster(),
+            approvals: vec![],
+        })
+        .err(),
+        Some(ProveError::Capacity)
+    );
+    let mut bad_cap_stmt = stmt64;
+    bad_cap_stmt.policy_word[3] = 32;
+    assert_eq!(
+        v2::prove(v2::ProveRequest {
+            stmt: bad_cap_stmt,
+            roster: roster(),
+            approvals: vec![],
+        })
+        .err(),
+        Some(ProveError::Capacity)
+    );
+    let empty_l1b = air::L1Proof {
+        main: [Fp::ZERO; 6],
+        aux: None,
+        quotient: [Fp::ZERO; 6],
+        ood: vec![],
+        fri: vec![],
+        final_poly: vec![],
+        nonce: 0,
+        queries: vec![],
+    };
+    let cert16 = v2::QuorumCertificate {
+        capacity: Capacity::C16,
+        statement: stmt16.to_bytes(),
+        l1b: empty_l1b.clone(),
+    };
+    assert_eq!(v2::verify(&cert16).err(), Some(ProveError::Capacity));
+    assert_eq!(v2::wrap(&cert16, &exec16).err(), Some(WireError::Capacity));
+
+    // wrap rejects capacity mismatch, invalid capacity, cross-profile preimage, and valid C64->C128 reaches Transcript (not Capacity).
+    let cert_bad_cap = v2::QuorumCertificate {
+        capacity: Capacity::C64,
+        statement: bad_cap_stmt.to_bytes(),
+        l1b: empty_l1b.clone(),
+    };
+    assert_eq!(
+        v2::wrap(&cert_bad_cap, &exec64).err(),
+        Some(WireError::Capacity)
+    );
+    let cert_mismatch = v2::QuorumCertificate {
+        capacity: Capacity::C128,
+        statement: stmt64.to_bytes(),
+        l1b: empty_l1b.clone(),
+    };
+    assert_eq!(
+        v2::wrap(&cert_mismatch, &exec64).err(),
+        Some(WireError::Capacity)
+    );
+    let (legacy_stmt, legacy_exec) =
+        sample_capacity(stmt64.roster_root, compact::PROGRAM_ID, Capacity::C64);
+    let cert_legacy = v2::QuorumCertificate {
+        capacity: Capacity::C64,
+        statement: legacy_stmt.to_bytes(),
+        l1b: empty_l1b.clone(),
+    };
+    assert_eq!(
+        v2::wrap(&cert_legacy, &legacy_exec).err(),
+        Some(WireError::Preimage)
+    );
+    let mut stmt_c64_to_c128 = stmt64;
+    stmt_c64_to_c128.action_digest = keccak256(c64_to_c128.as_bytes());
+    let cert_c64_to_c128 = v2::QuorumCertificate {
+        capacity: Capacity::C64,
+        statement: stmt_c64_to_c128.to_bytes(),
+        l1b: empty_l1b.clone(),
+    };
+    assert_eq!(
+        v2::wrap(&cert_c64_to_c128, &c64_to_c128).err(),
+        Some(WireError::Transcript)
+    );
+    assert_eq!(
+        air::wrap::prove_compact_v2::<4>(&stmt16, [0; 32], &empty_l1b),
+        Err(stark_core::Error::Parameters)
+    );
+}

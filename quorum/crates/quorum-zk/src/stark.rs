@@ -969,4 +969,76 @@ mod tests {
         assert_eq!(decoded.to_bytes(), proof.to_bytes());
         verify_blinded_ext(&L2TestAir, &key, &public, &decoded).unwrap();
     }
+
+    #[test]
+    fn compact_v2_draws_reject_short_pow_and_retry_duplicates() {
+        use pq_hash::{K320, K320Transcript};
+
+        let p = Layer::Fp4Compact128V2.params_ext::<Fp4>();
+        let key = Key::<K320> {
+            n: 32768,
+            period: 32768,
+            params: p,
+            root: None,
+        };
+        let mut t = K320Transcript::init(b"glaux.quorum.stark.zk.v1.fp4.compact128.v2.k320");
+        t.absorb_bytes(b"glaux.quorum.wrap.l2.v2.fp4");
+        for x in [
+            11u64, 256, 8, 32768, 32768, 2048, 19, 1, 28, 8, 129, 85, 0, 0, 8, 123, 12, 26,
+        ]
+        .into_iter()
+        .chain(0..12)
+        .chain(71..85)
+        .chain([3, 8, 8, 4])
+        {
+            t.absorb_bytes(&x.to_be_bytes());
+        }
+        // Nonce 7449395 passes 24 bits but must be rejected under g=28.
+        assert!(t.valid_nonce(7449395, 24));
+        let mut bad = t.clone();
+        assert_eq!(key.draws(&mut bad, 7449395), Err(Error::Grinding));
+        // Valid 28-bit nonce yields 19 distinct 26-bit indices.
+        let mut good = t.clone();
+        let ids = key.draws(&mut good, 38202934).unwrap();
+        assert_eq!(ids.len(), 19);
+        assert!(ids.iter().all(|&i| i < (1 << 26)));
+        let unique: std::collections::HashSet<_> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), 19);
+
+        // On a 5-bit domain (32 elements), 19 draws with dedup_queries=true must
+        // collide at least once, retry, and return 19 distinct indices.
+        let small = Key::<K320> {
+            n: 16,
+            period: 16,
+            params: Params {
+                blowup: 2,
+                queries: 19,
+                grinding: 0,
+                arity: 8,
+                dedup_queries: true,
+                final_len: 1,
+            },
+            root: None,
+        };
+        let raw_key = Key::<K320> {
+            params: Params {
+                dedup_queries: false,
+                ..small.params
+            },
+            ..small
+        };
+        let mut t_raw = K320Transcript::init(b"compact-v2-dedup-retry");
+        let mut t_dedup = t_raw.clone();
+        let raw = raw_key.draws(&mut t_raw, 0).unwrap();
+        let dedup = small.draws(&mut t_dedup, 0).unwrap();
+        let raw_unique: std::collections::HashSet<_> = raw.iter().copied().collect();
+        let dedup_unique: std::collections::HashSet<_> = dedup.iter().copied().collect();
+        assert!(
+            raw_unique.len() < 19,
+            "expected collision in 19 5-bit draws"
+        );
+        assert_eq!(dedup.len(), 19);
+        assert_eq!(dedup_unique.len(), 19);
+        assert_ne!(t_dedup.state(), t_raw.state());
+    }
 }
