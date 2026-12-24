@@ -40,6 +40,7 @@ and testnets only. They report identical Prague and Osaka runtimes
 (`<= 24,576 B`, `0 CLZ`, `0` storage). All six direct suites and all six STARK L2 suites
 are in-tree. [Six-scheme comparison](../docs/pq-signature-comparison.md)
 
+The direct `Falcon-512`, `Calendar-SHRINCS` and `leanXMSS` figures use `v1.0.0` benchmarks.
 Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas (`tx`),
 and `bits` are classical Johnson soundness bits. `L2 Wire` is the proof payload alone,
 before ABI framing and the RLP envelope. The reported L2 transaction gas is below
@@ -124,9 +125,13 @@ cargo run --release --offline --manifest-path quorum/Cargo.toml -p quorum-prover
 
 ### Prover hardware and latency expectations
 
-Direct on-chain verification needs no prover. Full recursive STARK proving (`L0 -> L1 -> L2`) targets **multi-core server or CI hardware** rather than laptops or phones. On an 8-core Apple Silicon laptop (`16 GiB` RAM, Darwin `arm64`, Rust release builds), `leanXMSS` (`H = 32`, `C16`, `16` distinct keys) finished end-to-end in `237.3 s` (`L0 8.65 s`, `L1 178.1 s`, `L2 34.9 s`, `1,114.5 s` CPU, `1.73 GiB` peak RSS). Under a `600 s` sequential cap, `ML-DSA-65` (`2` distinct keys, `L0 76.0 s`, `L1a` preprocess `35.6 s`, `2.61 GiB` peak RSS) and `Calendar-SHRINCS` (`2` distinct keys, `L0 194.3 s`, `2.10 GiB` peak RSS) both timed out past `10 minutes`.
+Direct on-chain verification requires no prover. Use **multi-core server or CI hardware** for recursive STARK proving (`L0 -> L1 -> L2`). On an 8-core Apple Silicon laptop (`16 GiB` RAM, Darwin `arm64`, Rust release builds), the solo `leanXMSS` run (`H = 32`, `C16`, `16` distinct keys) finished end-to-end in `237.3 s` (`L0 8.65 s`, `L1 178.1 s`, `L2 34.9 s`, `1,114.5 s` CPU, `1.73 GiB` peak RSS).
 
-In separate overlapping runs under host load, `Falcon-512` (`2` distinct keys, `L0 438.1 s`, `998.6 MiB` peak RSS) was stopped at `535.1 s` before completing `L1`, and `SLH-DSA-SHA2-128s` (`quorum-prover`, `1` key, `1.73 GiB` peak RSS) was stopped at `280.1 s` inside `L0`. An isolated `leanSPHINCS-160` single-key `L0` bridge test took `183.8 s` (`184.2 s` wall, `2.33 GiB` peak RSS) without `L1`/`L2`. Isolated single-key `L0` micro-benchmarks without `L1` folding finished in medians of `1.41 s` (`Falcon-512`, `38.7 MiB` RSS) and `5.32 s` (`ML-DSA-65`, `141.4 MiB` RSS). See the [full hardware and timing table](../README.md#prover-hardware-and-latency-expectations) in the repository README.
+Two sequential runs timed out under a `600 s` wall-time cap that included `L0`. `ML-DSA-65` used `2` distinct keys (`L0 76.0 s`, `L1a` preprocessing `35.6 s`, `2.61 GiB` peak RSS). `Calendar-SHRINCS` also used `2` distinct keys (`L0 194.3 s`, `2.10 GiB` peak RSS).
+
+With overlapping workloads on the same host, `Falcon-512` (`2` distinct keys, `L0 438.1 s`, `998.6 MiB` peak RSS) was stopped at `535.1 s` before `L1` finished. `SLH-DSA-SHA2-128s` (`quorum-prover`, `1` key, `1.73 GiB` peak RSS) was stopped at `280.1 s` during `L0`.
+
+The solo `leanSPHINCS-160` single-key run covered only the `L0` bridge and took `183.8 s` (`184.2 s` wall, `2.33 GiB` peak RSS). In isolated single-key `L0` micro-benchmarks without `L1` folding constraints, median times were `1.41 s` for `Falcon-512` (`38.7 MiB` peak RSS) and `5.32 s` for `ML-DSA-65` (`141.4 MiB` peak RSS). See the [full hardware and timing table](../README.md#prover-hardware-and-latency-expectations) in the repository README.
 
 ## Architecture
 
