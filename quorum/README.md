@@ -52,8 +52,6 @@ Osaka's `16.78M` cap. Each wire proof alone exceeds Geth's default `128 KiB`
   backup on a second device, or rewinding a VM snapshot, replays epochs.
 - For both stateful paths, reusing a one-time leaf or epoch breaks unforgeability, and
   stateless on-chain verification cannot detect off-chain state rollback.
-- The `Calendar-SHRINCS` and `leanXMSS` direct figures are execution gas only; no
-  transaction total was logged.
 
 | Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (Prague == Osaka) | L2 Wire (B) |
 | --- | --- | --- | --- | ---: |
@@ -61,8 +59,8 @@ Osaka's `16.78M` cap. Each wire proof alone exceeds Geth's default `128 KiB`
 | `leanSPHINCS-160` (`0x02`) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` bits) | `138,483` |
 | `Falcon-512` (`0x03`, Round-3) | none | `892k` / `1.68M` exec (`943k` / `1.76M` tx, distinct Round-3 keys, `v1.0.0` fixtures) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` bits) | `171,536` |
 | `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` bits, 4 distinct signers) | `138,911` |
-| `Calendar-SHRINCS` (`0x05`) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
-| `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
+| `Calendar-SHRINCS` (`0x05`) | **experimental**, **stateful fast** / stateless fallback | `109k` / `212k` fast exec (`172k` / `316k` tx); `217k` / `430k` fallback exec (`354k` / `680k` tx) | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
+| `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `7.49M` / `14.97M` exec (`7.55M` / `15.08M` tx; projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
 
 SLH-DSA Single-Statement L2 uses repeated inactive witnesses. LeanSPHINCS-160 uses one
 active approval and repeated inactive witnesses. Falcon-512 uses one Round-3 KAT
