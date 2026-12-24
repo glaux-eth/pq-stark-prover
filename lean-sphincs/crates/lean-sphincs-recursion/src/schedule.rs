@@ -33,6 +33,9 @@ pub const FIXED: usize = 27;
 pub const FREE: usize = 28;
 pub const SHORT: usize = 29;
 pub const MAIN_END: usize = 30;
+// Only the L2 child has a 55-word fixed leaf. Its extra selector is
+// appended after the opcodes, preserving existing L1 commitments.
+pub const PAD1: usize = 31;
 pub const FLAGS: usize = 31;
 pub const WEIGHT: usize = FLAGS;
 pub const OFFSET: usize = FLAGS + 1;
@@ -265,6 +268,7 @@ pub fn schedule<S: Spec>(layout: &[(usize, usize)]) -> Result<(Vec<Step>, Inputs
                 if k == len / 6 {
                     s[r].set(match len % 6 {
                         0 => PAD0,
+                        1 if S::SINGLE_L2 => PAD1,
                         2 => PAD2,
                         3 => PAD3,
                         rem => unreachable!("unsupported leaf width mod 6: {rem}"),
@@ -416,8 +420,14 @@ pub fn eval<const M: usize, S: Spec, F: Field>(
         );
         emit(s[LEAF] * (n[i] - absorb[i]));
         emit(s[LEAF] * (n[6 + i] - delta(i, 0)));
+        // Preserve the L1 symbolic instruction stream, even an extra
+        // addition of zero would change its fixed program commitment.
+        let mut padding = s[PAD0] * (absorb[i] - delta(i, 0));
+        if S::SINGLE_L2 && i >= 1 {
+            padding = padding + c[S::AUX_START - 1] * (absorb[i] - delta(i, 1));
+        }
         emit(
-            s[PAD0] * (absorb[i] - delta(i, 0))
+            padding
                 + s[PAD2]
                     * (if i >= 2 {
                         absorb[i] - delta(i, 2)

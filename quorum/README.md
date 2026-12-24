@@ -30,6 +30,8 @@ Compact C16 K320 fixture with 217,764 bytes of calldata and `12,010,089` direct
 EIP-7623 gas (`734 gas/sig` amortized over `C16384`). Signature checks and roster
 membership remain external.
 
+The [leanSPHINCS-160 C16 verifier](docs/leansphincs-stark-l2.md) uses scheme 2 and a transparent K384 proof. Its ERC-8569 adapter checks a public unanimous roster.
+
 ## Proof and transaction size
 
 The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.

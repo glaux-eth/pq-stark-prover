@@ -79,7 +79,7 @@ impl<const M: usize, const D: usize, S: Spec> Engine<M, D, S> {
                 row[176] = inverse(x - last);
                 x *= g;
                 let mut data = step.data.map(|d| block(d, p, words)).unwrap_or_default();
-                for (flag, pos) in [(PAD0, 0), (PAD2, 2), (PAD3, 3)] {
+                for (flag, pos) in [(PAD0, 0), (PAD1, 1), (PAD2, 2), (PAD3, 3)] {
                     if has(flag) {
                         data[pos] = Fp::ONE;
                     }
