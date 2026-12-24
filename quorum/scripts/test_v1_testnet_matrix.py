@@ -587,9 +587,11 @@ class RpcHttpErrorTests(unittest.TestCase):
         return urllib.error.HTTPError(self.URL, 401, "SECRETREASON", headers, body)
 
     def call_failing_with(self, error):
-        with patch.object(matrix.urllib.request, "urlopen", side_effect=error):
-            with self.assertRaises(ValueError) as raised:
-                matrix.Rpc(self.URL).call("eth_chainId")
+        with (
+            patch.object(matrix.urllib.request, "urlopen", side_effect=error),
+            self.assertRaises(ValueError) as raised,
+        ):
+            matrix.Rpc(self.URL).call("eth_chainId")
         return raised.exception
 
     def test_handler_closes_http_error(self):
