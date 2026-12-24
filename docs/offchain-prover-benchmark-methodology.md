@@ -1,0 +1,160 @@
+# Off-chain prover benchmark methodology
+
+**This document contains no new measurements.** It explains how [`bench_offchain_distinct_keys.py`](../scripts/bench_offchain_distinct_keys.py) records prover time and memory for the `v1.0.0` benchmark receipt, and what this repository can and cannot measure today. The provers are unaudited research code.
+
+A batch prover looks faster than it is if the benchmark proves one signature once and copies the proof into every slot. The [recursive SLH-DSA measurements](evidence-v3.md#off-chain-prover-timing-and-memory) use such a `--repeat` mode and say so. This benchmark requires a different key in every slot and records nothing otherwise.
+
+## What can be measured
+
+| Scheme | Stateful | Experimental | Layers | Slots and keys | Best possible status |
+| --- | --- | --- | --- | ---: | --- |
+| `slh-dsa-sha2-128s` | no | no | L0, L1, L2 | 16 | `MEASURED` |
+| `leansphincs-160` | no | yes | L0 | 1 | `PARTIAL` |
+| `falcon-512` | no | no | L0 | 1 | `PARTIAL` |
+| `ml-dsa-65` | no | no | L0 | 1 | `PARTIAL` |
+| `calendar-shrincs` | yes | yes | none | – | `UNMEASURED` |
+| `lean-xmss-poseidon2` | yes | yes | none | – | `UNMEASURED` |
+
+- **SLH-DSA** uses the [quorum prover](../quorum/README.md#off-chain-proving) at capacity 16 with 16 approvals. The `9-of-12` preset is unsuitable here because seven of its 16 slots hold padding proofs under one public dummy key.
+- **leanSPHINCS, Falcon and ML-DSA** each have a Rust test that proves one signature. These tests save no proof file and have no second layer, so their results stay partial. **Do not multiply a one-slot time by a batch size and report it as a batch measurement.**
+- **Calendar-SHRINCS** has a [native verification benchmark](pq-signature-comparison.md#2-instrumented-calendar-shrincs-verification-breakdown) but no STARK prover. It is stateful because its fast path uses one-time keys.
+- **Lean XMSS with Poseidon2** has no code in this repository.
+
+"Experimental" marks schemes that this repository describes as experimental, or that it does not implement and that have no published standard. An unmarked scheme can still have an unaudited prover. Falcon's standard is a draft.
+
+The status values mean the following.
+
+- `MEASURED`: every run recorded L0, L1, L2 and total time, peak memory, final proof size, a soundness estimate and a saved proof.
+- `PARTIAL`: the runs succeeded, and the `missing` field lists what was not recorded.
+- `UNMEASURED`: there are no numbers, and the `reason` field says why.
+
+## Reproduce
+
+Run from the repository root on macOS or Linux with Python 3.9 or later and the pinned Rust toolchain. Linux also needs GNU time at `/usr/bin/time`, often packaged as `time`. Cargo runs offline, so its dependencies must already be cached.
+
+First print the commands and check them against the source tree. Neither command builds or proves anything.
+
+```sh
+python3 -B scripts/bench_offchain_distinct_keys.py --plan
+python3 -B scripts/bench_offchain_distinct_keys.py --dry-run
+```
+
+Then measure one scheme at a time into the same receipt.
+
+```sh
+out=target/offchain-bench/receipt.json
+for scheme in slh-dsa-sha2-128s leansphincs-160 falcon-512 ml-dsa-65; do
+  python3 -B scripts/bench_offchain_distinct_keys.py \
+    --run --scheme "$scheme" --runs 3 --out "$out" || break
+done
+python3 -B scripts/bench_offchain_distinct_keys.py --validate "$out"
+```
+
+The SLH-DSA run is long. Applying the earlier [16-slot timings](evidence-v3.md#off-chain-prover-timing-and-memory) to 16 L0 proofs, four L1a proofs, one L1b proof and one L2 proof gives about 50 minutes per run on that eight-core laptop. Those timings come from a different, unblinded prover, so treat this as a rough guide.
+
+`--run` builds the prover before the timed section. `--skip-build` uses the existing build, which may be out of date. A recorded scheme is overwritten only with `--replace`.
+
+Run the tests of the script itself with this command. They use a small stand-in program and never call Cargo.
+
+```sh
+python3 -B -m unittest discover -s scripts -p 'test_bench_offchain_distinct_keys.py' -v
+```
+
+## One job at a time
+
+The provers use all available cores, so a second job changes both results. The script runs its repetitions in sequence and holds a lock that stops the same user from starting a second benchmark. It cannot stop other programs. It records the one-minute load average before each run and warns when that exceeds a quarter of the logical cores. In a sequence, the previous run also raises this figure.
+
+Before a long run, close other work, connect power and prevent the machine from sleeping. Temperature, power settings and background load still affect the results.
+
+The script discards a run if Cargo compiled code during it, since compiler time and memory would be counted. It also stops if the commit or any tracked file changes. The receipt records the commit and whether tracked files had local edits. Untracked files are not detected.
+
+## Distinct keys
+
+The number of distinct keys must equal the number of slots. How this is established is recorded in `distinct_key_evidence`.
+
+| Value | Meaning |
+| --- | --- |
+| `pubkey-digests` | The prover listed one SHA-256 digest per public key. The script checks that the list has one entry per slot and no duplicates. |
+| `prover-check` | The prover reported the count after its own check. The script cannot confirm it independently. |
+| `single-slot` | There is one slot, so no key can repeat. |
+
+SLH-DSA currently provides `prover-check`. The [quorum benchmark](../quorum/crates/quorum-prover/src/bench.rs) compares all public keys and signatures before proving and stops on any repetition, but it does not print the keys. The script additionally requires 16 newly generated signer proofs and no padding proofs. Each run starts with an empty directory, so no earlier proof can be reused.
+
+Digests show that the listed keys differ. They do not show that the proof used those keys. That depends on the prover's own verification.
+
+## Time
+
+`total_s` is the wall-clock time of the whole command, measured by the script. The layer times come from the prover.
+
+| Field | SLH-DSA quorum prover | One-signature tests |
+| --- | --- | --- |
+| `l0_s` | Proving all 16 signatures | Proving one signature |
+| `l1_s` | The L1a and L1b proofs | not recorded |
+| `l2_s` | The L2 proof | not recorded |
+| `total_s` | Also key generation, signing, setup, verification and file writes | Also Cargo startup, setup, verification and negative tests |
+
+The layers therefore add up to less than the total. A receipt is rejected if they exceed it by more than 0.01 seconds, which allows for rounding.
+
+Each timing has `min`, `median`, `p95`, `max` and `runs`. The median of an even number of runs is the mean of the middle two. `p95` is the nearest-rank value, so **with fewer than 20 runs it equals the maximum.** All individual runs are kept in `samples`, and validation recomputes the summaries from them.
+
+## Memory
+
+`peak_rss_mb` is the largest value over all runs, in MiB (1,048,576 bytes).
+
+| System | Command | Line used | Unit |
+| --- | --- | --- | --- |
+| macOS | `/usr/bin/time -l` | `maximum resident set size` | bytes |
+| Linux | `/usr/bin/time -v` | `Maximum resident set size (kbytes)` | KiB |
+
+Resident memory is the part of a process held in physical RAM. Some limits apply.
+
+- **The systems count differently.** macOS can compress memory or move it to swap, which lowers the resident figure. In an [earlier run](evidence-v3.md#off-chain-prover-timing-and-memory) macOS reported 2.21 GiB resident and a peak footprint of 3.74 GiB. Do not rank a macOS result against a Linux result by this field alone. The complete macOS report, including the footprint where available, stays in the saved `stderr.txt`.
+- **It is a single-process peak.** If a command starts other processes, the figure is the largest one, not their sum. The provers use threads within one process, so their memory is counted together.
+- **It covers the whole command.** It cannot be assigned to one layer. For the one-signature tests it also includes the negative checks that follow the proof.
+
+A value larger than the machine's physical memory is rejected. This catches a common unit error, treating bytes as KiB.
+
+## Proof files, size and soundness
+
+The script saves the output of each run beside the receipt in `receipt.json.evidence/` and records SHA-256 digests. `--validate` hashes these files again if they are present, and reports how many runs had no local files. For a set of proof files, the recorded digest is the SHA-256 of the `sha256sum` listing in name order.
+
+- For SLH-DSA the saved files are the 16 L0 proofs, the four L1a proofs and a manifest. **The benchmark command does not save the L1b proof or the final L2 proof.** The final size is therefore the prover's own report and is not covered by the digest.
+- `wire_bytes` is the size of the final proof. It varies slightly between runs, and the largest value is reported. One-signature tests leave it empty and report `l0_proof_bytes`, because an L0 proof is not the final proof.
+- `soundness_bits` for SLH-DSA is the capacity-16 value from the [quorum soundness budget](../quorum/README.md#classical-soundness-budget), copied into the script. It is a classical estimate that excludes hash attacks and Fiat–Shamir losses. It is not measured by the run.
+
+Digests detect accidental changes. They do not authenticate a receipt, since anyone who edits the files can compute new digests.
+
+## Measuring another prover
+
+A prover outside this repository can be measured by adding its command after `--`.
+
+```sh
+python3 -B scripts/bench_offchain_distinct_keys.py --run --scheme lean-xmss-poseidon2 \
+  --runs 3 --out target/offchain-bench/receipt.json -- ./my-prover --slots 16
+```
+
+The program must exit with status zero and print exactly one line that starts with `OFFCHAIN_BENCH`, followed by a space and a JSON object on the same line. The object is shown here over several lines for readability.
+
+```json
+{
+  "slot_count": 2,
+  "distinct_keys_count": 2,
+  "pubkey_digests": ["<64 hex digits>", "<64 hex digits>"],
+  "l0_s": 12.5,
+  "l1_s": 3.25,
+  "l2_s": 1.5,
+  "wire_bytes": 100000,
+  "l0_proof_bytes": 500000,
+  "soundness_bits": 100.0
+}
+```
+
+Only `pubkey_digests` may be omitted. Use `null` for a layer, size or soundness value that does not apply. The keys must be the same in every run. To have its proof hashed, the program writes it to the directory named by the `OFFCHAIN_BENCH_ARTIFACT_DIR` environment variable. Any `{artifacts}` in the command is replaced by that directory.
+
+Such results have `command_source` set to `override`. The script checks their format and consistency, but it cannot tell whether the program implements the named scheme.
+
+## Receipt contents
+
+The receipt is a JSON file with `schema_version` set to `pq-stark-prover.offchain-bench.v1`. It always lists all six schemes, and each entry states `stateful` and `experimental` explicitly. The host section records the CPU model, logical cores, operating system, architecture and RAM. It omits the host name, and recorded commands have the home and repository paths replaced. **The saved program output is not filtered,** so review it before publishing.
+
+One receipt covers one machine and one commit. The script refuses to add a result from another.
