@@ -198,7 +198,7 @@ library QuorumFp4SaltedFri {
     }
 
     // Radix-eight inverse DFT from QuorumSaltedFri, with 32-byte rows.
-    function fold(uint256 at, uint256 ratio) private pure returns (uint256 acc) {
+    function fold(uint256 at, uint256 ratio) internal pure returns (uint256 acc) {
         uint256 scratch;
         assembly ("memory-safe") {
             // Four-point IFFT with stride two. Inputs are below 2^50 P.

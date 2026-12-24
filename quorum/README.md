@@ -19,6 +19,11 @@ The [single-statement profile](docs/single-statement-l2.md) supports C16, C64 an
 K320 proof with a single AIR helper. Its private L1b proof uses a field transcript.
 The six L2 opening trees raise the execute bound to 175,585 bytes, above 128 KiB.
 
+The transparent [Merge Tree L2 example](docs/merge-tree-l2.md) verifies a recursive
+merge of externally authenticated records at capacities 16 through 16,384. Its
+two-contract verifier accepts a Compact C16 K320 fixture with 217,764 bytes of
+calldata. Signature checks and roster membership remain external.
+
 ## Proof and transaction size
 
 The blinded [capacity-16 controller fixture](vectors/quorum/controller-execute.json) has two active approvals. Its **103,993 B** wire proof produces **104,388 B** of `execute` calldata and a **104,504 B** signed Type 2 transaction estimate.

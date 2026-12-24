@@ -104,7 +104,7 @@ pub fn auxiliary<E: ExtField>(
     cols: &Columns<Fp>,
     challenges: [E; 2],
 ) -> Result<Columns<E>> {
-    let n = 4 * air.steps.len();
+    let n = air.slots * air.steps.len();
     let mut aux = vec![vec![E::ZERO; n]; 5];
     let mut memory = E::ZERO;
 

@@ -80,7 +80,7 @@ impl<E: ExtField> Merge4Air<E> {
         if proofs.is_some() != (self.depth > 1) {
             return Err(Error::Shape);
         }
-        let n = 4 * period;
+        let n = self.slots * period;
         let mut cols = (0..MAIN_WIDTH)
             .map(|_| Vec::with_capacity(n))
             .collect::<Vec<_>>();
@@ -88,7 +88,7 @@ impl<E: ExtField> Merge4Air<E> {
         let last = inverse(g);
         let mut x = Fp::ONE;
         let mut carry = [Fp::ZERO; 21];
-        for (slot, child) in children.iter().enumerate() {
+        for (slot, child) in children.iter().enumerate().take(self.slots) {
             let words = child.public()?;
             let proof = proofs.map(|p| p[slot]);
             if let Some(p) = proof {
