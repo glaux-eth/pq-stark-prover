@@ -1,6 +1,6 @@
 # Quorum contract signatures
 
-**Unaudited research example. Do not use it to authorize real funds or upgrades.**
+**Unaudited research examples for local testing and testnets only.**
 
 Deploy the [six-contract verifier](../README.md#six-contract-star-verifier-and-controller),
 then deploy `ZeroDkgQuorumVerifierAdapter` with the hub address. Check the deployed
@@ -36,10 +36,13 @@ for a valid proof after the `validUntil` in its preimage has passed, so its call
 
 ## Choosing direct or STARK verification
 
-Three contracts implement `IQuorumVerifier`. The direct verifiers check individual signatures,
+The direct examples in this checkout verify individual signatures through `IQuorumVerifier`,
 up to four for [SLH-DSA-SHA2-128s](#direct-slh-dsa-sha2-128s-verifier) or twelve for
 [leanSPHINCS-160](#direct-leansphincs-160-verifier). `ZeroDkgQuorumVerifierAdapter` checks
-one STARK proof and supports larger quorums.
+one STARK proof for the cubic SLH-DSA quorum. The quartic profiles have their own adapters.
+The six-scheme comparison documents the staged `v0.9.0` benchmarks, including proof
+sizes, fixture provenance and the stateful signing requirements for leanXMSS and the
+experimental Calendar-SHRINCS fast path. [Six-scheme comparison](../../docs/pq-signature-comparison.md) · [Quartic adapters](../README.md#cryptographic-assumptions)
 
 ### Direct SLH-DSA-SHA2-128s verifier
 

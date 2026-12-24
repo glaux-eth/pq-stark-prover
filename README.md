@@ -58,7 +58,7 @@ See the deployment records and replay commands for the signed transaction size a
 
 Each member generates an independent key and signs the same action digest. A coordinator combines the approvals into one proof. The [four-layer STARK](quorum/README.md#four-layer-recursive-stark) checks each signature, verifies roster membership and counts each signer once. A `t-of-N` policy counts signers or sums their weights. No distributed key generation (DKG) is required.
 
-Rust and Foundry verified the same blinded two-approval proof at capacity 16 under program ID `keccak256("glaux.quorum.stark.zk.v1")`. The Foundry controller test executed the action, rejected replay and checked rollback on target failure. Gas matched on Prague and Osaka. [Quorum tests and reproduction](quorum/README.md#offline-reproduction)
+Rust and Foundry verified the same blinded two-approval proof at capacity 16 under program ID `keccak256("glaux.quorum.stark.zk.v1")`. The Foundry controller test executed the action, rejected replay and checked rollback on target failure. The table uses the historical `v0.5.1` gas baseline for the break-even calculations below. See the quorum README for the current controller measurements. [Quorum gas](quorum/README.md#proof-and-transaction-size) · [Quorum tests and reproduction](quorum/README.md#offline-reproduction)
 
 | Operation | Gas | Basis |
 | --- | ---: | --- |
@@ -77,7 +77,7 @@ The model compares the 4,915,856 gas worst case with raw SLH-DSA transactions co
 | `9-of-12` (measured Safe 1.5.0) | 8,863,653 | 5,364,514 | 1.65× | Local 9-approval proof (`safe-9of12.bin`) including Safe 1.5.0 proxy overhead (estimated `5,349,394` gas with the actual calldata byte mix) |
 | `100-of-100` (modeled controller) | 98,272,700 | 4,915,856 | 19.9910× | Extrapolated from the 2-approval `C = 16` fixture; raw tx exceeds both gas and 128 KiB limits |
 
-The two modeled controller rows extrapolate the measured two-approval `C = 16` controller fixture across thresholds, whereas the Safe 1.5.0 row measures a real local nine-approval proof (`safe-9of12.bin`) including full Safe 1.5.0 proxy overhead (the modeled raw figure excludes keys, ABI encoding, and Safe overhead; the nine-approval controller proof is still pending). **Anonymity limit:** when only one signing set can meet the policy, as with unanimity (`t = N`, such as `100-of-100`) or sufficiently dominant signer weights, the proof provides zero signer-subset anonymity. [Council cost model](quorum/docs/security-council-profiles.md) · [Safe 9-of-12 measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
+The controller rows hold the two-approval `C = 16` fixture fixed across thresholds. The Safe 1.5.0 row uses a local nine-approval proof (`safe-9of12.bin`) and includes the Safe proxy overhead. The raw model excludes keys, ABI encoding and Safe overhead. A policy with only one qualifying signing set, such as unanimity (`t = N`), provides zero signer-subset anonymity. [Council cost model](quorum/docs/security-council-profiles.md) · [Safe 9-of-12 measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Comparison script](quorum/scripts/bench_quorum_comparison.py)
 
 ```sh
 python3 -B quorum/scripts/bench_quorum_comparison.py \
@@ -115,22 +115,23 @@ Alongside FIPS 205 `SLH-DSA-SHA2-128s`, `v0.6.0` adds [`DirectLeanSphincsQuorumE
 
 ### Added in `v0.9.0`
 
-`v0.9.0` extends the signature comparison from five to **six post-quantum signature schemes**. It covers direct Solidity verification (`1-sig` and `2-sig` through ERC-8569) and `C = 16` STARK L2 aggregation, with identical Prague and Osaka runtimes (`<= 24,576 B`, `0 CLZ`, `0` storage). `MergeTreeL2Verifier` now rejects Smoke keys at construction (`InsufficientSecurityBits()`) and checks canonical Goldilocks child keys, and CI checks the `C16`–`C16384` `.vk` files. **The `v0.9.0` verifier and AIR sources are not merged into this tree yet, so the `v0.9.0` figures below cannot be reproduced from this checkout.** Accounting boundaries, runtime sizes and stateful-custody caveats are in the [6-scheme post-quantum comparison](docs/pq-signature-comparison.md).
+`v0.9.0` extends the comparison to **six post-quantum signature schemes**. The unaudited direct Solidity and STARK L2 benchmarks are for local testing and testnets only. They report identical Prague and Osaka runtimes (`<= 24,576 B`, `0 CLZ`, `0` storage). Reproducing the new figures requires the staged implementation refs and fixtures. The staged `MergeTreeL2Verifier` changes reject Smoke keys at construction and check canonical Goldilocks child keys. CI checks the `C16`–`C16384` `.vk` files. [Six-scheme comparison](docs/pq-signature-comparison.md)
 
 Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas (`tx`). `L2 Wire` is the proof payload alone, before ABI framing and the RLP envelope.
 
-| Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (`C16`, Prague == Osaka) | L2 Wire (B) |
+| Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (Prague == Osaka) | L2 Wire (B) |
 | --- | --- | --- | --- | ---: |
-| `SLH-DSA-SHA2-128s` (`0x01`, FIPS 205) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` Johnson bits); Mainnet `N = 128` batch `38,277` tx gas/sig | `171,545–172,105` *(Mainnet `105,842` signed RLP)* |
+| `SLH-DSA-SHA2-128s` (`0x01`, FIPS 205) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` Johnson bits) | `171,545–172,105` |
 | `leanSPHINCS-160` (`0x02`, non-NIST) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` Johnson bits) | `138,483` |
-| `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, low-entropy test keys; standalone KATs `879k–926k` tx) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` Johnson bits) | `171,536` |
-| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` Johnson bits) | `138,911` |
+| `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, deliberately weak test keys) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` Johnson bits) | `171,536` |
+| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` Johnson bits, 4 distinct signers) | `138,911` |
 | `Calendar-SHRINCS` (`0x05`, non-NIST) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
-| `leanXMSS` (`0x06`, Poseidon2 `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (`k = 3, 4` exceed EIP-7825) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` Johnson bits; `18.81 s` L0 for 16 distinct keys) | `198,760` |
+| `leanXMSS` (`0x06`, Poseidon2 `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` Johnson bits; `18.81 s` L0 for 16 distinct keys) | `198,760` |
 
-**Key `v0.9.0` caveats:**
+The five newer L2 profiles use `C16` fixtures. The historical Mainnet SLH-DSA batch used one key over 128 distinct operation hashes and occupied `105,842 B` as a signed transaction. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
 
-- **Transaction size.** Every measured L2 transaction in the table fits under Osaka's `16.78M` EIP-7825 gas cap. Except for the `v0.3.1` Mainnet batch, each wire proof alone exceeds Geth's default `128 KiB` (`131,072 B`) transaction-pool limit on a signed transaction, so these proofs cannot use the public mempool.
+- **Transaction size.** The reported L2 transaction gas is below Osaka's `16.78M` cap. Each proof in the table by itself exceeds Geth's default `128 KiB` (`131,072 B`) limit for a signed transaction.
+- **Fixture provenance.** SLH-DSA Single-Statement L2 uses repeated inactive witnesses. LeanSPHINCS-160 uses one active approval and repeated inactive witnesses. Falcon-512 uses one Round-3 KAT approval with inactive padding. The Calendar-SHRINCS fixture uses two distinct signers, one per mode.
 - **`Calendar-SHRINCS` is experimental.** Its fast path (`0x01`) is stateful, and its fallback path (`0x02`) is a stateless `leanSPHINCS-160` signature.
 - **`leanXMSS` (`H = 32`) is stateful and has no stateless fallback.** Restoring a seed or backup on a second device, or rewinding a VM snapshot, replays epochs.
 - For both stateful paths, reusing a one-time leaf or epoch breaks unforgeability, and stateless on-chain verification cannot detect off-chain state rollback.
@@ -140,7 +141,7 @@ Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas
 
 - [Single-statement L2 ERC-8569 adapter and Safe 1.5.0 signer](quorum/examples/single-l2-erc8569/README.md): Safe 1.5.0 `execTransaction` measures `9.38M–9.42M` EIP-7623 gas across C16–C128 (`7.36M–7.40M` below Osaka's cap). Its `171.5–172.1 KB` wire exceeds Geth's 128 KiB txpool limit, and the Safe benchmark rows use a fixture-digest test subclass.
 - [Streaming Merkle commitments in `quorum-zk`](quorum/docs/streaming-merkle-zk.md): L2 coset and FRI commitments stream through `StreamingMerkleTree`, reducing calculated Merkle digest array peaks by `99.95%–99.98%` across the four L2 profiles (excluding FFT buffers, coefficients and FRI field data).
-- [Merge Tree L2 wrap and Solidity verifier](quorum/docs/merge-tree-l2.md): two-contract verifier (`MergeTreeL2Verifier` and `MergeTreeL2AirEval`) with committed Compact K320 keys for `C16`–`C16384`. The measured Compact C16 K320 proof uses `12.01M` direct EIP-7623 gas (`734 gas/sig` amortized across `C16384` records; `217,649 B` wire exceeds 128 KiB; transparent merge over externally authenticated records).
+- [Merge Tree L2 wrap and Solidity verifier](quorum/docs/merge-tree-l2.md) uses two contracts and committed Compact K320 keys for `C16`–`C16384`. The measured Compact C16 proof uses `12.01M` direct EIP-7623 gas and `217,649 B` of wire. Dividing the C16 transaction cost across `16,384` externally authenticated records gives a modeled `734 gas/record`, rounded up.
 
 ### Added in `v0.7.0`
 
@@ -158,7 +159,7 @@ The [adapter](quorum/examples/ZeroDkgQuorumVerifierAdapter.sol) advertises a sin
 
 The [worked council example](quorum/examples/safe-9of12/README.md) uses one contract owner. The roster commits to 12 members. The proof policy requires nine distinct approvals at capacity 16. Safe handles execution and the nonce.
 
-A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval proof. It costs an estimated **5,349,394 gas**, or **5,364,514 gas** with all calldata priced as nonzero and no refund (**1.65×** cheaper than the 8,863,653-gas modeled raw SLH-DSA call), on both Prague and Osaka. Separate tests exercise the two-approval weighted proof through the direct-digest signer. The nine-approval controller proof is still pending. [Safe measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
+A local Foundry test executes a Safe 1.5.0 transaction with a real nine-approval proof. It costs an estimated **5,349,394 gas**, or **5,364,514 gas** with all calldata priced as nonzero and no refund, on both Prague and Osaka. The modeled raw SLH-DSA call costs **1.65×** the worst-case Safe total (**8,863,653 gas**). Separate tests exercise the two-approval weighted proof through the direct-digest signer. [Safe measurements](quorum/examples/safe-9of12/README.md#measured-safe-150-transaction) · [Direct-digest and binding tests](quorum/examples/safe-9of12/Safe9of12QuorumSigner.t.sol) · [Reproduction](quorum/examples/safe-9of12/README.md#reproduce)
 
 ## Research / Spec-stage
 
@@ -310,5 +311,3 @@ Legacy experimental P2SPX v1 instructions (CLI signing, v1 batch proofs, v1 EVM 
 ---
 
 Author: Samuele Martinalli ([@bernalli](https://github.com/bernalli))
-
-AI tools assisted with implementation and review.

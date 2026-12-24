@@ -26,26 +26,25 @@ The transparent [Merge Tree L2 example](docs/merge-tree-l2.md) (`examples/merge-
 verifies a recursive merge of externally authenticated records at capacities 16 through
 16,384, with committed Compact K320 deployment keys across all six depths. Its
 two-contract verifier (`MergeTreeL2Verifier` and `MergeTreeL2AirEval`) accepts a
-Compact C16 K320 fixture with 217,764 bytes of calldata and `12,010,089` direct
-EIP-7623 gas (`734 gas/sig` amortized over `C16384`). Signature checks and roster
-membership remain external. In `v0.9.0`, `MergeTreeL2Verifier` rejects Smoke keys at
+Compact C16 K320 fixture with 217,649 bytes of wire, 217,764 bytes of calldata and
+`12,010,089` direct EIP-7623 gas. Holding the C16 transaction cost fixed gives a
+modeled `734 gas/record` at `C16384`, rounded up. Signature checks and roster
+membership remain external. The staged `v0.9.0` hardening rejects Smoke keys at
 construction with `InsufficientSecurityBits()` and checks canonical Goldilocks child keys.
 
 ### Six-scheme `v0.9.0` comparison (direct Solidity and STARK L2)
 
-`v0.9.0` benchmarks six post-quantum signature schemes across direct ERC-8569 Solidity
-verification (`1-sig` / `2-sig`) and `C = 16` STARK L2 aggregation, with identical Prague
-and Osaka runtimes (`<= 24,576 B`, `0 CLZ`, `0` storage). **The `v0.9.0` verifier and AIR
-sources are not merged into this tree yet, so the `v0.9.0` figures below cannot be
-reproduced from this checkout.** See the [6-scheme comparison](../docs/pq-signature-comparison.md)
-for accounting boundaries, runtime sizes and stateful-custody caveats.
+`v0.9.0` compares six post-quantum signature schemes across direct ERC-8569 Solidity
+verification and STARK L2 aggregation. The unaudited benchmarks are for local testing
+and testnets only. They report identical Prague and Osaka runtimes
+(`<= 24,576 B`, `0 CLZ`, `0` storage). Reproducing the new figures requires the staged
+implementation refs and fixtures. [Six-scheme comparison](../docs/pq-signature-comparison.md)
 
 Each gas figure is labeled as execution gas (`exec`) or EIP-7623 transaction gas (`tx`),
 and `bits` are classical Johnson soundness bits. `L2 Wire` is the proof payload alone,
-before ABI framing and the RLP envelope. Every measured L2 transaction below fits under
-Osaka's `16.78M` EIP-7825 gas cap, but each wire proof alone exceeds Geth's default
-`128 KiB` (`131,072 B`) transaction-pool limit on a signed transaction, so these proofs
-cannot use the public mempool.
+before ABI framing and the RLP envelope. The reported L2 transaction gas is below
+Osaka's `16.78M` cap. Each wire proof alone exceeds Geth's default `128 KiB`
+(`131,072 B`) limit for a signed transaction. The new L2 figures use `C16` fixtures.
 
 - **`Calendar-SHRINCS` is experimental.** Its fast path (`0x01`) is stateful, and its
   fallback path (`0x02`) is a stateless `leanSPHINCS-160` signature.
@@ -56,14 +55,19 @@ cannot use the public mempool.
 - The `Calendar-SHRINCS` and `leanXMSS` direct figures are execution gas only; no
   transaction total was logged.
 
-| Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (`C16`, Prague == Osaka) | L2 Wire (B) |
+| Scheme (`SCHEME_ID`) | Flags | Direct ERC-8569 (`1-sig` / `2-sig`) | STARK L2 (Prague == Osaka) | L2 Wire (B) |
 | --- | --- | --- | --- | ---: |
 | `SLH-DSA-SHA2-128s` (`0x01`) | none | `858k` / `1.64M` exec (`1.01M` / `1.93M` est. tx) | `8.35M–8.38M` direct tx / `9.38M–9.42M` Safe 1.5.0 tx (`v0.8.0`, `C16`–`C128`, `129.20` bits) | `171,545–172,105` |
 | `leanSPHINCS-160` (`0x02`) | none | `103k` / `204k` exec (`310k` / `592k` EIP-7623 tx) | `7.75M` direct exec / `9.98M` direct tx / `10.04M` ERC-8569 tx (`101.82` bits) | `138,483` |
-| `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, low-entropy test keys; standalone KATs `879k–926k` tx) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` bits) | `171,536` |
-| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` bits) | `138,911` |
+| `Falcon-512` (`0x03`, Round-3) | none | `844k` / `1.73M` exec (`885k` / `1.79M` tx, deliberately weak test keys) | `~5.61M` direct exec / `~8.36M` direct tx / `~8.46M` ERC-8569 tx (`129.20` bits) | `171,536` |
+| `ML-DSA-65` (`0x04`, FIPS 204) | none | `6.07M` / `12.08M` exec (`6.18M` / `12.28M` tx) | `7.85M` direct exec / `10.08M` direct tx / `10.15M` ERC-8569 tx (`101.68` bits, 4 distinct signers) | `138,911` |
 | `Calendar-SHRINCS` (`0x05`) | **experimental**, **stateful fast** / stateless fallback | `~114k` / `~218k` fast exec; `~223k` / `~437k` fallback exec | `7.82M` direct exec / `10.02M` direct tx / `10.09M` ERC-8569 tx (mixed fast+fallback) | `136,587` |
-| `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (`k = 3, 4` exceed EIP-7825) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
+| `leanXMSS` (`0x06`, `H = 32`) | **stateful** | `~7.47M` / `~14.97M` exec (projected above the EIP-7825 cap at `k = 3, 4`) | `10.76M` direct exec / `10.88M` ERC-8569 exec / `14.08M` worst-case ERC-8569 tx (`129.82` bits) | `198,760` |
+
+SLH-DSA Single-Statement L2 uses repeated inactive witnesses. LeanSPHINCS-160 uses one
+active approval and repeated inactive witnesses. Falcon-512 uses one Round-3 KAT
+approval with inactive padding. The Calendar-SHRINCS fixture uses two distinct signers,
+one per mode. The leanXMSS fixture uses 16 distinct keys.
 
 ## Proof and transaction size
 
@@ -80,7 +84,7 @@ The [gas profile](contracts/test/QuorumGasProfile.t.sol) and [controller tests](
 
 On the current tree, `QuorumGasProfile.t.sol` and `QuorumFullE2E.t.sol` measure `3,090,127` verification gas (`−20,622` gas from the deferred-MOD Horner optimization) and `3,204,345` controller execution gas (`+319` gas from the `TargetHasNoCode()` check), giving `4,880,021` fixture / `4,895,553` worst-case transaction gas.
 
-The worst case for this fixture uses **29.3%** of the EIP-7825 gas cap. Holding the fixture cost fixed, the [comparison with raw SLH-DSA](docs/security-council-profiles.md#modeled-transactions) first favors the blinded proof at **`t* = 5`** for gas and **`t* = 14`** for calldata.
+The historical `4,915,856`-gas worst case uses **29.3%** of the EIP-7825 cap. Holding that baseline fixed, the blinded proof first saves gas at **`t* = 5`** and calldata at **`t* = 14`**. [Comparison with raw SLH-DSA](docs/security-council-profiles.md#modeled-transactions)
 
 Masking changes the roots and Fiat–Shamir draws. Multiproof length varies with shared siblings, including between proofs of the same approvals.
 
