@@ -43,8 +43,12 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
   transactions, `gasUsed` is still what the chain charged, but those derived figures no longer
   apply. Check first.
 - **Public mempool `128 KiB` ceiling.** Geth's default transaction pool rejects signed Type-2
-  transactions above `128 KiB` (`131,072` B). `run_v1_testnet_campaign.py` enforces the same limit
-  (`len(calldata) < 131,072` B and signed Type-2 RLP `<= 131,072` B).
+  transactions above `128 KiB` (`131,072` B). By default, `run_v1_testnet_campaign.py` enforces
+  signed Type-2 RLP `<= 131,072` B (which implies `len(calldata) < 131,072` B). Pass
+  `--scope direct-only` to run only the direct regimes while recording oversized STARK/Merge Tree
+  fixtures in `excluded_over_128kib`, or pass `--allow-over-128kib-builder` to permit oversized
+  STARK/Merge Tree transactions (tagged `L2_SEQUENCER_OR_PRIVATE_BUILDER_ONLY`; direct regimes
+  remain capped at `131,072` B).
   - *Fits the `128 KiB` size limit:* the `Fp3` SLH-DSA proof
     (`controller-execute.bin`, `103,993` B payload) and the `Fp4Compact128` C16 proof
     (`fp4-compact128-c16-test.bin`, `125,985` B payload, `126,148` B direct ABI call; modeled
@@ -52,7 +56,12 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
     [wire-pack-l2-compact128.md](wire-pack-l2-compact128.md)). The checked-in `Fp4Compact128`
     vector is a repeated-witness test fixture, and its C64/C128 bounds are analytical. The
     [measured Safe 1.5.0 execution](../examples/fp4-erc8569/README.md#measured-gas-and-wire-sizes)
-    still exceeds the Osaka transaction gas cap.
+    still exceeds the Osaka transaction gas cap. `Fp4Compact128 V2` has two checked-in
+    fixtures, [`fp4-compact128-v2-c64-test.bin`](../vectors/quorum/fp4-compact128-v2-c64-test.bin)
+    (`120,833 B`) and [`fp4-compact128-v2-c128-test.bin`](../vectors/quorum/fp4-compact128-v2-c128-test.bin)
+    (`120,473 B`), with a `123,033 B` analytical execute wire bound for both capacities. Use the
+    Osaka replay harness ([`quorum/scripts/replay_compact128_v2.py`](../scripts/replay_compact128_v2.py))
+    to check signed transaction size and gas on local Anvil.
   - *Exceeds `128 KiB` (requires an L2 sequencer, private builder, or custom node with raised
     limits):* the checked-in `v0.9.0` single-L2 vectors (C16, plus SLH-DSA C64 and C128) and the
     Merge Tree C16 vector before ABI framing and RLP overhead:
@@ -63,17 +72,27 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
     `merge-compact-c16-k320.bin` (`217,649` B). See
     [single-statement-l2.md](single-statement-l2.md) and [merge-tree-l2.md](merge-tree-l2.md).
     Verify the target L2 sequencer or private builder's current transaction size cap before
-    submitting them. Because `run_v1_testnet_campaign.py` rejects payloads at or above `131,072` B,
-    oversized proofs cannot be sent through that runner and require a separate submission path
-    (such as a Forge script targeting a willing sequencer or private builder).
+    submitting them. By default, `run_v1_testnet_campaign.py` rejects transactions whose signed
+    Type-2 RLP exceeds `131,072` B; pass `--allow-over-128kib-builder` to submit oversized STARK
+    or Merge Tree transactions to a willing sequencer or private builder (or use `--scope direct-only`
+    to exclude them from a public-mempool campaign).
 - **L2 choice.** Base Sepolia and OP Sepolia return `l1Fee`. Arbitrum Sepolia returns
   `gasUsedForL1` instead, and its sequencer has its own transaction size limit that can be below
   128 KiB. Check the current limit before choosing it for STARK rows.
+- **Wallet funding.** Before broadcasting, use
+  [`scripts/check_v1_testnet_funding.py`](../../scripts/check_v1_testnet_funding.py) to compare the
+  wallet balance with the estimated budget for the selected scope on each chain. For Sepolia, run
+  `python3 -B scripts/check_v1_testnet_funding.py --address "$PUBLIC_ADDRESS" --chain 11155111 --rpc-env 11155111=SEPOLIA_RPC_URL`.
+  The checker defaults to `direct-only`. See the [funding guide](../../docs/v1-testnet-deployment-guide.md#check-testnet-funding)
+  for deployment and STARK scopes, offline inputs, and exit codes.
 - **RPC URL and secret hygiene.** `run_v1_testnet_campaign.py` refuses raw URLs (`://`) and
   64-hex secrets on the command line. Pass environment variable names via `--rpc-env` and
-  `--key-env`. Accepted RPC URLs must use HTTP(S) without embedded credentials, contain no hex
-  host label of 16 or more characters, and use one of the allowed paths: `""`, `"/"`, `"/rpc"`,
-  `"/sepolia"`, `"/eth_sepolia"`, or `"/ethereum/sepolia"`.
+  `--key-env`. Default HTTP(S) endpoints must omit userinfo and queries and avoid hex host labels
+  of 16 or more characters and `sk-` key-like labels. The allowed paths are `""`, `"/"`, `"/rpc"`,
+  `"/sepolia"`, `"/eth_sepolia"`, and `"/ethereum/sepolia"`.
+  `--allow-keyed-rpc` also permits keyed paths, queries and credentials over HTTPS on port 443
+  (implicit or explicit) for `g.alchemy.com`, `infura.io`, `quiknode.pro`, `rpc.ankr.com`, and
+  their subdomains. Backslashes and fragments are rejected in both modes.
 - **State history.** `collect` reads code and replays calls at each transaction's block. Many public
   RPC nodes keep only recent state, so use an archive endpoint or collect soon after sending.
 - **Shell limits.** Large STARK commands pass more than 131,072 bytes as a single argument (for
@@ -128,9 +147,11 @@ matrix against deployed contracts. Repeat `--manifest` to supply either native d
 with `codeHash`). Each `*.json` file in `--fixtures` describes one call with `scheme`, `regime`,
 `contract_name`, `calldata_hex`, `fixture_mode`, `distinctKeys`, `successCheck`, and `exec_gas`
 (plus optional `refund_gas`, `chainId`, and `signers >= 256` for merge rows). Every selected chain
-must provide fixtures covering all 6 schemes × all 7 regimes (`42` slots per chain) within the
-`128 KiB` signed RLP ceiling (see section 2 for which checked-in STARK vectors exceed that limit
-and therefore cannot be broadcast by this runner).
+must provide fixtures covering all supported scheme/regime slots (`34` slots per chain under
+`--scope all` — all 7 regimes for `slh-dsa-sha2-128s` and `falcon-512`, and 5 regimes omitting
+`stark_n64`/`stark_n128` for the other four schemes — or `12` direct slots per chain under
+`--scope direct-only`) within the `128 KiB` signed RLP ceiling unless `--allow-over-128kib-builder`
+is passed for STARK/Merge Tree rows (see section 2).
 
 Run `plan`, `preflight --dry-run`, and `execute --dry-run` first. Dry runs use placeholder
 signatures, default to `dry-run-campaign.jsonl` and `dry-run-receipts.json`, and label every
@@ -193,6 +214,13 @@ independent local build runtime pins (`--local-build-manifest`). Both manifests 
 32 roles. All paths must be inside the current working directory, and `--out-json` / `--out-md`
 must be new files.
 
+Generate the `--local-build-manifest` for each chain with
+[`scripts/generate_v1_local_pins.py`](../../scripts/generate_v1_local_pins.py). Use `plan-replay --format sh`
+with the deployment plan, the live deployer's public address and starting nonce, and the live
+Calendar-SHRINCS domain hash if the plan includes that scheme. Run the generated commands on fresh,
+unforked Anvil with the plan's chain ID. Use `collect-local` with the same plan, address and nonce to
+write the pin manifest. See the [deployment guide commands](../../docs/v1-testnet-deployment-guide.md#4-generate-local-build-pins---local-build-manifest).
+
 ```sh
 # Offline preview without live receipts (always watermarked LOCAL PREVIEW — NOT FOR PUBLICATION)
 python3 -B scripts/verify_v1_publication_bundle.py \
@@ -214,7 +242,9 @@ python3 -B scripts/verify_v1_publication_bundle.py \
 ```
 
 `--mode publish` fails closed if any required live receipt or runtime pin is missing, if a
-receipt's signed transaction exceeds `128 KiB`, if gas parity drifts beyond `--gas-tolerance`
+receipt's signed transaction exceeds `128 KiB` (unless `--allow-over-128kib-builder` is passed
+for STARK/Merge Tree receipts, while direct receipts remain capped; pass `--scope direct-only` to
+verify direct-only bundles), if gas parity drifts beyond `--gas-tolerance`
 (absolute gas units, inclusive, excluding recorded `gasUsedForL1` on Arbitrum), or if the scanned
 JSON evidence contains `--repeat`, `--skip-l2`, `--synthetic`, non-builtin `--checkpoint-dir`,
 `repeated_witness`, or `distinctKeys: false` markers.

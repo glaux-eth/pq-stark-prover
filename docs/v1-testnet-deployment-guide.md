@@ -185,12 +185,12 @@ python3 scripts/deploy_v1_testnet_verifiers.py estimate-budget \
   --gas-price-gwei 2.5
 ```
 
-Example JSON output structure:
+Example JSON output with the contract list abbreviated:
 
 ```json
 {
   "chain_id": 11155111,
-  "complete": false,
+  "complete": true,
   "estimated_gas": 9650000,
   "estimated_eth": "0.024125000000000000",
   "gas_price_wei": 2500000000,
