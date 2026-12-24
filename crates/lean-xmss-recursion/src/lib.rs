@@ -23,6 +23,9 @@ mod witness;
 use pq_field::Fp;
 use pq_hash::keccak256;
 
+/// Scheme identifier assigned to leanXMSS (Poseidon2) in the v0.9.0 scheme matrix.
+pub const SCHEME_ID: u8 = 0x06;
+
 /// Domain tag hashed with Keccak-256 to derive `PROGRAM_ID`.
 pub const PROGRAM_ID_LABEL: &[u8] = b"glaux.quorum.leanxmss.l2.v1";
 
