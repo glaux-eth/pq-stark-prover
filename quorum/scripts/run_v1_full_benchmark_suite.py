@@ -341,7 +341,10 @@ class Campaign:
         self.probes = check_path(args.probe_dir, root, "--probe-dir", output=True)
         require(self.probes.is_relative_to(root), "--probe-dir must be in this checkout")
         self.receipts = check_path(args.receipts, root, "--receipts") if args.receipts else None
-        self.manifests = [check_path(path, root, "--manifest") for path in args.manifest]
+        raw_manifests = (
+            (args.manifest,) if isinstance(args.manifest, (str, os.PathLike)) else (args.manifest or ())
+        )
+        self.manifests = [check_path(path, root, "--manifest") for path in raw_manifests]
         self.scripts = {key: root / relpath for key, relpath in SCRIPTS.items()}
         self.synthetic = args.repeat or args.synthetic
 
@@ -392,9 +395,10 @@ class Campaign:
             receipts = relative(self.receipts, self.root) if self.receipts else "<receipts>"
             manifests = [relative(path, self.root) for path in self.manifests] or ["<manifest>"]
             options = [arg for path in manifests for arg in ("--manifest", path)]
-            if self.args.scope != "all":
-                options += ["--scope", self.args.scope]
-            if self.args.allow_over_128kib_builder:
+            scope = getattr(self.args, "scope", "all")
+            if scope != "all":
+                options += ["--scope", scope]
+            if getattr(self.args, "allow_over_128kib_builder", False):
                 options.append("--allow-over-128kib-builder")
             steps.append(stage(
                 "verify-receipts",

@@ -14,6 +14,7 @@ import tempfile
 import unittest
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import run_v1_full_benchmark_suite as suite
@@ -947,6 +948,29 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         self.assertIn("quorum/scripts/v1_schema_adapter.py", stderr)
         self.assertEqual(self.events(), [])
         self.assertFalse(self.out.exists())
+
+    def test_campaign_accepts_none_or_single_manifest_argument(self):
+        offline_args = SimpleNamespace(
+            live_testnet=False, receipts=None, manifest=None, offline_only=True,
+            out_dir=self.out, probe_dir=self.root / "quorum/benchmarks/v1",
+            repeat=False, synthetic=False, allow_synthetic=False,
+        )
+        offline = suite.Campaign(offline_args, self.root)
+        self.assertEqual(offline.manifests, [])
+        self.assertFalse(offline.live)
+
+        self.receipts()
+        single_args = SimpleNamespace(
+            live_testnet=True, receipts=Path("saved.json"), manifest=Path("deployments.json"),
+            offline_only=False, out_dir=self.out, probe_dir=self.root / "quorum/benchmarks/v1",
+            repeat=False, synthetic=False, allow_synthetic=False, require_complete=False,
+            eth_usd=None, runs=1,
+        )
+        live = suite.Campaign(single_args, self.root)
+        self.assertEqual(live.manifests, [(self.root / "deployments.json").resolve()])
+        verify_step = live.plan({"ok": True, "checks": {}, "missing": []})["steps"][0]
+        self.assertEqual(verify_step["name"], "verify-receipts")
+        self.assertIn("--manifest", verify_step["command"])
 
 
 if __name__ == "__main__":
