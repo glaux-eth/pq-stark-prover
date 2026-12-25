@@ -73,6 +73,9 @@ The seven `Fp4Compact128V2` contracts are deployed on Ethereum Sepolia with coor
 Run from the repository root with Python 3 (zero third-party packages):
 
 ```sh
+receipt_check_dir=$(mktemp -d "${TMPDIR:-/tmp}/v1-testnet-receipts.XXXXXX") || exit 1
+receipt_check_dir=$(cd "$receipt_check_dir" && pwd -P) || exit 1
+
 python3 -B quorum/scripts/run_v1_testnet_campaign.py check-receipts \
   --input quorum/reports/v1-testnet/receipts-direct-4chains.json \
   --manifest quorum/reports/v1-testnet/manifests/manifest-11155111.json \
@@ -80,7 +83,7 @@ python3 -B quorum/scripts/run_v1_testnet_campaign.py check-receipts \
   --manifest quorum/reports/v1-testnet/manifests/manifest-11155420.json \
   --manifest quorum/reports/v1-testnet/manifests/manifest-421614.json \
   --scope direct-only \
-  --out /tmp/check-receipts-out.json
+  --out "$receipt_check_dir/check-receipts-out.json"
 
 python3 -B quorum/scripts/verify_v1_testnet_receipts.py \
   --input quorum/reports/v1-testnet/receipts-direct-4chains.json \
@@ -89,8 +92,9 @@ python3 -B quorum/scripts/verify_v1_testnet_receipts.py \
   --manifest quorum/reports/v1-testnet/manifests/manifest-11155420.json \
   --manifest quorum/reports/v1-testnet/manifests/manifest-421614.json \
   --scope direct-only --strict \
-  --out /tmp/verify-receipts-out.json
-diff -u quorum/reports/v1-testnet/verified-receipts-direct-4chains.json /tmp/verify-receipts-out.json
+  --out "$receipt_check_dir/verify-receipts-out.json"
+diff -u quorum/reports/v1-testnet/verified-receipts-direct-4chains.json \
+  "$receipt_check_dir/verify-receipts-out.json"
 
 python3 -B quorum/scripts/v1_testnet_matrix.py validate \
   quorum/reports/v1-testnet/evidence-direct-4chains.json
