@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "chain_id": 11155420,
+  "contracts": [
+    {
+      "role": "slh-dsa-sha2-128s.direct-verifier",
+      "address": "0x8E54Ce06A80620061bf0c54251F5F888b800CAf9",
+      "codehash": "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039",
+      "depends_on": [],
+      "runtime_size_bytes": 2058
+    },
+    {
+      "role": "slh-dsa-sha2-128s.direct-erc8569-adapter",
+      "address": "0xd44279d181Eba2036e426A75dc386768Cd48686f",
+      "codehash": "0xea5518e025de0846555fdf6222fbc6a85d2a08eed17359a0b0fa695bcf558e2e",
+      "depends_on": [
+        "slh-dsa-sha2-128s.direct-verifier"
+      ],
+      "runtime_size_bytes": 3313
+    },
+    {
+      "role": "leansphincs-160.direct-verifier",
+      "address": "0x15D7a836A558CAaf210DB3dB66562Bd80d4B61D1",
+      "codehash": "0x12b26bd2b0a00635023513b0f2cabd403404ab5e955d99f9b0770e4ecd79d816",
+      "depends_on": [],
+      "runtime_size_bytes": 5692
+    },
+    {
+      "role": "leansphincs-160.direct-erc8569-adapter",
+      "address": "0xbb9D82A98c511Df94f421184C39Edc60834FEAcB",
+      "codehash": "0x5cf6c79c3355316a597844a3a8f91c0571dfcdf0194d7839c4473d8d92f568e8",
+      "depends_on": [
+        "leansphincs-160.direct-verifier"
+      ],
+      "runtime_size_bytes": 3421
+    },
+    {
+      "role": "falcon-512.direct-verifier",
+      "address": "0x3d636DC4C4b142117559b0a30bc4889c63339612",
+      "codehash": "0x17f134c9369d32b7acbc159da560dc8aef6f35ba2d7223bb56a3b8bc00e8a4b3",
+      "depends_on": [],
+      "runtime_size_bytes": 9419
+    },
+    {
+      "role": "falcon-512.direct-erc8569-adapter",
+      "address": "0x0Bd9C3EBdd5383cd1D3Ef33332027385E8640e61",
+      "codehash": "0x1ef93037482d22b4e6cf01819421b69f0147b8b89a11d9fd76b88be7b4da7a3b",
+      "depends_on": [
+        "falcon-512.direct-verifier"
+      ],
+      "runtime_size_bytes": 3546
+    },
+    {
+      "role": "ml-dsa-65.direct-verifier",
+      "address": "0xE09442CA480FD75E569a1d09A6cB3dEB3b5CAd7a",
+      "codehash": "0xf463dfdc815997ace22b559e6b94b39e00663aa2b6044078dcf9a931a9a75f97",
+      "depends_on": [],
+      "runtime_size_bytes": 12860
+    },
+    {
+      "role": "ml-dsa-65.direct-erc8569-adapter",
+      "address": "0xFde5C429D95128297eb4E0E18dFDF30B32ce6b85",
+      "codehash": "0xb2b7e15a0fe7bbde4beb5e546931fba9e6250f89240064dcb15e42b1f83d6c68",
+      "depends_on": [
+        "ml-dsa-65.direct-verifier"
+      ],
+      "runtime_size_bytes": 3598
+    },
+    {
+      "role": "calendar-shrincs.direct-verifier",
+      "address": "0xAc2811507D054bDE7aB334Bf8943390178679Bb0",
+      "codehash": "0x7e48177928a4cdfda562ff87c21ea210dd72983ee31316f38d360882625babf4",
+      "depends_on": [],
+      "runtime_size_bytes": 4168
+    },
+    {
+      "role": "calendar-shrincs.direct-erc8569-adapter",
+      "address": "0xC813F7C8Be50496a912Ab5bB770f40e3f17D70fe",
+      "codehash": "0xa75a0474c92df9f5f935ce87452b3b89a491599e9babb297aa1481aa3539c571",
+      "depends_on": [
+        "calendar-shrincs.direct-verifier"
+      ],
+      "runtime_size_bytes": 3955
+    },
+    {
+      "role": "lean-xmss-poseidon2.direct-verifier",
+      "address": "0x83Ad944602b189eD64c546c5247bb3e45C94F5c1",
+      "codehash": "0x06f5110218c6b9bebf27bc332e10fe951ef316e4510d312fd6c7e1f56133beee",
+      "depends_on": [],
+      "runtime_size_bytes": 5358
+    },
+    {
+      "role": "lean-xmss-poseidon2.direct-erc8569-adapter",
+      "address": "0x03Abd3098AE9654E9fe8cE8b9fC9a2761705c66B",
+      "codehash": "0x7bc844869c852d2e10afe65b67836d73bec7084bdb9d9ac5faf1edfc98cf012d",
+      "depends_on": [
+        "lean-xmss-poseidon2.direct-verifier"
+      ],
+      "runtime_size_bytes": 3470
+    }
+  ]
+}

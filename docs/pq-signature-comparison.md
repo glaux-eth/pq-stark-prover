@@ -78,6 +78,20 @@ LeanSPHINCS-160, ML-DSA-65 and Calendar-SHRINCS each have equal direct and adapt
 
 > **Merge Tree L2 (`v0.8.0` benchmark, `v0.9.0` hardening).** The verifier (`14,784 B` plus `15,794 B` evaluator) aggregates externally authenticated records at capacities `C16` through `C16384`. The Compact C16 K320 fixture uses `8,575,953` execution gas and `12,010,089` direct EIP-7623 tx gas (`+4,767,127` Osaka headroom, `217,649 B` wire). Dividing that total by `16,384` and rounding up gives a modeled `734 gas/record` at `C16384` (`132.36` classical Johnson bits in the scaling model). Compact measurements cover C16 only. The `v0.9.0` hardening rejects Smoke keys at construction and checks canonical Goldilocks limbs on child keys. CI checks the six deployment key files. [Merge Tree benchmark](../quorum/docs/merge-tree-l2.md)
 
+### Live 4-Chain Sepolia & Ethereum Sepolia `Fp4Compact128V2` Receipts
+
+All six direct ERC-8569 suites (`48` contracts and `48` `distinct_keys` `direct_1sig` / `direct_2sig` transactions across Ethereum Sepolia, Base Sepolia, OP Sepolia, and Arbitrum Sepolia) and the seven-contract `Fp4Compact128V2` verifier (`2` transactions, `C64` and `C128`, on Ethereum Sepolia) are deployed and verified on live testnets. [Live testnet receipt bundle](../quorum/reports/v1-testnet/README.md)
+
+- **Ethereum Sepolia post-Osaka calldata repricing (direct `48/48` receipts):**
+  - `leanSPHINCS-160` (calldata-floor-bound) used `478,104` gas for `1-sig` (`+56.46%` vs Base/OP Sepolia `305,580`; `+98.64%` vs Arbitrum Sepolia `240,693`) and `928,664` gas for `2-sig` (`+58.78%` vs Base/OP `584,870`; `+104.79%` vs Arbitrum `453,479`).
+  - `Calendar-SHRINCS` (experimental, stateful fast path `0x01`) used `191,384` gas for `1-sig` (`+11.22%` vs Base/OP/Arbitrum `172,076`) and `353,176` gas for `2-sig` (`+11.91%` vs `315,580`).
+  - Execution-bound direct schemes (`SLH-DSA-SHA2-128s`, `Falcon-512`, `ML-DSA-65`, `leanXMSS`) used exactly `-5,600` gas on Ethereum Sepolia relative to Base, OP, and Arbitrum Sepolia.
+  - On Ethereum Sepolia L1, the resulting `SLH-DSA / leanSPHINCS-160` gas ratio narrowed to `2.11×` (`1-sig`: `1,007,425 / 478,104`) and `2.07×` (`2-sig`: `1,920,770 / 928,664`), down from `3.32×` / `3.29×` on Base and OP Sepolia.
+- **Live Ethereum Sepolia `Fp4Compact128V2` (`0x0D47334133DE60F0a2357d284E968c446b07e3C1`, under `128 KiB`):**
+  - `C64` (block `12408113`): `121,113 B` signed RLP, **`16,232,380` gas** (`544,836` under Osaka's `16,777,216` cap, `~253,631` `gasUsed` per capacity slot, `-3,600` vs the local Osaka model `16,235,980`).
+  - `C128` (block `12408114`): `120,729 B` signed RLP, **`16,381,483` gas** (`395,733` under Osaka's cap, `~127,980` `gasUsed` per capacity slot, `-3,600` vs the local Osaka model `16,385,083`).
+  - Both `Fp4Compact128V2` proofs are threshold-`1` test fixtures with production keys and geometry and repeated inactive groups, whereas all 48 direct receipts use real `distinct_keys` signatures. The per-capacity-slot figures divide live `gasUsed` by the capacity. That model puts `C128` `7.87×` below the live Ethereum Sepolia direct SLH-DSA `1-sig` receipt (`1,007,425 / ~127,980`). It does not measure 64 or 128 distinct signers.
+
 ## 4. Goldilocks L0 STARK Trace Geometry (All 6 Implemented & Measured)
 
 Witness words count `rows × (main + 3 × auxiliary)` (cubic extension `Fp3` limbs per auxiliary column, excluding preprocessed fixed columns). Dense constraint slots count `rows × constraints`. Both are base-domain proxies that omit FRI blowup, constraint degree, commitment hashing, grinding, and recursive overhead.

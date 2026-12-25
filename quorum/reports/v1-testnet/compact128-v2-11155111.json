@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "kind": "glaux-v1-compact128-v2-verification",
+  "chain_id": 11155111,
+  "network": "Ethereum Sepolia",
+  "program_id": "0x4e224c6f566120062a886c358ee4166f71d3f688bbbbd9ba240678079efc86fd",
+  "selector": "0x2722faee",
+  "verifier": {
+    "role": "compact128-v2.verifier",
+    "address": "0x0D47334133DE60F0a2357d284E968c446b07e3C1",
+    "codehash": "0xa8645f28632e76d57720ecde14fb89b0cd8655cf314a16e0cc8b72a902905385",
+    "depends_on": [
+      "compact128-v2.transcript",
+      "compact128-v2.wrap-binding",
+      "compact128-v2.wrap-air",
+      "compact128-v2.rec-air",
+      "compact128-v2.fold-eval",
+      "compact128-v2.window-eval"
+    ],
+    "runtime_size_bytes": 6606
+  },
+  "helpers": [
+    {
+      "role": "compact128-v2.transcript",
+      "address": "0x712f90AB527B11E098a5BAc0E17Bb3FE8bF2f478",
+      "codehash": "0x634fb0d6cdb1a1b1823f69ef9c52ffe0cb9ab023a0c8fc3acb779f5140a943cd",
+      "depends_on": [],
+      "runtime_size_bytes": 19874
+    },
+    {
+      "role": "compact128-v2.wrap-binding",
+      "address": "0xb73dfA51E2307C4B8A7A1F358467116CA36a4E8f",
+      "codehash": "0xde0244f09769679a8922a7d6b738e8c6bded4c33e018756966ddcce860416f03",
+      "depends_on": [],
+      "runtime_size_bytes": 10396
+    },
+    {
+      "role": "compact128-v2.wrap-air",
+      "address": "0xAE0fde6bb4504BbEe5F048A2Ef0Fe98F4e03A690",
+      "codehash": "0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06",
+      "depends_on": [],
+      "runtime_size_bytes": 9830
+    },
+    {
+      "role": "compact128-v2.rec-air",
+      "address": "0x273c1BBf7c927ebA308304864CfCFAB7F64F8A3B",
+      "codehash": "0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e",
+      "depends_on": [],
+      "runtime_size_bytes": 15108
+    },
+    {
+      "role": "compact128-v2.fold-eval",
+      "address": "0x4ca70b44515949586552B85Cdf39E3370E75aC24",
+      "codehash": "0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911",
+      "depends_on": [],
+      "runtime_size_bytes": 4786
+    },
+    {
+      "role": "compact128-v2.window-eval",
+      "address": "0x086CD75aF1d0D1C24Df05Af0CFa4881AbD4ceb76",
+      "codehash": "0xa732fb37239cbc429478d7a834bfe2bf0b246cac9274c82a98a04b9291621ec1",
+      "depends_on": [],
+      "runtime_size_bytes": 23305
+    }
+  ],
+  "verifications": {
+    "c64": {
+      "txHash": "0x795f58ebe71a4f187be738521f5609add7bd7f5c13e5d2f7fb92c5427b95112b",
+      "blockNumber": 12408113,
+      "status": 1,
+      "gasUsed": 16232380,
+      "gasLimit": 16777216,
+      "estimatedGas": 16362376,
+      "effectiveGasPriceWei": 6149932,
+      "rlpBytes": 121113,
+      "exceeds128KiB": false,
+      "calldataBytes": 120996,
+      "zeroBytes": 883,
+      "nonzeroBytes": 120113,
+      "calldataTokens": 481335,
+      "eip7623FloorGas": 4834350,
+      "proofBytes": 120833,
+      "proofKeccak256": "0x80562a21d09d8eebc76e68a5432ec4f4d62e7fa39a5bdb2295092d3c607cfaa6",
+      "statementHash": "0x4fe26e40dcfedb9b8057ccd31300369b283382ad262f5d7e04de92c44ad286fc",
+      "policyWord": "0x100074000000000000000010000000000000001000000000000000000000000",
+      "cap": 64,
+      "epoch": 1,
+      "ethCallValid": true,
+      "ethCallFlipped": false,
+      "postTxEthCallValid": true,
+      "skipped": false
+    },
+    "c128": {
+      "txHash": "0x256c30b5cab952704080aa3a5f58f2c9821e928c2f0df987d5769f61ffa09182",
+      "blockNumber": 12408114,
+      "status": 1,
+      "gasUsed": 16381483,
+      "gasLimit": 16777216,
+      "estimatedGas": 16512662,
+      "effectiveGasPriceWei": 6568896,
+      "rlpBytes": 120729,
+      "exceeds128KiB": false,
+      "calldataBytes": 120612,
+      "zeroBytes": 922,
+      "nonzeroBytes": 119690,
+      "calldataTokens": 479682,
+      "eip7623FloorGas": 4817820,
+      "proofBytes": 120473,
+      "proofKeccak256": "0x0a80561bbc0397d0e4e1ddf1efff0f51d9ac9717e25c4ab28c297d109214c15d",
+      "statementHash": "0x5350cfe43907b024d26ccfa9a69ca38ec197053117d2a2f6d59fc5a5cee152fc",
+      "policyWord": "0x100078000000000000000010000000000000001000000000000000000000000",
+      "cap": 128,
+      "epoch": 1,
+      "ethCallValid": true,
+      "ethCallFlipped": false,
+      "postTxEthCallValid": true,
+      "skipped": false
+    }
+  }
+}
