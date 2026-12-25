@@ -8,7 +8,7 @@
 This directory packages **55 deployed, codehash-verified contracts** and **50 confirmed verification transactions** collected on live Sepolia testnets:
 
 - **48 direct verification contracts** (6 verifiers + 6 draft ERC-8569 `IQuorumVerifier` adapters per network) and **48 confirmed `direct_1sig` / `direct_2sig` transactions** across Ethereum Sepolia (`11155111`), Base Sepolia (`84532`), OP Sepolia (`11155420`), and Arbitrum Sepolia (`421614`). Every direct receipt uses real `distinct_keys` signatures.
-- **7 `Fp4Compact128V2` STARK verifier contracts** (6 helper evaluators + 1 coordinator) and **2 confirmed verification transactions** (`C64` and `C128`, each under Geth's `128 KiB` public-mempool ceiling and Osaka's `16,777,216` gas limit) on Ethereum Sepolia (`11155111`).
+- **7 `Fp4Compact128V2` STARK verifier contracts** (6 helper evaluators + 1 coordinator) and **2 confirmed verification transactions** (`C64` and `C128`, each under Geth's `128 KiB` public-mempool ceiling and Osaka's `16,777,216` gas limit) on Ethereum Sepolia (`11155111`). Both proofs are threshold-`1` test fixtures with repeated inactive groups, not `distinct_keys` evidence.
 
 ## Bundle Contents
 
@@ -57,12 +57,16 @@ Full transaction hashes, L2 `l1Fee` / `l1GasUsed` fields, and explorer links are
 
 The seven `Fp4Compact128V2` contracts are deployed on Ethereum Sepolia with coordinator [`0x0D47334133DE60F0a2357d284E968c446b07e3C1`](https://sepolia.etherscan.io/address/0x0D47334133DE60F0a2357d284E968c446b07e3C1) (`6,606 B` runtime, codehash `0xa8645f28632e76d57720ecde14fb89b0cd8655cf314a16e0cc8b72a902905385`). Both `C64` and `C128` proofs were accepted through standard public RPC mempools under `128 KiB` (`131,072 B`) and verified on-chain via `verifyQuorumProof(bytes32,uint256,bytes)` (`0x2722faee`) below Osaka's `16,777,216` gas limit.
 
-| Capacity | Block | Signed RLP (B) | Proof Wire (B) | Live `gasUsed` | Headroom under `16,777,216` | Gas / Signer | Delta vs Local Osaka Model | Transaction |
+| Capacity | Block | Signed RLP (B) | Proof Wire (B) | Live `gasUsed` | Headroom under `16,777,216` | `gasUsed` / Capacity (modeled) | Delta vs Local Osaka Model | Transaction |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | `C64` | `12408113` | `121,113` (`< 128 KiB`) | `120,833` | **`16,232,380`** | `544,836` | `~253,631` | `-3,600` (`16,235,980` local) | [`0x795f58eb…`](https://sepolia.etherscan.io/tx/0x795f58ebe71a4f187be738521f5609add7bd7f5c13e5d2f7fb92c5427b95112b) |
-| `C128` | `12408114` | `120,729` (`< 128 KiB`) | `120,473` | **`16,381,483`** | `395,733` | **`~127,980`** (`7.87x` under direct SLH-DSA) | `-3,600` (`16,385,083` local) | [`0x256c30b5…`](https://sepolia.etherscan.io/tx/0x256c30b5cab952704080aa3a5f58f2c9821e928c2f0df987d5769f61ffa09182) |
+| `C128` | `12408114` | `120,729` (`< 128 KiB`) | `120,473` | **`16,381,483`** | `395,733` | `~127,980` | `-3,600` (`16,385,083` local) | [`0x256c30b5…`](https://sepolia.etherscan.io/tx/0x256c30b5cab952704080aa3a5f58f2c9821e928c2f0df987d5769f61ffa09182) |
 
-> **Witness-fixture boundary:** Both `C64` and `C128` proofs use production keys and geometry with repeated inactive groups (as documented in [`QuorumCompact128V2Verifier.t.sol`](../../contracts/test/QuorumCompact128V2Verifier.t.sol)), whereas all 48 direct receipts use real `distinct_keys` signatures. Both `C64` and `C128` also passed pre-broadcast and post-transaction `eth_call` checks (`true` on valid input, `false` on a single flipped proof byte).
+> **Witness-fixture boundary:** Both `C64` and `C128` proofs are the committed test fixtures: production keys and geometry, a threshold-`1` policy word, and repeated inactive groups (as documented in [`QuorumCompact128V2Verifier.t.sol`](../../contracts/test/QuorumCompact128V2Verifier.t.sol)), whereas all 48 direct receipts use real `distinct_keys` signatures. These two receipts measure verifier gas and signed size at each capacity. They do not show 64 or 128 distinct signers.
+>
+> **`gasUsed` / capacity is a model.** The column divides the live `gasUsed` by the capacity. At `C128` the result is `7.87x` below the live Ethereum Sepolia direct SLH-DSA `1-sig` receipt (`1,007,425 / ~127,980`). It is not a `distinct_keys` per-signer measurement.
+>
+> Both proofs also returned `true` in pre-broadcast and post-transaction `eth_call` replays, and `false` when a single proof byte was flipped.
 
 ## Offline Verification
 
@@ -92,9 +96,9 @@ python3 -B quorum/scripts/v1_testnet_matrix.py validate \
   quorum/reports/v1-testnet/evidence-direct-4chains.json
 ```
 
-## On-Chain Check in 10 Seconds
+## On-Chain Spot Check
 
-Check receipts, deployed code size, and `eth_call` return values directly against public Sepolia RPCs (no API keys required):
+Check receipts, deployed code size, and `eth_call` return values directly against public Sepolia RPCs (no API keys required). `cast receipt` takes one field per call. The `cast call` replay passes the `120,612 B` `C128` calldata as one argument of about 241,000 hex characters: macOS accepts it, while Linux limits a single argument to 131,072 bytes and rejects the command (see the runbook's [shell limits](../../docs/v1-testnet-runbook.md#2-before-you-send-anything)).
 
 ```sh
 ETH_RPC=https://ethereum-sepolia-rpc.publicnode.com
@@ -107,9 +111,13 @@ COMPACT_V2=0x0D47334133DE60F0a2357d284E968c446b07e3C1
 TX_C64=0x795f58ebe71a4f187be738521f5609add7bd7f5c13e5d2f7fb92c5427b95112b
 TX_C128=0x256c30b5cab952704080aa3a5f58f2c9821e928c2f0df987d5769f61ffa09182
 
-cast codesize "$COMPACT_V2" --rpc-url "$ETH_RPC"                              # 6606
-cast receipt "$TX_C64" status blockNumber gasUsed --rpc-url "$ETH_RPC"        # 1 / 12408113 / 16232380
-cast receipt "$TX_C128" status blockNumber gasUsed --rpc-url "$ETH_RPC"       # 1 / 12408114 / 16381483
+cast codesize "$COMPACT_V2" --rpc-url "$ETH_RPC"             # 6606
+cast receipt "$TX_C64" status --rpc-url "$ETH_RPC"           # 1 (success)
+cast receipt "$TX_C64" blockNumber --rpc-url "$ETH_RPC"      # 12408113
+cast receipt "$TX_C64" gasUsed --rpc-url "$ETH_RPC"          # 16232380
+cast receipt "$TX_C128" status --rpc-url "$ETH_RPC"          # 1 (success)
+cast receipt "$TX_C128" blockNumber --rpc-url "$ETH_RPC"     # 12408114
+cast receipt "$TX_C128" gasUsed --rpc-url "$ETH_RPC"         # 16381483
 cast call "$COMPACT_V2" "$(cast tx "$TX_C128" input --rpc-url "$ETH_RPC")" --rpc-url "$ETH_RPC"  # 0x...01 (true)
 
 # Direct leanSPHINCS-160 1-sig across all 4 chains (shows Ethereum Sepolia repricing)

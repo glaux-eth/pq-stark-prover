@@ -18,7 +18,8 @@ This runbook covers the six-scheme `v0.9.0 -> v1.0.0` testnet pipeline (`slh-dsa
   campaign evidence, receipts, and independent local runtime pins offline before publication.
 
 Published live 4-chain Sepolia direct verification receipts (`48/48` `distinct_keys` transactions)
-and Ethereum Sepolia `Fp4Compact128V2` (`C64`/`C128`, under `128 KiB`) receipts live in
+and Ethereum Sepolia `Fp4Compact128V2` receipts (`C64`/`C128`, under `128 KiB`; repeated-inactive-group
+fixtures, not `distinct_keys` evidence) are in
 [`quorum/reports/v1-testnet/README.md`](../reports/v1-testnet/README.md).
 
 Run every command from the repository root.

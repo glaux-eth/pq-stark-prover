@@ -88,9 +88,9 @@ All six direct ERC-8569 suites (`48` contracts and `48` `distinct_keys` `direct_
   - Execution-bound direct schemes (`SLH-DSA-SHA2-128s`, `Falcon-512`, `ML-DSA-65`, `leanXMSS`) used exactly `-5,600` gas on Ethereum Sepolia relative to Base, OP, and Arbitrum Sepolia.
   - On Ethereum Sepolia L1, the resulting `SLH-DSA / leanSPHINCS-160` gas ratio narrowed to `2.11×` (`1-sig`: `1,007,425 / 478,104`) and `2.07×` (`2-sig`: `1,920,770 / 928,664`), down from `3.32×` / `3.29×` on Base and OP Sepolia.
 - **Live Ethereum Sepolia `Fp4Compact128V2` (`0x0D47334133DE60F0a2357d284E968c446b07e3C1`, under `128 KiB`):**
-  - `C64` (block `12408113`): `121,113 B` signed RLP, **`16,232,380` gas** (`544,836` under Osaka's `16,777,216` cap, `~253,631` gas/signer, `-3,600` vs the local Osaka model `16,235,980`).
-  - `C128` (block `12408114`): `120,729 B` signed RLP, **`16,381,483` gas** (`395,733` under Osaka's cap, **`~127,980` gas/signer**, `7.87×` under direct Ethereum Sepolia SLH-DSA, `-3,600` vs the local Osaka model `16,385,083`).
-  - Both `Fp4Compact128V2` proofs use production keys and geometry with repeated inactive groups, whereas all 48 direct receipts use real `distinct_keys` signatures.
+  - `C64` (block `12408113`): `121,113 B` signed RLP, **`16,232,380` gas** (`544,836` under Osaka's `16,777,216` cap, `~253,631` `gasUsed` per capacity slot, `-3,600` vs the local Osaka model `16,235,980`).
+  - `C128` (block `12408114`): `120,729 B` signed RLP, **`16,381,483` gas** (`395,733` under Osaka's cap, `~127,980` `gasUsed` per capacity slot, `-3,600` vs the local Osaka model `16,385,083`).
+  - Both `Fp4Compact128V2` proofs are threshold-`1` test fixtures with production keys and geometry and repeated inactive groups, whereas all 48 direct receipts use real `distinct_keys` signatures. The per-capacity-slot figures divide live `gasUsed` by the capacity. That model puts `C128` `7.87×` below the live Ethereum Sepolia direct SLH-DSA `1-sig` receipt (`1,007,425 / ~127,980`). It does not measure 64 or 128 distinct signers.
 
 ## 4. Goldilocks L0 STARK Trace Geometry (All 6 Implemented & Measured)
 
