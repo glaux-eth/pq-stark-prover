@@ -112,10 +112,10 @@ TX_C64=0x795f58ebe71a4f187be738521f5609add7bd7f5c13e5d2f7fb92c5427b95112b
 TX_C128=0x256c30b5cab952704080aa3a5f58f2c9821e928c2f0df987d5769f61ffa09182
 
 cast codesize "$COMPACT_V2" --rpc-url "$ETH_RPC"             # 6606
-cast receipt "$TX_C64" status --rpc-url "$ETH_RPC"           # 1 (success)
+cast receipt "$TX_C64" status --rpc-url "$ETH_RPC"           # true
 cast receipt "$TX_C64" blockNumber --rpc-url "$ETH_RPC"      # 12408113
 cast receipt "$TX_C64" gasUsed --rpc-url "$ETH_RPC"          # 16232380
-cast receipt "$TX_C128" status --rpc-url "$ETH_RPC"          # 1 (success)
+cast receipt "$TX_C128" status --rpc-url "$ETH_RPC"          # true
 cast receipt "$TX_C128" blockNumber --rpc-url "$ETH_RPC"     # 12408114
 cast receipt "$TX_C128" gasUsed --rpc-url "$ETH_RPC"         # 16381483
 cast call "$COMPACT_V2" "$(cast tx "$TX_C128" input --rpc-url "$ETH_RPC")" --rpc-url "$ETH_RPC"  # 0x...01 (true)
