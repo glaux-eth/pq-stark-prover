@@ -17,13 +17,17 @@ This runbook covers the six-scheme `v0.9.0 -> v1.0.0` testnet pipeline (`slh-dsa
 - [`verify_v1_publication_bundle.py`](../../scripts/verify_v1_publication_bundle.py) checks saved
   campaign evidence, receipts, and independent local runtime pins offline before publication.
 
+Published live 4-chain Sepolia direct verification receipts (`48/48` `distinct_keys` transactions)
+and Ethereum Sepolia `Fp4Compact128V2` (`C64`/`C128`, under `128 KiB`) receipts live in
+[`quorum/reports/v1-testnet/README.md`](../reports/v1-testnet/README.md).
+
 Run every command from the repository root.
 
 ## 1. What can be measured today
 
 | Scheme | Direct 1 and 2 signatures | STARK aggregated |
 | --- | --- | --- |
-| `slh-dsa-sha2-128s` | Yes (`DirectSlhQuorumErc8569Verifier.sol`, section 3.4) | Yes (`Fp3` N = 2, 16, 64, 128; single-L2 C16/C64/C128). No EVM verifier for merge 256+ |
+| `slh-dsa-sha2-128s` | Yes (`DirectSlhQuorumErc8569Verifier.sol`, section 3.4) | Yes (`Fp3` N = 2, 16, 64, 128; single-L2 C16/C64/C128; `Fp4Compact128V2` C64/C128). Merge Tree L2 verifier has C16–C16384 keys (only C16 Compact proof measured; synthetic records) |
 | `leansphincs-160` | Yes (`DirectLeanSphincsQuorumErc8569Verifier.sol`, section 3.4) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/leansphincs-stark-l2/`) |
 | `falcon-512` | Yes (`quorum/examples/direct-falcon512/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/falcon512-stark-l2/`) |
 | `ml-dsa-65` | Yes (`quorum/examples/direct-mldsa65/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/mldsa65-stark-l2/`) |

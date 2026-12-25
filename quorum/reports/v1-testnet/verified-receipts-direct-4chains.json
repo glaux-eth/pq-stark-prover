@@ -1,0 +1,2731 @@
+{
+  "arbitrum_l2_tx_gas_cap": 32000000,
+  "kind": "glaux-v1-testnet-receipt-summary",
+  "manifest_checked": true,
+  "osaka_tx_gas_cap": 16777216,
+  "receipt_count": 48,
+  "repeated_witness": {
+    "calendar-shrincs": {
+      "direct_1sig": null,
+      "direct_2sig": null,
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "falcon-512": {
+      "direct_1sig": null,
+      "direct_2sig": null,
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "lean-xmss-poseidon2": {
+      "direct_1sig": null,
+      "direct_2sig": null,
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "leansphincs-160": {
+      "direct_1sig": null,
+      "direct_2sig": null,
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "ml-dsa-65": {
+      "direct_1sig": null,
+      "direct_2sig": null,
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "slh-dsa-sha2-128s": {
+      "direct_1sig": null,
+      "direct_2sig": null,
+      "merge_tree": null,
+      "stark_l2": null
+    }
+  },
+  "schema_version": 1,
+  "scheme_aliases": {},
+  "schemes": {
+    "calendar-shrincs": {
+      "direct_1sig": {
+        "calldata_bytes": {
+          "max": 2756,
+          "median": 2756,
+          "min": 2756
+        },
+        "eip7623_floor_gas": {
+          "max": 126830,
+          "median": 126830,
+          "min": 126830
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 2756,
+              "median": 2756,
+              "min": 2756
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 126830,
+              "median": 126830,
+              "min": 126830
+            },
+            "max": 172076,
+            "median": 172076,
+            "min": 172076,
+            "osaka_headroom": 16605140,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 42332,
+              "median": 42332,
+              "min": 42332
+            },
+            "verified_tx_hashes": [
+              "0x098049750e1a1a69a27f79ab81615e4b0de38a27d3e98a02fe842b4ce8f2ce8b"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 2756,
+              "median": 2756,
+              "min": 2756
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 126830,
+              "median": 126830,
+              "min": 126830
+            },
+            "max": 172076,
+            "median": 172076,
+            "min": 172076,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 42332,
+              "median": 42332,
+              "min": 42332
+            },
+            "verified_tx_hashes": [
+              "0x40aec15f5c7b7ddbeaaa1f7cd6f4d8cc9cbe9188da26ff23195429120d8057ba"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 2756,
+              "median": 2756,
+              "min": 2756
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 126830,
+              "median": 126830,
+              "min": 126830
+            },
+            "max": 191384,
+            "median": 191384,
+            "min": 191384,
+            "osaka_headroom": 16585832,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 42332,
+              "median": 42332,
+              "min": 42332
+            },
+            "verified_tx_hashes": [
+              "0x664383a1470668682293d2a9b8ef89ab0fdc3e7255124ea218c9eb6e92905d5c"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 2756,
+              "median": 2756,
+              "min": 2756
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 126830,
+              "median": 126830,
+              "min": 126830
+            },
+            "max": 172076,
+            "median": 172076,
+            "min": 172076,
+            "osaka_headroom": 16605140,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 42332,
+              "median": 42332,
+              "min": 42332
+            },
+            "verified_tx_hashes": [
+              "0xf4782b06153ad631b568b5ecb71b1994cb1447118e1a5834c01d6b3744e1dae7"
+            ]
+          }
+        ],
+        "max": 191384,
+        "median": 172076,
+        "min": 172076,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 42332,
+          "median": 42332,
+          "min": 42332
+        },
+        "verified_tx_hashes": [
+          "0x098049750e1a1a69a27f79ab81615e4b0de38a27d3e98a02fe842b4ce8f2ce8b",
+          "0x40aec15f5c7b7ddbeaaa1f7cd6f4d8cc9cbe9188da26ff23195429120d8057ba",
+          "0x664383a1470668682293d2a9b8ef89ab0fdc3e7255124ea218c9eb6e92905d5c",
+          "0xf4782b06153ad631b568b5ecb71b1994cb1447118e1a5834c01d6b3744e1dae7"
+        ]
+      },
+      "direct_2sig": {
+        "calldata_bytes": {
+          "max": 5284,
+          "median": 5284,
+          "min": 5284
+        },
+        "eip7623_floor_gas": {
+          "max": 226210,
+          "median": 226210,
+          "min": 226210
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 5284,
+              "median": 5284,
+              "min": 5284
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 226210,
+              "median": 226210,
+              "min": 226210
+            },
+            "max": 315580,
+            "median": 315580,
+            "min": 315580,
+            "osaka_headroom": 16461636,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 82084,
+              "median": 82084,
+              "min": 82084
+            },
+            "verified_tx_hashes": [
+              "0x4acc839cbdb5b30aa13112b85778c0292591b8f2ddc3c25bbb48ba9cba9604eb"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5284,
+              "median": 5284,
+              "min": 5284
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 226210,
+              "median": 226210,
+              "min": 226210
+            },
+            "max": 315580,
+            "median": 315580,
+            "min": 315580,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 82084,
+              "median": 82084,
+              "min": 82084
+            },
+            "verified_tx_hashes": [
+              "0x9f4ec7eb9fb08fa1744df3db5966929da71a89cf06287d701fe6f440907ef236"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5284,
+              "median": 5284,
+              "min": 5284
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 226210,
+              "median": 226210,
+              "min": 226210
+            },
+            "max": 353176,
+            "median": 353176,
+            "min": 353176,
+            "osaka_headroom": 16424040,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 82084,
+              "median": 82084,
+              "min": 82084
+            },
+            "verified_tx_hashes": [
+              "0x76e55cfa3f648752cc77f7f3a874651efbd5e9cfcbc7bc6f96ed1ca3fb154693"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5284,
+              "median": 5284,
+              "min": 5284
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 226210,
+              "median": 226210,
+              "min": 226210
+            },
+            "max": 315580,
+            "median": 315580,
+            "min": 315580,
+            "osaka_headroom": 16461636,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 82084,
+              "median": 82084,
+              "min": 82084
+            },
+            "verified_tx_hashes": [
+              "0x02d8334aed8d7f714ca534be14a089e087482d177d05544a44c366feef229e48"
+            ]
+          }
+        ],
+        "max": 353176,
+        "median": 315580,
+        "min": 315580,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 82084,
+          "median": 82084,
+          "min": 82084
+        },
+        "verified_tx_hashes": [
+          "0x02d8334aed8d7f714ca534be14a089e087482d177d05544a44c366feef229e48",
+          "0x4acc839cbdb5b30aa13112b85778c0292591b8f2ddc3c25bbb48ba9cba9604eb",
+          "0x76e55cfa3f648752cc77f7f3a874651efbd5e9cfcbc7bc6f96ed1ca3fb154693",
+          "0x9f4ec7eb9fb08fa1744df3db5966929da71a89cf06287d701fe6f440907ef236"
+        ]
+      },
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "falcon-512": {
+      "direct_1sig": {
+        "calldata_bytes": {
+          "max": 1988,
+          "median": 1988,
+          "min": 1988
+        },
+        "eip7623_floor_gas": {
+          "max": 97160,
+          "median": 97160,
+          "min": 97160
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 1988,
+              "median": 1988,
+              "min": 1988
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 97160,
+              "median": 97160,
+              "min": 97160
+            },
+            "max": 942996,
+            "median": 942996,
+            "min": 942996,
+            "osaka_headroom": 15834220,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 30464,
+              "median": 30464,
+              "min": 30464
+            },
+            "verified_tx_hashes": [
+              "0x864ffafb06b85850f179a1388f8d150a80adaa384786449797187aba5f9f09c4"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 1988,
+              "median": 1988,
+              "min": 1988
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 97160,
+              "median": 97160,
+              "min": 97160
+            },
+            "max": 942996,
+            "median": 942996,
+            "min": 942996,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 30464,
+              "median": 30464,
+              "min": 30464
+            },
+            "verified_tx_hashes": [
+              "0x6e502651627c60ea02e1695c7fbae7c866182ed2a4598472253662aa039f40ba"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 1988,
+              "median": 1988,
+              "min": 1988
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 97160,
+              "median": 97160,
+              "min": 97160
+            },
+            "max": 937396,
+            "median": 937396,
+            "min": 937396,
+            "osaka_headroom": 15839820,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 30464,
+              "median": 30464,
+              "min": 30464
+            },
+            "verified_tx_hashes": [
+              "0x990d65f909f0727303820c2d9fef9d31479e9359ebf8e4b5e603ba5b0876beec"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 1988,
+              "median": 1988,
+              "min": 1988
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 97160,
+              "median": 97160,
+              "min": 97160
+            },
+            "max": 942996,
+            "median": 942996,
+            "min": 942996,
+            "osaka_headroom": 15834220,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 30464,
+              "median": 30464,
+              "min": 30464
+            },
+            "verified_tx_hashes": [
+              "0xa1551359e15e43f4bca0c51b962ec2ace6bf5b0874701d9627d703e68cefc2cd"
+            ]
+          }
+        ],
+        "max": 942996,
+        "median": 942996,
+        "min": 937396,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 30464,
+          "median": 30464,
+          "min": 30464
+        },
+        "verified_tx_hashes": [
+          "0x6e502651627c60ea02e1695c7fbae7c866182ed2a4598472253662aa039f40ba",
+          "0x864ffafb06b85850f179a1388f8d150a80adaa384786449797187aba5f9f09c4",
+          "0x990d65f909f0727303820c2d9fef9d31479e9359ebf8e4b5e603ba5b0876beec",
+          "0xa1551359e15e43f4bca0c51b962ec2ace6bf5b0874701d9627d703e68cefc2cd"
+        ]
+      },
+      "direct_2sig": {
+        "calldata_bytes": {
+          "max": 3780,
+          "median": 3780,
+          "min": 3780
+        },
+        "eip7623_floor_gas": {
+          "max": 168210,
+          "median": 168210,
+          "min": 168210
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 3780,
+              "median": 3780,
+              "min": 3780
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 168210,
+              "median": 168210,
+              "min": 168210
+            },
+            "max": 1763354,
+            "median": 1763354,
+            "min": 1763354,
+            "osaka_headroom": 15013862,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 58884,
+              "median": 58884,
+              "min": 58884
+            },
+            "verified_tx_hashes": [
+              "0x9235edc98cf9712220b05803a81c92a7175837c9ff4ac3d0a2a7b728a7d30268"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 3780,
+              "median": 3780,
+              "min": 3780
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 168210,
+              "median": 168210,
+              "min": 168210
+            },
+            "max": 1763354,
+            "median": 1763354,
+            "min": 1763354,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 58884,
+              "median": 58884,
+              "min": 58884
+            },
+            "verified_tx_hashes": [
+              "0x838181a102402fbb025373ecbec163893bbda407a5ab661da3060b669de9ad39"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 3780,
+              "median": 3780,
+              "min": 3780
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 168210,
+              "median": 168210,
+              "min": 168210
+            },
+            "max": 1757754,
+            "median": 1757754,
+            "min": 1757754,
+            "osaka_headroom": 15019462,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 58884,
+              "median": 58884,
+              "min": 58884
+            },
+            "verified_tx_hashes": [
+              "0x55a7c3410f15c0584b3b0e946fabaacf9d4021f2f8d4d7cd9ba1e92e2c250dc0"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 3780,
+              "median": 3780,
+              "min": 3780
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 168210,
+              "median": 168210,
+              "min": 168210
+            },
+            "max": 1763354,
+            "median": 1763354,
+            "min": 1763354,
+            "osaka_headroom": 15013862,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 58884,
+              "median": 58884,
+              "min": 58884
+            },
+            "verified_tx_hashes": [
+              "0x4ee0b347c914a63db11f4157ba3e5ddc320d45460c735fa1fe3a0b1a7e174d78"
+            ]
+          }
+        ],
+        "max": 1763354,
+        "median": 1763354,
+        "min": 1757754,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 58884,
+          "median": 58884,
+          "min": 58884
+        },
+        "verified_tx_hashes": [
+          "0x4ee0b347c914a63db11f4157ba3e5ddc320d45460c735fa1fe3a0b1a7e174d78",
+          "0x55a7c3410f15c0584b3b0e946fabaacf9d4021f2f8d4d7cd9ba1e92e2c250dc0",
+          "0x838181a102402fbb025373ecbec163893bbda407a5ab661da3060b669de9ad39",
+          "0x9235edc98cf9712220b05803a81c92a7175837c9ff4ac3d0a2a7b728a7d30268"
+        ]
+      },
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "lean-xmss-poseidon2": {
+      "direct_1sig": {
+        "calldata_bytes": {
+          "max": 3012,
+          "median": 3012,
+          "min": 3012
+        },
+        "eip7623_floor_gas": {
+          "max": 138180,
+          "median": 138180,
+          "min": 138180
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 3012,
+              "median": 3012,
+              "min": 3012
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 138180,
+              "median": 138180,
+              "min": 138180
+            },
+            "max": 7553067,
+            "median": 7553067,
+            "min": 7553067,
+            "osaka_headroom": 9224149,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 46872,
+              "median": 46872,
+              "min": 46872
+            },
+            "verified_tx_hashes": [
+              "0x1b0d75ef3474ebf2ee469d552bc4b216ea39a561203e0069127d4ce35939778d"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 3012,
+              "median": 3012,
+              "min": 3012
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 138180,
+              "median": 138180,
+              "min": 138180
+            },
+            "max": 7553067,
+            "median": 7553067,
+            "min": 7553067,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 46872,
+              "median": 46872,
+              "min": 46872
+            },
+            "verified_tx_hashes": [
+              "0xecee1faab1937426a9a88e70bdd2c9e8c33c3be73ffdcfa25d04074bb2ef8c4f"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 3012,
+              "median": 3012,
+              "min": 3012
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 138180,
+              "median": 138180,
+              "min": 138180
+            },
+            "max": 7547467,
+            "median": 7547467,
+            "min": 7547467,
+            "osaka_headroom": 9229749,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 46872,
+              "median": 46872,
+              "min": 46872
+            },
+            "verified_tx_hashes": [
+              "0xfff6dc5e54cb2da73e0efd5937ff6ef440caf51f56c69076ee44f9ff38037081"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 3012,
+              "median": 3012,
+              "min": 3012
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 138180,
+              "median": 138180,
+              "min": 138180
+            },
+            "max": 7553067,
+            "median": 7553067,
+            "min": 7553067,
+            "osaka_headroom": 9224149,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 46872,
+              "median": 46872,
+              "min": 46872
+            },
+            "verified_tx_hashes": [
+              "0x963df3593bdab957596c526326c7f4f4fa498ccaf27c92f857f88ce8a12c8b83"
+            ]
+          }
+        ],
+        "max": 7553067,
+        "median": 7553067,
+        "min": 7547467,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 46872,
+          "median": 46872,
+          "min": 46872
+        },
+        "verified_tx_hashes": [
+          "0x1b0d75ef3474ebf2ee469d552bc4b216ea39a561203e0069127d4ce35939778d",
+          "0x963df3593bdab957596c526326c7f4f4fa498ccaf27c92f857f88ce8a12c8b83",
+          "0xecee1faab1937426a9a88e70bdd2c9e8c33c3be73ffdcfa25d04074bb2ef8c4f",
+          "0xfff6dc5e54cb2da73e0efd5937ff6ef440caf51f56c69076ee44f9ff38037081"
+        ]
+      },
+      "direct_2sig": {
+        "calldata_bytes": {
+          "max": 5828,
+          "median": 5828,
+          "min": 5828
+        },
+        "eip7623_floor_gas": {
+          "max": 249200,
+          "median": 249200,
+          "min": 249200
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 5828,
+              "median": 5828,
+              "min": 5828
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 249200,
+              "median": 249200,
+              "min": 249200
+            },
+            "max": 15078005,
+            "median": 15078005,
+            "min": 15078005,
+            "osaka_headroom": 1699211,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 91280,
+              "median": 91280,
+              "min": 91280
+            },
+            "verified_tx_hashes": [
+              "0x769d6e87e44a17a94071ea87117806ee8da416a5ab4fe1d65e026416016be4e9"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5828,
+              "median": 5828,
+              "min": 5828
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 249200,
+              "median": 249200,
+              "min": 249200
+            },
+            "max": 15078005,
+            "median": 15078005,
+            "min": 15078005,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 91280,
+              "median": 91280,
+              "min": 91280
+            },
+            "verified_tx_hashes": [
+              "0x3cab2302eff700c0a9e257a99fc5688133eee000caf75e23fee993c3b81e2d41"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5828,
+              "median": 5828,
+              "min": 5828
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 249200,
+              "median": 249200,
+              "min": 249200
+            },
+            "max": 15072405,
+            "median": 15072405,
+            "min": 15072405,
+            "osaka_headroom": 1704811,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 91280,
+              "median": 91280,
+              "min": 91280
+            },
+            "verified_tx_hashes": [
+              "0x2631fa5a90a22d70d78b948771b4e9306512896824820b4a472ca11fa041155a"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5828,
+              "median": 5828,
+              "min": 5828
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 249200,
+              "median": 249200,
+              "min": 249200
+            },
+            "max": 15078005,
+            "median": 15078005,
+            "min": 15078005,
+            "osaka_headroom": 1699211,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 91280,
+              "median": 91280,
+              "min": 91280
+            },
+            "verified_tx_hashes": [
+              "0xd6fdddf124faf0a763ad01a157007832f0e589b56ab2fe49fcd7635e552d19b1"
+            ]
+          }
+        ],
+        "max": 15078005,
+        "median": 15078005,
+        "min": 15072405,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 91280,
+          "median": 91280,
+          "min": 91280
+        },
+        "verified_tx_hashes": [
+          "0x2631fa5a90a22d70d78b948771b4e9306512896824820b4a472ca11fa041155a",
+          "0x3cab2302eff700c0a9e257a99fc5688133eee000caf75e23fee993c3b81e2d41",
+          "0x769d6e87e44a17a94071ea87117806ee8da416a5ab4fe1d65e026416016be4e9",
+          "0xd6fdddf124faf0a763ad01a157007832f0e589b56ab2fe49fcd7635e552d19b1"
+        ]
+      },
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "leansphincs-160": {
+      "direct_1sig": {
+        "calldata_bytes": {
+          "max": 7236,
+          "median": 7236,
+          "min": 7236
+        },
+        "eip7623_floor_gas": {
+          "max": 305580,
+          "median": 305580,
+          "min": 305580
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 7236,
+              "median": 7236,
+              "min": 7236
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 305580,
+              "median": 305580,
+              "min": 305580
+            },
+            "max": 305580,
+            "median": 305580,
+            "min": 305580,
+            "osaka_headroom": 16471636,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 113832,
+              "median": 113832,
+              "min": 113832
+            },
+            "verified_tx_hashes": [
+              "0x08a9a47ead4946f90865a534f99f4e736150e31e69e5e093593ac3aa3412f555"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 7236,
+              "median": 7236,
+              "min": 7236
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 305580,
+              "median": 305580,
+              "min": 305580
+            },
+            "max": 240693,
+            "median": 240693,
+            "min": 240693,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 113832,
+              "median": 113832,
+              "min": 113832
+            },
+            "verified_tx_hashes": [
+              "0xd8f94ce41d4709c0db4276c02697e7838f7385c45628dd3edc0854654f94beee"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 7236,
+              "median": 7236,
+              "min": 7236
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 305580,
+              "median": 305580,
+              "min": 305580
+            },
+            "max": 478104,
+            "median": 478104,
+            "min": 478104,
+            "osaka_headroom": 16299112,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 113832,
+              "median": 113832,
+              "min": 113832
+            },
+            "verified_tx_hashes": [
+              "0xb7956c859329bbdcb797f98db2136666a961bbd9b5afa8831c6f9da0c9236083"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 7236,
+              "median": 7236,
+              "min": 7236
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 305580,
+              "median": 305580,
+              "min": 305580
+            },
+            "max": 305580,
+            "median": 305580,
+            "min": 305580,
+            "osaka_headroom": 16471636,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 113832,
+              "median": 113832,
+              "min": 113832
+            },
+            "verified_tx_hashes": [
+              "0x2322e5f6a3ef1cc37f6eee6019792b0a4d1cdfabf8743054a83b1fc89955383f"
+            ]
+          }
+        ],
+        "max": 478104,
+        "median": 305580,
+        "min": 240693,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 113832,
+          "median": 113832,
+          "min": 113832
+        },
+        "verified_tx_hashes": [
+          "0x08a9a47ead4946f90865a534f99f4e736150e31e69e5e093593ac3aa3412f555",
+          "0x2322e5f6a3ef1cc37f6eee6019792b0a4d1cdfabf8743054a83b1fc89955383f",
+          "0xb7956c859329bbdcb797f98db2136666a961bbd9b5afa8831c6f9da0c9236083",
+          "0xd8f94ce41d4709c0db4276c02697e7838f7385c45628dd3edc0854654f94beee"
+        ]
+      },
+      "direct_2sig": {
+        "calldata_bytes": {
+          "max": 14276,
+          "median": 14276,
+          "min": 14276
+        },
+        "eip7623_floor_gas": {
+          "max": 584870,
+          "median": 584870,
+          "min": 584870
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 14276,
+              "median": 14276,
+              "min": 14276
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 584870,
+              "median": 584870,
+              "min": 584870
+            },
+            "max": 584870,
+            "median": 584870,
+            "min": 584870,
+            "osaka_headroom": 16192346,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 225548,
+              "median": 225548,
+              "min": 225548
+            },
+            "verified_tx_hashes": [
+              "0x91700b166bcb7472b063a01c6878ee674a6f2c695bbb66c9a20c4e30e6bf8e43"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 14276,
+              "median": 14276,
+              "min": 14276
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 584870,
+              "median": 584870,
+              "min": 584870
+            },
+            "max": 453479,
+            "median": 453479,
+            "min": 453479,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 225548,
+              "median": 225548,
+              "min": 225548
+            },
+            "verified_tx_hashes": [
+              "0x8d35fdd11c849ac050553be429925d71a7f6a9128a76ba6cb98208e2288e360d"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 14276,
+              "median": 14276,
+              "min": 14276
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 584870,
+              "median": 584870,
+              "min": 584870
+            },
+            "max": 928664,
+            "median": 928664,
+            "min": 928664,
+            "osaka_headroom": 15848552,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 225548,
+              "median": 225548,
+              "min": 225548
+            },
+            "verified_tx_hashes": [
+              "0x4b018180b86df431830f6219baf2295920d64bdc10741ad667a4f7b1671bb832"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 14276,
+              "median": 14276,
+              "min": 14276
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 584870,
+              "median": 584870,
+              "min": 584870
+            },
+            "max": 584870,
+            "median": 584870,
+            "min": 584870,
+            "osaka_headroom": 16192346,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 225548,
+              "median": 225548,
+              "min": 225548
+            },
+            "verified_tx_hashes": [
+              "0x4ae17c603e06e24643201fa5ac386e8fb49fdca4742560135e5f1dbcf67e280b"
+            ]
+          }
+        ],
+        "max": 928664,
+        "median": 584870,
+        "min": 453479,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 225548,
+          "median": 225548,
+          "min": 225548
+        },
+        "verified_tx_hashes": [
+          "0x4ae17c603e06e24643201fa5ac386e8fb49fdca4742560135e5f1dbcf67e280b",
+          "0x4b018180b86df431830f6219baf2295920d64bdc10741ad667a4f7b1671bb832",
+          "0x8d35fdd11c849ac050553be429925d71a7f6a9128a76ba6cb98208e2288e360d",
+          "0x91700b166bcb7472b063a01c6878ee674a6f2c695bbb66c9a20c4e30e6bf8e43"
+        ]
+      },
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "ml-dsa-65": {
+      "direct_1sig": {
+        "calldata_bytes": {
+          "max": 5700,
+          "median": 5700,
+          "min": 5700
+        },
+        "eip7623_floor_gas": {
+          "max": 244650,
+          "median": 244650,
+          "min": 244650
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 5700,
+              "median": 5700,
+              "min": 5700
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 244650,
+              "median": 244650,
+              "min": 244650
+            },
+            "max": 6181349,
+            "median": 6181349,
+            "min": 6181349,
+            "osaka_headroom": 10595867,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 89460,
+              "median": 89460,
+              "min": 89460
+            },
+            "verified_tx_hashes": [
+              "0xea32545ac5bdc05bc2450296d0e66ebe42836ce363201ed1cc429bbec287fec3"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5700,
+              "median": 5700,
+              "min": 5700
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 244650,
+              "median": 244650,
+              "min": 244650
+            },
+            "max": 6181349,
+            "median": 6181349,
+            "min": 6181349,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 89460,
+              "median": 89460,
+              "min": 89460
+            },
+            "verified_tx_hashes": [
+              "0xbd49d00754ca061a44c91766ce762dc7b11db64ec596a417ccd6e39c6db51af4"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5700,
+              "median": 5700,
+              "min": 5700
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 244650,
+              "median": 244650,
+              "min": 244650
+            },
+            "max": 6175749,
+            "median": 6175749,
+            "min": 6175749,
+            "osaka_headroom": 10601467,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 89460,
+              "median": 89460,
+              "min": 89460
+            },
+            "verified_tx_hashes": [
+              "0x7cdd37ec579fed4e73356dd6064281e5bf2cdd3ea7bdfff7be7ef64009622c7a"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 5700,
+              "median": 5700,
+              "min": 5700
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 244650,
+              "median": 244650,
+              "min": 244650
+            },
+            "max": 6181349,
+            "median": 6181349,
+            "min": 6181349,
+            "osaka_headroom": 10595867,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 89460,
+              "median": 89460,
+              "min": 89460
+            },
+            "verified_tx_hashes": [
+              "0x2bf99df75892726adc483619cedb3bb8c95e8cb3a12e23286bb5fb54574c59a8"
+            ]
+          }
+        ],
+        "max": 6181349,
+        "median": 6181349,
+        "min": 6175749,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 89460,
+          "median": 89460,
+          "min": 89460
+        },
+        "verified_tx_hashes": [
+          "0x2bf99df75892726adc483619cedb3bb8c95e8cb3a12e23286bb5fb54574c59a8",
+          "0x7cdd37ec579fed4e73356dd6064281e5bf2cdd3ea7bdfff7be7ef64009622c7a",
+          "0xbd49d00754ca061a44c91766ce762dc7b11db64ec596a417ccd6e39c6db51af4",
+          "0xea32545ac5bdc05bc2450296d0e66ebe42836ce363201ed1cc429bbec287fec3"
+        ]
+      },
+      "direct_2sig": {
+        "calldata_bytes": {
+          "max": 11172,
+          "median": 11172,
+          "min": 11172
+        },
+        "eip7623_floor_gas": {
+          "max": 462120,
+          "median": 462120,
+          "min": 462120
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 11172,
+              "median": 11172,
+              "min": 11172
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 462120,
+              "median": 462120,
+              "min": 462120
+            },
+            "max": 12277943,
+            "median": 12277943,
+            "min": 12277943,
+            "osaka_headroom": 4499273,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 176448,
+              "median": 176448,
+              "min": 176448
+            },
+            "verified_tx_hashes": [
+              "0xaff25f18d15ccacbad7c8f4d6e1befb7e60d9d391d81fd6b2f559e153204cb3b"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 11172,
+              "median": 11172,
+              "min": 11172
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 462120,
+              "median": 462120,
+              "min": 462120
+            },
+            "max": 12277943,
+            "median": 12277943,
+            "min": 12277943,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 176448,
+              "median": 176448,
+              "min": 176448
+            },
+            "verified_tx_hashes": [
+              "0xafbb5bdad1ea3176ac3f7098e34239f6b5cdf63530d7ad4569f07c40630d033d"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 11172,
+              "median": 11172,
+              "min": 11172
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 462120,
+              "median": 462120,
+              "min": 462120
+            },
+            "max": 12272343,
+            "median": 12272343,
+            "min": 12272343,
+            "osaka_headroom": 4504873,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 176448,
+              "median": 176448,
+              "min": 176448
+            },
+            "verified_tx_hashes": [
+              "0x84531498a514eb422b1e446168401479103c19c9527b223625a2ca62cf39ad94"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 11172,
+              "median": 11172,
+              "min": 11172
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 462120,
+              "median": 462120,
+              "min": 462120
+            },
+            "max": 12277943,
+            "median": 12277943,
+            "min": 12277943,
+            "osaka_headroom": 4499273,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 176448,
+              "median": 176448,
+              "min": 176448
+            },
+            "verified_tx_hashes": [
+              "0xde96d70319108ae7937d5d6f7d4c5ee2a6fb83fbd7d9f452e9047eb22a970c86"
+            ]
+          }
+        ],
+        "max": 12277943,
+        "median": 12277943,
+        "min": 12272343,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 176448,
+          "median": 176448,
+          "min": 176448
+        },
+        "verified_tx_hashes": [
+          "0x84531498a514eb422b1e446168401479103c19c9527b223625a2ca62cf39ad94",
+          "0xafbb5bdad1ea3176ac3f7098e34239f6b5cdf63530d7ad4569f07c40630d033d",
+          "0xaff25f18d15ccacbad7c8f4d6e1befb7e60d9d391d81fd6b2f559e153204cb3b",
+          "0xde96d70319108ae7937d5d6f7d4c5ee2a6fb83fbd7d9f452e9047eb22a970c86"
+        ]
+      },
+      "merge_tree": null,
+      "stark_l2": null
+    },
+    "slh-dsa-sha2-128s": {
+      "direct_1sig": {
+        "calldata_bytes": {
+          "max": 8324,
+          "median": 8324,
+          "min": 8324
+        },
+        "eip7623_floor_gas": {
+          "max": 349910,
+          "median": 349910,
+          "min": 349910
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 8324,
+              "median": 8324,
+              "min": 8324
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 349910,
+              "median": 349910,
+              "min": 349910
+            },
+            "max": 1013025,
+            "median": 1013025,
+            "min": 1013025,
+            "osaka_headroom": 15764191,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 131564,
+              "median": 131564,
+              "min": 131564
+            },
+            "verified_tx_hashes": [
+              "0x0996422941f4134fc0b3ac2f9b9a4b022b0bce233e3b4b8070abe7967ec7ffb4"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 8324,
+              "median": 8324,
+              "min": 8324
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 349910,
+              "median": 349910,
+              "min": 349910
+            },
+            "max": 1013025,
+            "median": 1013025,
+            "min": 1013025,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 131564,
+              "median": 131564,
+              "min": 131564
+            },
+            "verified_tx_hashes": [
+              "0xe902a702d51a6e550402b7c447f5fa26c483baefd6a4e3b4a4e0a47d4aa56b1a"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 8324,
+              "median": 8324,
+              "min": 8324
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 349910,
+              "median": 349910,
+              "min": 349910
+            },
+            "max": 1007425,
+            "median": 1007425,
+            "min": 1007425,
+            "osaka_headroom": 15769791,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 131564,
+              "median": 131564,
+              "min": 131564
+            },
+            "verified_tx_hashes": [
+              "0xca27fb19caab3eb4d122531f6e5bba6651989e6118b26fc49bfd2387d977bad6"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 8324,
+              "median": 8324,
+              "min": 8324
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 349910,
+              "median": 349910,
+              "min": 349910
+            },
+            "max": 1013025,
+            "median": 1013025,
+            "min": 1013025,
+            "osaka_headroom": 15764191,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_1sig",
+            "signers": 1,
+            "standard_calldata_gas": {
+              "max": 131564,
+              "median": 131564,
+              "min": 131564
+            },
+            "verified_tx_hashes": [
+              "0x0ecd8a98b9adfd664f459d2f503651157fa37b701b094f9c7014bb42f2339173"
+            ]
+          }
+        ],
+        "max": 1013025,
+        "median": 1013025,
+        "min": 1007425,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 131564,
+          "median": 131564,
+          "min": 131564
+        },
+        "verified_tx_hashes": [
+          "0x0996422941f4134fc0b3ac2f9b9a4b022b0bce233e3b4b8070abe7967ec7ffb4",
+          "0x0ecd8a98b9adfd664f459d2f503651157fa37b701b094f9c7014bb42f2339173",
+          "0xca27fb19caab3eb4d122531f6e5bba6651989e6118b26fc49bfd2387d977bad6",
+          "0xe902a702d51a6e550402b7c447f5fa26c483baefd6a4e3b4a4e0a47d4aa56b1a"
+        ]
+      },
+      "direct_2sig": {
+        "calldata_bytes": {
+          "max": 16452,
+          "median": 16452,
+          "min": 16452
+        },
+        "eip7623_floor_gas": {
+          "max": 673500,
+          "median": 673500,
+          "min": 673500
+        },
+        "groups": [
+          {
+            "calldata_bytes": {
+              "max": 16452,
+              "median": 16452,
+              "min": 16452
+            },
+            "chain_id": 84532,
+            "eip7623_floor_gas": {
+              "max": 673500,
+              "median": 673500,
+              "min": 673500
+            },
+            "max": 1926370,
+            "median": 1926370,
+            "min": 1926370,
+            "osaka_headroom": 14850846,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 261000,
+              "median": 261000,
+              "min": 261000
+            },
+            "verified_tx_hashes": [
+              "0x9534c18665e662d03fbde6ecd6d78cb2a4486d16fd8ac9b534eb2225403cdc6d"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 16452,
+              "median": 16452,
+              "min": 16452
+            },
+            "chain_id": 421614,
+            "eip7623_floor_gas": {
+              "max": 673500,
+              "median": 673500,
+              "min": 673500
+            },
+            "max": 1926370,
+            "median": 1926370,
+            "min": 1926370,
+            "osaka_headroom": null,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 261000,
+              "median": 261000,
+              "min": 261000
+            },
+            "verified_tx_hashes": [
+              "0x3a0c425f81dc203b2680febecaf1ad54afd4eb121acf9d1724780137facf0ed3"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 16452,
+              "median": 16452,
+              "min": 16452
+            },
+            "chain_id": 11155111,
+            "eip7623_floor_gas": {
+              "max": 673500,
+              "median": 673500,
+              "min": 673500
+            },
+            "max": 1920770,
+            "median": 1920770,
+            "min": 1920770,
+            "osaka_headroom": 14856446,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 261000,
+              "median": 261000,
+              "min": 261000
+            },
+            "verified_tx_hashes": [
+              "0xfa71d75fe10e7088834e65411b255c115cf772175eccc24d3956fa1504b355f8"
+            ]
+          },
+          {
+            "calldata_bytes": {
+              "max": 16452,
+              "median": 16452,
+              "min": 16452
+            },
+            "chain_id": 11155420,
+            "eip7623_floor_gas": {
+              "max": 673500,
+              "median": 673500,
+              "min": 673500
+            },
+            "max": 1926370,
+            "median": 1926370,
+            "min": 1926370,
+            "osaka_headroom": 14850846,
+            "over_128kib_count": 0,
+            "receipt_count": 1,
+            "regime": "direct_2sig",
+            "signers": 2,
+            "standard_calldata_gas": {
+              "max": 261000,
+              "median": 261000,
+              "min": 261000
+            },
+            "verified_tx_hashes": [
+              "0x93837e6e82a093a1d116e70dbd1b59544d3888acd8ad08b6c64285889896fbf2"
+            ]
+          }
+        ],
+        "max": 1926370,
+        "median": 1926370,
+        "min": 1920770,
+        "osaka_headroom": null,
+        "over_128kib_count": 0,
+        "receipt_count": 4,
+        "standard_calldata_gas": {
+          "max": 261000,
+          "median": 261000,
+          "min": 261000
+        },
+        "verified_tx_hashes": [
+          "0x3a0c425f81dc203b2680febecaf1ad54afd4eb121acf9d1724780137facf0ed3",
+          "0x93837e6e82a093a1d116e70dbd1b59544d3888acd8ad08b6c64285889896fbf2",
+          "0x9534c18665e662d03fbde6ecd6d78cb2a4486d16fd8ac9b534eb2225403cdc6d",
+          "0xfa71d75fe10e7088834e65411b255c115cf772175eccc24d3956fa1504b355f8"
+        ]
+      },
+      "merge_tree": null,
+      "stark_l2": null
+    }
+  },
+  "scope": "direct-only",
+  "strict": true,
+  "verification": "offline consistency check; no chain was queried",
+  "verified_receipts": [
+    {
+      "block_number": 76144914,
+      "calldata_bytes": 2756,
+      "chain_id": 84532,
+      "code_hash": "0x32ba3d13699c73f6a5e317854c5ca95ef2b224f4de61b6bc736efe58af51b145",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 172076,
+      "l1_fee_wei": 6913051,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2870,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x098049750e1a1a69a27f79ab81615e4b0de38a27d3e98a02fe842b4ce8f2ce8b",
+      "zero_bytes": 147
+    },
+    {
+      "block_number": 340702550,
+      "calldata_bytes": 2756,
+      "chain_id": 421614,
+      "code_hash": "0xc11968f405ac43ce3cc2b61df5ed4df29d461260dd319337a0f35ea462717676",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 172076,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2868,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x40aec15f5c7b7ddbeaaa1f7cd6f4d8cc9cbe9188da26ff23195429120d8057ba",
+      "zero_bytes": 147
+    },
+    {
+      "block_number": 12405704,
+      "calldata_bytes": 2756,
+      "chain_id": 11155111,
+      "code_hash": "0x423a5cf4131793ceb5092705ba06f1ad950258b201f58673a16424664dbbe7af",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 191384,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2869,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x664383a1470668682293d2a9b8ef89ab0fdc3e7255124ea218c9eb6e92905d5c",
+      "zero_bytes": 147
+    },
+    {
+      "block_number": 53174169,
+      "calldata_bytes": 2756,
+      "chain_id": 11155420,
+      "code_hash": "0xa75a0474c92df9f5f935ce87452b3b89a491599e9babb297aa1481aa3539c571",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 172076,
+      "l1_fee_wei": 20008020,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2870,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xf4782b06153ad631b568b5ecb71b1994cb1447118e1a5834c01d6b3744e1dae7",
+      "zero_bytes": 147
+    },
+    {
+      "block_number": 76144921,
+      "calldata_bytes": 5284,
+      "chain_id": 84532,
+      "code_hash": "0x32ba3d13699c73f6a5e317854c5ca95ef2b224f4de61b6bc736efe58af51b145",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 315580,
+      "l1_fee_wei": 11997235,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5398,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x4acc839cbdb5b30aa13112b85778c0292591b8f2ddc3c25bbb48ba9cba9604eb",
+      "zero_bytes": 205
+    },
+    {
+      "block_number": 340702557,
+      "calldata_bytes": 5284,
+      "chain_id": 421614,
+      "code_hash": "0xc11968f405ac43ce3cc2b61df5ed4df29d461260dd319337a0f35ea462717676",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 315580,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5396,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x9f4ec7eb9fb08fa1744df3db5966929da71a89cf06287d701fe6f440907ef236",
+      "zero_bytes": 205
+    },
+    {
+      "block_number": 12405705,
+      "calldata_bytes": 5284,
+      "chain_id": 11155111,
+      "code_hash": "0x423a5cf4131793ceb5092705ba06f1ad950258b201f58673a16424664dbbe7af",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 353176,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5397,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x76e55cfa3f648752cc77f7f3a874651efbd5e9cfcbc7bc6f96ed1ca3fb154693",
+      "zero_bytes": 205
+    },
+    {
+      "block_number": 53174171,
+      "calldata_bytes": 5284,
+      "chain_id": 11155420,
+      "code_hash": "0xa75a0474c92df9f5f935ce87452b3b89a491599e9babb297aa1481aa3539c571",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 315580,
+      "l1_fee_wei": 37468092,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5398,
+      "scheme": "calendar-shrincs",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x02d8334aed8d7f714ca534be14a089e087482d177d05544a44c366feef229e48",
+      "zero_bytes": 205
+    },
+    {
+      "block_number": 76144930,
+      "calldata_bytes": 1988,
+      "chain_id": 84532,
+      "code_hash": "0x256a55722db03898861deee3ef147eba6d6beed6c6bef071b5580860b9e4364b",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 942996,
+      "l1_fee_wei": 4640459,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2102,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x864ffafb06b85850f179a1388f8d150a80adaa384786449797187aba5f9f09c4",
+      "zero_bytes": 112
+    },
+    {
+      "block_number": 340702564,
+      "calldata_bytes": 1988,
+      "chain_id": 421614,
+      "code_hash": "0x0e653a853476551a83f834d4ba5ccd1aca21747cc9c16379bfb9210e467267c3",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 942996,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2100,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x6e502651627c60ea02e1695c7fbae7c866182ed2a4598472253662aa039f40ba",
+      "zero_bytes": 112
+    },
+    {
+      "block_number": 12405706,
+      "calldata_bytes": 1988,
+      "chain_id": 11155111,
+      "code_hash": "0x418a959c907770507251f7c1bd19e9cc9e1d1a86d98f91f56b90017f5434e97b",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 937396,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2101,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x990d65f909f0727303820c2d9fef9d31479e9359ebf8e4b5e603ba5b0876beec",
+      "zero_bytes": 112
+    },
+    {
+      "block_number": 53174173,
+      "calldata_bytes": 1988,
+      "chain_id": 11155420,
+      "code_hash": "0x1ef93037482d22b4e6cf01819421b69f0147b8b89a11d9fd76b88be7b4da7a3b",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 942996,
+      "l1_fee_wei": 14492435,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 2102,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xa1551359e15e43f4bca0c51b962ec2ace6bf5b0874701d9627d703e68cefc2cd",
+      "zero_bytes": 112
+    },
+    {
+      "block_number": 76144938,
+      "calldata_bytes": 3780,
+      "chain_id": 84532,
+      "code_hash": "0x256a55722db03898861deee3ef147eba6d6beed6c6bef071b5580860b9e4364b",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1763354,
+      "l1_fee_wei": 8401096,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 3894,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x9235edc98cf9712220b05803a81c92a7175837c9ff4ac3d0a2a7b728a7d30268",
+      "zero_bytes": 133
+    },
+    {
+      "block_number": 340702572,
+      "calldata_bytes": 3780,
+      "chain_id": 421614,
+      "code_hash": "0x0e653a853476551a83f834d4ba5ccd1aca21747cc9c16379bfb9210e467267c3",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1763354,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 3892,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x838181a102402fbb025373ecbec163893bbda407a5ab661da3060b669de9ad39",
+      "zero_bytes": 133
+    },
+    {
+      "block_number": 12405707,
+      "calldata_bytes": 3780,
+      "chain_id": 11155111,
+      "code_hash": "0x418a959c907770507251f7c1bd19e9cc9e1d1a86d98f91f56b90017f5434e97b",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1757754,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 3893,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x55a7c3410f15c0584b3b0e946fabaacf9d4021f2f8d4d7cd9ba1e92e2c250dc0",
+      "zero_bytes": 133
+    },
+    {
+      "block_number": 53174175,
+      "calldata_bytes": 3780,
+      "chain_id": 11155420,
+      "code_hash": "0x1ef93037482d22b4e6cf01819421b69f0147b8b89a11d9fd76b88be7b4da7a3b",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1763354,
+      "l1_fee_wei": 26237135,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 3894,
+      "scheme": "falcon-512",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x4ee0b347c914a63db11f4157ba3e5ddc320d45460c735fa1fe3a0b1a7e174d78",
+      "zero_bytes": 133
+    },
+    {
+      "block_number": 76144946,
+      "calldata_bytes": 3012,
+      "chain_id": 84532,
+      "code_hash": "0x0902e1bef471a80cd3242267d5de0b295121e4627f86da097b5385fa0b965b06",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 7553067,
+      "l1_fee_wei": 7062255,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 3126,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x1b0d75ef3474ebf2ee469d552bc4b216ea39a561203e0069127d4ce35939778d",
+      "zero_bytes": 110
+    },
+    {
+      "block_number": 340702580,
+      "calldata_bytes": 3012,
+      "chain_id": 421614,
+      "code_hash": "0xb28ece6a354e7c7f910d10f02d87dd3eb3495afae34661435a9f161ae509e10c",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 7553067,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 3124,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xecee1faab1937426a9a88e70bdd2c9e8c33c3be73ffdcfa25d04074bb2ef8c4f",
+      "zero_bytes": 110
+    },
+    {
+      "block_number": 12405709,
+      "calldata_bytes": 3012,
+      "chain_id": 11155111,
+      "code_hash": "0xb82a6c6dad7a5071014d262306496ae9b6f02b7b441aaa06e8ac4e953c7e371a",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 7547467,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 3125,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xfff6dc5e54cb2da73e0efd5937ff6ef440caf51f56c69076ee44f9ff38037081",
+      "zero_bytes": 110
+    },
+    {
+      "block_number": 53174177,
+      "calldata_bytes": 3012,
+      "chain_id": 11155420,
+      "code_hash": "0x7bc844869c852d2e10afe65b67836d73bec7084bdb9d9ac5faf1edfc98cf012d",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 7553067,
+      "l1_fee_wei": 22191977,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 3126,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x963df3593bdab957596c526326c7f4f4fa498ccaf27c92f857f88ce8a12c8b83",
+      "zero_bytes": 110
+    },
+    {
+      "block_number": 76144954,
+      "calldata_bytes": 5828,
+      "chain_id": 84532,
+      "code_hash": "0x0902e1bef471a80cd3242267d5de0b295121e4627f86da097b5385fa0b965b06",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 15078005,
+      "l1_fee_wei": 13237834,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5942,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x769d6e87e44a17a94071ea87117806ee8da416a5ab4fe1d65e026416016be4e9",
+      "zero_bytes": 164
+    },
+    {
+      "block_number": 340702589,
+      "calldata_bytes": 5828,
+      "chain_id": 421614,
+      "code_hash": "0xb28ece6a354e7c7f910d10f02d87dd3eb3495afae34661435a9f161ae509e10c",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 15078005,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5941,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x3cab2302eff700c0a9e257a99fc5688133eee000caf75e23fee993c3b81e2d41",
+      "zero_bytes": 164
+    },
+    {
+      "block_number": 12405710,
+      "calldata_bytes": 5828,
+      "chain_id": 11155111,
+      "code_hash": "0xb82a6c6dad7a5071014d262306496ae9b6f02b7b441aaa06e8ac4e953c7e371a",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 15072405,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5941,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x2631fa5a90a22d70d78b948771b4e9306512896824820b4a472ca11fa041155a",
+      "zero_bytes": 164
+    },
+    {
+      "block_number": 53174179,
+      "calldata_bytes": 5828,
+      "chain_id": 11155420,
+      "code_hash": "0x7bc844869c852d2e10afe65b67836d73bec7084bdb9d9ac5faf1edfc98cf012d",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 15078005,
+      "l1_fee_wei": 41597721,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 5942,
+      "scheme": "lean-xmss-poseidon2",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xd6fdddf124faf0a763ad01a157007832f0e589b56ab2fe49fcd7635e552d19b1",
+      "zero_bytes": 164
+    },
+    {
+      "block_number": 76144968,
+      "calldata_bytes": 7236,
+      "chain_id": 84532,
+      "code_hash": "0xd7597f65caf67bf160048883202471efaf80e978c6dab7b42e58d9edbb194ab5",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 305580,
+      "l1_fee_wei": 16959631,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 7350,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x08a9a47ead4946f90865a534f99f4e736150e31e69e5e093593ac3aa3412f555",
+      "zero_bytes": 162
+    },
+    {
+      "block_number": 340702597,
+      "calldata_bytes": 7236,
+      "chain_id": 421614,
+      "code_hash": "0x6e22ef07bafee87d3475574de05ef7ec028107aa941f12714f483028cc8201ee",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 240693,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 7348,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xd8f94ce41d4709c0db4276c02697e7838f7385c45628dd3edc0854654f94beee",
+      "zero_bytes": 162
+    },
+    {
+      "block_number": 12405711,
+      "calldata_bytes": 7236,
+      "chain_id": 11155111,
+      "code_hash": "0x8f808719b2db999c1ef26d0abd1da22f6f5e8ddf4f00d4805b3b1c3e392a860a",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 478104,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 7349,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xb7956c859329bbdcb797f98db2136666a961bbd9b5afa8831c6f9da0c9236083",
+      "zero_bytes": 162
+    },
+    {
+      "block_number": 53174181,
+      "calldata_bytes": 7236,
+      "chain_id": 11155420,
+      "code_hash": "0x5cf6c79c3355316a597844a3a8f91c0571dfcdf0194d7839c4473d8d92f568e8",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 305580,
+      "l1_fee_wei": 53292859,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 7350,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x2322e5f6a3ef1cc37f6eee6019792b0a4d1cdfabf8743054a83b1fc89955383f",
+      "zero_bytes": 162
+    },
+    {
+      "block_number": 76144982,
+      "calldata_bytes": 14276,
+      "chain_id": 84532,
+      "code_hash": "0xd7597f65caf67bf160048883202471efaf80e978c6dab7b42e58d9edbb194ab5",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 584870,
+      "l1_fee_wei": 34527323,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 14390,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x91700b166bcb7472b063a01c6878ee674a6f2c695bbb66c9a20c4e30e6bf8e43",
+      "zero_bytes": 239
+    },
+    {
+      "block_number": 340702605,
+      "calldata_bytes": 14276,
+      "chain_id": 421614,
+      "code_hash": "0x6e22ef07bafee87d3475574de05ef7ec028107aa941f12714f483028cc8201ee",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 453479,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 14388,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x8d35fdd11c849ac050553be429925d71a7f6a9128a76ba6cb98208e2288e360d",
+      "zero_bytes": 239
+    },
+    {
+      "block_number": 12405712,
+      "calldata_bytes": 14276,
+      "chain_id": 11155111,
+      "code_hash": "0x8f808719b2db999c1ef26d0abd1da22f6f5e8ddf4f00d4805b3b1c3e392a860a",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 928664,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 14389,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x4b018180b86df431830f6219baf2295920d64bdc10741ad667a4f7b1671bb832",
+      "zero_bytes": 239
+    },
+    {
+      "block_number": 53174183,
+      "calldata_bytes": 14276,
+      "chain_id": 11155420,
+      "code_hash": "0x5cf6c79c3355316a597844a3a8f91c0571dfcdf0194d7839c4473d8d92f568e8",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 584870,
+      "l1_fee_wei": 100405740,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 14390,
+      "scheme": "leansphincs-160",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x4ae17c603e06e24643201fa5ac386e8fb49fdca4742560135e5f1dbcf67e280b",
+      "zero_bytes": 239
+    },
+    {
+      "block_number": 76144996,
+      "calldata_bytes": 5700,
+      "chain_id": 84532,
+      "code_hash": "0xf007f751366cdf700b0e01197b094c54643ee6f08f9c717dd2f1518054436688",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 6181349,
+      "l1_fee_wei": 13947209,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 5814,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xea32545ac5bdc05bc2450296d0e66ebe42836ce363201ed1cc429bbec287fec3",
+      "zero_bytes": 145
+    },
+    {
+      "block_number": 340702612,
+      "calldata_bytes": 5700,
+      "chain_id": 421614,
+      "code_hash": "0xc8c7afd9553f7b9aa923e24c6f6738f11937ecae4c924cad7ff0078ddde354ef",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 6181349,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 5812,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xbd49d00754ca061a44c91766ce762dc7b11db64ec596a417ccd6e39c6db51af4",
+      "zero_bytes": 145
+    },
+    {
+      "block_number": 12405713,
+      "calldata_bytes": 5700,
+      "chain_id": 11155111,
+      "code_hash": "0x2bf91edc0a51ead63ea70457674622cb888cf01427945498638a8fbcc8818a48",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 6175749,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 5813,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x7cdd37ec579fed4e73356dd6064281e5bf2cdd3ea7bdfff7be7ef64009622c7a",
+      "zero_bytes": 145
+    },
+    {
+      "block_number": 53174185,
+      "calldata_bytes": 5700,
+      "chain_id": 11155420,
+      "code_hash": "0xb2b7e15a0fe7bbde4beb5e546931fba9e6250f89240064dcb15e42b1f83d6c68",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 6181349,
+      "l1_fee_wei": 40558599,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 5814,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x2bf99df75892726adc483619cedb3bb8c95e8cb3a12e23286bb5fb54574c59a8",
+      "zero_bytes": 145
+    },
+    {
+      "block_number": 76145011,
+      "calldata_bytes": 11172,
+      "chain_id": 84532,
+      "code_hash": "0xf007f751366cdf700b0e01197b094c54643ee6f08f9c717dd2f1518054436688",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 12277943,
+      "l1_fee_wei": 26988925,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 11286,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xaff25f18d15ccacbad7c8f4d6e1befb7e60d9d391d81fd6b2f559e153204cb3b",
+      "zero_bytes": 192
+    },
+    {
+      "block_number": 340702621,
+      "calldata_bytes": 11172,
+      "chain_id": 421614,
+      "code_hash": "0xc8c7afd9553f7b9aa923e24c6f6738f11937ecae4c924cad7ff0078ddde354ef",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 12277943,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 11284,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xafbb5bdad1ea3176ac3f7098e34239f6b5cdf63530d7ad4569f07c40630d033d",
+      "zero_bytes": 192
+    },
+    {
+      "block_number": 12405714,
+      "calldata_bytes": 11172,
+      "chain_id": 11155111,
+      "code_hash": "0x2bf91edc0a51ead63ea70457674622cb888cf01427945498638a8fbcc8818a48",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 12272343,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 11285,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x84531498a514eb422b1e446168401479103c19c9527b223625a2ca62cf39ad94",
+      "zero_bytes": 192
+    },
+    {
+      "block_number": 53174187,
+      "calldata_bytes": 11172,
+      "chain_id": 11155420,
+      "code_hash": "0xb2b7e15a0fe7bbde4beb5e546931fba9e6250f89240064dcb15e42b1f83d6c68",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 12277943,
+      "l1_fee_wei": 78484015,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 11286,
+      "scheme": "ml-dsa-65",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xde96d70319108ae7937d5d6f7d4c5ee2a6fb83fbd7d9f452e9047eb22a970c86",
+      "zero_bytes": 192
+    },
+    {
+      "block_number": 76145020,
+      "calldata_bytes": 8324,
+      "chain_id": 84532,
+      "code_hash": "0x20ac43ae38537cd08dc6cc27a523ea479cb133c44cdbe1d867976d58f4cbc415",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1013025,
+      "l1_fee_wei": 20458512,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 8438,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x0996422941f4134fc0b3ac2f9b9a4b022b0bce233e3b4b8070abe7967ec7ffb4",
+      "zero_bytes": 135
+    },
+    {
+      "block_number": 340702629,
+      "calldata_bytes": 8324,
+      "chain_id": 421614,
+      "code_hash": "0x83f01238c43179e11554321e468e76e80b0953a816a0d9b894e9a9db8f7d8323",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1013025,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 8436,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xe902a702d51a6e550402b7c447f5fa26c483baefd6a4e3b4a4e0a47d4aa56b1a",
+      "zero_bytes": 135
+    },
+    {
+      "block_number": 12405715,
+      "calldata_bytes": 8324,
+      "chain_id": 11155111,
+      "code_hash": "0xd93b25cb14093decb217d7d71c75088e92988c5c81b759b1a90fe82226ff9723",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1007425,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 8437,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xca27fb19caab3eb4d122531f6e5bba6651989e6118b26fc49bfd2387d977bad6",
+      "zero_bytes": 135
+    },
+    {
+      "block_number": 53174189,
+      "calldata_bytes": 8324,
+      "chain_id": 11155420,
+      "code_hash": "0xea5518e025de0846555fdf6222fbc6a85d2a08eed17359a0b0fa695bcf558e2e",
+      "distinct_keys": 1,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1013025,
+      "l1_fee_wei": 58364212,
+      "matrix_regime": "direct_1sig",
+      "n": 1,
+      "regime": "direct",
+      "rlp_bytes": 8438,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x0ecd8a98b9adfd664f459d2f503651157fa37b701b094f9c7014bb42f2339173",
+      "zero_bytes": 135
+    },
+    {
+      "block_number": 76145028,
+      "calldata_bytes": 16452,
+      "chain_id": 84532,
+      "code_hash": "0x20ac43ae38537cd08dc6cc27a523ea479cb133c44cdbe1d867976d58f4cbc415",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1926370,
+      "l1_fee_wei": 39985258,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 16566,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x9534c18665e662d03fbde6ecd6d78cb2a4486d16fd8ac9b534eb2225403cdc6d",
+      "zero_bytes": 186
+    },
+    {
+      "block_number": 340702638,
+      "calldata_bytes": 16452,
+      "chain_id": 421614,
+      "code_hash": "0x83f01238c43179e11554321e468e76e80b0953a816a0d9b894e9a9db8f7d8323",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1926370,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 16564,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x3a0c425f81dc203b2680febecaf1ad54afd4eb121acf9d1724780137facf0ed3",
+      "zero_bytes": 186
+    },
+    {
+      "block_number": 12405716,
+      "calldata_bytes": 16452,
+      "chain_id": 11155111,
+      "code_hash": "0xd93b25cb14093decb217d7d71c75088e92988c5c81b759b1a90fe82226ff9723",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1920770,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 16565,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0xfa71d75fe10e7088834e65411b255c115cf772175eccc24d3956fa1504b355f8",
+      "zero_bytes": 186
+    },
+    {
+      "block_number": 53174191,
+      "calldata_bytes": 16452,
+      "chain_id": 11155420,
+      "code_hash": "0xea5518e025de0846555fdf6222fbc6a85d2a08eed17359a0b0fa695bcf558e2e",
+      "distinct_keys": 2,
+      "fixture_mode": "distinct_keys",
+      "gas_used": 1926370,
+      "l1_fee_wei": 114063454,
+      "matrix_regime": "direct_2sig",
+      "n": 2,
+      "regime": "direct",
+      "rlp_bytes": 16565,
+      "scheme": "slh-dsa-sha2-128s",
+      "status": 1,
+      "success_check": "returns_true",
+      "tx_hash": "0x93837e6e82a093a1d116e70dbd1b59544d3888acd8ad08b6c64285889896fbf2",
+      "zero_bytes": 186
+    }
+  ],
+  "warnings": []
+}
