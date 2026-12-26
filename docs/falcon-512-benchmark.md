@@ -34,7 +34,7 @@ The wire target is [Falcon Round 3](https://falcon-sign.info/falcon.pdf), catego
 
 ### Fixture provenance
 
-The [compact fixtures](../crates/falcon-512/tests/vectors) come from the public suite-1 data in `pq-compact-module/test/vectors/falcon512`. The archive manifest attributes generation and verification to the unmodified [official Round-3 implementation](https://falcon-sign.info/Falcon-impl-20211101.zip), `FALCON_SIG_PADDED`. These are seeded reference cases, with no claim of NIST validation.
+The [compact fixtures](../crates/falcon-512/tests/vectors) are self-contained in this repository under `crates/falcon-512/tests/vectors` (originally extracted from the retired private `pq-compact-module` benchmark archive, `test/vectors/falcon512`). The archive manifest attributes generation and verification to the unmodified [official Round-3 implementation](https://falcon-sign.info/Falcon-impl-20211101.zip) (`FALCON_SIG_PADDED`). These are seeded reference cases, with no claim of NIST validation.
 
 | Original file | SHA-256 |
 |---|---|
@@ -109,7 +109,7 @@ cargo test --manifest-path crates/falcon-512/Cargo.toml --release --offline
 cargo run --manifest-path crates/falcon-512/Cargo.toml --release --offline --example benchmark
 ```
 
-For the EVM comparison, run the following in a read-only checkout of `pq-compact-module` with the same absolute build directory exported. In each test's trace, select the 16 calls to the matching contract's `verify` that returned true.
+The archived EVM comparison command below originally ran against a read-only checkout of the retired private `pq-compact-module` benchmark archive with the same absolute build directory exported (the Rust benchmark and KAT fixtures in `crates/falcon-512/tests/vectors` are fully self-contained in this repository). In each test's trace, select the 16 calls to the matching contract's `verify` that returned true.
 
 ```sh
 forge test --offline --out "$CARGO_TARGET_DIR/out" --cache-path "$CARGO_TARGET_DIR/cache" \
