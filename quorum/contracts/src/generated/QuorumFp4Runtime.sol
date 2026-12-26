@@ -9,5 +9,5 @@ library QuorumFp4Runtime {
     bytes32 internal constant WRAP_AIR_HASH = 0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06;
     bytes32 internal constant REC_HASH = 0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e;
     bytes32 internal constant FOLD_HASH = 0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911;
-    bytes32 internal constant WINDOW_EVAL_HASH = 0xa732fb37239cbc429478d7a834bfe2bf0b246cac9274c82a98a04b9291621ec1;
+    bytes32 internal constant WINDOW_EVAL_HASH = 0x7de1ec46b815049a0f32427f580d53c8c04a073b3293904432f58714880e39d0;
 }
