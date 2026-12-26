@@ -1,6 +1,8 @@
-//! Public suite-1 data from pq-compact-module, generated with the official
-//! Falcon Round-3 padded reference. See docs/falcon-512-benchmark.md for
-//! provenance and the encoding of the intermediate-value fingerprints.
+//! Self-contained suite-1 Falcon-512 fixtures under
+//! `crates/falcon-512/tests/vectors` (originally sourced from the retired
+//! private `pq-compact-module` archive), generated with the official Falcon
+//! Round-3 padded reference. See docs/falcon-512-benchmark.md for provenance
+//! and the encoding of the intermediate-value fingerprints.
 
 pub fn hex(s: &str) -> Vec<u8> {
     assert!(s.len().is_multiple_of(2));
