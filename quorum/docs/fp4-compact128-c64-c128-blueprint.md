@@ -60,7 +60,7 @@ Recorded identical Prague and Osaka runtimes from `docs/wire-pack-l2-compact128.
 | QuorumFp4WrapAirEval | 9,830 | 14,746 |
 | QuorumFp4RecAirEval | 15,108 | 9,468 |
 | QuorumFp4FoldEval | 4,786 | 19,790 |
-| QuorumFp4WindowEval | 23,305 | 1,271 |
+| QuorumFp4WindowEval | 24,267 | 309 |
 | QuorumCompact128Fri and QuorumCompact128Wire, each stub | 31 | 24,545 |
 | Fp4Compact128Erc8569Adapter | 2,316 | 22,260 |
 | SafeFp4Compact128Signer | 3,277 | 21,299 |
