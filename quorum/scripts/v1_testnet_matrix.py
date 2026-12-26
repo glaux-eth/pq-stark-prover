@@ -71,7 +71,7 @@ class Scheme:
 
     summary: str
     state: str
-    public_key: int | None
+    public_key: int
     signatures: tuple[int, ...]
     ergonomics: str
     side_channel: str
@@ -137,8 +137,8 @@ SCHEMES = {
     "lean-xmss-poseidon2": Scheme(
         "EF leanSig / EIP-8310, STATEFUL, Poseidon2",
         "STATEFUL (one-time XMSS keys)",
-        None,
-        (),
+        56,
+        (2_524,),  # 1,500 + 32 * H bytes at the deployed height H = 32
         "State must survive backups and never be shared between devices",
         "No floating point; reusing a one-time key breaks security",
         "EF leanSig research, non-NIST (EIP-8310)",
@@ -1261,20 +1261,14 @@ def prover_rows(runs: list) -> list:
 def decision_rows() -> list:
     result = []
     for name, scheme in SCHEMES.items():
-        if scheme.signatures:
-            size = " / ".join(f"{s:,}" for s in scheme.signatures)
-            focil = " / ".join(f"{100 * s / FOCIL_LIMIT:.1f}%" for s in scheme.signatures)
-        else:
-            size = focil = "TBD (not in this tree)"
-        key = f"{scheme.public_key:,}" if scheme.public_key else "TBD (not in this tree)"
         result.append(
             [
                 f"`{name}`",
                 scheme.summary,
                 scheme.state,
-                key,
-                size,
-                focil,
+                f"{scheme.public_key:,}",
+                " / ".join(f"{s:,}" for s in scheme.signatures),
+                " / ".join(f"{100 * s / FOCIL_LIMIT:.1f}%" for s in scheme.signatures),
                 scheme.ergonomics,
                 scheme.side_channel,
                 scheme.standard,
