@@ -100,7 +100,14 @@ abstract contract Fp4Compact128Erc1271Core is IERC1271 {
 }
 
 /// @notice Safe 1.5.0 ERC-1271 contract owner backed by an Fp4Compact128 quorum proof.
-/// @dev Deploy as the sole owner of a threshold-1 Safe 1.5.0 with no enabled modules.
+/// @dev WARNING: do NOT deploy as the sole owner of a Safe 1.5.0 on a chain that enforces the EIP-7825 transaction
+///      gas limit cap (16,777,216, as on Osaka). In the pre-v1.2.0 C16 benchmark, `execTransaction` exceeded the cap
+///      with four nested EIP-150 63/64 gas forwards, which can lock the Safe's funds. Standalone `isValidSignature`
+///      and ERC-8569 adapter calls fit in that baseline. These paths still need gas measurements with the current
+///      verifier. For Safe 1.5.0 execution on capped chains, use the Single-Statement L2 signer
+///      (`quorum/examples/single-l2-erc8569`, 9.38M-9.42M gas) or keep an independent backup owner as a recovery path.
+///      In a threshold-1 Safe, that backup owner can act without the quorum.
+///      On chains without the cap, use with a threshold-1 Safe 1.5.0 with no enabled modules.
 ///      Supports any valid QuorumFp4Wire policy word, including `safe9of12Policy(epoch)`.
 ///      Signatures carry a 16-byte big-endian `(validAfter, validUntil)` prefix before the raw wire proof.
 ///      Safe 1.4.1 uses the legacy `isValidSignature(bytes,bytes)` overload, which is intentionally omitted.
