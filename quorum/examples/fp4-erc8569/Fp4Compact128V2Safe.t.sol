@@ -696,7 +696,10 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
     ///      cap, so gas is the only reason for this failure. If this starts failing, Safe fits: update the docs.
     function _checkSafeFailsAtOsakaCap(ISafe safe, bytes memory execData) private {
         (, uint256 tokens) = _calldataTokens(execData);
-        (bool ok,) = address(safe).call{gas: _osakaExecutionBudget(tokens)}(execData);
+        // --isolate runs this CALL as a transaction and charges its calldata from the forwarded gas,
+        // so subtracting the calldata cost here as well would test a limit about 1.9M gas below the cap.
+        uint256 gasLimit = _usesIsolatedCalls() ? OSAKA_TX_GAS_CAP - 21_000 : _osakaExecutionBudget(tokens);
+        (bool ok,) = address(safe).call{gas: gasLimit}(execData);
         require(!ok, "Safe now executes at the Osaka gas limit");
         require(safe.nonce() == 0 && TARGET.balance == 0, "capped Safe state");
     }

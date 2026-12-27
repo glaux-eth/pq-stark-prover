@@ -2,9 +2,9 @@
 
 ## Release measurements
 
-The v1.2.0 benchmark at `39af042` used solc 0.8.30 with `via_ir = false`
-and `optimizer_runs = 10000`. Prague and Osaka gave the same results. The
-baseline is v1.1.0 at `9f9545a` with the same compiler settings.
+The v1.2.0 benchmark used solc 0.8.30 with `via_ir = false` and
+`optimizer_runs = 10000`. Prague and Osaka gave the same results. The
+baseline is v1.1.0 with the same compiler settings.
 
 | Metric | v1.1.0 | v1.2.0 | Change |
 | --- | ---: | ---: | ---: |
@@ -60,8 +60,11 @@ The model gives 152.3 gas per `interpolate` row, against 151.7 measured
 ## Changes
 
 The kernel savings below are static opcode estimates for C16 and C128.
+The C16 baselines come from the [`v0.6.0` Pass 3 trace](fp4-wire.md#isolated-gas),
+so the modeled C16 total compares with the measured 366,031 gas cut from
+Pass 3. The cut from v1.1.0 is 323,611 gas.
 
-| Kernel | Before | After | C16 baseline | C16 model | C128 model |
+| Kernel | Before | After | C16 Pass 3 baseline | C16 model | C128 model |
 | --- | --- | --- | ---: | ---: | ---: |
 | `interpolate` | 8 rows per loop, four stack copies per loop, 4-word rows: 152.3 gas/row | 16 rows per loop with an odd block peeled, prefix kept on top of the stack, 3-word rows: about 140.7 gas/row | 1,605,730 | −123k | −146k |
 | `combine` | Two Yul calls and two comparisons per slot | Both pairs inlined, one loop per payload run | 991,900 | −83k | −83k |
@@ -70,7 +73,7 @@ The kernel savings below are static opcode estimates for C16 and C128.
 | `expand`, `put`, `vector` | Head moments written back through a pointer | Head moments at fixed scratch 8384 | 419,979 (`expand`) | −34k | −38k |
 | `fold` | 27 `mload(add(src, literal))` split by `MULMOD` | `mload(literal)` | 503,622 | −24k | −32k |
 | Window memory, `sendWindow` | 5,234 words, 80+ row loop | 4,466 words, one copy per tree | — | −27k | −27k |
-| **Total** | | | **13,884,845** | **−0.37M** | **−0.41M** |
+| **Total** | | | **13,927,265** | **−0.37M** | **−0.41M** |
 
 `P` is held in a stack slot in the unrolled kernels. `DUP` costs the same
 3 gas as `PUSH8` but takes one byte instead of nine. This pays for inlining
