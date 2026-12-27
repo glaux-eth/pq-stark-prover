@@ -18,10 +18,16 @@ the L2 `WrapAir` schedule (9,728 vs 8,192 slots) and transaction size
 quorum profile (`QuorumFp4RecursiveVerifier`), the execute upper bound is
 180,305 B and production-key gas remains unmeasured (C16 reduced test-domain
 isolated verification is 13,927,265 gas; 15,743,201 direct EIP-7623 tx gas).
-For the measured `v0.7.0+` / `v0.9.0` quartic profiles, see
+For the measured `v0.7.0+` / `v1.0.0` quartic profiles, see
 [`Fp4Compact128`](../quorum/docs/wire-pack-l2-compact128.md) (≤ 128,225 B
 execute bound; C16 production-key fixture is 125,985 B wire, 14,138,612
-isolated verification gas, and 16,165,848 direct EIP-7623 tx gas) and
+isolated verification gas, and 16,165,848 direct EIP-7623 tx gas),
+[`Fp4Compact128 V2`](../quorum/examples/fp4-erc8569/README.md#measured-gas-and-wire-sizes)
+(`v1.0.0`, live on Ethereum Sepolia `< 128 KiB`: 123,033 B execute bound;
+C64 `16,232,380` gas / `121,113 B` RLP and C128 `16,381,483` gas / `120,729 B`
+RLP; repeated inactive groups, see
+[live receipts](../quorum/reports/v1-testnet/README.md#live-ethereum-sepolia-fp4compact128v2-under-128-kib)),
+and
 [`SingleStatementL2`](../quorum/docs/single-statement-l2.md) (175,585 B
 execute bound; C16/C64/C128 production-key fixtures measure
 5,600,830–5,622,626 isolated verification gas and 8,351,185–8,380,454 direct
