@@ -349,7 +349,7 @@ order. See the [wire and build instructions](../quorum/docs/fp4-wire.md#solidity
 | 3 | QuorumFp4WrapAirEval | 9,830 | `0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06` |
 | 4 | QuorumFp4RecAirEval | 15,108 | `0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e` |
 | 5 | QuorumFp4FoldEval | 4,786 | `0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911` |
-| 6 | QuorumFp4WindowEval | 24,267 | `0x7de1ec46b815049a0f32427f580d53c8c04a073b3293904432f58714880e39d0` |
+| 6 | QuorumFp4WindowEval | 22,464 | `0x8f5a11fb7a78fe5706204200ce3715ebc59c7057d70f068ae912c451f0599024` |
 
 The seven internal libraries each emit a 31-byte stub. The Solidity
 programs check the L1b composition in two parts and the wrap composition
@@ -358,9 +358,10 @@ The transcript derives the wrap inputs from the post-grind L1b state,
 preserving that state while drawing the 49 L1b queries. The outer key
 prefix absorbs the 32-byte public inputs hash before the 12 state words.
 
-On the [112,769-byte C16 test wire](../quorum/docs/fp4-wire.md#isolated-gas),
-Forge 1.7.1 measured the following isolated execution costs. The test
-key uses `glaux.test.fp4.wrap`, blowup 2 and zero
+The table below preserves the Pass 2 and Pass 3 (`v0.6.0`) per-helper baselines on the
+[112,769-byte C16 test wire](../quorum/docs/fp4-wire.md#isolated-gas), followed by the
+`v1.2.0` `QuorumFp4WindowEval` totals (`22,464 B`, `2,112 B` EIP-170 headroom,
+Prague == Osaka). The test key uses `glaux.test.fp4.wrap`, blowup 2 and zero
 L2 grinding. It pins the 15,031-byte test transcript helper to
 `0x835bf36bca0871802a18432033f320ac921928cda765a06a6b89cf8996538de6`.
 The other five helpers use the production hashes above.
@@ -386,11 +387,13 @@ its program ID while replaying the committed Fp4 statement. Pass 3 pins
 cost is **8,374,103 gas**, down 2,603,580 from Pass 2. Including the
 extra dispatch and ABI copies, execution drops by 2,548,481 gas.
 
-The direct ABI call is 112,932 bytes. Its calldata floor of 4,508,340
-gas is below execution plus intrinsic gas. The estimated **15,743,201 gas**
-leaves **1,034,015 gas** under Osaka's 16,777,216 EIP-7825 cap for the
-test fixture. Production-key gas remains unmeasured. The estimate
-excludes controller and adapter calls.
+After the [`v1.2.0` `QuorumFp4WindowEval` rewrite](../quorum/docs/fp4-v120-gas-cut.md)
+(cold `--isolate`, Prague == Osaka), total `verifyQuorumProof` execution drops to
+**13,561,234 gas** (`−323,611` vs `v1.1.0`'s `13,884,845`; `−366,031` vs Pass 3's
+`13,927,265`). With the same `1,815,936` intrinsic charge, the estimated direct
+EIP-7623 transaction drops to **15,377,170 gas**, leaving **1,400,046 gas** under
+Osaka's `16,777,216` EIP-7825 cap. Production-key gas remains unmeasured for this
+6-helper profile. The estimate excludes controller and adapter calls.
 
 The existing controller and ERC-8569 adapter construct cubic statement
 hashes and cannot accept this domain through a verifier swap alone.

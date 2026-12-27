@@ -27,10 +27,16 @@ The new verifier accepts the production L2 key. The public test witness uses rep
 | Recursive verifier runtime, bytes | 6,559 | 6,559 |
 | Production transcript and FRI runtime, bytes | 15,031 | 15,142 |
 
-The v0.6.0 measurement uses its reduced test transcript. Its production verifier rejects
-that fixture. The compact measurement uses the same transcript and verifier as production.
-Both columns measure a direct `verifyQuorumProof(bytes32,uint256,bytes)` call.
-The gas numbers exclude deployment, Safe dispatch, controller overhead and target execution.
+The `v0.6.0` column reflects its Pass 3 reduced test transcript; after the
+[`v1.2.0` `QuorumFp4WindowEval` rewrite](fp4-v120-gas-cut.md) (`22,464 B`,
+cold `--isolate`, Prague == Osaka), that C16 test fixture drops to `13,561,234`
+isolated verification gas (`−323,611` vs `v1.1.0`'s `13,884,845`; `−366,031` vs
+Pass 3's `13,927,265`) and `15,377,170` direct EIP-7623 tx gas (`+1,400,046`
+under `16,777,216`). The `v0.6.0` production verifier still rejects that reduced
+fixture. The compact `v0.7.0` column uses the same transcript and verifier as
+production and is kept as the historical V1 baseline. Both columns measure a
+direct `verifyQuorumProof(bytes32,uint256,bytes)` call. The gas numbers exclude
+deployment, Safe dispatch, controller overhead and target execution.
 
 The [compact C16 vector](../vectors/quorum/fp4-compact128-c16-test.bin) has Keccak-256
 `0xfd59c17dfcfcef222dd67ddd172a87f8f994762fe777d290ed13cf56d17862a1`. Its modeled Safe envelope is 126,648 bytes. The ABI encoding of the direct
@@ -169,15 +175,15 @@ hash is pinned during deployment and rechecked on every call.
 
 | Contract | Runtime B | Keccak-256 on both forks |
 | --- | ---: | --- |
-| QuorumFp4RecursiveVerifier | 6,559 | `0x6ed0003098c8c6315a6b37dbb5d496352d29c982dc6051cf26a61df2a5adc876` |
+| QuorumFp4RecursiveVerifier | 6,559 | `0xd80c6fc9fddf4f0a3af74378d2dbb0bdf6d55d2ba934be72a814cde1f1b4fbd0` |
 | QuorumFp4TranscriptAndFri | 15,031 | `0x0aa5bce1b93205faf1e0c28e8fd7305916b2931b451769a46f329e10eb2793bc` |
-| QuorumCompact128RecursiveVerifier | 6,559 | `0x85627de2bb48bba6c0fb85dd4dcdb7101c8f567e93f6e6508e1a7ed947fb2044` |
+| QuorumCompact128RecursiveVerifier | 6,559 | `0x524823a4ebbf1c7a1fde16205ab36f0561a70e6f01a21aabdeecfc19d5083185` |
 | QuorumCompact128TranscriptAndFri | 15,142 | `0xbe9737437783e36c28b31e493709210e936fdf625d1a012c44f0493e45081ad1` |
 | QuorumFp4WrapBinding | 10,396 | `0xde0244f09769679a8922a7d6b738e8c6bded4c33e018756966ddcce860416f03` |
 | QuorumFp4WrapAirEval | 9,830 | `0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06` |
 | QuorumFp4RecAirEval | 15,108 | `0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e` |
 | QuorumFp4FoldEval | 4,786 | `0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911` |
-| QuorumFp4WindowEval | 24,267 | `0x7de1ec46b815049a0f32427f580d53c8c04a073b3293904432f58714880e39d0` |
+| QuorumFp4WindowEval | 22,464 | `0x8f5a11fb7a78fe5706204200ce3715ebc59c7057d70f068ae912c451f0599024` |
 | QuorumCompact128Fri and QuorumCompact128Wire, inlined library stubs | 31 each | `0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b` |
 
 Run from the repository root. The ignored fixture generator is expensive. Standard

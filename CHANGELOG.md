@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-27
+
+- Rewrote [`QuorumFp4WindowEval`](quorum/docs/fp4-v120-gas-cut.md). Its runtime is `22,464 B` (`−1,803 B`, with `2,112 B` of EIP-170 headroom) with identical Prague and Osaka bytes, `via_ir = false`, zero `CLZ` opcodes and `WINDOW_EVAL_HASH = 0x8f5a11fb7a78fe5706204200ce3715ebc59c7057d70f068ae912c451f0599024`.
+- Reduced cold `--isolate` verification gas to `13,561,234` on the C16 test-domain fixture (`−323,611` from `v1.1.0`, `−366,031` from `v0.6.0` Pass 3) and to `13,891,273` on C64 (`−355,947`) and `14,046,409` on C128 (`−356,526`) for Fp4Compact128 V2. Estimated direct EIP-7623 costs are `15,377,170`, `15,837,613` and `15,986,137` gas, respectively. V2 adapters use `15,895,440` gas on C64 and `16,043,730` on C128.
+- Standalone ERC-1271 for Fp4Compact128 V2 uses `15,951,939` gas on C64 and `16,100,107` on C128 in the cold fixtures. Both warm and cold calls fit Osaka's EIP-7825 gas limit with EIP-150 forwarding. Cold Safe 1.5.0 execution uses `16,507,888` gas on C64 (`16,523,056` with all-nonzero calldata) and `16,654,254` on C128 (`16,670,286` with all-nonzero calldata). Safe still requires a gas limit above `16,777,216` because EIP-150 reduces the gas forwarded at each of its four nested calls.
+- Added [`verify_window_eval_v120.py --smt`](quorum/scripts/verify_window_eval_v120.py) to CI to check the WindowEval schedule, layout and branch conditions.
+
 ## [1.1.0] - 2026-12-27
 
 - Added the standalone `Coset4Norm.yul` micro-kernel (`314 B` runtime, Prague == Osaka byte-identical) under `quorum/examples/coset4norm/` with Foundry tests (`Coset4Norm.t.sol`) and Z3 `QF_BV` equivalence verification (`quorum/scripts/verify_coset4norm_qfbv.py`, `z3-solver==5.5.0.0`) wired into `.github/workflows/quorum.yml`.
@@ -132,6 +139,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[1.2.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.8.0...v0.9.0

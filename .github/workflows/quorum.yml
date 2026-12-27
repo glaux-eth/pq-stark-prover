@@ -48,10 +48,11 @@ jobs:
           "$RUNNER_TEMP/quorum-python/bin/python" -B -m unittest discover -s quorum/scripts -p 'test_*.py' -v
       - run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
       - run: python3 quorum/scripts/check_v090_scheme_matrix.py --mode report
-      - name: Prove the Coset4Norm Yul model against canonical Horner
+      - name: Prove Coset4Norm Yul model and check WindowEval v1.2.0 schedule/branch invariants
         run: |
           "$RUNNER_TEMP/quorum-python/bin/python" -m pip install z3-solver==5.5.0.0
           "$RUNNER_TEMP/quorum-python/bin/python" -B quorum/scripts/verify_coset4norm_qfbv.py
+          "$RUNNER_TEMP/quorum-python/bin/python" -B quorum/scripts/verify_window_eval_v120.py --smt
 
   rust:
     runs-on: ubuntu-latest
