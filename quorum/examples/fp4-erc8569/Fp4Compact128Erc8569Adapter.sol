@@ -74,6 +74,8 @@ contract Fp4Compact128Erc8569Adapter is IQuorumVerifier {
 
     /// @dev The caller must independently compute the intended ACTION_TAG, CANCEL_TAG, or ROTATE_TAG digest.
     ///      QuorumCompact128Wire validates the discriminant tag, typed preimage, and full statement hash.
+    ///      `false` can also mean the `staticcall` ran out of forwarded gas: do NOT treat it as cryptographic proof of
+    ///      invalidity, and do not persist permanent penalty or slashing state based on it.
     function verifyQuorum(bytes32 rosterRoot, bytes32 actionDigest, uint256 policy, bytes calldata proof)
         external
         view

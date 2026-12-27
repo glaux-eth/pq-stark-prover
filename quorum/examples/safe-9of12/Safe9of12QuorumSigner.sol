@@ -60,6 +60,8 @@ abstract contract QuorumErc1271Core is IERC1271 {
 
     /// @notice Returns 0x1626ba7e for a valid quorum proof within any enforced constraints and 0xffffffff otherwise.
     /// @dev Invalid proof bytes or failed constraint checks return 0xffffffff instead of reverting.
+    ///      0xffffffff can also mean the verifier `staticcall` ran out of forwarded gas: do NOT treat it as
+    ///      cryptographic proof of invalidity, and do not persist permanent penalty or slashing state based on it.
     function isValidSignature(bytes32 hash, bytes calldata signature) external view override returns (bytes4) {
         if (address(this) != SELF) return INVALID_SIGNATURE;
         (bool ok, bytes32 digest, bytes calldata proof) = _prepare(hash, signature);

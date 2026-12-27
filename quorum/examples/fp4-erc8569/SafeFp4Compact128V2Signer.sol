@@ -15,7 +15,14 @@ function safe9of12PolicyV2(uint64 epoch) pure returns (uint256) {
 }
 
 /// @notice Safe 1.5.0 ERC-1271 contract owner backed by an Fp4Compact128 V2 quorum proof.
-/// @dev Unaudited research example. Deploy as the sole owner of a threshold-1 Safe 1.5.0 with no enabled modules.
+/// @dev Unaudited research example.
+///      WARNING: do NOT deploy as the sole owner of a Safe 1.5.0 on a chain that enforces the EIP-7825 transaction
+///      gas cap (16,777,216, as on Osaka). `execTransaction` exceeds that cap under four nested EIP-150 63/64 gas
+///      forwards, so the Safe's funds would be locked. Standalone `isValidSignature` and ERC-8569 adapter calls on the
+///      committed fixtures fit under the cap. For Safe 1.5.0 execution there, use the Single-Statement L2 signer
+///      (examples/single-l2-erc8569, 9.38M-9.42M gas) or keep an independent backup owner as a recovery path.
+///      In a threshold-1 Safe, that backup owner can act without the quorum.
+///      On chains without the cap, use with a threshold-1 Safe 1.5.0 with no enabled modules.
 ///      Pins one ERC-8569 adapter by EXTCODEHASH and IERC165, enforces a canonical 48-byte roster root and a C64 or
 ///      C128 QuorumFp4Wire policy word (such as `safe9of12PolicyV2(epoch)`), and rejects C16 policies.
 ///      Signatures carry a 16-byte big-endian `(validAfter, validUntil)` prefix before the raw V2 wire proof (`0xb0`).
