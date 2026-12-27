@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0] - 2026-12-27
+
+- Added the standalone `Coset4Norm.yul` micro-kernel (`314 B` runtime, Prague == Osaka byte-identical) under `quorum/examples/coset4norm/` with Foundry tests (`Coset4Norm.t.sol`) and Z3 `QF_BV` equivalence verification (`quorum/scripts/verify_coset4norm_qfbv.py`, `z3-solver==5.5.0.0`) wired into `.github/workflows/quorum.yml`.
+- Specialized `QuorumFp4WindowEval` direct-combine paths (`currentBlock` and `shiftedBlock`, `24,267 B` runtime, `309 B` under EIP-170, `WINDOW_EVAL_HASH = 0x7de1ec46b815049a0f32427f580d53c8c04a073b3293904432f58714880e39d0`), cutting `C16` test-domain `verifyQuorumProof` execution by `42,420` gas (`13,927,265` to `13,884,845` gas) with identical Prague and Osaka runtimes.
+- Added `[fmt]` ignore rules for `quorum/examples/coset4norm/src/*.yul` to `quorum/foundry.toml`, `quorum/foundry.direct-falcon512.toml`, and `quorum/foundry.direct-lean-xmss.toml`, and updated pinned `QuorumFp4WindowEval` sizes and hashes across the `Fp4` documentation.
+
 ## [1.0.0] - 2026-12-27
 
 - Packaged live testnet verification receipts in [`quorum/reports/v1-testnet/`](quorum/reports/v1-testnet/README.md): `48` direct verification contracts and `48/48` confirmed `distinct_keys` `direct_1sig`/`direct_2sig` receipts across Ethereum, Base, OP, and Arbitrum Sepolia (documenting the live Ethereum Sepolia post-Osaka calldata repricing delta on `leanSPHINCS-160` and `Calendar-SHRINCS`), plus `7` `Fp4Compact128V2` contracts and `2` confirmed Ethereum Sepolia verification receipts under `128 KiB` (`C64`: `16,232,380` gas / `121,113 B` RLP; `C128`: `16,381,483` gas / `120,729 B` RLP; repeated inactive groups). Fixed the stale merge-tree row in [`quorum/docs/v1-testnet-runbook.md`](quorum/docs/v1-testnet-runbook.md).
@@ -126,6 +132,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[1.1.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.7.0...v0.8.0

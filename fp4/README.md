@@ -18,7 +18,7 @@ the L2 `WrapAir` schedule (9,728 vs 8,192 slots) and transaction size
 quorum profile (`QuorumFp4RecursiveVerifier`), the execute upper bound is
 180,305 B and production-key gas remains unmeasured (C16 reduced test-domain
 isolated verification is 13,927,265 gas; 15,743,201 direct EIP-7623 tx gas).
-For the measured `v0.7.0+` / `v1.0.0` quartic profiles, see
+For the measured `v0.7.0+` / `v1.1.0` quartic profiles, see
 [`Fp4Compact128`](../quorum/docs/wire-pack-l2-compact128.md) (≤ 128,225 B
 execute bound; C16 production-key fixture is 125,985 B wire, 14,138,612
 isolated verification gas, and 16,165,848 direct EIP-7623 tx gas),
