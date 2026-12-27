@@ -1,0 +1,27 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "../../target/coset4norm-out"
+cache_path = "../../target/coset4norm-cache"
+solc = "0.8.30"
+via_ir = false
+optimizer = true
+optimizer_runs = 10000
+bytecode_hash = "none"
+cbor_metadata = false
+evm_version = "prague"
+fs_permissions = [
+    { access = "read", path = "../../target/coset4norm-out" },
+    { access = "read", path = "../../target/coset4norm-out-osaka" },
+]
+
+[profile.osaka]
+evm_version = "osaka"
+out = "../../target/coset4norm-out-osaka"
+cache_path = "../../target/coset4norm-cache-osaka"
+
+[lint]
+ignore = ["src/*.yul"]
+
+[fmt]
+ignore = ["src/*.yul"]

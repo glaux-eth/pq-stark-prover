@@ -169,15 +169,15 @@ hash is pinned during deployment and rechecked on every call.
 
 | Contract | Runtime B | Keccak-256 on both forks |
 | --- | ---: | --- |
-| QuorumFp4RecursiveVerifier | 6,559 | `0x9d6031f475e4fe1aafd1e3e38400dbdffcb5efe5400ecf221abe9312521870b8` |
+| QuorumFp4RecursiveVerifier | 6,559 | `0x6ed0003098c8c6315a6b37dbb5d496352d29c982dc6051cf26a61df2a5adc876` |
 | QuorumFp4TranscriptAndFri | 15,031 | `0x0aa5bce1b93205faf1e0c28e8fd7305916b2931b451769a46f329e10eb2793bc` |
-| QuorumCompact128RecursiveVerifier | 6,559 | `0x21e708c9f1c2c34695caa8c6efc970a2218099b28b8e0839dc28f15ee3d6e707` |
+| QuorumCompact128RecursiveVerifier | 6,559 | `0x85627de2bb48bba6c0fb85dd4dcdb7101c8f567e93f6e6508e1a7ed947fb2044` |
 | QuorumCompact128TranscriptAndFri | 15,142 | `0xbe9737437783e36c28b31e493709210e936fdf625d1a012c44f0493e45081ad1` |
 | QuorumFp4WrapBinding | 10,396 | `0xde0244f09769679a8922a7d6b738e8c6bded4c33e018756966ddcce860416f03` |
 | QuorumFp4WrapAirEval | 9,830 | `0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06` |
 | QuorumFp4RecAirEval | 15,108 | `0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e` |
 | QuorumFp4FoldEval | 4,786 | `0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911` |
-| QuorumFp4WindowEval | 23,305 | `0xa732fb37239cbc429478d7a834bfe2bf0b246cac9274c82a98a04b9291621ec1` |
+| QuorumFp4WindowEval | 24,267 | `0x7de1ec46b815049a0f32427f580d53c8c04a073b3293904432f58714880e39d0` |
 | QuorumCompact128Fri and QuorumCompact128Wire, inlined library stubs | 31 each | `0x66076029b06c42591444336c42abc937e305980247827a8802a8486c6d97919b` |
 
 Run from the repository root. The ignored fixture generator is expensive. Standard

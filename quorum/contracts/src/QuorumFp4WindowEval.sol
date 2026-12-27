@@ -1201,7 +1201,7 @@ contract QuorumFp4WindowEval is IQuorumFp4WindowEval {
         uint256[1024] memory totals = w.totals;
         uint256 depth = w.m == 4 ? 22 : w.m == 16 ? 24 : 25;
         assembly ("memory-safe") {
-            function block(p, dst, shifted, total) {
+            function currentBlock(p, dst, total) {
                 let a0 := mload(add(p, 0))
                 let a1 := mload(add(p, 3520))
                 let a2 := mload(add(p, 7040))
@@ -1209,257 +1209,234 @@ contract QuorumFp4WindowEval is IQuorumFp4WindowEval {
                 let a4 := mload(add(p, 14080))
                 let a5 := mload(add(p, 17600))
                 let a6 := mload(add(p, 21120))
-                switch shifted
-                case 0 {
-                    mstore(total, add(mload(total), add(a0, add(a1, add(a2, add(a3, add(a4, add(a5, a6))))))))
-                    mstore(
-                        add(dst, 0),
+                mstore(total, add(mload(total), add(a0, add(a1, add(a2, add(a3, add(a4, add(a5, a6))))))))
+                mstore(
+                    add(dst, 0),
+                    add(
+                        mload(add(dst, 0)),
                         add(
-                            mload(add(dst, 0)),
+                            mul(a0, mload(22656)),
                             add(
-                                mul(a0, mload(22656)),
+                                mul(a1, mload(22976)),
                                 add(
-                                    mul(a1, mload(22976)),
+                                    mul(a2, mload(23296)),
                                     add(
-                                        mul(a2, mload(23296)),
-                                        add(
-                                            mul(a3, mload(23616)),
-                                            add(
-                                                mul(a4, mload(23936)),
-                                                add(mul(a5, mload(24256)), mul(a6, mload(24576)))
-                                            )
-                                        )
+                                        mul(a3, mload(23616)),
+                                        add(mul(a4, mload(23936)), add(mul(a5, mload(24256)), mul(a6, mload(24576))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 64),
+                )
+                mstore(
+                    add(dst, 64),
+                    add(
+                        mload(add(dst, 64)),
                         add(
-                            mload(add(dst, 64)),
+                            mul(a0, mload(22688)),
                             add(
-                                mul(a0, mload(22688)),
+                                mul(a1, mload(23008)),
                                 add(
-                                    mul(a1, mload(23008)),
+                                    mul(a2, mload(23328)),
                                     add(
-                                        mul(a2, mload(23328)),
-                                        add(
-                                            mul(a3, mload(23648)),
-                                            add(
-                                                mul(a4, mload(23968)),
-                                                add(mul(a5, mload(24288)), mul(a6, mload(24608)))
-                                            )
-                                        )
+                                        mul(a3, mload(23648)),
+                                        add(mul(a4, mload(23968)), add(mul(a5, mload(24288)), mul(a6, mload(24608))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 128),
+                )
+                mstore(
+                    add(dst, 128),
+                    add(
+                        mload(add(dst, 128)),
                         add(
-                            mload(add(dst, 128)),
+                            mul(a0, mload(22720)),
                             add(
-                                mul(a0, mload(22720)),
+                                mul(a1, mload(23040)),
                                 add(
-                                    mul(a1, mload(23040)),
+                                    mul(a2, mload(23360)),
                                     add(
-                                        mul(a2, mload(23360)),
-                                        add(
-                                            mul(a3, mload(23680)),
-                                            add(
-                                                mul(a4, mload(24000)),
-                                                add(mul(a5, mload(24320)), mul(a6, mload(24640)))
-                                            )
-                                        )
+                                        mul(a3, mload(23680)),
+                                        add(mul(a4, mload(24000)), add(mul(a5, mload(24320)), mul(a6, mload(24640))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 192),
+                )
+                mstore(
+                    add(dst, 192),
+                    add(
+                        mload(add(dst, 192)),
                         add(
-                            mload(add(dst, 192)),
+                            mul(a0, mload(22752)),
                             add(
-                                mul(a0, mload(22752)),
+                                mul(a1, mload(23072)),
                                 add(
-                                    mul(a1, mload(23072)),
+                                    mul(a2, mload(23392)),
                                     add(
-                                        mul(a2, mload(23392)),
-                                        add(
-                                            mul(a3, mload(23712)),
-                                            add(
-                                                mul(a4, mload(24032)),
-                                                add(mul(a5, mload(24352)), mul(a6, mload(24672)))
-                                            )
-                                        )
+                                        mul(a3, mload(23712)),
+                                        add(mul(a4, mload(24032)), add(mul(a5, mload(24352)), mul(a6, mload(24672))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 256),
+                )
+                mstore(
+                    add(dst, 256),
+                    add(
+                        mload(add(dst, 256)),
                         add(
-                            mload(add(dst, 256)),
+                            mul(a0, mload(22784)),
                             add(
-                                mul(a0, mload(22784)),
+                                mul(a1, mload(23104)),
                                 add(
-                                    mul(a1, mload(23104)),
+                                    mul(a2, mload(23424)),
                                     add(
-                                        mul(a2, mload(23424)),
-                                        add(
-                                            mul(a3, mload(23744)),
-                                            add(
-                                                mul(a4, mload(24064)),
-                                                add(mul(a5, mload(24384)), mul(a6, mload(24704)))
-                                            )
-                                        )
+                                        mul(a3, mload(23744)),
+                                        add(mul(a4, mload(24064)), add(mul(a5, mload(24384)), mul(a6, mload(24704))))
                                     )
                                 )
                             )
                         )
                     )
-                }
-                default {
-                    mstore(
-                        add(dst, 0),
+                )
+            }
+            function shiftedBlock(p, dst) {
+                let a0 := mload(add(p, 0))
+                let a1 := mload(add(p, 3520))
+                let a2 := mload(add(p, 7040))
+                let a3 := mload(add(p, 10560))
+                let a4 := mload(add(p, 14080))
+                let a5 := mload(add(p, 17600))
+                let a6 := mload(add(p, 21120))
+                mstore(
+                    add(dst, 0),
+                    add(
+                        mload(add(dst, 0)),
                         add(
-                            mload(add(dst, 0)),
+                            mul(a0, mload(22816)),
                             add(
-                                mul(a0, mload(22816)),
+                                mul(a1, mload(23136)),
                                 add(
-                                    mul(a1, mload(23136)),
+                                    mul(a2, mload(23456)),
                                     add(
-                                        mul(a2, mload(23456)),
-                                        add(
-                                            mul(a3, mload(23776)),
-                                            add(
-                                                mul(a4, mload(24096)),
-                                                add(mul(a5, mload(24416)), mul(a6, mload(24736)))
-                                            )
-                                        )
+                                        mul(a3, mload(23776)),
+                                        add(mul(a4, mload(24096)), add(mul(a5, mload(24416)), mul(a6, mload(24736))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 64),
+                )
+                mstore(
+                    add(dst, 64),
+                    add(
+                        mload(add(dst, 64)),
                         add(
-                            mload(add(dst, 64)),
+                            mul(a0, mload(22848)),
                             add(
-                                mul(a0, mload(22848)),
+                                mul(a1, mload(23168)),
                                 add(
-                                    mul(a1, mload(23168)),
+                                    mul(a2, mload(23488)),
                                     add(
-                                        mul(a2, mload(23488)),
-                                        add(
-                                            mul(a3, mload(23808)),
-                                            add(
-                                                mul(a4, mload(24128)),
-                                                add(mul(a5, mload(24448)), mul(a6, mload(24768)))
-                                            )
-                                        )
+                                        mul(a3, mload(23808)),
+                                        add(mul(a4, mload(24128)), add(mul(a5, mload(24448)), mul(a6, mload(24768))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 128),
+                )
+                mstore(
+                    add(dst, 128),
+                    add(
+                        mload(add(dst, 128)),
                         add(
-                            mload(add(dst, 128)),
+                            mul(a0, mload(22880)),
                             add(
-                                mul(a0, mload(22880)),
+                                mul(a1, mload(23200)),
                                 add(
-                                    mul(a1, mload(23200)),
+                                    mul(a2, mload(23520)),
                                     add(
-                                        mul(a2, mload(23520)),
-                                        add(
-                                            mul(a3, mload(23840)),
-                                            add(
-                                                mul(a4, mload(24160)),
-                                                add(mul(a5, mload(24480)), mul(a6, mload(24800)))
-                                            )
-                                        )
+                                        mul(a3, mload(23840)),
+                                        add(mul(a4, mload(24160)), add(mul(a5, mload(24480)), mul(a6, mload(24800))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 192),
+                )
+                mstore(
+                    add(dst, 192),
+                    add(
+                        mload(add(dst, 192)),
                         add(
-                            mload(add(dst, 192)),
+                            mul(a0, mload(22912)),
                             add(
-                                mul(a0, mload(22912)),
+                                mul(a1, mload(23232)),
                                 add(
-                                    mul(a1, mload(23232)),
+                                    mul(a2, mload(23552)),
                                     add(
-                                        mul(a2, mload(23552)),
-                                        add(
-                                            mul(a3, mload(23872)),
-                                            add(
-                                                mul(a4, mload(24192)),
-                                                add(mul(a5, mload(24512)), mul(a6, mload(24832)))
-                                            )
-                                        )
+                                        mul(a3, mload(23872)),
+                                        add(mul(a4, mload(24192)), add(mul(a5, mload(24512)), mul(a6, mload(24832))))
                                     )
                                 )
                             )
                         )
                     )
-                    mstore(
-                        add(dst, 256),
+                )
+                mstore(
+                    add(dst, 256),
+                    add(
+                        mload(add(dst, 256)),
                         add(
-                            mload(add(dst, 256)),
+                            mul(a0, mload(22944)),
                             add(
-                                mul(a0, mload(22944)),
+                                mul(a1, mload(23264)),
                                 add(
-                                    mul(a1, mload(23264)),
+                                    mul(a2, mload(23584)),
                                     add(
-                                        mul(a2, mload(23584)),
-                                        add(
-                                            mul(a3, mload(23904)),
-                                            add(
-                                                mul(a4, mload(24224)),
-                                                add(mul(a5, mload(24544)), mul(a6, mload(24864)))
-                                            )
-                                        )
+                                        mul(a3, mload(23904)),
+                                        add(mul(a4, mload(24224)), add(mul(a5, mload(24544)), mul(a6, mload(24864))))
                                     )
                                 )
                             )
                         )
                     )
-                }
+                )
             }
             let t := add(totals, 128)
             let gap := add(rows, 2112)
-            for { let end := add(rows, 3520) } lt(rows, end) { rows := add(rows, 64) } {
+            for { let end := add(rows, 3456) } lt(rows, end) { rows := add(rows, 64) } {
                 if or(eq(rows, gap), eq(rows, add(gap, 960))) { t := add(t, shl(7, add(depth, 1))) }
                 if eq(rows, add(gap, 640)) { t := add(t, 2688) }
-                block(rows, matrices, 0, t)
-                block(add(rows, 32), add(matrices, 32), 0, add(t, 64))
+                currentBlock(rows, matrices, t)
+                currentBlock(add(rows, 32), add(matrices, 32), add(t, 64))
                 t := add(t, 128)
                 matrices := add(matrices, 320)
             }
-            rows := sub(rows, 3520)
+            // Slot 54 has no sample products. Keep its matrix position and
+            // the live total already accumulated by expand.
+            rows := sub(rows, 3456)
+            matrices := add(matrices, 320)
             for {} mask { mask := shr(8, mask) } {
                 let j := sub(and(mask, 255), 1)
                 let p := add(rows, shl(6, j))
                 let q := matrices
                 matrices := add(matrices, 320)
-                block(p, q, 1, 0)
-                block(add(p, 32), add(q, 32), 1, 0)
+                shiftedBlock(p, q)
+                shiftedBlock(add(p, 32), add(q, 32))
             }
         }
     }
 
-    // Trees 0..3 have exactly 33, 10, 5 and 6 payload rows. Stage
-    // them at fixed offsets and copy their two moment pairs together.
+    // Trees 0..3 have exactly 33, 10, 5 and 6 payload rows. Read
+    // interpolation rows in place and write both moment pairs to samples.
     // Reduce every third reverse product and at each possible endpoint.
     function collect(Window memory w, uint256 tree) private pure {
         uint256 q = tree == 0 ? 0 : tree == 1 ? 33 : tree == 2 ? 43 : 48;
@@ -1473,311 +1450,309 @@ contract QuorumFp4WindowEval is IQuorumFp4WindowEval {
             let p := add(rows, shl(7, slot))
             let target := add(samples, add(mul(index, 3520), shl(6, q)))
             let n := div(add(len, 5), 6)
-            mcopy(4096, p, shl(7, n))
             {
-                let v := mulmod(product, mload(4096), P)
-                product := mul(product, mload(4128))
-                let x := mload(4160)
+                let v := mulmod(product, mload(p), P)
+                product := mul(product, mload(add(p, 32)))
+                let x := mload(add(p, 64))
                 let u := mulmod(v, x, P)
-                mstore(9216, add(v, shl(128, u)))
+                mstore(target, add(v, shl(128, u)))
                 let z := mulmod(u, x, P)
-                mstore(9248, add(z, shl(128, mulmod(z, x, P))))
+                mstore(add(target, 32), add(z, shl(128, mulmod(z, x, P))))
             }
             {
-                let v := mulmod(product, mload(4224), P)
-                product := mul(product, mload(4256))
-                let x := mload(4288)
+                let v := mulmod(product, mload(add(p, 128)), P)
+                product := mul(product, mload(add(p, 160)))
+                let x := mload(add(p, 192))
                 let u := mulmod(v, x, P)
-                mstore(9280, add(v, shl(128, u)))
+                mstore(add(target, 64), add(v, shl(128, u)))
                 let z := mulmod(u, x, P)
-                mstore(9312, add(z, shl(128, mulmod(z, x, P))))
+                mstore(add(target, 96), add(z, shl(128, mulmod(z, x, P))))
             }
             {
-                let v := mulmod(product, mload(4352), P)
-                product := mulmod(product, mload(4384), P)
-                let x := mload(4416)
+                let v := mulmod(product, mload(add(p, 256)), P)
+                product := mulmod(product, mload(add(p, 288)), P)
+                let x := mload(add(p, 320))
                 let u := mulmod(v, x, P)
-                mstore(9344, add(v, shl(128, u)))
+                mstore(add(target, 128), add(v, shl(128, u)))
                 let z := mulmod(u, x, P)
-                mstore(9376, add(z, shl(128, mulmod(z, x, P))))
+                mstore(add(target, 160), add(z, shl(128, mulmod(z, x, P))))
             }
             {
-                let v := mulmod(product, mload(4480), P)
-                product := mul(product, mload(4512))
-                let x := mload(4544)
+                let v := mulmod(product, mload(add(p, 384)), P)
+                product := mul(product, mload(add(p, 416)))
+                let x := mload(add(p, 448))
                 let u := mulmod(v, x, P)
-                mstore(9408, add(v, shl(128, u)))
+                mstore(add(target, 192), add(v, shl(128, u)))
                 let z := mulmod(u, x, P)
-                mstore(9440, add(z, shl(128, mulmod(z, x, P))))
+                mstore(add(target, 224), add(z, shl(128, mulmod(z, x, P))))
             }
             {
-                let v := mulmod(product, mload(4608), P)
-                product := mulmod(product, mload(4640), P)
-                let x := mload(4672)
+                let v := mulmod(product, mload(add(p, 512)), P)
+                product := mulmod(product, mload(add(p, 544)), P)
+                let x := mload(add(p, 576))
                 let u := mulmod(v, x, P)
-                mstore(9472, add(v, shl(128, u)))
+                mstore(add(target, 256), add(v, shl(128, u)))
                 let z := mulmod(u, x, P)
-                mstore(9504, add(z, shl(128, mulmod(z, x, P))))
+                mstore(add(target, 288), add(z, shl(128, mulmod(z, x, P))))
             }
             if gt(n, 5) {
                 {
-                    let v := mulmod(product, mload(4736), P)
-                    product := mulmod(product, mload(4768), P)
-                    let x := mload(4800)
+                    let v := mulmod(product, mload(add(p, 640)), P)
+                    product := mulmod(product, mload(add(p, 672)), P)
+                    let x := mload(add(p, 704))
                     let u := mulmod(v, x, P)
-                    mstore(9536, add(v, shl(128, u)))
+                    mstore(add(target, 320), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(9568, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 352), add(z, shl(128, mulmod(z, x, P))))
                 }
             }
             if gt(n, 6) {
                 {
-                    let v := mulmod(product, mload(4864), P)
-                    product := mul(product, mload(4896))
-                    let x := mload(4928)
+                    let v := mulmod(product, mload(add(p, 768)), P)
+                    product := mul(product, mload(add(p, 800)))
+                    let x := mload(add(p, 832))
                     let u := mulmod(v, x, P)
-                    mstore(9600, add(v, shl(128, u)))
+                    mstore(add(target, 384), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(9632, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 416), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(4992), P)
-                    product := mul(product, mload(5024))
-                    let x := mload(5056)
+                    let v := mulmod(product, mload(add(p, 896)), P)
+                    product := mul(product, mload(add(p, 928)))
+                    let x := mload(add(p, 960))
                     let u := mulmod(v, x, P)
-                    mstore(9664, add(v, shl(128, u)))
+                    mstore(add(target, 448), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(9696, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 480), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(5120), P)
-                    product := mulmod(product, mload(5152), P)
-                    let x := mload(5184)
+                    let v := mulmod(product, mload(add(p, 1024)), P)
+                    product := mulmod(product, mload(add(p, 1056)), P)
+                    let x := mload(add(p, 1088))
                     let u := mulmod(v, x, P)
-                    mstore(9728, add(v, shl(128, u)))
+                    mstore(add(target, 512), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(9760, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 544), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(5248), P)
-                    product := mulmod(product, mload(5280), P)
-                    let x := mload(5312)
+                    let v := mulmod(product, mload(add(p, 1152)), P)
+                    product := mulmod(product, mload(add(p, 1184)), P)
+                    let x := mload(add(p, 1216))
                     let u := mulmod(v, x, P)
-                    mstore(9792, add(v, shl(128, u)))
+                    mstore(add(target, 576), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(9824, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 608), add(z, shl(128, mulmod(z, x, P))))
                 }
             }
             if gt(n, 10) {
                 {
-                    let v := mulmod(product, mload(5376), P)
-                    product := mul(product, mload(5408))
-                    let x := mload(5440)
+                    let v := mulmod(product, mload(add(p, 1280)), P)
+                    product := mul(product, mload(add(p, 1312)))
+                    let x := mload(add(p, 1344))
                     let u := mulmod(v, x, P)
-                    mstore(9856, add(v, shl(128, u)))
+                    mstore(add(target, 640), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(9888, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 672), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(5504), P)
-                    product := mulmod(product, mload(5536), P)
-                    let x := mload(5568)
+                    let v := mulmod(product, mload(add(p, 1408)), P)
+                    product := mulmod(product, mload(add(p, 1440)), P)
+                    let x := mload(add(p, 1472))
                     let u := mulmod(v, x, P)
-                    mstore(9920, add(v, shl(128, u)))
+                    mstore(add(target, 704), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(9952, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 736), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(5632), P)
-                    product := mul(product, mload(5664))
-                    let x := mload(5696)
+                    let v := mulmod(product, mload(add(p, 1536)), P)
+                    product := mul(product, mload(add(p, 1568)))
+                    let x := mload(add(p, 1600))
                     let u := mulmod(v, x, P)
-                    mstore(9984, add(v, shl(128, u)))
+                    mstore(add(target, 768), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10016, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 800), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(5760), P)
-                    product := mul(product, mload(5792))
-                    let x := mload(5824)
+                    let v := mulmod(product, mload(add(p, 1664)), P)
+                    product := mul(product, mload(add(p, 1696)))
+                    let x := mload(add(p, 1728))
                     let u := mulmod(v, x, P)
-                    mstore(10048, add(v, shl(128, u)))
+                    mstore(add(target, 832), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10080, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 864), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(5888), P)
-                    product := mulmod(product, mload(5920), P)
-                    let x := mload(5952)
+                    let v := mulmod(product, mload(add(p, 1792)), P)
+                    product := mulmod(product, mload(add(p, 1824)), P)
+                    let x := mload(add(p, 1856))
                     let u := mulmod(v, x, P)
-                    mstore(10112, add(v, shl(128, u)))
+                    mstore(add(target, 896), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10144, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 928), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6016), P)
-                    product := mul(product, mload(6048))
-                    let x := mload(6080)
+                    let v := mulmod(product, mload(add(p, 1920)), P)
+                    product := mul(product, mload(add(p, 1952)))
+                    let x := mload(add(p, 1984))
                     let u := mulmod(v, x, P)
-                    mstore(10176, add(v, shl(128, u)))
+                    mstore(add(target, 960), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10208, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 992), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6144), P)
-                    product := mul(product, mload(6176))
-                    let x := mload(6208)
+                    let v := mulmod(product, mload(add(p, 2048)), P)
+                    product := mul(product, mload(add(p, 2080)))
+                    let x := mload(add(p, 2112))
                     let u := mulmod(v, x, P)
-                    mstore(10240, add(v, shl(128, u)))
+                    mstore(add(target, 1024), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10272, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1056), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6272), P)
-                    product := mulmod(product, mload(6304), P)
-                    let x := mload(6336)
+                    let v := mulmod(product, mload(add(p, 2176)), P)
+                    product := mulmod(product, mload(add(p, 2208)), P)
+                    let x := mload(add(p, 2240))
                     let u := mulmod(v, x, P)
-                    mstore(10304, add(v, shl(128, u)))
+                    mstore(add(target, 1088), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10336, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1120), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6400), P)
-                    product := mul(product, mload(6432))
-                    let x := mload(6464)
+                    let v := mulmod(product, mload(add(p, 2304)), P)
+                    product := mul(product, mload(add(p, 2336)))
+                    let x := mload(add(p, 2368))
                     let u := mulmod(v, x, P)
-                    mstore(10368, add(v, shl(128, u)))
+                    mstore(add(target, 1152), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10400, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1184), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6528), P)
-                    product := mul(product, mload(6560))
-                    let x := mload(6592)
+                    let v := mulmod(product, mload(add(p, 2432)), P)
+                    product := mul(product, mload(add(p, 2464)))
+                    let x := mload(add(p, 2496))
                     let u := mulmod(v, x, P)
-                    mstore(10432, add(v, shl(128, u)))
+                    mstore(add(target, 1216), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10464, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1248), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6656), P)
-                    product := mulmod(product, mload(6688), P)
-                    let x := mload(6720)
+                    let v := mulmod(product, mload(add(p, 2560)), P)
+                    product := mulmod(product, mload(add(p, 2592)), P)
+                    let x := mload(add(p, 2624))
                     let u := mulmod(v, x, P)
-                    mstore(10496, add(v, shl(128, u)))
+                    mstore(add(target, 1280), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10528, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1312), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6784), P)
-                    product := mul(product, mload(6816))
-                    let x := mload(6848)
+                    let v := mulmod(product, mload(add(p, 2688)), P)
+                    product := mul(product, mload(add(p, 2720)))
+                    let x := mload(add(p, 2752))
                     let u := mulmod(v, x, P)
-                    mstore(10560, add(v, shl(128, u)))
+                    mstore(add(target, 1344), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10592, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1376), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(6912), P)
-                    product := mul(product, mload(6944))
-                    let x := mload(6976)
+                    let v := mulmod(product, mload(add(p, 2816)), P)
+                    product := mul(product, mload(add(p, 2848)))
+                    let x := mload(add(p, 2880))
                     let u := mulmod(v, x, P)
-                    mstore(10624, add(v, shl(128, u)))
+                    mstore(add(target, 1408), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10656, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1440), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7040), P)
-                    product := mulmod(product, mload(7072), P)
-                    let x := mload(7104)
+                    let v := mulmod(product, mload(add(p, 2944)), P)
+                    product := mulmod(product, mload(add(p, 2976)), P)
+                    let x := mload(add(p, 3008))
                     let u := mulmod(v, x, P)
-                    mstore(10688, add(v, shl(128, u)))
+                    mstore(add(target, 1472), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10720, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1504), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7168), P)
-                    product := mul(product, mload(7200))
-                    let x := mload(7232)
+                    let v := mulmod(product, mload(add(p, 3072)), P)
+                    product := mul(product, mload(add(p, 3104)))
+                    let x := mload(add(p, 3136))
                     let u := mulmod(v, x, P)
-                    mstore(10752, add(v, shl(128, u)))
+                    mstore(add(target, 1536), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10784, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1568), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7296), P)
-                    product := mul(product, mload(7328))
-                    let x := mload(7360)
+                    let v := mulmod(product, mload(add(p, 3200)), P)
+                    product := mul(product, mload(add(p, 3232)))
+                    let x := mload(add(p, 3264))
                     let u := mulmod(v, x, P)
-                    mstore(10816, add(v, shl(128, u)))
+                    mstore(add(target, 1600), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10848, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1632), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7424), P)
-                    product := mulmod(product, mload(7456), P)
-                    let x := mload(7488)
+                    let v := mulmod(product, mload(add(p, 3328)), P)
+                    product := mulmod(product, mload(add(p, 3360)), P)
+                    let x := mload(add(p, 3392))
                     let u := mulmod(v, x, P)
-                    mstore(10880, add(v, shl(128, u)))
+                    mstore(add(target, 1664), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10912, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1696), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7552), P)
-                    product := mul(product, mload(7584))
-                    let x := mload(7616)
+                    let v := mulmod(product, mload(add(p, 3456)), P)
+                    product := mul(product, mload(add(p, 3488)))
+                    let x := mload(add(p, 3520))
                     let u := mulmod(v, x, P)
-                    mstore(10944, add(v, shl(128, u)))
+                    mstore(add(target, 1728), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(10976, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1760), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7680), P)
-                    product := mul(product, mload(7712))
-                    let x := mload(7744)
+                    let v := mulmod(product, mload(add(p, 3584)), P)
+                    product := mul(product, mload(add(p, 3616)))
+                    let x := mload(add(p, 3648))
                     let u := mulmod(v, x, P)
-                    mstore(11008, add(v, shl(128, u)))
+                    mstore(add(target, 1792), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(11040, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1824), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7808), P)
-                    product := mulmod(product, mload(7840), P)
-                    let x := mload(7872)
+                    let v := mulmod(product, mload(add(p, 3712)), P)
+                    product := mulmod(product, mload(add(p, 3744)), P)
+                    let x := mload(add(p, 3776))
                     let u := mulmod(v, x, P)
-                    mstore(11072, add(v, shl(128, u)))
+                    mstore(add(target, 1856), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(11104, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1888), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(7936), P)
-                    product := mul(product, mload(7968))
-                    let x := mload(8000)
+                    let v := mulmod(product, mload(add(p, 3840)), P)
+                    product := mul(product, mload(add(p, 3872)))
+                    let x := mload(add(p, 3904))
                     let u := mulmod(v, x, P)
-                    mstore(11136, add(v, shl(128, u)))
+                    mstore(add(target, 1920), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(11168, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 1952), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(8064), P)
-                    product := mul(product, mload(8096))
-                    let x := mload(8128)
+                    let v := mulmod(product, mload(add(p, 3968)), P)
+                    product := mul(product, mload(add(p, 4000)))
+                    let x := mload(add(p, 4032))
                     let u := mulmod(v, x, P)
-                    mstore(11200, add(v, shl(128, u)))
+                    mstore(add(target, 1984), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(11232, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 2016), add(z, shl(128, mulmod(z, x, P))))
                 }
                 {
-                    let v := mulmod(product, mload(8192), P)
-                    product := mulmod(product, mload(8224), P)
-                    let x := mload(8256)
+                    let v := mulmod(product, mload(add(p, 4096)), P)
+                    product := mulmod(product, mload(add(p, 4128)), P)
+                    let x := mload(add(p, 4160))
                     let u := mulmod(v, x, P)
-                    mstore(11264, add(v, shl(128, u)))
+                    mstore(add(target, 2048), add(v, shl(128, u)))
                     let z := mulmod(u, x, P)
-                    mstore(11296, add(z, shl(128, mulmod(z, x, P))))
+                    mstore(add(target, 2080), add(z, shl(128, mulmod(z, x, P))))
                 }
             }
-            mcopy(target, 9216, shl(6, n))
         }
         w.product = product;
         unchecked {

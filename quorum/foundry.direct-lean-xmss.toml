@@ -25,3 +25,6 @@ fs_permissions = [
 evm_version = "osaka"
 out = "quorum/out-osaka"
 cache_path = "quorum/cache-osaka"
+
+[fmt]
+ignore = ["quorum/examples/coset4norm/src/*.yul"]

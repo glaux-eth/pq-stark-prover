@@ -48,6 +48,10 @@ jobs:
           "$RUNNER_TEMP/quorum-python/bin/python" -B -m unittest discover -s quorum/scripts -p 'test_*.py' -v
       - run: python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
       - run: python3 quorum/scripts/check_v090_scheme_matrix.py --mode report
+      - name: Prove the Coset4Norm Yul model against canonical Horner
+        run: |
+          "$RUNNER_TEMP/quorum-python/bin/python" -m pip install z3-solver==5.5.0.0
+          "$RUNNER_TEMP/quorum-python/bin/python" -B quorum/scripts/verify_coset4norm_qfbv.py
 
   rust:
     runs-on: ubuntu-latest
@@ -223,5 +227,11 @@ jobs:
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
             forge test --offline --out quorum/target/calendar-shrincs-stark-l2-out-osaka --cache-path quorum/target/calendar-shrincs-stark-l2-cache-osaka \
             --match-path 'quorum/examples/calendar-shrincs-stark-l2/*.t.sol' -vv
+      - name: Test the Coset4Norm Yul kernel on Prague
+        working-directory: quorum/examples/coset4norm
+        run: forge test --root . --offline -vv
+      - name: Test the Coset4Norm Yul kernel on Osaka
+        working-directory: quorum/examples/coset4norm
+        run: FOUNDRY_PROFILE=osaka forge test --root . --offline -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
         run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 calendar-shrincs-stark-l2 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2 direct-mldsa65 direct-falcon512 direct-calendar-shrincs falcon512-stark-l2 lean-xmss-stark-l2 direct-lean-xmss

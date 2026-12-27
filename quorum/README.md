@@ -42,9 +42,9 @@ modeled `734 gas/record` at `C16384`, rounded up. Signature checks and roster
 membership remain external. The `v0.9.0` hardening rejects Smoke keys at
 construction with `InsufficientSecurityBits()` and checks canonical Goldilocks child keys.
 
-### Six-scheme `v1.0.0` comparison (direct Solidity and STARK L2)
+### Six-scheme `v1.1.0` comparison (direct Solidity and STARK L2)
 
-`v1.0.0` compares six post-quantum signature schemes across direct ERC-8569 Solidity
+`v1.1.0` compares six post-quantum signature schemes across direct ERC-8569 Solidity
 verification and STARK L2 aggregation. The unaudited benchmarks are for local testing
 and testnets only. They report identical Prague and Osaka runtimes
 (`<= 24,576 B`, `0 CLZ`, `0` storage). All six direct suites and all six STARK L2 suites
@@ -188,11 +188,11 @@ Initial and successor roots must be nonzero and contain six canonical big-endian
 
 The proof and roster use Poseidon2-W12 over Goldilocks (`p = 2^64 - 2^32 + 1`). The roster uses all six output words (48 bytes). For an ideal digest with $p^6$ outputs the classical birthday and quantum BHT collision estimates are $3\log_2 p \approx 192$ and $2\log_2 p \approx 128$ bits, respectively. These estimates apply only to the roster hash. The proof system also uses [`K384`](../crates/pq-hash/src/k384.rs), a 384-bit hash formed from 32 bytes of one domain-separated Keccak-256 output and 16 bytes of another. Signatures use SHA-256 as instantiated in [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).
 
-The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. The standalone blinded quartic (`Fp4`) profile introduced in `v0.6.0` still reports **162.12 / 161.63 / 161.16** finite classical Johnson bits across capacities `16 / 64 / 128` in `v1.0.0` ([quartic wire specification](docs/fp4-wire.md)). `ZeroDkgQuorumController` and `ZeroDkgQuorumVerifierAdapter` use cubic `Fp3`. Separate ERC-8569 adapters serve [`Fp4Compact128`](examples/fp4-erc8569/README.md) and [Single-Statement L2](examples/single-l2-erc8569/README.md). The earlier [extension-field analysis](../docs/security-reduction.md) covers two proposed three-layer core profiles (`129.84` and `129.74` bits).
+The table bounds the interactive proof and excludes signature forgery, hash attacks and Fiat-Shamir reduction losses in the quantum random oracle model. The standalone blinded quartic (`Fp4`) profile introduced in `v0.6.0` still reports **162.12 / 161.63 / 161.16** finite classical Johnson bits across capacities `16 / 64 / 128` in `v1.1.0` ([quartic wire specification](docs/fp4-wire.md)). `ZeroDkgQuorumController` and `ZeroDkgQuorumVerifierAdapter` use cubic `Fp3`. Separate ERC-8569 adapters serve [`Fp4Compact128`](examples/fp4-erc8569/README.md) and [Single-Statement L2](examples/single-l2-erc8569/README.md). The earlier [extension-field analysis](../docs/security-reduction.md) covers two proposed three-layer core profiles (`129.84` and `129.74` bits).
 
 ## Offline reproduction
 
-As of `v1.0.0`, the default quorum profile uses the cubic `Fp3` program ID and proof wire format from `v0.5.1`. The standalone quartic (`Fp4`) profile uses shared field, transcript and FRI primitives from `crates/pq-field`, `crates/pq-hash`, and `crates/stark-core`. The `K384` transcript uses the `0x0f` tag to domain-separate quartic challenges. Use `codegen --fp4` to generate the Solidity evaluator sources and runtime constants under `quorum/`. [Quartic wire specification](docs/fp4-wire.md)
+As of `v1.1.0`, the default quorum profile uses the cubic `Fp3` program ID and proof wire format from `v0.5.1`. The standalone quartic (`Fp4`) profile uses shared field, transcript and FRI primitives from `crates/pq-field`, `crates/pq-hash`, and `crates/stark-core`. The `K384` transcript uses the `0x0f` tag to domain-separate quartic challenges. Use `codegen --fp4` to generate the Solidity evaluator sources and runtime constants under `quorum/`. [Quartic wire specification](docs/fp4-wire.md)
 
 Run from the repository root with Rust 1.100.1, Foundry, Solidity 0.8.30 and cached dependencies. If the compiler is outside Foundry's cache, set `FOUNDRY_SOLC` to its absolute path. The Rust test verifies the committed proof without regenerating it.
 

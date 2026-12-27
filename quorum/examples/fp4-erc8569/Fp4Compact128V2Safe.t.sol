@@ -683,10 +683,15 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         emit log_named_uint("v2 ERC-1271 EIP-7623 tokens", tokens);
         emit log_named_uint("v2 ERC-1271 EIP-7623 total tx gas", totalGas);
         require(totalGas <= OSAKA_TX_GAS_CAP, "ERC-1271 gas used exceeds Osaka cap");
-        // EIP-150 limits gas forwarded through the nested verifier calls.
+        // After the v1.1.0 window-eval gas cut, C64 standalone ERC-1271 sits right across
+        // the EIP-150 forwarding threshold: warm (non-isolated) fits, cold (--isolate) still misses.
+        bool isolatedCall = _usesIsolatedCalls();
+        bytes4 expectedAtCap = (cap == 64 && !isolatedCall) ? ERC1271_MAGIC : ERC1271_INVALID;
         require(
-            signer.isValidSignature{gas: _osakaExecutionBudget(tokens)}(safeTxHash, envelope) == ERC1271_INVALID,
-            "ERC-1271 now fits at Osaka gas cap"
+            signer.isValidSignature{gas: _osakaExecutionBudget(tokens)}(safeTxHash, envelope) == expectedAtCap,
+            expectedAtCap == ERC1271_MAGIC
+                ? "warm C64 ERC-1271 exceeds Osaka gas cap"
+                : "cold/C128 ERC-1271 now fits at Osaka gas cap"
         );
     }
 

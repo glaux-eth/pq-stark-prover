@@ -177,7 +177,7 @@ the gas target. This implementation supplies no 150-bit profile under
 
 The previous verifier and transcript runtimes are 6,559 and 15,031 bytes
 for Fp4, and 6,559 and 15,142 for Compact128. Both also deploy WindowEval
-(23,305), WrapBinding (10,396), WrapAirEval (9,830), RecAirEval (15,108)
+(24,267), WrapBinding (10,396), WrapAirEval (9,830), RecAirEval (15,108)
 and FoldEval (4,786). The new path deploys none of those helpers.
 
 The [C16 vector](../vectors/quorum/fp4-single-l2-c16-test.bin) has Keccak-256

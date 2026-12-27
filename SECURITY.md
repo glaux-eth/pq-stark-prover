@@ -6,12 +6,12 @@ This repository contains **unaudited research software**. Use it only for local 
 
 Report suspected vulnerabilities privately to glaux-eth@protonmail.com. You can also use **Report a vulnerability** in the repository's Security tab when available. Include the affected commit or release tag, reproduction steps with synthetic inputs, and the observed impact. For deployed contracts, include the chain ID and contract address. Please keep details private until a fix or disclosure date is agreed.
 
-## Scope (`v1.0.0`)
+## Scope (`v1.1.0`)
 
 Please report issues across all components:
 
-- The historical core prover and Solidity verifier are preserved at the `v0.3.1` tag. The Solidity sources under `contracts/src/` are identical in `v0.3.1` and `v1.0.0`. The historical Ethereum Mainnet verifier and aggregator demonstrate batch verification only. Do not rely on them to authorize transfers or upgrades. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
-- The `v1.0.0` six-scheme post-quantum suite covers **direct Solidity ERC-8569 verifiers** and **recursive STARK L2 verifiers** with `C16` fixtures. [Scheme comparison](docs/pq-signature-comparison.md)
+- The historical core prover and Solidity verifier are preserved at the `v0.3.1` tag. The Solidity sources under `contracts/src/` are identical in `v0.3.1` and `v1.1.0`. The historical Ethereum Mainnet verifier and aggregator demonstrate batch verification only. Do not rely on them to authorize transfers or upgrades. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
+- The `v1.1.0` six-scheme post-quantum suite covers **direct Solidity ERC-8569 verifiers** and **recursive STARK L2 verifiers** with `C16` fixtures. [Scheme comparison](docs/pq-signature-comparison.md)
 - The separately hardened `MergeTreeL2Verifier`, which aggregates externally authenticated records. [Merge Tree L2](quorum/docs/merge-tree-l2.md)
 - The separate experimental `P2SPX-C-GL8-128s` signature scheme, which has a pending security proof.
 

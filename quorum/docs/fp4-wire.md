@@ -78,7 +78,7 @@ match between Prague and Osaka.
 | 3 | QuorumFp4WrapAirEval | 9,830 | `0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06` |
 | 4 | QuorumFp4RecAirEval | 15,108 | `0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e` |
 | 5 | QuorumFp4FoldEval | 4,786 | `0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911` |
-| 6 | QuorumFp4WindowEval | 23,305 | `0xa732fb37239cbc429478d7a834bfe2bf0b246cac9274c82a98a04b9291621ec1` |
+| 6 | QuorumFp4WindowEval | 24,267 | `0x7de1ec46b815049a0f32427f580d53c8c04a073b3293904432f58714880e39d0` |
 
 The compiler inlines the internal libraries. The artifacts for
 `QuorumFp4Air`, `QuorumFp4Field`, `QuorumFp4K384`, `QuorumFp4Precomputed`,

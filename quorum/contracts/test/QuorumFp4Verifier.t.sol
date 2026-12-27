@@ -194,7 +194,20 @@ contract QuorumFp4VerifierTest is Fp4TestBase {
         for (uint256 i; i < 49; ++i) {
             d.draws[i] = (i * 713993 + 12345) % (m * 1048576);
         }
-        uint256[86] memory vals = _evaluate(ctx, m, _ext(123), d);
+        bytes memory values = IQuorumFp4WindowEval(windows).evaluate(ctx, m, _ext(123), d);
+        // Full helper bytes captured from the pre-optimization runtime.
+        if (m == 16) {
+            require(
+                keccak256(values) == 0xc7f3249444bf746cef61fa0ee7a8c075f4ce6f973020a3623de0d8d4c83319e5, "C64 window"
+            );
+        }
+        if (m == 32) {
+            require(
+                keccak256(values) == 0x5976e592c5127dfe9b12b2daec23c7bf22f3b8116e8e0fe345b62cea79b2dc13, "C128 window"
+            );
+        }
+        IQuorumFp4WrapBinding binding = IQuorumFp4WrapBinding(binder);
+        uint256[86] memory vals = binding.evaluate(ctx, m, d.rho, values);
 
         require(keccak256(abi.encode(vals)) == expected, "binding");
     }
