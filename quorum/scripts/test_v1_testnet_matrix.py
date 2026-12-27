@@ -1322,9 +1322,41 @@ class RenderTests(CommandCase):
             "EIP-8141",
             "leanVM",
             "Hegota",
-            "TBD (not in this tree)",
         ):
             self.assertIn(phrase, table_d)
+        # Key and signature sizes are specification facts, so no cell may be left open.
+        self.assertNotIn("TBD", table_d)
+
+    def test_lean_xmss_sizes_match_the_direct_verifier_sources(self):
+        directory = REPOSITORY / EXAMPLES / "direct-lean-xmss"
+        adapter = (directory / "DirectLeanXmssQuorumErc8569Verifier.sol").read_text(encoding="utf-8")
+        verifier = (directory / "DirectLeanXmssVerifier.sol").read_text(encoding="utf-8")
+
+        def constant(source, name):
+            pattern = r"\bconstant\s+" + name + r"\s*=\s*(\d+)\s*;"
+            return int(re.search(pattern, source).group(1))
+
+        base, shift = re.search(
+            r"return (\d+) \+ \(uint256\(height\) << (\d+)\);", verifier
+        ).groups()
+        height = constant(adapter, "TREE_HEIGHT")
+        scheme = matrix.SCHEMES[LEANXMSS]
+        self.assertEqual((scheme.public_key, scheme.signatures), (56, (2_524,)))
+        self.assertEqual(constant(adapter, "PUBLIC_KEY_BYTES"), scheme.public_key)
+        self.assertEqual(constant(verifier, "PUBLIC_KEY_BYTES"), scheme.public_key)
+        self.assertEqual((constant(adapter, "SIGNATURE_BYTES"),), scheme.signatures)
+        self.assertEqual((int(base) + (height << int(shift)),), scheme.signatures)
+        (row,) = (row for row in matrix.decision_rows() if row[0] == f"`{LEANXMSS}`")
+        self.assertEqual(row[3:6], ["56", "2,524", "30.8%"])
+
+    def test_published_direct_report_has_the_current_table_d(self):
+        # Table D does not depend on receipts, so any manifest renders the same section.
+        path = REPOSITORY / "quorum/reports/v1-testnet/v1-testnet-matrix-direct.md"
+        bounds = ("## Table D", "## Receipt provenance")
+        self.assertEqual(
+            section(path.read_text(encoding="utf-8"), *bounds),
+            section(matrix.render(manifest()), *bounds),
+        )
 
     def test_receipts_and_break_even(self):
         report = matrix.render(manifest(*self.rows()))
