@@ -632,6 +632,7 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
 
         // 2. Full Safe 1.5.0 execTransaction with real Fp4Compact128 V2 proof
         bytes memory execData = _safeExecCalldata(address(signer), 1, 3600, proof);
+        _checkSafeFailsAtOsakaCap(safe, execData);
         bool isolatedCall = _usesIsolatedCalls();
         (bool ok, bytes memory result) = address(safe).call(execData);
         require(ok && abi.decode(result, (bool)), "Safe live execTransaction");
@@ -683,16 +684,24 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         emit log_named_uint("v2 ERC-1271 EIP-7623 tokens", tokens);
         emit log_named_uint("v2 ERC-1271 EIP-7623 total tx gas", totalGas);
         require(totalGas <= OSAKA_TX_GAS_CAP, "ERC-1271 gas used exceeds Osaka cap");
-        // After the v1.1.0 window-eval gas cut, C64 standalone ERC-1271 sits right across
-        // the EIP-150 forwarding threshold: warm (non-isolated) fits, cold (--isolate) still misses.
-        bool isolatedCall = _usesIsolatedCalls();
-        bytes4 expectedAtCap = (cap == 64 && !isolatedCall) ? ERC1271_MAGIC : ERC1271_INVALID;
+        // Fits within the Osaka EIP-7825 cap even after EIP-150 63/64 forwarding across nested calls.
         require(
-            signer.isValidSignature{gas: _osakaExecutionBudget(tokens)}(safeTxHash, envelope) == expectedAtCap,
-            expectedAtCap == ERC1271_MAGIC
-                ? "warm C64 ERC-1271 exceeds Osaka gas cap"
-                : "cold/C128 ERC-1271 now fits at Osaka gas cap"
+            signer.isValidSignature{gas: _osakaExecutionBudget(tokens)}(safeTxHash, envelope) == ERC1271_MAGIC,
+            "ERC-1271 exceeds Osaka gas cap"
         );
+    }
+
+    /// @dev EIP-7825 caps the gas limit, not gas used. Proxy -> singleton -> signer -> adapter -> verifier is four
+    ///      nested calls, and EIP-150 withholds 1/64 at each one. The caller then runs the same calldata without a
+    ///      cap, so gas is the only reason for this failure. If this starts failing, Safe fits: update the docs.
+    function _checkSafeFailsAtOsakaCap(ISafe safe, bytes memory execData) private {
+        (, uint256 tokens) = _calldataTokens(execData);
+        // --isolate runs this CALL as a transaction and charges its calldata from the forwarded gas,
+        // so subtracting the calldata cost here as well would test a limit about 1.9M gas below the cap.
+        uint256 gasLimit = _usesIsolatedCalls() ? OSAKA_TX_GAS_CAP - 21_000 : _osakaExecutionBudget(tokens);
+        (bool ok,) = address(safe).call{gas: gasLimit}(execData);
+        require(!ok, "Safe now executes at the Osaka gas limit");
+        require(safe.nonce() == 0 && TARGET.balance == 0, "capped Safe state");
     }
 
     function _usesIsolatedCalls() private returns (bool) {
@@ -723,6 +732,9 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         emit log_named_uint("v2 Safe execTransaction EIP-7623 tokens", tokens);
         emit log_named_uint("v2 Safe execTransaction EIP-7623 total tx gas", totalGas);
         emit log_named_uint("v2 Safe execTransaction worst-case nonzero tx gas", worstCaseGas);
+        // Regression bound on gas used only. It does not show that the transaction fits the gas limit,
+        // see _checkSafeFailsAtOsakaCap.
+        require(worstCaseGas <= OSAKA_TX_GAS_CAP, "Safe worst-case gas used exceeds Osaka cap");
     }
 
     function testV2SafeLiveRejectsCorruptProofAndExpiredWindow() public {

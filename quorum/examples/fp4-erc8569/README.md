@@ -27,6 +27,8 @@ This standalone example wires two `< 128 KiB` recursive STARK verifiers into dra
 
 ### V1 (`Fp4Compact128`, `C = 16`)
 
+**Historical pre-`v1.2.0` baseline.** The V1 verifier now pins the [`v1.2.0` `QuorumFp4WindowEval`](../../docs/fp4-v120-gas-cut.md), so the current tree does not reproduce the V1 gas figures below. They have not been re-measured.
+
 Measurements use the committed production-L2 `Fp4Compact128` C16 vector [`fp4-compact128-c16-test.bin`](../../vectors/quorum/fp4-compact128-c16-test.bin) (`125,985 B`, Keccak-256 `0xfd59c17dfcfcef222dd67ddd172a87f8f994762fe777d290ed13cf56d17862a1`) and vendored Safe 1.5.0 bytecode (`Safe.bin`, `SafeProxy.bin`) on both **Prague** and **Osaka** (identical figures on both forks). Total transaction gas uses EIP-7623: `21,000 + max(execution + 4 * tokens, 10 * tokens)` with `tokens = 4 * calldata_bytes - 3 * zero_bytes`, compared against the Osaka EIP-7825 per-transaction cap of `16,777,216` gas.
 
 | Path | Wire / Calldata (B) | Zero bytes | EIP-7623 tokens | Execution gas | Total EIP-7623 tx gas | Delta vs `16,777,216` cap |
@@ -49,19 +51,21 @@ Key takeaways from the live Safe 1.5.0 measurement:
 
 ### V2 (`Fp4Compact128 V2`, `C = 64` and `C = 128`)
 
-V2 measurements use the committed production-geometry `K320` `(8, 8, 4)` fixtures [`fp4-compact128-v2-c64-test.bin`](../../vectors/quorum/fp4-compact128-v2-c64-test.bin) (`120,833 B`, Keccak-256 `0x80562a21d09d8eebc76e68a5432ec4f4d62e7fa39a5bdb2295092d3c607cfaa6`) and [`fp4-compact128-v2-c128-test.bin`](../../vectors/quorum/fp4-compact128-v2-c128-test.bin) (`120,473 B`, Keccak-256 `0x0a80561bbc0397d0e4e1ddf1efff0f51d9ac9717e25c4ab28c297d109214c15d`) with vendored Safe 1.5.0 bytecode on both **Prague** and **Osaka** under `--isolate` (identical figures on both forks). The proofs are `10,239 B` and `10,599 B` below the `131,072 B` (128 KiB) mempool limit. At the `123,033 B` analytical execute wire bound, the modeled signed adapter transaction is `123,320 B` and the Safe envelope is `123,704 B`.
+V2 measurements use the committed production-geometry `K320` `(8, 8, 4)` fixtures [`fp4-compact128-v2-c64-test.bin`](../../vectors/quorum/fp4-compact128-v2-c64-test.bin) (`120,833 B`, Keccak-256 `0x80562a21d09d8eebc76e68a5432ec4f4d62e7fa39a5bdb2295092d3c607cfaa6`) and [`fp4-compact128-v2-c128-test.bin`](../../vectors/quorum/fp4-compact128-v2-c128-test.bin) (`120,473 B`, Keccak-256 `0x0a80561bbc0397d0e4e1ddf1efff0f51d9ac9717e25c4ab28c297d109214c15d`) with `v1.2.0` [`QuorumFp4WindowEval`](../../docs/fp4-v120-gas-cut.md#release-measurements) (`22,464 B`, `2,112 B` EIP-170 headroom) and vendored Safe 1.5.0 bytecode on both **Prague** and **Osaka** under `--isolate` (identical figures on both forks). The proofs are `10,239 B` and `10,599 B` below the `131,072 B` (128 KiB) mempool limit. At the `123,033 B` analytical execute wire bound, the modeled signed adapter transaction is `123,320 B` and the Safe envelope is `123,704 B`.
 
 | Path | Capacity | Wire / Calldata (B) | Zero bytes | EIP-7623 tokens | Execution gas | Total EIP-7623 gas used | Fits Osaka gas limit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 64 | 120,833 / 121,028 | 882 | 481,466 | 14,346,943 | **16,293,807** | Yes |
-| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 128 | 120,473 / 120,644 | 922 | 479,810 | 14,502,436 | **16,442,676** | Yes |
-| Standalone ERC-1271 (fixture signer) | 64 | 120,849 / 120,964 | 852 | 481,300 | 14,404,106 | **16,350,306** | No |
-| Standalone ERC-1271 (fixture signer) | 128 | 120,489 / 120,612 | 924 | 479,676 | 14,559,349 | **16,499,053** | No |
-| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 64 | 120,833 / 121,380 | 1,264 | 481,728 | 14,958,343 | **16,906,255** | No |
-| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 128 | 120,473 / 121,028 | 1,336 | 480,104 | 15,111,784 | **17,053,200** | No |
+| Direct `QuorumCompact128V2RecursiveVerifier.verifyQuorumProof` | 64 | 120,833 / — | — | — | 13,891,273 | **15,837,613** | Yes |
+| Direct `QuorumCompact128V2RecursiveVerifier.verifyQuorumProof` | 128 | 120,473 / — | — | — | 14,046,409 | **15,986,137** | Yes |
+| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 64 | 120,833 / 121,028 | 882 | 481,466 | 13,948,576 | **15,895,440** | Yes |
+| `Fp4Compact128V2Erc8569Adapter.verifyQuorum` | 128 | 120,473 / 120,644 | 922 | 479,810 | 14,103,490 | **16,043,730** | Yes |
+| Standalone ERC-1271 (fixture signer) | 64 | 120,849 / 120,964 | 852 | 481,300 | 14,005,739 | **15,951,939** | Yes |
+| Standalone ERC-1271 (fixture signer) | 128 | 120,489 / 120,612 | 924 | 479,676 | 14,160,403 | **16,100,107** | Yes |
+| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 64 | 120,833 / 121,380 | 1,264 | 481,728 | 14,559,976 | **16,507,888** | No |
+| Real Safe 1.5.0 `execTransaction` (cold `--isolate`) | 128 | 120,473 / 121,028 | 1,336 | 480,104 | 14,712,838 | **16,654,254** | No |
 
-- **Osaka caps the transaction gas limit at `16,777,216`.** The direct adapter accepts both fixtures with the execution budget left after intrinsic gas. Both standalone ERC-1271 checks return `0xffffffff` under that budget because nested calls need additional forwarding headroom under [EIP-150](https://eips.ethereum.org/EIPS/eip-150).
-- **Safe 1.5.0 `execTransaction` exceeds the Osaka cap for both fixtures.** Its gas used exceeds the cap by `129,039` at `C = 64` and `275,984` at `C = 128`. With every calldata byte priced as nonzero, the totals would be `16,921,423` and `17,069,232`. Foundry includes intrinsic gas in the isolated Safe `CALL` measurement. The execution column subtracts it once. The [Single-Statement L2 example](../single-l2-erc8569/README.md) measures `9.38M–9.42M` total gas for Safe 1.5.0 execution.
+- **Direct, adapter, and standalone ERC-1271 fit Osaka's `16,777,216` gas limit.** Pricing all calldata bytes as nonzero, direct verification totals `15,848,209` (`C = 64`) and `15,997,201` (`C = 128`). The `v1.2.0` `WindowEval` cut brings both standalone ERC-1271 checks under the capped budget (flipping them from `No` to `Yes` under [EIP-150](https://eips.ethereum.org/EIPS/eip-150) forwarding).
+- **Safe 1.5.0 `execTransaction` gas *used* drops below `16,777,216`, but its required gas *limit* still exceeds the Osaka cap.** Total gas *used* is `16,507,888` fixture / `16,523,056` all-nonzero at `C = 64`, and `16,654,254` fixture / `16,670,286` all-nonzero at `C = 128`. Under EIP-150's 63/64 rule across four nested calls, both transactions still fail at the capped limit (`_checkSafeFailsAtOsakaCap` in `Fp4Compact128V2Safe.t.sol` verifies this). Foundry includes intrinsic gas in the isolated Safe `CALL` measurement; the execution column subtracts it once. The [Single-Statement L2 example](../single-l2-erc8569/README.md) measures `9.38M–9.42M` total gas for Safe 1.5.0 execution.
 
 ## Runtime bytecode and fork parity
 

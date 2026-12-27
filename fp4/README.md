@@ -16,9 +16,12 @@ four-layer core batch [profile proposal](../docs/fp4-profile-spec.md),
 the L2 `WrapAir` schedule (9,728 vs 8,192 slots) and transaction size
 (150,552 B vs 128 KiB) remain open. On the `v0.6.0` six-helper quartic
 quorum profile (`QuorumFp4RecursiveVerifier`), the execute upper bound is
-180,305 B and production-key gas remains unmeasured (C16 reduced test-domain
-isolated verification is 13,927,265 gas; 15,743,201 direct EIP-7623 tx gas).
-For the measured `v0.7.0+` / `v1.1.0` quartic profiles, see
+180,305 B and production-key gas remains unmeasured. With the `v1.2.0`
+[`QuorumFp4WindowEval` rewrite](../quorum/docs/fp4-v120-gas-cut.md), cold
+`--isolate` tests of the reduced C16 domain measure 13,561,234 verification
+gas and 15,377,170 direct EIP-7623 tx gas. Verification uses 323,611 less gas
+than the `v1.1.0` baseline of 13,884,845.
+For measurements of the other quartic profiles through `v1.2.0`, see
 [`Fp4Compact128`](../quorum/docs/wire-pack-l2-compact128.md) (≤ 128,225 B
 execute bound; C16 production-key fixture is 125,985 B wire, 14,138,612
 isolated verification gas, and 16,165,848 direct EIP-7623 tx gas),

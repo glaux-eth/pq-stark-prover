@@ -78,7 +78,7 @@ match between Prague and Osaka.
 | 3 | QuorumFp4WrapAirEval | 9,830 | `0x83dd42f7acc13bed99a1233618bae492a48da923a2019b25bba80f2490308c06` |
 | 4 | QuorumFp4RecAirEval | 15,108 | `0x8eed1838aba79520edb9233fa451df1a10d9c063548fb6bf6606ef383865cd6e` |
 | 5 | QuorumFp4FoldEval | 4,786 | `0xe411046ea2638954ca2e6b11f71886d054ebe44e7398ba7757bab2854a380911` |
-| 6 | QuorumFp4WindowEval | 24,267 | `0x7de1ec46b815049a0f32427f580d53c8c04a073b3293904432f58714880e39d0` |
+| 6 | QuorumFp4WindowEval | 22,464 | `0x8f5a11fb7a78fe5706204200ce3715ebc59c7057d70f068ae912c451f0599024` |
 
 The compiler inlines the internal libraries. The artifacts for
 `QuorumFp4Air`, `QuorumFp4Field`, `QuorumFp4K384`, `QuorumFp4Precomputed`,
@@ -184,7 +184,15 @@ forge test --offline --isolate --match-contract QuorumFp4VerifierTest --match-te
 FOUNDRY_PROFILE=osaka forge test --offline --isolate --match-contract QuorumFp4VerifierTest --match-test testVerifyQuorumProofGas -vvvv
 ```
 
-| C16 test domain | Pass 2 Prague | Pass 3 Prague | Pass 3 Osaka |
+The table below preserves the Pass 2 and Pass 3 (`v0.6.0`) per-helper baselines on the
+112,769-byte C16 test wire. Under the [`v1.2.0` `QuorumFp4WindowEval` rewrite](fp4-v120-gas-cut.md)
+(`22,464 B`, `2,112 B` EIP-170 headroom, cold `--isolate`, Prague == Osaka), total
+`verifyQuorumProof` execution drops to **13,561,234 gas** (`−323,611` vs `v1.1.0`'s
+`13,884,845`; `−366,031` vs Pass 3's `13,927,265`), giving **15,377,170 gas** estimated
+direct EIP-7623 tx gas (**1,400,046 gas** under Osaka's `16,777,216` EIP-7825 cap).
+Production-key gas remains unmeasured for this 6-helper profile.
+
+| C16 test domain (Pass 2 / Pass 3 historical baseline) | Pass 2 Prague | Pass 3 Prague | Pass 3 Osaka |
 | --- | ---: | ---: | ---: |
 | TranscriptAndFri | 2,840,891 | 2,840,891 | 2,840,891 |
 | RecAirEval | 1,540,860 | 1,540,860 | 1,540,860 |
@@ -198,23 +206,25 @@ FOUNDRY_PROFILE=osaka forge test --offline --isolate --match-contract QuorumFp4V
 | **Estimated direct transaction** | **18,291,682** | **15,743,201** | **15,743,201** |
 | **Margin under 16,777,216** | **−1,514,466** | **1,034,015** | **1,034,015** |
 
-The two binding frames total **8,374,103 gas**, a reduction of 2,603,580
-from Pass 2. Verifier overhead rose by 55,099, including the extra dispatch
-and copying the result. Execution fell by **2,548,481 gas**. The larger
-binding helper has 1,271 bytes of EIP-170 headroom.
+In the Pass 3 historical baseline, the two binding frames total **8,374,103 gas**,
+a reduction of 2,603,580 from Pass 2. Verifier overhead rose by 55,099, including
+the extra dispatch and copying the result. Execution fell by **2,548,481 gas**.
+After `v1.2.0`, `QuorumFp4WindowEval` shrinks to **22,464 B**, leaving **2,112 B**
+of EIP-170 headroom.
 
 The direct ABI call uses 112,932 bytes with 998 zero bytes and 111,934
 nonzero bytes. With no access list, the intrinsic charge is 1,815,936
-gas and the calldata floor is 4,508,340 gas. The larger of the floor
-and execution plus intrinsic gas is **15,743,201 gas**. That leaves
-**1,034,015 gas** under the 16,777,216 Osaka EIP-7825 cap. The test
-asserts a margin of at least one million gas for this committed fixture.
-The estimate excludes controller and adapter overhead. Production-key
-gas remains unmeasured.
+gas and the calldata floor is 4,508,340 gas. In Pass 3, the larger of the
+floor and execution plus intrinsic gas was **15,743,201 gas** (**1,034,015 gas**
+under `16,777,216`); with `v1.2.0`, it drops to **15,377,170 gas**
+(**1,400,046 gas** under `16,777,216`). The test asserts a margin of at least
+one million gas for this committed fixture. The estimate excludes controller
+and adapter overhead. Production-key gas remains unmeasured.
 
 Add `--decode-internal` to the trace command above to inspect these
-disjoint calls across the two binding helpers. Both profiles gave the
-same counts and costs. The remaining gas includes setup, ABI handling,
+disjoint calls across the two binding helpers for the Pass 3 historical
+baseline (before the `v1.2.0` `WindowEval` rewrite). Both profiles gave
+the same counts and costs. The remaining gas includes setup, ABI handling,
 memory expansion and loop overhead.
 
 | Binding function | Calls | Pass 3 inclusive gas |
