@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0] - 2026-12-27
 
 - Packaged live testnet verification receipts in [`quorum/reports/v1-testnet/`](quorum/reports/v1-testnet/README.md): `48` direct verification contracts and `48/48` confirmed `distinct_keys` `direct_1sig`/`direct_2sig` receipts across Ethereum, Base, OP, and Arbitrum Sepolia (documenting the live Ethereum Sepolia post-Osaka calldata repricing delta on `leanSPHINCS-160` and `Calendar-SHRINCS`), plus `7` `Fp4Compact128V2` contracts and `2` confirmed Ethereum Sepolia verification receipts under `128 KiB` (`C64`: `16,232,380` gas / `121,113 B` RLP; `C128`: `16,381,483` gas / `120,729 B` RLP; repeated inactive groups). Fixed the stale merge-tree row in [`quorum/docs/v1-testnet-runbook.md`](quorum/docs/v1-testnet-runbook.md).
 - Added `Fp4Compact128 V2` (`(8, 8, 4)` mixed-radix `K320` FRI) Rust prover, wire format and Solidity verifier (`QuorumCompact128V2RecursiveVerifier`) for `C64` and `C128` with `129.16` classical Johnson bits and a `123,033 B` analytical execute wire bound; `C16` is rejected and Prague and Osaka runtimes are byte-identical ([#114](https://github.com/glaux-eth/pq-stark-prover/pull/114), [#117](https://github.com/glaux-eth/pq-stark-prover/pull/117)). Direct EIP-7623 transaction gas measures `16,235,980` on `C64` (`120,833 B` wire) and `16,385,083` on `C128` (`120,473 B` wire).
@@ -126,6 +126,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[1.0.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.6.0...v0.7.0
