@@ -16,6 +16,12 @@ from urllib.parse import unquote
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CANONICAL_SECURITY_EMAIL = "glaux-eth@protonmail.com"
+README_AI_ATTRIBUTION_LINE = "AI tools assisted with implementation and review."
+_README_ATTRIBUTION_FOOTER_RE = re.compile(
+    r"(?:^|\n)Author: \S[^\n]* \(\[@bernalli\]\(https://github\.com/bernalli\)\)\n\n"
+    + re.escape(README_AI_ATTRIBUTION_LINE)
+    + r"\Z"
+)
 
 _FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}[^`\n]*|~{3,}[^\n]*)$")
 _FENCE_CLOSE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$")
@@ -481,6 +487,12 @@ def find_security_email_issues(repo_root: Path, rel_files: list[Path]) -> list[s
     return errors
 
 
+def has_readme_attribution_footer(text: str) -> bool:
+    """Return True when README text ends with the author line and AI-assistance line."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+    return _README_ATTRIBUTION_FOOTER_RE.search(normalized) is not None
+
+
 class DocsLinksAndHygieneTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -507,8 +519,46 @@ class DocsLinksAndHygieneTest(unittest.TestCase):
         errors = find_security_email_issues(REPO_ROOT, self.md_files)
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_readme_ends_with_attribution_footer(self) -> None:
+        text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertTrue(
+            has_readme_attribution_footer(text),
+            "README.md must end with the author line followed by the AI-assistance line",
+        )
+
 
 class CheckerSelfTest(unittest.TestCase):
+    def test_readme_attribution_footer_guard(self) -> None:
+        valid = (
+            "# Repo\n\n---\n\n"
+            "Author: Example Author ([@bernalli](https://github.com/bernalli))\n\n"
+            "AI tools assisted with implementation and review.\n"
+        )
+        self.assertTrue(has_readme_attribution_footer(valid))
+        self.assertTrue(has_readme_attribution_footer(valid.replace("\n", "\r\n")))
+        self.assertFalse(
+            has_readme_attribution_footer(
+                "# Repo\n\nAuthor: Example Author ([@bernalli](https://github.com/bernalli))\n"
+            )
+        )
+        self.assertFalse(
+            has_readme_attribution_footer(
+                "AI tools assisted with implementation and review.\n\n"
+                "Author: Example Author ([@bernalli](https://github.com/bernalli))\n"
+            )
+        )
+        self.assertFalse(
+            has_readme_attribution_footer(
+                "# Repo\n\nAI tools assisted with implementation and review.\n"
+            )
+        )
+        self.assertFalse(
+            has_readme_attribution_footer(
+                "# Repo\n\nAuthor:   ([@bernalli](https://github.com/bernalli))\n\n"
+                "AI tools assisted with implementation and review.\n"
+            )
+        )
+
     def test_multiline_references_and_images(self) -> None:
         text = (
             "[full][photo] ![photo][] [photo]\n\n"
