@@ -29,7 +29,7 @@ This directory packages **55 deployed, codehash-verified contracts** and **50 co
 
 All 48 direct transactions call `verifyQuorum(bytes32,bytes32,uint256,bytes)` (`0xcf61b5e4`) with `distinct_keys` fixtures, return `true`, and fit well under `128 KiB`.
 
-Comparing identical calldata across the four live networks exposes a post-Osaka calldata repricing shift on Ethereum Sepolia relative to Base Sepolia, OP Sepolia, and Arbitrum Sepolia:
+Comparing identical calldata across the four live networks shows a post-Osaka calldata repricing shift on Ethereum Sepolia. The current `64 gas/B` floor gives `15,000 + 64 * bytes` for both direct leanSPHINCS-160 receipts below.
 
 - **`leansphincs-160`** (calldata-floor-bound): Ethereum Sepolia charged **`478,104`** gas for `1-sig` (**`+56.46%`** vs Base/OP `305,580`; **`+98.64%`** vs Arbitrum `240,693`) and **`928,664`** gas for `2-sig` (**`+58.78%`** vs Base/OP `584,870`; **`+104.79%`** vs Arbitrum `453,479`).
 - **`calendar-shrincs`** (experimental, stateful fast path `0x01`): Ethereum Sepolia charged **`191,384`** gas for `1-sig` (**`+11.22%`** vs Base/OP/Arbitrum `172,076`) and **`353,176`** gas for `2-sig` (**`+11.91%`** vs Base/OP/Arbitrum `315,580`).
@@ -57,7 +57,9 @@ Full transaction hashes, L2 `l1Fee` / `l1GasUsed` fields, and explorer links are
 
 The seven `Fp4Compact128V2` contracts are deployed on Ethereum Sepolia with coordinator [`0x0D47334133DE60F0a2357d284E968c446b07e3C1`](https://sepolia.etherscan.io/address/0x0D47334133DE60F0a2357d284E968c446b07e3C1) (`6,606 B` runtime, codehash `0xa8645f28632e76d57720ecde14fb89b0cd8655cf314a16e0cc8b72a902905385`). Both `C64` and `C128` proofs were accepted through standard public RPC mempools under `128 KiB` (`131,072 B`) and verified on-chain via `verifyQuorumProof(bytes32,uint256,bytes)` (`0x2722faee`) below Osaka's `16,777,216` gas limit.
 
-| Capacity | Block | Signed RLP (B) | Proof Wire (B) | Live `gasUsed` | Headroom under `16,777,216` | `gasUsed` / Capacity (modeled) | Delta vs Local Osaka Model | Transaction |
+These receipts were captured on `v1.0.0` with the deployed `23,305 B` `QuorumFp4WindowEval` (code hash `0xa732fb37…`). The `v1.2.0` evaluator is `22,464 B` (code hash `0x8f5a11fb…`) and gives local direct EIP-7623 totals of `15,837,613` gas for `C64` and `15,986,137` for `C128`. It still awaits redeployment to Sepolia. [Deployed manifest](manifests/compact128-v2-manifest-11155111.json) · [Local `v1.2.0` benchmarks](../../docs/fp4-v120-gas-cut.md)
+
+| Capacity | Block | Signed RLP (B) | Proof Wire (B) | Live `gasUsed` | Headroom under `16,777,216` | `gasUsed` / Capacity (modeled) | Delta vs Local `v1.0.0` Osaka Model | Transaction |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | `C64` | `12408113` | `121,113` (`< 128 KiB`) | `120,833` | **`16,232,380`** | `544,836` | `~253,631` | `-3,600` (`16,235,980` local) | [`0x795f58eb…`](https://sepolia.etherscan.io/tx/0x795f58ebe71a4f187be738521f5609add7bd7f5c13e5d2f7fb92c5427b95112b) |
 | `C128` | `12408114` | `120,729` (`< 128 KiB`) | `120,473` | **`16,381,483`** | `395,733` | `~127,980` | `-3,600` (`16,385,083` local) | [`0x256c30b5…`](https://sepolia.etherscan.io/tx/0x256c30b5cab952704080aa3a5f58f2c9821e928c2f0df987d5769f61ffa09182) |

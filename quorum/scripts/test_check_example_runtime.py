@@ -130,22 +130,72 @@ class ExampleRuntimeChecks(unittest.TestCase):
             self.check()
 
     def test_falcon_disallows_storage_and_unapproved_calls(self):
+        metadata = {"settings": {"evmVersion": "prague", "viaIR": False}}
+
         def verify(runtime, name="Falcon512L2AirEval"):
-            artifact = {"deployedBytecode": {"sourceMap": source_map(len(list(checker.opcodes(runtime))))}}
-            checker.check_falcon_calls(name, artifact, runtime, {})
+            artifact = {
+                "deployedBytecode": {"sourceMap": source_map(len(list(checker.opcodes(runtime))))},
+                "metadata": metadata,
+            }
+            checker.check_falcon_runtime(name, artifact, runtime, "prague", {"0": Path(__file__)})
 
         verify(bytes.fromhex("60546055605c605d60fa00"))
         for op in checker.STORAGE:
             with self.assertRaisesRegex(ValueError, "storage"):
                 verify(bytes([op]))
         for op in checker.CALL_OPS:
-            with self.assertRaisesRegex(ValueError, "unexpected call"):
+            error = "forbidden opcode" if op in checker.NEVER else "unexpected call"
+            with self.assertRaisesRegex(ValueError, error):
                 verify(bytes([0x60, 5, 0x5a, op]))
         with self.assertRaisesRegex(ValueError, "missing pinned"):
             verify(b"\0", "Falcon512L2Verifier")
         with self.assertRaisesRegex(ValueError, "unexpected STATICCALL"):
-            checker.check_falcon_calls("Falcon512L2Verifier", {"deployedBytecode": {"sourceMap": "0:1:0"}},
-                                       b"\xfa", {"0": Path(__file__)})
+            verify(b"\xfa", "Falcon512L2Verifier")
+
+    def test_falcon_gate_rejects_forbidden_opcodes_and_wrong_compiler_settings(self):
+        example = checker.FALCON
+        example_dir = self.examples / example
+        example_dir.mkdir()
+        verifier = "Falcon512L2Verifier"
+        evaluator = "Falcon512L2AirEval"
+        adapter = "Falcon512StarkErc8569Adapter"
+        fp4_adapter = "Fp4Compact128Erc8569Adapter"
+        for name in (verifier, evaluator, adapter):
+            (example_dir / f"{name}.sol").touch()
+        self.write_hardened(
+            example, f"{verifier}.sol", verifier, "fa", source_id=1,
+            call_target=(f"{verifier}.sol",
+                         "AIR.evaluate(p[OOD:OOD_END], m, r.c.z, r.gamma, r.beta, r.publicEval, r.c.alpha)"),
+        )
+        fp4_source = self.examples / "fp4-erc8569" / f"{fp4_adapter}.sol"
+        fp4_source.parent.mkdir()
+        call = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
+        fp4_source.write_text(call)
+        self.both(
+            f"{adapter}.sol", adapter, "fa", f"0:{len(call)}:2",
+            example=example, source_id=3, include_metadata=True,
+        )
+        self.both(fp4_source.name, fp4_adapter, "", example=example, source_id=2)
+        self.write_hardened(example, f"{evaluator}.sol", evaluator, "60f060f560ff00")
+        self.assertEqual(self.check(example, example), 3)
+
+        for opcode, name in (("f0", "CREATE"), ("f5", "CREATE2"), ("ff", "SELFDESTRUCT")):
+            with self.subTest(opcode=name), self.assertRaisesRegex(ValueError, f"forbidden opcode 0x{opcode} at 0"):
+                self.write_hardened(example, f"{evaluator}.sol", evaluator, opcode)
+                self.check(example, example)
+
+        for fork, settings in (
+            ("prague", {"viaIR": True, "evmVersion": "prague"}),
+            ("osaka", {"viaIR": False, "evmVersion": "prague"}),
+        ):
+            with self.subTest(fork=fork, settings=settings):
+                self.write_hardened(example, f"{evaluator}.sol", evaluator)
+                self.write(
+                    fork, f"{evaluator}.sol", evaluator, "00", source_map(1),
+                    example=example, metadata={"settings": settings},
+                )
+                with self.assertRaisesRegex(ValueError, f"wrong compiler settings for {fork}"):
+                    self.check(example, example)
 
     def test_checks_both_source_maps(self):
         self.write("prague", "Demo.sol", "Demo", "00fe1e", source_map(1))

@@ -174,11 +174,7 @@ def example_paths(example_dir: Path, build: dict[Path, dict]) -> dict[str, Path]
     return mapping
 
 
-def check_hardened_runtime(
-    example_name: str, name: str, artifact: dict, runtime: bytes, fork: str, paths: dict[str, Path],
-    *, example_source: bool = True,
-) -> None:
-    """Check compiler settings and opcodes, with storage and call rules for example sources."""
+def check_compiler_settings(name: str, artifact: dict, fork: str) -> None:
     settings = artifact.get("metadata", {}).get("settings")
     if settings is None:
         raise ValueError(f"{name}: missing compiler settings metadata")
@@ -186,6 +182,14 @@ def check_hardened_runtime(
         raise TypeError(f"{name}: invalid compiler settings metadata")
     if settings.get("viaIR", False) is not False or settings.get("evmVersion") != fork:
         raise ValueError(f"{name}: wrong compiler settings for {fork}")
+
+
+def check_hardened_runtime(
+    example_name: str, name: str, artifact: dict, runtime: bytes, fork: str, paths: dict[str, Path],
+    *, example_source: bool = True,
+) -> None:
+    """Check compiler settings and opcodes, with storage and call rules for example sources."""
+    check_compiler_settings(name, artifact, fork)
     mapping = artifact["deployedBytecode"].get("sourceMap")
     if not mapping:
         raise ValueError(f"{name}: missing source map")
@@ -207,8 +211,9 @@ def check_hardened_runtime(
         raise ValueError(f"{name}: expected 1 pinned STATICCALL, found {calls}")
 
 
-def check_falcon_calls(name: str, artifact: dict, runtime: bytes, paths: dict[str, Path]) -> None:
+def check_falcon_runtime(name: str, artifact: dict, runtime: bytes, fork: str, paths: dict[str, Path]) -> None:
     """Only the pinned evaluator and verifier dispatches can issue a call."""
+    check_compiler_settings(name, artifact, fork)
     expected = None
     if name == "Falcon512L2Verifier":
         expected = ("Falcon512L2Verifier.sol",
@@ -222,6 +227,8 @@ def check_falcon_calls(name: str, artifact: dict, runtime: bytes, paths: dict[st
     for pc, op, location in instructions(name, runtime, mapping):
         if op in STORAGE:
             raise ValueError(f"{name}: storage opcode at {pc}")
+        if op in NEVER:
+            raise ValueError(f"{name}: forbidden opcode 0x{op:02x} at {pc}")
         if op in CALL_OPS:
             if op != 0xFA or expected is None:
                 raise ValueError(f"{name}: unexpected call at {pc}")
@@ -316,7 +323,7 @@ def check_example(prague_out: Path, osaka_out: Path, example_dir: Path) -> int:
             raise ValueError(f"{path}: {len(runtime)} bytes exceeds EIP-170 limit of {EIP170_LIMIT}")
         for i, (fork, built) in enumerate((("prague", artifact), ("osaka", osaka[path]))):
             if example_dir.name == FALCON:
-                check_falcon_calls(path.stem, built, runtime, paths[i])
+                check_falcon_runtime(path.stem, built, runtime, fork, paths[i])
             elif example_dir.name in HARDENED_CALLS:
                 check_hardened_runtime(
                     example_dir.name, path.stem, built, runtime, fork, paths[i],
@@ -353,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.target / f"{name}-out", args.target / f"{name}-out-osaka", args.examples_dir / name,
             )
             if name == FALCON:
-                extra = ", 0 MODEXP, 0 storage"
+                extra = ", viaIR=false, 0 MODEXP, 0 storage"
             elif name in HARDENED_CALLS:
                 extra = ", viaIR=false, 0 storage and pinned calls in example sources"
             else:

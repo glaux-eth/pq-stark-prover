@@ -2,6 +2,8 @@
 
 **Unaudited research prototype. Do not use it to authorize real funds or upgrades.**
 
+**Safe 1.5.0 fund-lock warning (#128).** Do not deploy either `Fp4Compact128` signer (V1 or V2) as the sole owner on a chain with Osaka's EIP-7825 `16,777,216` transaction gas cap. EIP-150 forwarding through nested calls can push the required `execTransaction` gas limit above the cap and lock the Safe's funds. The [Single-Statement L2 signer](../single-l2-erc8569/README.md) is a lower-gas option. An independent backup owner can provide a recovery path if the Safe threshold lets that owner act without the quorum.
+
 This standalone example wires two `< 128 KiB` recursive STARK verifiers into draft [ERC-8569](https://github.com/ethereum/ERCs/pull/2400) `IQuorumVerifier` adapters and [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) Safe 1.5.0 contract owners:
 
 - **V1 (`Fp4Compact128`)**: [`QuorumCompact128RecursiveVerifier`](../../contracts/src/QuorumCompact128RecursiveVerifier.sol) (`< 128 KiB` execute wire, `130.14` finite classical Johnson bits at `C = 16`, `64`, `128`, wire tags `0x90..0x92`).
@@ -27,7 +29,7 @@ This standalone example wires two `< 128 KiB` recursive STARK verifiers into dra
 
 ### V1 (`Fp4Compact128`, `C = 16`)
 
-**Historical pre-`v1.2.0` baseline.** The V1 verifier now pins the [`v1.2.0` `QuorumFp4WindowEval`](../../docs/fp4-v120-gas-cut.md), so the current tree does not reproduce the V1 gas figures below. They have not been re-measured.
+**Historical `v0.7.0` baseline.** V1 gas measurements with the [`v1.2.0` `QuorumFp4WindowEval`](../../docs/fp4-v120-gas-cut.md) are pending.
 
 Measurements use the committed production-L2 `Fp4Compact128` C16 vector [`fp4-compact128-c16-test.bin`](../../vectors/quorum/fp4-compact128-c16-test.bin) (`125,985 B`, Keccak-256 `0xfd59c17dfcfcef222dd67ddd172a87f8f994762fe777d290ed13cf56d17862a1`) and vendored Safe 1.5.0 bytecode (`Safe.bin`, `SafeProxy.bin`) on both **Prague** and **Osaka** (identical figures on both forks). Total transaction gas uses EIP-7623: `21,000 + max(execution + 4 * tokens, 10 * tokens)` with `tokens = 4 * calldata_bytes - 3 * zero_bytes`, compared against the Osaka EIP-7825 per-transaction cap of `16,777,216` gas.
 
