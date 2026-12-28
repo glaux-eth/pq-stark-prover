@@ -35,9 +35,20 @@ key on state loss. The library provides no durable storage or coordination
 between independently created sets.
 
 A slot is a global hypertree index selecting a FORS key. Each shard stores
-one or two bits per local slot, low bits first. The signer starts at the
-randomizer a stateless (vanilla) signer would use and increments it modulo 2^160 until the index belongs to
-the shard and has remaining capacity. Search stops after at most 2^32 trials.
+one or two bits per local slot, low bits first. On attempt `i`, the signer
+derives `R_i = Keccak256(prf || P || FRAME || m || be32(i))[:20]` and uses
+the leanSPHINCS digest to obtain the candidate index. The first index in the
+shard with remaining capacity wins. The counter starts at zero and the
+one-based attempt count is at most 2^32. Each attempt uses two single-block
+Keccak-f[1600] permutations, one for the 116-byte PRF input and one for the
+120-byte digest input.
+
+`sign_hedged(message, rho)` inserts caller-supplied entropy `rho` between
+`FRAME` and `m` in the PRF input. Use fresh entropy of a fixed length in
+1–19 bytes, excluding 4. These lengths keep the PRF input within one Keccak
+block and distinct in length from the deterministic PRF and the digest.
+Invalid lengths return `Error::InvalidHedgeLength` before cache lookup.
+
 The signer verifies a fresh signature before counting it. A hit in the
 4,096-entry exact-message LRU returns the same signature with zero attempts,
 even after rotation. Eviction ends retry idempotency. A full cache holds
@@ -74,11 +85,11 @@ failure model only. The signer never resets occupancy automatically.
 ## Verifier compatibility
 
 The wire signature contains the original 6,772 bytes, including the 20-byte
-randomizer. Index and attempt count stay local. When the first vanilla
-candidate is eligible the signature matches byte for byte. Skipping occupied
-slots changes the bytes while preserving the verifier schedule of 900 hashes
-and 920 Keccak-f[1600] permutations. No on-chain fields, calls or occupancy
-checks are added. Actual gas can vary with signature contents.
+randomizer. Index and attempt count stay local. Vanilla and Balanced-FORS
+signing can produce different valid signatures for the same key and message.
+The unmodified leanSPHINCS-160 verifier accepts deterministic and hedged
+signatures with the same schedule of 900 hashes and 920 Keccak-f[1600]
+permutations. Actual gas can vary with signature contents.
 
 From the repository root, run
 

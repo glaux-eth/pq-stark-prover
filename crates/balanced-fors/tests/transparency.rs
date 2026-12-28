@@ -64,38 +64,38 @@ fn occupied_candidates_preserve_the_verifier_schedule() {
     }
 }
 
-// Keccak-256 of each complete reference signature for the zero STANDARD seed.
-// Messages are 40-byte big-endian integers. The first two use vanilla selection.
+// Keccak-256 of the full signatures in bernalli/balanced-fors#3's real_vectors.json.
+// The STANDARD seed is zero and messages are 40-byte big-endian integers.
 const VECTORS: [(usize, u64, &str); 6] = [
     (
-        39840,
-        587,
-        "16ca13e956bd41c83ea7aefbb528b0581d11e0d0afb1a4c4be22d9ba742f3b35",
+        236_261,
+        477,
+        "0b5e1eac5483cb1cf6479834526c4bb36d606e4ab61f4730f84db9198a89eb70",
     ),
     (
-        301143,
-        105,
-        "ee40b4fc16c46f95e800ae7e904b0d282d6d82b5602f3f06fc8f81d841ad4728",
+        237_767,
+        337,
+        "b690949e048aad149b23ceeabd22f959022cdb53efd10f675a7b8614ec5ed571",
     ),
     (
-        121411,
-        4508,
-        "8717e59b8def03ff7b8e56769bae8d4d89f79cc5db20f8c7d2747214e6377558",
+        64_179,
+        1427,
+        "608c5c17eb6c15cd14bcd65ef7900344d24be053141d720f5a2004e52ee211f4",
     ),
     (
-        327861,
-        1174,
-        "3e72e4441efcc9aa156edf893c0ebdf55627bce50cc7c956689e3852f476d3f0",
+        294_162,
+        3744,
+        "0592a7ad4bf30a88f74e9e0833e8c88cb8173578c9317da70ea08548d2db892a",
     ),
     (
-        670765,
-        10253,
-        "8d4e684cfed7457742bfafcb223a6a8825ff06dea2663cb7156dd9d9d615b24c",
+        733_394,
+        5151,
+        "40d2e960a433bc55e337882c2d1ffee3481f34b3a6f43c294f5b07a1bbfb2655",
     ),
     (
-        797069,
-        2393,
-        "a45c310547fd69dad5f4fb87f96a30d19e952ad4d041ee68aec37e4deef8561c",
+        794_075,
+        5685,
+        "de8686336f1ff50322c4adfd58c617a18082a8516992a1c24262d135d9b2befd",
     ),
 ];
 
@@ -131,4 +131,37 @@ fn deterministic_signatures_across_parallel_replicas() {
         });
         assert!(matches!(keys.take(0), Err(Error::ReplicaTaken)));
     }
+}
+
+#[test]
+fn hedged_signatures_verify_and_retries_validate_the_hedge_length() {
+    let layout = Layout::new(Profile::Standard, Cap::One, 1).unwrap();
+    let mut keys = ReplicaSet::new([0; 32], layout);
+    let mut signer = keys.take(0).unwrap();
+    let message = [7; 40];
+    let invalid_lengths = [0, 4, 20, 32];
+
+    for len in invalid_lengths {
+        assert_eq!(
+            signer.sign_hedged(&message, &[0x5a; 32][..len]),
+            Err(Error::InvalidHedgeLength)
+        );
+    }
+    assert_eq!(signer.occupied_slots(), 0);
+
+    let signed = signer.sign_hedged(&message, &[0x5a; 19]).unwrap();
+    assert_eq!(&signed.signature[..20], &signed.allocation.randomizer);
+    assert!(signed.allocation.attempts > 0);
+    schedule(&keys.public_key(), &message, &signed.signature);
+
+    for len in invalid_lengths {
+        assert_eq!(
+            signer.sign_hedged(&message, &[0x5a; 32][..len]),
+            Err(Error::InvalidHedgeLength)
+        );
+    }
+    let retry = signer.sign_hedged(&message, &[0xa5; 19]).unwrap();
+    assert_eq!(retry.signature, signed.signature);
+    assert_eq!(retry.allocation.attempts, 0);
+    assert_eq!(signer.occupied_slots(), 1);
 }

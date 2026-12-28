@@ -1,13 +1,17 @@
 //! Keccak-256 leanSPHINCS-160 signing with SHAKE256 secret expansion.
 
 use lean_sphincs_core::{
-    A, DomainPad, FRAME, K, LAYERS, N, PK_LEN, SEED_LEN, SIG_LEN, T, V, W,
+    A, DomainPad, FRAME, K, LAYERS, MSG_LEN, N, PK_LEN, SEED_LEN, SIG_LEN, T, V, W,
     keccak::{RATE, absorb, hash256, keccak_f1600, padded_blocks},
 };
 
 use super::{Allocation, Error, Message, Profile, Signature};
 
 type Node = [u8; N];
+
+const PRF_PREFIX_LEN: usize = SEED_LEN + N + FRAME.len();
+const PRF_INPUT_LEN: usize = PRF_PREFIX_LEN + MSG_LEN + size_of::<u32>();
+pub(super) const MAX_HEDGE_LEN: usize = RATE - 1 - PRF_INPUT_LEN;
 
 fn hash(data: &[u8]) -> [u8; 32] {
     hash256(data, DomainPad::Keccak256)
@@ -149,15 +153,6 @@ pub(super) struct Selection {
     indices: [usize; K],
 }
 
-fn advance(randomizer: &mut Node) {
-    for byte in randomizer.iter_mut().rev() {
-        *byte = byte.wrapping_add(1);
-        if *byte != 0 {
-            break;
-        }
-    }
-}
-
 pub(super) struct Key {
     seed: [u8; 32],
     p: Node,
@@ -209,22 +204,34 @@ impl Key {
     pub(super) fn select(
         &self,
         message: &Message,
+        hedge: &[u8],
         accept: impl Fn(usize) -> bool,
     ) -> Result<Selection, Error> {
-        let initial = hash(&[self.prf.as_slice(), &self.p, FRAME, message].concat());
-        let mut input = [0; N + PK_LEN + FRAME.len() + lean_sphincs_core::MSG_LEN];
-        let (randomizer, suffix) = input.split_first_chunk_mut::<N>().unwrap();
-        randomizer.copy_from_slice(&initial[..N]);
+        // Keccak256(prf || P || FRAME || hedge || message || be32(i))[:20].
+        let mut prf_buf = [0; RATE - 1];
+        let prf_input = &mut prf_buf[..PRF_INPUT_LEN + hedge.len()];
+        let message_start = PRF_PREFIX_LEN + hedge.len();
+        let counter_start = message_start + MSG_LEN;
+        prf_input[..SEED_LEN].copy_from_slice(&self.prf);
+        prf_input[SEED_LEN..SEED_LEN + N].copy_from_slice(&self.p);
+        prf_input[SEED_LEN + N..PRF_PREFIX_LEN].copy_from_slice(FRAME);
+        prf_input[PRF_PREFIX_LEN..message_start].copy_from_slice(hedge);
+        prf_input[message_start..counter_start].copy_from_slice(message);
+
+        let mut input = [0; N + PK_LEN + FRAME.len() + MSG_LEN];
+        let suffix = &mut input[N..];
         suffix[..PK_LEN].copy_from_slice(&self.public_key());
         suffix[PK_LEN..PK_LEN + FRAME.len()].copy_from_slice(FRAME);
         suffix[PK_LEN + FRAME.len()..].copy_from_slice(message);
 
-        for attempts in 1..=1u64 << 32 {
+        for i in 0..=u32::MAX {
+            prf_input[counter_start..].copy_from_slice(&i.to_be_bytes());
+            let randomizer = node(&hash(prf_input));
+            input[..N].copy_from_slice(&randomizer);
             let d = hash(&input);
             // After 22 FORS bytes, the tree and leaf fields use 25 and 5 bits.
             let tree = u32::from_be_bytes(d[22..26].try_into().unwrap()) & 0x1ff_ffff;
             let index = ((tree as usize) << 5) | usize::from(d[26] & 31);
-            let randomizer = input.first_chunk_mut::<N>().unwrap();
             if accept(index) {
                 let indices = std::array::from_fn(|i| {
                     let j = i * A / 8;
@@ -233,14 +240,13 @@ impl Key {
                 });
                 return Ok(Selection {
                     allocation: Allocation {
-                        randomizer: *randomizer,
+                        randomizer,
                         index,
-                        attempts,
+                        attempts: u64::from(i) + 1,
                     },
                     indices,
                 });
             }
-            advance(randomizer);
         }
         Err(Error::RandomizerExhausted)
     }
@@ -289,7 +295,7 @@ impl Key {
 mod tests {
     use super::*;
     use crate::{Cap, Layout, ReplicaSet};
-    use std::sync::Arc;
+    use std::{cell::Cell, sync::Arc};
 
     #[test]
     fn failed_verification_releases_nothing_and_preserves_occupancy() {
@@ -303,13 +309,44 @@ mod tests {
     }
 
     #[test]
-    fn randomizer_is_big_endian_modulo_two_to_160() {
-        let mut r = [255; N];
-        advance(&mut r);
-        assert_eq!(r, [0; N]);
-        r[1..].fill(255);
-        advance(&mut r);
-        assert_eq!(r[0], 1);
-        assert_eq!(r[1..], [0; N - 1]);
+    fn randomizer_prf_appends_the_big_endian_attempt_counter() {
+        let key = Key::generate([0; 32], Profile::Standard);
+        let message = [7; MSG_LEN];
+        for counter in [0u32, 1, 0x0102] {
+            let tested = Cell::new(0);
+            let selection = key
+                .select(&message, &[], |_| {
+                    let current = tested.get();
+                    tested.set(current + 1);
+                    current == counter
+                })
+                .unwrap();
+            let preimage = [
+                &key.prf[..],
+                &key.p,
+                FRAME,
+                &message,
+                &counter.to_be_bytes(),
+            ]
+            .concat();
+            assert_eq!(preimage.len(), 116);
+            assert_eq!(selection.allocation.randomizer, node(&hash(&preimage)));
+            assert_eq!(selection.allocation.attempts, u64::from(counter) + 1);
+        }
+    }
+
+    #[test]
+    fn hedged_randomizer_prf_inserts_entropy_before_the_message() {
+        let key = Key::generate([0; 32], Profile::Standard);
+        let message = [7; MSG_LEN];
+        let hedge = [0x5a; 19];
+        for len in [1, 3, 5, 16, 19] {
+            let rho = &hedge[..len];
+            let selection = key.select(&message, rho, |_| true).unwrap();
+            let preimage = [&key.prf[..], &key.p, FRAME, rho, &message, &[0; 4]].concat();
+            assert_eq!(preimage.len(), 116 + len);
+            assert_eq!(selection.allocation.randomizer, node(&hash(&preimage)));
+            assert_eq!(selection.allocation.attempts, 1);
+        }
     }
 }

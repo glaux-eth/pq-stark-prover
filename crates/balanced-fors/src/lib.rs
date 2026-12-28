@@ -9,7 +9,7 @@ mod signing;
 use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 use lean_sphincs_core::{MSG_LEN, N, PK_LEN, SEED_LEN, SIG_LEN, verify};
-use signing::{Key, Selection};
+use signing::{Key, MAX_HEDGE_LEN, Selection};
 
 pub type Message = [u8; MSG_LEN];
 pub type Signature = [u8; SIG_LEN];
@@ -51,6 +51,7 @@ pub enum Error {
     RandomizerExhausted,
     WotsExhausted,
     VerificationFailed,
+    InvalidHedgeLength,
 }
 
 /// Fixed partition and one-epoch rotation policy for a key.
@@ -198,11 +199,11 @@ impl BalancedForsSigner {
         &self.bitmap.data
     }
 
-    fn select(&self, message: &Message) -> Result<Selection, Error> {
+    fn select(&self, message: &Message, hedge: &[u8]) -> Result<Selection, Error> {
         if self.bitmap.used >= self.limit {
             return Err(Error::RotationRequired);
         }
-        self.key.select(message, |index| {
+        self.key.select(message, hedge, |index| {
             self.range.contains(&index)
                 && self.bitmap.count(index - self.range.start) < self.bitmap.cap as u8
         })
@@ -211,13 +212,27 @@ impl BalancedForsSigner {
     /// Consume one allocation without building a signature or touching the LRU.
     /// Calling this repeatedly spends capacity even for identical messages.
     pub fn allocate_slot_only(&mut self, message: &Message) -> Result<Allocation, Error> {
-        let allocation = self.select(message)?.allocation;
+        let allocation = self.select(message, &[])?.allocation;
         self.bitmap.increment(allocation.index - self.range.start);
         Ok(allocation)
     }
 
     /// Return a cached signature or verify a fresh one before recording its use.
     pub fn sign(&mut self, message: &Message) -> Result<Signed, Error> {
+        self.sign_with_hedge(message, &[])
+    }
+
+    /// Supply fresh entropy of a fixed length between 1 and 19 bytes, excluding 4.
+    /// Exact-message retries return the cached signature after validating the length.
+    pub fn sign_hedged(&mut self, message: &Message, hedge: &[u8]) -> Result<Signed, Error> {
+        // Four extra bytes would give the PRF the same input length as the digest.
+        if !(1..=MAX_HEDGE_LEN).contains(&hedge.len()) || hedge.len() == 4 {
+            return Err(Error::InvalidHedgeLength);
+        }
+        self.sign_with_hedge(message, hedge)
+    }
+
+    fn sign_with_hedge(&mut self, message: &Message, hedge: &[u8]) -> Result<Signed, Error> {
         if let Some(i) = self.cache.iter().position(|(m, _)| m == message) {
             let entry = self.cache.remove(i).unwrap();
             let mut hit = (*entry.1).clone();
@@ -226,7 +241,7 @@ impl BalancedForsSigner {
             return Ok(hit);
         }
 
-        let selection = self.select(message)?;
+        let selection = self.select(message, hedge)?;
         let signature = self.key.build(&selection)?;
         if !verify(&self.key.public_key(), message, &signature) {
             return Err(Error::VerificationFailed);

@@ -78,12 +78,16 @@ fn retries_precede_rotation_and_full_bitmaps_fail_closed() {
     assert_eq!(first, signer.allocate_slot_only(&msg).unwrap());
     assert_eq!(signer.occupied_slots(), 1);
     // Reach the largest possible load just before rotation.
-    for i in 0..layout.rotation_limit() - 1 {
+    let before_rotation = layout.rotation_limit() - 1;
+    for i in 0..layout.slots_per_replica() {
+        if signer.occupied_slots() == before_rotation {
+            break;
+        }
         while signer.bitmap.count(i) < 2 {
             signer.bitmap.increment(i);
         }
     }
-    assert_eq!(signer.occupied_slots(), layout.rotation_limit() - 1);
+    assert_eq!(signer.occupied_slots(), before_rotation);
     let fresh = signer.sign(&msg).unwrap();
     assert_ne!(fresh.allocation.index, first.index);
     assert!(layout.range(0).unwrap().contains(&fresh.allocation.index));
@@ -199,7 +203,7 @@ fn retry_cache_is_bounded_lru() {
 }
 
 #[test]
-fn a_shard_skips_the_vanilla_index_outside_its_range() {
+fn allocations_stay_in_their_shards() {
     let layout = Layout::new(Profile::Standard, Cap::One, 4).unwrap();
     let mut keys = ReplicaSet::new([0; 32], layout);
     let mut indices = Vec::new();
@@ -207,15 +211,34 @@ fn a_shard_skips_the_vanilla_index_outside_its_range() {
         let mut signer = keys.take(id).unwrap();
         let allocation = signer.allocate_slot_only(&[0; 40]).unwrap();
         assert!(layout.range(id).unwrap().contains(&allocation.index));
-        if id == 0 {
-            assert_eq!((allocation.index, allocation.attempts), (39_840, 587));
-        } else {
-            assert!(allocation.attempts > 587);
-        }
         let local = allocation.index - layout.range(id).unwrap().start;
         assert_eq!(signer.bitmap()[local / 8], 1 << (local % 8));
         assert_eq!(signer.bitmap().len(), (128 << 10) / 4);
         assert!(!indices.contains(&allocation.index));
         indices.push(allocation.index);
     }
+}
+
+#[test]
+fn a_nonzero_shard_skips_a_slot_at_capacity() {
+    let layout = Layout::new(Profile::Standard, Cap::Two, 4).unwrap();
+    let mut keys = ReplicaSet::new([0; 32], layout);
+    let mut signer = keys.take(3).unwrap();
+    let range = layout.range(3).unwrap();
+    let message = [0; MSG_LEN];
+
+    let first = signer.allocate_slot_only(&message).unwrap();
+    assert_eq!(signer.allocate_slot_only(&message).unwrap(), first);
+    assert!(range.contains(&first.index));
+
+    let signed = signer.sign(&message).unwrap();
+    let next = signed.allocation;
+    assert!(range.contains(&next.index));
+    assert_ne!(next.index, first.index);
+    assert_ne!(next.randomizer, first.randomizer);
+    assert!(next.attempts > first.attempts);
+    assert_eq!(signer.bitmap.count(first.index - range.start), 2);
+    assert_eq!(signer.bitmap.count(next.index - range.start), 1);
+    assert_eq!(signer.occupied_slots(), 2);
+    assert!(verify(&keys.public_key(), &message, &signed.signature));
 }
