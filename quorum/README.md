@@ -38,6 +38,11 @@ gas on the `C64` fixture (`16,523,056` all-nonzero) and `16,654,254` on the `C12
 fixture (`16,670,286` all-nonzero). EIP-150 forwarding across four nested calls
 still puts the required Safe gas limit above `16,777,216`.
 
+**Safe 1.5.0 fund-lock warning (#128).** Do not deploy either `Fp4Compact128`
+signer (V1 or V2) as the sole owner on a chain with Osaka's EIP-7825
+`16,777,216` transaction gas cap. If `execTransaction` needs more gas than the cap
+allows, the Safe can lock its funds. [Signer deployment warning](examples/fp4-erc8569/README.md)
+
 The [single-statement profile](docs/single-statement-l2.md) supports C16, C64 and C128. It verifies one
 K320 proof with a single AIR helper. Its private L1b proof uses a field transcript.
 The six L2 opening trees raise the execute bound to 175,585 bytes, above 128 KiB.

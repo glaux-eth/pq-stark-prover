@@ -2,6 +2,8 @@
 
 This repository contains **unaudited research software**. Use it only for local testing and testnets, with test keys. **Do not use real funds.**
 
+**Safe 1.5.0 fund-lock warning (#128).** Do not deploy either `Fp4Compact128` signer (V1 or V2) as the sole owner on a chain with Osaka's EIP-7825 `16,777,216` transaction gas cap. If `execTransaction` needs more gas than the cap allows, the Safe can lock its funds. [Signer deployment warning](quorum/examples/fp4-erc8569/README.md)
+
 ## Reporting security issues
 
 Report suspected vulnerabilities privately to glaux-eth@protonmail.com. You can also use **Report a vulnerability** in the repository's Security tab when available. Include the affected commit or release tag, reproduction steps with synthetic inputs, and the observed impact. For deployed contracts, include the chain ID and contract address. Please keep details private until a fix or disclosure date is agreed.
