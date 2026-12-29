@@ -1,5 +1,6 @@
 [package]
 name = "ml-dsa-65-air"
+authors.workspace = true
 version = "0.8.0"
 edition = "2024"
 license = "MIT"
