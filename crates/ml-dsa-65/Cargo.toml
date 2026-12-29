@@ -1,5 +1,6 @@
 [package]
 name = "ml-dsa-65"
+authors = ["Samuele Martinalli (@bernalli)"]
 version = "0.7.0"
 edition = "2024"
 license = "MIT"

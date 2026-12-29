@@ -1,5 +1,6 @@
 [package]
 name = "falcon-512"
+authors.workspace = true
 version = "0.7.0"
 edition = "2024"
 license = "MIT"

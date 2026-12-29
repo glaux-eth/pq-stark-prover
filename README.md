@@ -8,7 +8,7 @@ Direct verification of post-quantum signatures in a single Ethereum transaction 
 - **Threshold approval from up to 128 independent signers.** Each member generates a key. One blinded proof enforces a policy based on the number or weight of approvals. In the capacity-16 fixture model, the quorum saves gas from **5 signers** and calldata from **14 signers** against direct SLH-DSA. [Quorum evidence](#zero-dkg-stark-quorum)
 - **Six signature families through one verifier interface.** Direct Solidity and recursive STARK verification suites cover `SLH-DSA-SHA2-128s`, `leanSPHINCS-160`, `Falcon-512`, `ML-DSA-65`, experimental `Calendar-SHRINCS`, and stateful `leanXMSS`. All of them expose `IQuorumVerifier` (draft ERC-8569, ERC-165 ID `0xcf61b5e4`). [Six-scheme comparison](docs/pq-signature-comparison.md) · [Draft ERC-8569](https://github.com/ethereum/ERCs/pull/2400)
 
-**`v1.2.0` · Unaudited research software for local testing and testnets only.** Johnson bounds cover classical proof soundness and exclude hash attacks and quantum reductions.
+**`v1.2.0`**
 
 [Six-scheme table](#six-scheme-comparison-v120) · [Live Testnet Receipts](quorum/reports/v1-testnet/README.md) · [Verify Mainnet](#verify-mainnet) · [Zero-DKG Quorum](#zero-dkg-stark-quorum) · [Try FIPS 205 offline](#try-it) · [Local E2E](#local-e2e-verified-rust--foundry-pragueosaka) · [Research](#research--spec-stage) · [Repository map](#repository-map) · [Changelog](CHANGELOG.md)
 
@@ -131,13 +131,13 @@ For a `9-of-12` council that can accept a draft, non-NIST scheme, the model puts
 | Raw `SLH-DSA-SHA2-128s` | 8,863,653 | 8,863,653 | You need FIPS 205 signatures and `t` is below 5 (Prague) or 7 (64 gas/B) |
 | Zero-DKG STARK Quorum | 4,915,856 | 6,701,832 | You need FIPS 205 member signatures at `t >= 5` (Prague) or `t >= 7` (64 gas/B), `t` reaches 19 or 16 against raw `leanSPHINCS`, or the public proof should not list the signers |
 
-Both columns price all calldata bytes as nonzero and use a `21,000` gas base to isolate the effect of the per-byte floor. They hold the capacity-16 fixture fixed, although `t > 16` needs a larger, unmeasured capacity. Without multiproof sibling sharing, the crossovers rise to 6 and 9 against raw SLH-DSA, and 20 and 19 against raw `leanSPHINCS` (Prague and 64 gas/B). FIPS 205 covers the member signatures. The aggregation STARK falls outside that standard. Signer anonymity is an unaudited research candidate, and the coordinator still sees who signed. [Council cost model](quorum/docs/security-council-profiles.md#modeled-transactions)
+Both columns price all calldata bytes as nonzero and use a `21,000` gas base to isolate the effect of the per-byte floor. They hold the capacity-16 fixture fixed, although `t > 16` needs a larger, unmeasured capacity. Without multiproof sibling sharing, the crossovers rise to 6 and 9 against raw SLH-DSA, and 20 and 19 against raw `leanSPHINCS` (Prague and 64 gas/B). FIPS 205 covers the member signatures. The aggregation STARK falls outside that standard. [Council cost model](quorum/docs/security-council-profiles.md#modeled-transactions)
 
 Prague and Osaka produce byte-identical batch and quorum verifier runtimes. All 19 quorum verifier contracts use **zero storage slots**, enforced by the quorum runtime checker. The separate controller holds the replay state. CI also requires identical Prague and Osaka runtimes, EIP-170 size and no `CLZ` opcode for the `delegated-owner`, `safe-9of12`, `calendar-shrincs-stark-l2`, `fp4-bench`, `fp4-erc8569`, `direct-slh`, `direct-leansphincs`, `merge-tree-l2`, `direct-mldsa65`, `direct-falcon512`, `direct-calendar-shrincs`, `falcon512-stark-l2`, `lean-xmss-stark-l2` and `direct-lean-xmss` example builds, while `single-l2-erc8569`, `leansphincs-stark-l2` and `mldsa65-stark-l2` are checked by the main quorum runtime checker. [Batch runtime check](contracts/check_runtime.py) · [Quorum runtime check](quorum/scripts/check_runtime.py) · [Example runtime check](quorum/scripts/check_example_runtime.py)
 
 The controller prevents replay and authorizes roster or policy changes through permissionless, STARK-proven `ROTATE_TAG` rotations with sequential rotation nonces and strictly increasing epochs. These replace the former `ROSTER_ADMIN`. The roster root is a 48-byte `[Fp; 6]` Poseidon2 digest. Its ~128-bit quantum BHT collision estimate covers the roster hash only. The prover streams `C = 128` proofs through resumable checkpoints. See [off-chain proving](quorum/README.md#off-chain-proving) for proving stages and checkpoints. [Controller](quorum/contracts/src/ZeroDkgQuorumController.sol) · [Quorum profile](quorum/PROFILE.md)
 
-**Claim boundary.** The cubic `Fp3` quorum proof (unchanged from `v0.5.1`) applies L0–L2 trace masks, salted Merkle leaves and FRI masking. It is an **unaudited research candidate for public signer-subset anonymity**, pending independent review of the recursive Fiat–Shamir simulator. There is **zero coordinator privacy**, and there is **no receipt-freeness or coercion resistance**. Classical Johnson soundness is **101.58 / 101.39 / 101.17 bits** at `C = 16 / 64 / 128`. [Claim boundary](quorum/docs/zk-blinding-spec.md#claim-boundary) · [Soundness budget](quorum/README.md#classical-soundness-budget)
+The cubic `Fp3` quorum proof (unchanged from `v0.5.1`) applies L0–L2 trace masks, salted Merkle leaves and FRI masking. It provides no receipt-freeness or coercion resistance. Classical Johnson soundness is **101.58 / 101.39 / 101.17 bits** at `C = 16 / 64 / 128`. [Claim boundary](quorum/docs/zk-blinding-spec.md#claim-boundary) · [Soundness budget](quorum/README.md#classical-soundness-budget)
 
 ### Safe 1.5.0 `9-of-12` and `IQuorumVerifier` (`0xcf61b5e4`)
 
@@ -319,6 +319,10 @@ Legacy experimental P2SPX v1 instructions (CLI signing, v1 batch proofs, v1 EVM 
 - [leansphincs-verifier](https://github.com/glaux-eth/leansphincs-verifier) for direct Solidity verification of leanSPHINCS.
 - [fips205-evm-bench](https://github.com/glaux-eth/fips205-evm-bench) for direct-verification gas benchmarks.
 - [glaux-eth](https://github.com/glaux-eth) for the organization profile.
+
+## Status / Security
+
+This unaudited research software is intended for local testing and testnets.
 
 [MIT license](LICENSE) · [Security reports](SECURITY.md)
 
