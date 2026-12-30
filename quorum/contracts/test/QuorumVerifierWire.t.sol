@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../../examples/CodePrefixFixtures.sol";
 import {
     IQuorumTranscriptAndFri,
     IQuorumWrapBinding,
@@ -425,13 +426,16 @@ contract ReturnWordVerifier {
 }
 
 contract QuorumControllerTest is QuorumTestBase {
-    function testRejectDelegatedVerifier() public {
+    function testRejectEmptyAndEfPrefixedVerifiers() public {
         address delegate = address(new StatementVerifier());
-        address delegated = address(0x123456);
-        vm.etch(delegated, abi.encodePacked(hex"ef0100", delegate));
-        require(delegated.code.length == 23, "delegation length");
-        vm.expectRevert(Controller.InvalidVerifier.selector);
-        new Controller(delegated, ROOT, LO, POLICY);
+        address[6] memory targets = rejectedCodeTargets(delegate);
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(Controller.InvalidVerifier.selector);
+            new Controller(targets[i], ROOT, LO, POLICY);
+        }
+        address target = targets[0];
+        vm.etch(target, abi.encodePacked(hex"00ef01", delegate));
+        new Controller(target, ROOT, LO, POLICY);
     }
 
     function testVerifierReturnMustBeExactlyOneWordWithValueOne() public {
@@ -513,8 +517,7 @@ contract QuorumControllerTest is QuorumTestBase {
         require(target.code.length == 0, "target has code");
         vm.deal(address(controller), 1);
         bytes memory data = hex"12345678";
-        Controller.Action memory a =
-            Controller.Action(4, target, 1, 100_000, keccak256(data), 0, type(uint64).max);
+        Controller.Action memory a = Controller.Action(4, target, 1, 100_000, keccak256(data), 0, type(uint64).max);
 
         vm.expectRevert(Controller.TargetHasNoCode.selector);
         controller.execute(a, data, "");
@@ -533,8 +536,7 @@ contract QuorumControllerTest is QuorumTestBase {
         address target = address(0x123456);
         require(target.code.length == 0, "target has code");
         vm.deal(address(controller), 1);
-        Controller.Action memory a =
-            Controller.Action(5, target, 1, 100_000, keccak256(""), 0, type(uint64).max);
+        Controller.Action memory a = Controller.Action(5, target, 1, 100_000, keccak256(""), 0, type(uint64).max);
 
         controller.execute(a, "", "");
         require(_nonceUsed(controller, a.nonce), "nonce not consumed");
@@ -546,8 +548,7 @@ contract QuorumControllerTest is QuorumTestBase {
         address target = address(0x123456);
         require(target.codehash == bytes32(0), "target already exists");
         vm.deal(address(controller), 1);
-        Controller.Action memory a =
-            Controller.Action(3, target, 1, 100_000, keccak256(""), 0, type(uint64).max);
+        Controller.Action memory a = Controller.Action(3, target, 1, 100_000, keccak256(""), 0, type(uint64).max);
 
         // Enough for the previous 40k allowance but below requested gas + reserve + 250k.
         vm.expectRevert(Controller.InsufficientGas.selector);

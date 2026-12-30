@@ -27,7 +27,7 @@ The verifier uses fixed memory offsets. This is safe only because `verify` is th
 
 ## Quorum proof
 
-The adapter follows [`DirectLeanSphincsQuorumErc8569Verifier`](../DirectLeanSphincsQuorumErc8569Verifier.sol): the same policy word, 128-leaf Keccak-256 roster, code-hash pin, `0xef01` rejection and `SELF` check.
+The adapter follows [`DirectLeanSphincsQuorumErc8569Verifier`](../DirectLeanSphincsQuorumErc8569Verifier.sol): the same policy word, 128-leaf Keccak-256 roster, code-hash pin, rejection of empty code and all `0xef`-prefixed bytecode and `SELF` check.
 
 - The proof is a 32-byte `actionHash` followed by exactly `k` records of 1,788 bytes: `uint8 index || publicKey (897) || bytes32[7] siblings || signature (666)`.
 - Each member signs the raw 32 bytes of `keccak256(abi.encode(ACTION_TAG, rosterRoot, policy, actionHash))`, with `ACTION_TAG = keccak256("glaux.quorum.direct.falcon512.action.v1")`.

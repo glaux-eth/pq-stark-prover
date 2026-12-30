@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {LeanXmssL2AirEval, LeanXmssL2Constants as C} from "./LeanXmssL2AirEval.sol";
 import {ILeanXmssL2Verifier, LeanXmssL2Verifier} from "./LeanXmssL2Verifier.sol";
@@ -72,27 +73,20 @@ contract LeanXmssAdapterAndWireTest {
         require(verifier.PROGRAM_ID() == adapter.PROGRAM_ID(), "verifier PROGRAM_ID");
     }
 
-    function testPinningRejectsEmptyEip7702AndWrongProgramId() public {
-        // Verifier constructor rejects EOA, 0xef0100 delegation indicator, and wrong runtime code.
+    function testPinningRejectsEmptyAndEfPrefixedCodeAndWrongProgramId() public {
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(LeanXmssL2Verifier.InvalidAirEval.selector);
+            new LeanXmssL2Verifier(targets[i]);
+            vm.expectRevert(LeanXmssVerifierCall.InvalidVerifier.selector);
+            new LeanXmssStarkErc8569Adapter(targets[i]);
+        }
+
+        address target = targets[0];
+        vm.etch(target, bytes.concat(address(verifier).code, hex"00ef01"));
+        new LeanXmssStarkErc8569Adapter(target);
         vm.expectRevert(LeanXmssL2Verifier.InvalidAirEval.selector);
-        new LeanXmssL2Verifier(address(0xBEEF));
-
-        address delegatedEval = address(0x770201);
-        vm.etch(delegatedEval, hex"ef01001122334455667788990011223344556677889900");
-        vm.expectRevert(LeanXmssL2Verifier.InvalidAirEval.selector);
-        new LeanXmssL2Verifier(delegatedEval);
-
-        vm.expectRevert(LeanXmssL2Verifier.InvalidAirEval.selector);
-        new LeanXmssL2Verifier(address(this));
-
-        // Adapter constructor rejects EOA, 0xef0100 delegation indicator, and wrong PROGRAM_ID.
-        vm.expectRevert(LeanXmssVerifierCall.InvalidVerifier.selector);
-        new LeanXmssStarkErc8569Adapter(address(0xCAFE));
-
-        address delegatedVerifier = address(0x770202);
-        vm.etch(delegatedVerifier, hex"ef0100aabbccddeeff00112233445566778899aabbccdd");
-        vm.expectRevert(LeanXmssVerifierCall.InvalidVerifier.selector);
-        new LeanXmssStarkErc8569Adapter(delegatedVerifier);
+        new LeanXmssL2Verifier(target);
 
         WrongProgramIdMockVerifier wrongPid = new WrongProgramIdMockVerifier();
         vm.expectRevert(LeanXmssStarkErc8569Adapter.InvalidProgramId.selector);

@@ -98,6 +98,7 @@ SIGNER_PARENTS = {
 }
 EXAMPLE_INTERFACES = {
     "IQuorumVerifier": "IQuorumVerifier.sol", "IERC165": "IQuorumVerifier.sol", "IERC1271": SIGNER_SOURCE,
+    "CodePrefixVm": "CodePrefixFixtures.sol",
 }
 EXAMPLE_STATIC = "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)"
 # Pin the complete library, including the codehash guard and the assembly target.
@@ -105,8 +106,12 @@ VERIFIER_CALL = b" ".join(b"""
     library VerifierCall {
         error InvalidVerifier();
         function pin(address target) internal view returns (bytes32) {
-            uint256 size = target.code.length;
-            if (size == 0 || (size >= 2 && bytes2(target.code) == hex"ef01")) revert InvalidVerifier();
+            bool invalidCode;
+            assembly ("memory-safe") {
+                extcodecopy(target, 0, 0, 1)
+                invalidCode := or(iszero(extcodesize(target)), eq(byte(0, mload(0)), 0xef))
+            }
+            if (invalidCode) revert InvalidVerifier();
             return target.codehash;
         }
         function check(address target, bytes32 codeHash, bytes memory input) internal view returns (bool valid) {
@@ -396,6 +401,13 @@ def check_example(
 def check_harness_call(name: str, pc: int, site: CallSite) -> None:
     """Allow only the baseline and quorum test call expressions."""
     op, expression = site.op, site.expression
+    if site.path.parts[-3:] == ("quorum", "examples", "CodePrefixFixtures.sol"):
+        if op == 0xFA and expression == "CODE_PREFIX_VM.getEvmVersion()":
+            return
+        if op == 0xF1 and expression.startswith((
+            "CODE_PREFIX_VM.setEvmVersion(", "CODE_PREFIX_VM.etch(", "CODE_PREFIX_VM.mockCall(",
+        )):
+            return
     if site.path.name == SINGLE_TEST and name in {"SafeSingleL2Test", "SingleL2GuardsTest"}:
         if op == 0xFA and expression.startswith((
             "adapter.supportsInterface(", "adapter.verifyQuorum(", "adapter.verifyQuorum{gas: EXECUTION_LIMIT}(",

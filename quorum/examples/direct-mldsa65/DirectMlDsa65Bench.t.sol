@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {DirectMlDsa65Verifier, IMlDsa65Verifier} from "./DirectMlDsa65Verifier.sol";
 import {DirectMlDsa65QuorumErc8569Verifier} from "./DirectMlDsa65QuorumErc8569Verifier.sol";
 import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
@@ -485,12 +486,14 @@ contract DirectMlDsa65QuorumBenchTest is DirectMlDsa65Fixture {
         require(quorum.actionDigestFor(tree[1], _policy(2), ACTION_HASH) == _digest(2), "digest");
     }
 
-    function testConstructorRejectsEmptyAndDelegatedCode() public {
-        address target = address(0x2000);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new DirectMlDsa65QuorumErc8569Verifier(IMlDsa65Verifier(target));
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(verifier)));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+    function testConstructorRejectsEmptyAndEfPrefixedCode() public {
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new DirectMlDsa65QuorumErc8569Verifier(IMlDsa65Verifier(targets[i]));
+        }
+        address target = targets[0];
+        vm.etch(target, abi.encodePacked(hex"00ef01", address(verifier)));
         new DirectMlDsa65QuorumErc8569Verifier(IMlDsa65Verifier(target));
     }
 

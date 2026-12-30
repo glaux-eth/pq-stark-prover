@@ -98,10 +98,12 @@ contract LeanXmssL2Verifier is ILeanXmssL2Verifier {
     }
 
     constructor(address airEval_) {
-        uint256 size = airEval_.code.length;
-        if (size == 0 || (size >= 2 && bytes2(airEval_.code) == hex"ef01")) {
-            revert InvalidAirEval();
+        bool invalidCode;
+        assembly ("memory-safe") {
+            extcodecopy(airEval_, 0, 0, 1)
+            invalidCode := or(iszero(extcodesize(airEval_)), eq(byte(0, mload(0)), 0xef))
         }
+        if (invalidCode) revert InvalidAirEval();
         bytes32 expected = keccak256(type(LeanXmssL2AirEval).runtimeCode);
         if (airEval_.codehash != expected) revert InvalidAirEval();
         AIR_EVAL = airEval_;

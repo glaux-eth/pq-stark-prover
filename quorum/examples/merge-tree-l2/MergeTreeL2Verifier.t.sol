@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {MergeTreeL2Verifier as Verifier, MergeTreeL2VerifierCore as VerifierCore} from "./MergeTreeL2Verifier.sol";
 
 contract MergeTreeL2SmokeHarness is VerifierCore {
@@ -307,14 +308,20 @@ contract MergeTreeL2VerifierTest {
         bytes32 h = hash(p, key(K384));
         bytes memory vk = key(COMPACT);
         address other = address(0x1234);
-        vm.etch(other, air.code);
+        bytes memory evaluatorCode = air.code;
+        vm.etch(other, evaluatorCode);
         vm.etch(air, hex"60015f5260205ff3");
         require(!verifier.verifyMergeProof(h, p));
         vm.expectRevert(VerifierCore.InvalidHelper.selector);
         new Verifier(air, vk);
+        address[6] memory targets = rejectedCodeTargets(other);
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCore.InvalidHelper.selector);
+            new Verifier(targets[i], vk);
+        }
         vm.etch(air, abi.encodePacked(hex"ef0100", other));
         require(!verifier.verifyMergeProof(h, p));
-        vm.expectRevert(VerifierCore.InvalidHelper.selector);
-        new Verifier(air, vk);
+        vm.etch(air, evaluatorCode);
+        require(verifier.verifyMergeProof(h, p), "restored evaluator accepted");
     }
 }

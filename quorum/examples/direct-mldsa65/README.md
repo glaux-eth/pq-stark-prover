@@ -41,7 +41,7 @@ matrix is the expansion of `rho`. An unchecked matrix breaks the scheme. That va
 ## Quorum adapter
 
 It follows [`DirectLeanSphincsQuorumErc8569Verifier`](../DirectLeanSphincsQuorumErc8569Verifier.sol), including the
-code-hash pin, the rejection of `0xef01` code and the refusal of delegated execution.
+code-hash pin, the rejection of empty code and all `0xef`-prefixed bytecode and the refusal of delegated execution.
 
 - The proof is a 32-byte `actionHash` and exactly `k` records of 5,486 bytes, by strictly increasing index:
   `uint8 index || publicKey (1,952) || bytes32[7] siblings || signature (3,309)`.

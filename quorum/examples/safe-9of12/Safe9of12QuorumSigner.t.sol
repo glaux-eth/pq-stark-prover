@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {IERC1271, QuorumErc1271Core, Safe9of12QuorumSigner, safe9of12Policy} from "./Safe9of12QuorumSigner.sol";
 import {ZeroDkgQuorumVerifierAdapter} from "../ZeroDkgQuorumVerifierAdapter.sol";
 import {IQuorumProofVerifier} from "../../contracts/src/ZeroDkgQuorumController.sol";
@@ -131,15 +132,13 @@ contract Safe9of12QuorumSignerTest is QuorumTestBase {
         require(!ok, "legacy overload must be absent");
     }
 
-    function testConstructorRejectsEoaDelegatedVerifierRootAndEpoch() public {
-        address target = address(0x2000);
-        vm.expectRevert(QuorumErc1271Core.InvalidVerifier.selector);
-        new Safe9of12QuorumSigner(target, root, lo, EPOCH);
-        vm.etch(target, abi.encodePacked(hex"ef0100", hub));
-        require(target.code.length == 23, "delegation length");
-        vm.expectRevert(QuorumErc1271Core.InvalidVerifier.selector);
-        new Safe9of12QuorumSigner(target, root, lo, EPOCH);
-        // A 23-byte runtime without the delegation prefix is accepted, as in the controller.
+    function testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig() public {
+        address[6] memory targets = rejectedCodeTargets(hub);
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(QuorumErc1271Core.InvalidVerifier.selector);
+            new Safe9of12QuorumSigner(targets[i], root, lo, EPOCH);
+        }
+        address target = targets[0];
         vm.etch(target, abi.encodePacked(hex"00ef01", hub));
         new Safe9of12QuorumSigner(target, root, lo, EPOCH);
 

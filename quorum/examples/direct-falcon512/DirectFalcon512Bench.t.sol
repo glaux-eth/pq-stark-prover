@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {VerifierCall} from "../ZeroDkgQuorumVerifierAdapter.sol";
 import {DirectFalcon512QuorumErc8569Verifier} from "./DirectFalcon512QuorumErc8569Verifier.sol";
@@ -553,12 +554,14 @@ contract DirectFalcon512QuorumTest is Falcon512Fixture {
         require(_countCalls(runtime) == 1, "expected one verifier call");
     }
 
-    function testConstructorRejectsEmptyAndDelegatedCode() public {
-        address target = address(0x2000);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new DirectFalcon512QuorumErc8569Verifier(IFalcon512Verifier(target));
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(verifier)));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+    function testConstructorRejectsEmptyAndEfPrefixedCode() public {
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new DirectFalcon512QuorumErc8569Verifier(IFalcon512Verifier(targets[i]));
+        }
+        address target = targets[0];
+        vm.etch(target, abi.encodePacked(hex"00ef01", address(verifier)));
         new DirectFalcon512QuorumErc8569Verifier(IFalcon512Verifier(target));
     }
 

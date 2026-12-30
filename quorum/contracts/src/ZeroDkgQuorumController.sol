@@ -73,8 +73,12 @@ contract ZeroDkgQuorumController {
     mapping(uint64 nonce => bool used) public nonceUsed;
 
     constructor(address verifier, bytes32 initialRootHi, bytes16 initialRootLo, uint256 initialPolicy) {
-        uint256 size = verifier.code.length;
-        if (size == 0 || (size >= 2 && bytes2(verifier.code) == hex"ef01")) revert InvalidVerifier();
+        bool invalidCode;
+        assembly ("memory-safe") {
+            extcodecopy(verifier, 0, 0, 1)
+            invalidCode := or(iszero(extcodesize(verifier)), eq(byte(0, mload(0)), 0xef))
+        }
+        if (invalidCode) revert InvalidVerifier();
         if (!Wire.isCanonicalDigest48(initialRootHi, initialRootLo)) revert InvalidRoster();
         if (Wire.capacity(initialPolicy) == 0) revert InvalidPolicy();
         VERIFIER = verifier;

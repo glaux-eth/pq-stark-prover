@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {ZeroDkgQuorumVerifierAdapter} from "../ZeroDkgQuorumVerifierAdapter.sol";
 import {IERC1271, ZeroDkgSafeTxSigner} from "../SafeQuorumErc1271Signer.sol";
 import {QuorumWire as Wire} from "../../contracts/src/QuorumWire.sol";
@@ -53,8 +54,7 @@ contract AcceptAll1271 {
 library OwnerConfigCheck {
     function accepts(address owner, bytes32 expectedCodeHash) internal view returns (bool) {
         bytes memory code = owner.code;
-        if (code.length == 0) return false;
-        if (code.length >= 2 && code[0] == 0xef && code[1] == 0x01) return false;
+        if (code.length == 0 || code[0] == 0xef) return false;
         return owner.codehash == expectedCodeHash;
     }
 }
@@ -145,6 +145,16 @@ contract QuorumSigner7702Test is QuorumTestBase {
     function testRedelegationReplacesTheSignerForPure1271Consumers() public {
         cheats.etch(eoa, abi.encodePacked(hex"ef0100", address(new AcceptAll1271())));
         require(IERC1271(eoa).isValidSignature(txHash, "") == MAGIC, "any signature after re-delegation");
+    }
+
+    function testConfigurationCheckRejectsEmptyAndEfPrefixedCode() public {
+        address[6] memory targets = rejectedCodeTargets(address(implementation));
+        for (uint256 i; i < targets.length; ++i) {
+            require(!OwnerConfigCheck.accepts(targets[i], targets[i].codehash), "rejected code");
+        }
+        address target = targets[0];
+        cheats.etch(target, abi.encodePacked(hex"00ef01", address(implementation)));
+        require(OwnerConfigCheck.accepts(target, target.codehash), "accepted code");
     }
 
     function testConfigurationCheckRejectsTheDelegatedEoa() public {

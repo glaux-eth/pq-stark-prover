@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {mockQuorumInterfaces, rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {VerifierCall} from "../ZeroDkgQuorumVerifierAdapter.sol";
 import {IERC1271, SafeSingleL2Signer as Signer} from "./SafeSingleL2Signer.sol";
@@ -473,17 +474,21 @@ contract SingleL2GuardsTest is SingleL2Base {
 
 contract SingleL2DeploymentTest is SingleL2Base {
     function testConstructorGuards() public {
-        address target = address(0x2000);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+        address[6] memory targets = rejectedCodeTargets(address(adapter));
+        for (uint256 i; i < targets.length; ++i) {
+            mockQuorumInterfaces(targets[i]);
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new Adapter(targets[i]);
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new Signer(targets[i], ROOT, LO, POLICY);
+        }
+
+        address target = targets[0];
+        vm.etch(target, bytes.concat(verifier.code, hex"00ef01"));
         new Adapter(target);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+        vm.etch(target, bytes.concat(address(adapter).code, hex"00ef01"));
         new Signer(target, ROOT, LO, POLICY);
-        vm.etch(target, abi.encodePacked(hex"ef0100", verifier));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new Adapter(target);
-        vm.etch(target, abi.encodePacked(hex"ef0100", adapter));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new Signer(target, ROOT, LO, POLICY);
+
         vm.etch(target, hex"60015f5260205ff3");
         vm.expectRevert(Adapter.InvalidProgramId.selector);
         new Adapter(target);

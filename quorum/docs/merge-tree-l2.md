@@ -19,10 +19,10 @@ The test reads `vm.lastCallGas()` immediately after a successful call. Each zero
 
 | Deployed runtime | Prague B | Osaka B | Equal | EIP-170 spare B |
 | --- | ---: | ---: | --- | ---: |
-| [MergeTreeL2Verifier](../examples/merge-tree-l2/MergeTreeL2Verifier.sol) | 14,784 | 14,784 | yes | 9,792 |
+| [MergeTreeL2Verifier](../examples/merge-tree-l2/MergeTreeL2Verifier.sol) | 14,783 | 14,783 | yes | 9,793 |
 | [MergeTreeL2AirEval](../examples/merge-tree-l2/MergeTreeL2AirEval.sol) | 15,794 | 15,794 | yes | 8,782 |
 
-Deploy only this pair for a chosen configuration. Library code is inlined. Tests also log each deployed code hash with its immutable values. The [example checker](../scripts/check_example_runtime.py) compares compiler runtimes byte for byte, including embedded data, before immutable substitution. Use identical constructor arguments for identical deployed code. Both contracts have zero storage operations, zero CLZ and zero MODEXP calls. The sole external call is a static call to the evaluator. Its pinned runtime Keccak-256 is `0xd267275f7fa95793e208bec29daf1869db35aaa9e0c6894eae7a2980ec5335a7`. The verifier checks the code hash and rejects the EIP-7702 `0xef01` prefix at deployment and on each call.
+Deploy only this pair for a chosen configuration. Library code is inlined. Tests also log each deployed code hash with its immutable values. The [example checker](../scripts/check_example_runtime.py) compares compiler runtimes byte for byte, including embedded data, before immutable substitution. Use identical constructor arguments for identical deployed code. Both contracts have zero storage operations, zero CLZ and zero MODEXP calls. The sole external call is a static call to the evaluator. Its pinned runtime Keccak-256 is `0xd267275f7fa95793e208bec29daf1869db35aaa9e0c6894eae7a2980ec5335a7`. The verifier checks the code hash and rejects all `0xef`-prefixed bytecode at deployment and on each call.
 
 ## Profiles and capacity estimates
 

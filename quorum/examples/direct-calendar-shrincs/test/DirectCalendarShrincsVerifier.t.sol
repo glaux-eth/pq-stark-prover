@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "examples/CodePrefixFixtures.sol";
 import {DirectCalendarShrincsVerifier} from "examples/DirectCalendarShrincsVerifier.sol";
 import {DirectCalendarShrincsQuorumErc8569Verifier} from "examples/DirectCalendarShrincsQuorumErc8569Verifier.sol";
 import {IERC165, IQuorumVerifier} from "examples/IQuorumVerifier.sol";
@@ -311,14 +312,16 @@ contract DirectCalendarShrincsQuorumTest is CalendarFixtures {
         require(!_verify(v, 1), "changed verifier runtime");
     }
 
-    function testConstructorRejectsZeroEmptyAndDelegatedCode() public {
-        address target = address(0x2000);
+    function testConstructorRejectsEmptyAndEfPrefixedCode() public {
         vm.expectRevert(DirectCalendarShrincsQuorumErc8569Verifier.InvalidVerifier.selector);
         new DirectCalendarShrincsQuorumErc8569Verifier(DirectCalendarShrincsVerifier(address(0)));
-        vm.expectRevert(DirectCalendarShrincsQuorumErc8569Verifier.InvalidVerifier.selector);
-        new DirectCalendarShrincsQuorumErc8569Verifier(DirectCalendarShrincsVerifier(target));
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(verifier)));
-        vm.expectRevert(DirectCalendarShrincsQuorumErc8569Verifier.InvalidVerifier.selector);
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(DirectCalendarShrincsQuorumErc8569Verifier.InvalidVerifier.selector);
+            new DirectCalendarShrincsQuorumErc8569Verifier(DirectCalendarShrincsVerifier(targets[i]));
+        }
+        address target = targets[0];
+        vm.etch(target, abi.encodePacked(hex"00ef01", address(verifier)));
         new DirectCalendarShrincsQuorumErc8569Verifier(DirectCalendarShrincsVerifier(target));
     }
 

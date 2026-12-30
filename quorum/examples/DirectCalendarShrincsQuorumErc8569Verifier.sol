@@ -28,15 +28,12 @@ contract DirectCalendarShrincsQuorumErc8569Verifier is IQuorumVerifier {
 
     constructor(DirectCalendarShrincsVerifier verifier) {
         address target = address(verifier);
-        if (target.code.length == 0) revert InvalidVerifier();
-        bytes2 prefix;
+        bool invalidCode;
         assembly ("memory-safe") {
-            mstore(0, 0)
-            extcodecopy(target, 0, 0, 2)
-            prefix := shl(240, shr(240, mload(0)))
+            extcodecopy(target, 0, 0, 1)
+            invalidCode := or(iszero(extcodesize(target)), eq(byte(0, mload(0)), 0xef))
         }
-        // Reject EIP-7702 delegation indicators before pinning the runtime.
-        if (prefix == hex"ef01") revert InvalidVerifier();
+        if (invalidCode) revert InvalidVerifier();
         SELF = address(this);
         CALENDAR_VERIFIER = verifier;
         EXPECTED_VERIFIER_CODEHASH = target.codehash;

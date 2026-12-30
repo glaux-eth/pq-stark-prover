@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {DirectLeanXmssQuorumErc8569Verifier} from "./DirectLeanXmssQuorumErc8569Verifier.sol";
 import {DirectLeanXmssVerifier, IDirectLeanXmssVerifier} from "./DirectLeanXmssVerifier.sol";
 import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
@@ -392,12 +393,14 @@ contract DirectLeanXmssQuorumTest is DirectLeanXmssCommon {
         emit log_named_bytes32("DirectLeanXmssQuorumErc8569Verifier runtime codehash", address(quorum).codehash);
     }
 
-    function testConstructorRejectsEmptyAndDelegatedCode() public {
-        address target = address(0x2000);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new DirectLeanXmssQuorumErc8569Verifier(IDirectLeanXmssVerifier(target));
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(quorum)));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+    function testConstructorRejectsEmptyAndEfPrefixedCode() public {
+        address[6] memory targets = rejectedCodeTargets(address(quorum));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new DirectLeanXmssQuorumErc8569Verifier(IDirectLeanXmssVerifier(targets[i]));
+        }
+        address target = targets[0];
+        vm.etch(target, abi.encodePacked(hex"00ef01", address(quorum)));
         new DirectLeanXmssQuorumErc8569Verifier(IDirectLeanXmssVerifier(target));
     }
 

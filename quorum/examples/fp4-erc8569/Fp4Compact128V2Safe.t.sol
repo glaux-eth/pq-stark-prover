@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {mockQuorumInterfaces, rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {Fp4VerifierCall, IFp4Compact128ProofVerifier} from "./Fp4Compact128Erc8569Adapter.sol";
 import {IERC1271, safe9of12Policy} from "./SafeFp4Compact128Signer.sol";
@@ -198,13 +199,14 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         require(adapter.PROOF_VERIFIER() == address(verifier), "verifier");
         require(adapter.VERIFIER_CODE_HASH() == address(verifier).codehash, "codehash pin");
 
-        address eoa = address(0x2000);
-        vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
-        new Fp4Compact128V2Erc8569Adapter(eoa);
-
-        vm.etch(eoa, abi.encodePacked(hex"ef0100", address(verifier)));
-        vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
-        new Fp4Compact128V2Erc8569Adapter(eoa);
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
+            new Fp4Compact128V2Erc8569Adapter(targets[i]);
+        }
+        address compatibleVerifier = targets[0];
+        vm.etch(compatibleVerifier, bytes.concat(address(verifier).code, hex"00ef01"));
+        new Fp4Compact128V2Erc8569Adapter(compatibleVerifier);
 
         WrongProgramIdVerifier wrongProg = new WrongProgramIdVerifier();
         vm.expectRevert(Fp4Compact128V2Erc8569Adapter.InvalidProgramId.selector);
@@ -419,13 +421,15 @@ contract Fp4Compact128V2SafeTest is QuorumTestBase {
         require(!ok, "legacy absent");
 
         // Constructor guards
-        address eoa = address(0x3000);
-        vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
-        new SafeFp4Compact128V2Signer(eoa, c64RootHi, c64RootLo, councilPolicy);
-
-        vm.etch(eoa, abi.encodePacked(hex"ef0100", address(adapter)));
-        vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
-        new SafeFp4Compact128V2Signer(eoa, c64RootHi, c64RootLo, councilPolicy);
+        address[6] memory targets = rejectedCodeTargets(address(adapter));
+        for (uint256 i; i < targets.length; ++i) {
+            mockQuorumInterfaces(targets[i]);
+            vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
+            new SafeFp4Compact128V2Signer(targets[i], c64RootHi, c64RootLo, councilPolicy);
+        }
+        address compatibleAdapter = targets[0];
+        vm.etch(compatibleAdapter, bytes.concat(address(adapter).code, hex"00ef01"));
+        new SafeFp4Compact128V2Signer(compatibleAdapter, c64RootHi, c64RootLo, councilPolicy);
 
         // Raw recursive verifier does not implement ERC-165 IQuorumVerifier
         vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);

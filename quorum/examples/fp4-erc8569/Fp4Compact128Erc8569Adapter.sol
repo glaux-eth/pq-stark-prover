@@ -20,9 +20,12 @@ library Fp4VerifierCall {
     error InvalidVerifier();
 
     function pin(address target) internal view returns (bytes32) {
-        uint256 size = target.code.length;
-        // Reject empty accounts and 0xef01-prefixed delegation indicators (including EIP-7702 0xef0100).
-        if (size == 0 || (size >= 2 && bytes2(target.code) == hex"ef01")) revert InvalidVerifier();
+        bool invalidCode;
+        assembly ("memory-safe") {
+            extcodecopy(target, 0, 0, 1)
+            invalidCode := or(iszero(extcodesize(target)), eq(byte(0, mload(0)), 0xef))
+        }
+        if (invalidCode) revert InvalidVerifier();
         return target.codehash;
     }
 
