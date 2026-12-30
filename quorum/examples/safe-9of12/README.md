@@ -191,8 +191,8 @@ The mutation table is a manual mapping. No mutation tool was run.
 | Drop the empty-code or `0xef` constructor check | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
 | Narrow the `0xef` check to `0xef01` or the 23-byte EIP-7702 designator | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
 | Drop the `address(this) == SELF` delegation guard | `testDelegatedExecutionReturnsInvalid` |
-| Reject every 23-byte runtime | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
-| Drop the zero-root or policy validation | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
+| Reject every 23-byte runtime | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
+| Drop the zero-root or policy validation | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
 | Change threshold, capacity, mode or epoch bits in `safe9of12Policy` | `testCouncilPolicyWordIsNineOfSixteenCountMode` |
 | Reorder or alter the statement-hash preimage | `testRealStarkProofAcceptedThroughCore` |
 | Use the raw Safe hash as the digest | `testSafeIsValidSignatureAcceptsBoundWire`, `testWrongDigestRosterAndPolicyReturnInvalid` |
