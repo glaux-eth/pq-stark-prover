@@ -26,12 +26,12 @@ abstract contract MergeTreeL2VerifierCore {
     bytes32 private immutable CHILD1;
     bytes32 private immutable CHILD2;
 
-    // Read the two-byte designator without copying the entire helper.
+    // The pinned hash excludes empty code. Inspect only the first byte for the reserved prefix.
     function pinned(address target) private view returns (bool ok) {
         bytes32 expected = AIR_HASH;
         assembly ("memory-safe") {
-            extcodecopy(target, 0, 0, 2)
-            ok := and(iszero(eq(shr(240, mload(0)), 0xef01)), eq(extcodehash(target), expected))
+            extcodecopy(target, 0, 0, 1)
+            ok := and(iszero(eq(byte(0, mload(0)), 0xef)), eq(extcodehash(target), expected))
         }
     }
 

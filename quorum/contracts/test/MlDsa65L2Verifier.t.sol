@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../../examples/CodePrefixFixtures.sol";
+import {VerifierCall} from "../../examples/ZeroDkgQuorumVerifierAdapter.sol";
 import {QuorumTestBase} from "./QuorumVerifierWire.t.sol";
 import {MlDsa65L2Key as Key} from "../../examples/mldsa65-stark-l2/MlDsa65L2AirEval.sol";
 import {MlDsa65L2Verifier as Verifier} from "../../examples/mldsa65-stark-l2/MlDsa65L2Verifier.sol";
@@ -57,6 +59,15 @@ contract MlDsa65L2VerifierTest is QuorumTestBase {
         require(deployed == address(0));
     }
 
+    function _rejectAdapter(address target, bytes4 errorSelector) private {
+        bytes memory init =
+            bytes.concat(vm.getCode("MlDsa65StarkErc8569Adapter.sol:MlDsa65StarkErc8569Adapter"), abi.encode(target));
+        vm.expectRevert(errorSelector);
+        assembly ("memory-safe") {
+            pop(create(0, add(init, 32), mload(init)))
+        }
+    }
+
     function testConstructorPins() public {
         _rejected("MlDsa65L2Verifier", address(0xdead));
         _rejected("MlDsa65L2Verifier", address(adapter));
@@ -67,11 +78,15 @@ contract MlDsa65L2VerifierTest is QuorumTestBase {
         _rejected("MlDsa65L2Verifier", target);
 
         address fakeVerifier = address(0xcafe);
-        _rejected("MlDsa65StarkErc8569Adapter", fakeVerifier);
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            _rejectAdapter(targets[i], VerifierCall.InvalidVerifier.selector);
+        }
+        // ABI-sized response with the wrong program ID.
         vm.etch(fakeVerifier, hex"60015f5260205ff3");
-        _rejected("MlDsa65StarkErc8569Adapter", fakeVerifier);
-        vm.etch(fakeVerifier, abi.encodePacked(hex"ef0100", address(verifier)));
-        _rejected("MlDsa65StarkErc8569Adapter", fakeVerifier);
+        _rejectAdapter(fakeVerifier, Adapter.InvalidProgramId.selector);
+        vm.etch(fakeVerifier, bytes.concat(address(verifier).code, hex"00ef01"));
+        _deploy("MlDsa65StarkErc8569Adapter", abi.encode(fakeVerifier));
     }
 
     // Both evaluators report the genuine evaluatorId(), so only the runtime code hash can reject them.

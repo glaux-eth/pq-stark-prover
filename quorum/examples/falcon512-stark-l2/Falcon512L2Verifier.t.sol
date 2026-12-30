@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {IQuorumVerifier, IERC165} from "../IQuorumVerifier.sol";
 import {Fp4VerifierCall} from "../fp4-erc8569/Fp4Compact128Erc8569Adapter.sol";
 import {Falcon512L2AirEval} from "./Falcon512L2AirEval.sol";
@@ -168,15 +169,18 @@ contract Falcon512L2VerifierTest {
         require(!adapter.verifyQuorum(_root(proof), ACTION, POLICY, proof));
     }
 
-    function testRejectDelegation() public {
-        address target = address(0x1234);
-        vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
-        new Adapter(target);
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(verifier)));
-        vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
-        new Adapter(target);
+    function testRejectEmptyAndEfPrefixedCode() public {
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(Fp4VerifierCall.InvalidVerifier.selector);
+            new Adapter(targets[i]);
+        }
         vm.expectRevert(Verifier.InvalidHelper.selector);
-        new Verifier(target);
+        new Verifier(targets[1]);
+
+        address target = targets[0];
+        vm.etch(target, bytes.concat(address(verifier).code, hex"00ef01"));
+        new Adapter(target);
     }
 
     function testDelegatecall() public {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {DirectSlhQuorumErc8569Verifier} from "../DirectSlhQuorumErc8569Verifier.sol";
 import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {ISlhDsaVerifier} from "../ISlhDsaVerifier.sol";
@@ -160,12 +161,14 @@ contract DirectSlhQuorumTest {
         require(quorum.actionDigestFor(tree[1], _policy(1), ACTION_HASH) == _digest(tree[1], _policy(1), ACTION_HASH));
     }
 
-    function testConstructorRejectsEmptyAndDelegatedCode() public {
-        address target = address(0x2000);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new DirectSlhQuorumErc8569Verifier(ISlhDsaVerifier(target));
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(quorum)));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+    function testConstructorRejectsEmptyAndEfPrefixedCode() public {
+        address[6] memory targets = rejectedCodeTargets(address(quorum));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new DirectSlhQuorumErc8569Verifier(ISlhDsaVerifier(targets[i]));
+        }
+        address target = targets[0];
+        vm.etch(target, abi.encodePacked(hex"00ef01", address(quorum)));
         new DirectSlhQuorumErc8569Verifier(ISlhDsaVerifier(target));
     }
 

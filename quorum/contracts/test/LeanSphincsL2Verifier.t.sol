@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../../examples/CodePrefixFixtures.sol";
+import {VerifierCall} from "../../examples/ZeroDkgQuorumVerifierAdapter.sol";
 import {QuorumTestBase} from "./QuorumVerifierWire.t.sol";
 import {LeanSphincsL2Verifier as Verifier} from "../../examples/leansphincs-stark-l2/LeanSphincsL2Verifier.sol";
 import {
@@ -41,12 +43,17 @@ contract LeanSphincsL2VerifierTest is QuorumTestBase {
     function testConstructorPins() public {
         _rejected("LeanSphincsL2Verifier", address(adapter));
         address target = address(0xbeef);
-        _rejected("LeanSphincsStarkErc8569Adapter", target);
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new Adapter(Verifier(targets[i]));
+        }
         // ABI-sized response with the wrong program ID.
         vm.etch(target, hex"60015f5260205ff3");
-        _rejected("LeanSphincsStarkErc8569Adapter", target);
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(verifier)));
-        _rejected("LeanSphincsStarkErc8569Adapter", target);
+        vm.expectRevert(Adapter.InvalidProgramId.selector);
+        new Adapter(Verifier(target));
+        vm.etch(target, bytes.concat(address(verifier).code, hex"00ef01"));
+        new Adapter(Verifier(target));
     }
 
     function _log(string memory label, uint256 used, bytes memory input, uint256 size) private {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../../examples/CodePrefixFixtures.sol";
 import {IERC165, IQuorumVerifier} from "../../examples/IQuorumVerifier.sol";
 import {VerifierCall, ZeroDkgQuorumVerifierAdapter} from "../../examples/ZeroDkgQuorumVerifierAdapter.sol";
 import {
@@ -136,16 +137,17 @@ contract SafeQuorumErc1271SignerTest is SignerTestBase {
         require(signer.isValidSignature(digest, proof) == INVALID, "adapter changed");
     }
 
-    function testRejectEmptyAndDelegatedVerifiers() public {
-        address target = address(0x2000);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
-        vm.etch(target, abi.encodePacked(hex"ef0100", hub));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, lo, policy);
-        // Non-delegation 23-byte code is accepted on Prague and Osaka (revm rejects non-0x00 0xef01 versions).
+    function testRejectEmptyAndEfPrefixedVerifiers() public {
+        address[6] memory targets = rejectedCodeTargets(hub);
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(targets[i]));
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new SafeQuorumErc1271Signer(IQuorumVerifier(targets[i]), root, lo, policy);
+        }
+
+        // A 23-byte runtime with 0xef at offset one is accepted on Prague and Osaka.
+        address target = targets[0];
         vm.etch(target, abi.encodePacked(hex"00ef01", hub));
         new ZeroDkgQuorumVerifierAdapter(IQuorumProofVerifier(target));
         new SafeQuorumErc1271Signer(IQuorumVerifier(target), root, lo, policy);

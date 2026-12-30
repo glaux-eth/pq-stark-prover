@@ -22,7 +22,7 @@ A 9-of-12 council controls a Safe through one ERC-1271 contract owner. Nine memb
 
 This return guarantee assumes the caller supplies enough gas for the signer to ABI-encode the proof and execute the `STATICCALL`. If gas runs out inside the signer before the `STATICCALL` (for example, while copying the proof into memory), the call reverts with out-of-gas as usual and returns nothing. Only out-of-gas *inside the verifier* becomes `0xffffffff`: the `STATICCALL` forwards `gas()`, [EIP-150](https://eips.ethereum.org/EIPS/eip-150) keeps 1/64 of it in the signer, and that remainder has to cover the few return-data checks and the return itself.
 
-The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint64 epoch)` follows `ZeroDkgQuorumController` on root, policy, and `0xef01`-prefix delegation validation (including 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) `0xef0100 || address` indicators). It reverts with `InvalidVerifier()` for an account without code or a `0xef01`-prefixed indicator. It reverts with `InvalidRoster()` for a zero or noncanonical root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable, and `isValidSignature` refuses delegated execution (`address(this) != SELF`) as defense in depth (which disallows EIP-1167 clones). To rotate the roster, deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
+The constructor `Safe9of12QuorumSigner(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint64 epoch)` follows `ZeroDkgQuorumController` on root, policy, and verifier validation. It reverts with `InvalidVerifier()` for an account without code or with any `0xef`-prefixed bytecode, including 23-byte [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) `0xef0100 || address` indicators and future `0xef`-prefixed indicators. It reverts with `InvalidRoster()` for a zero or noncanonical root and with `InvalidPolicy()` when `QuorumWire.capacity` rejects the policy, which happens for epoch 0. Everything is immutable, and `isValidSignature` refuses delegated execution (`address(this) != SELF`) as defense in depth (which disallows EIP-1167 clones). To rotate the roster, deploy a new signer and swap the Safe owner through a council-approved Safe transaction.
 
 ### Policy word
 
@@ -56,7 +56,7 @@ The signer fills both address fields, `h` fills `calldataHash`, and `(validAfter
 ## Integration steps
 
 1. **Deploy and check the verifier.** Deploy the [six-contract star verifier](../../README.md#six-contract-star-verifier-and-controller). The hub's constructor reverts unless all five helper code hashes match [`QuorumRuntime.sol`](../../contracts/src/generated/QuorumRuntime.sol). The hub embeds the helper addresses as immutables, so its own code hash is deployment-specific. Read `TRANSCRIPT()`, `WRAP_BINDING()`, `WRAP_AIR()`, `REC()` and `FOLD()` back and check each helper's code hash.
-2. **Deploy and verify the signer.** Deploy the ERC-8569 adapter with the hub address, call `new Safe9of12QuorumSigner(adapter, rosterRootHi, rosterRootLo, epoch)` and check that `SELF() == address(signer)`, `signer.code` is non-empty and does not start with `0xef01`, `signer.code` matches the expected immutable runtime bytecode for that deployment address and constructor arguments (immutables, including `SELF`, are embedded in the bytecode, excluding upgradeable proxies and EIP-7702 delegated EOAs), and `QUORUM_VERIFIER()`, `QUORUM_VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match the expected values. `address(this) == SELF` blocks accidental delegation to a canonical signer, but cannot stop an EOA delegated to custom code or signing ECDSA/`v = 1` directly if added as an owner without checking its bytecode.
+2. **Deploy and verify the signer.** Deploy the ERC-8569 adapter with the hub address, call `new Safe9of12QuorumSigner(adapter, rosterRootHi, rosterRootLo, epoch)` and check that `SELF() == address(signer)`, `signer.code` is non-empty and does not start with `0xef`, `signer.code` matches the expected immutable runtime bytecode for that deployment address and constructor arguments (immutables, including `SELF`, are embedded in the bytecode, excluding upgradeable proxies and EIP-7702 delegated EOAs), and `QUORUM_VERIFIER()`, `QUORUM_VERIFIER_CODE_HASH()`, `ROSTER_ROOT()` and `POLICY_WORD()` match the expected values. `address(this) == SELF` blocks accidental delegation to a canonical signer, but cannot stop an EOA delegated to custom code or signing ECDSA/`v = 1` directly if added as an owner without checking its bytecode.
 3. **Configure the Safe.** Use a Safe **1.5.0** with owners `[signer]`, threshold `1` and **no enabled modules**. Adding classical EOAs as extra owners would bring back the quantum-vulnerable keys this design removes. Check that `getModulesPaginated` returns an empty list after setup. In Safe 1.5.0, `setupModules` can install modules during initialization without owner approval. Any enabled module can use `ModuleManager.execTransactionFromModule` to bypass owner signatures. Treat approval of a new module as granting it execution authority.
 4. **Approve a transaction.**
    - The coordinator computes `h = safe.getTransactionHash(...)`, chooses `(validAfter, validUntil)`, and publishes `actionPreimage(h, validAfter, validUntil)`.
@@ -167,7 +167,7 @@ The table covers `Safe9of12QuorumSigner.t.sol`. Its "STARK" tests use the six-co
 | --- | --- | --- |
 | `testCouncilPolicyWordIsNineOfSixteenCountMode` | – | Exact policy word, count mode, `t = 9`, `C = 16`, epoch, constants, pinned address and hash |
 | `testSelectorsMatchCodebaseAndErc1271` | – | `0x1626ba7e`, `verifyQuorumProof(bytes32,uint256,bytes)` selector, legacy `0x20c13b0b` overload absent |
-| `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` | – | EOA and `0xef0100` delegation revert, non-delegation 23-byte code accepted, zero root and epoch 0 revert |
+| `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` | – | Empty and `0xef`-prefixed code reverts, 23-byte code starting with `0x00ef01` is accepted, and zero root and epoch 0 revert |
 | `testRealStarkProofAcceptedThroughCore` | STARK | Valid proof returns `0x1626ba7e`. Logs `isValidSignature` gas |
 | `testMalformedAndEmptyProofsReturnInvalid` | STARK | Corrupted multiproof, trailing byte, truncation, empty, 1 B, missing or unknown discriminant and zero-filled proof return `0xffffffff` on both raw and windowed council inputs |
 | `testWrongDigestRosterAndPolicyReturnInvalid` | STARK | Wrong digest, roster, epoch, weighted vs count mode and windowed Safe-bound fixture digest return `0xffffffff` |
@@ -188,11 +188,11 @@ The mutation table is a manual mapping. No mutation tool was run.
 | Ignore `staticcall` success | `testVerifierFailureModesReturnInvalid` (revert carrying `true`) |
 | Drop the `returndatasize() == 32` or `== 1` checks | `testVerifierFailureModesReturnInvalid` (extra word, noncanonical bool) |
 | Revert instead of returning `0xffffffff` | `testMalformedAndEmptyProofsReturnInvalid`, `testVerifierFailureModesReturnInvalid` |
-| Drop the EOA or `0xef01` constructor check (exercised via `0xef0100` under revm) | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
-| Narrow `0xef01` to `size == 23 && 0xef0100` | Known surviving mutant in revm (`vm.etch` rejects non-`0x00` `0xef01` versions) |
+| Drop the empty-code or `0xef` constructor check | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
+| Narrow the `0xef` check to `0xef01` or the 23-byte EIP-7702 designator | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
 | Drop the `address(this) == SELF` delegation guard | `testDelegatedExecutionReturnsInvalid` |
-| Reject every 23-byte runtime | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
-| Drop the zero-root or policy validation | `testConstructorRejectsEoaDelegatedVerifierRootAndEpoch` |
+| Reject every 23-byte runtime | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
+| Drop the zero-root or policy validation | `testConstructorRejectsEmptyAndEfPrefixedCodeAndInvalidConfig` |
 | Change threshold, capacity, mode or epoch bits in `safe9of12Policy` | `testCouncilPolicyWordIsNineOfSixteenCountMode` |
 | Reorder or alter the statement-hash preimage | `testRealStarkProofAcceptedThroughCore` |
 | Use the raw Safe hash as the digest | `testSafeIsValidSignatureAcceptsBoundWire`, `testWrongDigestRosterAndPolicyReturnInvalid` |

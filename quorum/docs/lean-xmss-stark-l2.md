@@ -22,7 +22,7 @@ Because `L2` verifies the entire `L1` proof inside its single `16,384`-row slot 
 
 * `LeanXmssL2AirEval.sol`: deterministic codegen output (`cargo run --release -p lean-xmss-recursion --example generate_c16`, verified via `--check`) evaluating all `242` `LeanXmssL2Air` OOD equations in a compact register VM with specialized Poseidon2-W12 S-box precomputation.
 * `LeanXmssL2Verifier.sol`: zero-storage, zero-`CLZ`, zero-`MODEXP` verifier (`<= 24,576 B` EIP-170 runtime, bit-identical on Prague and Osaka) that codehash-pins `LeanXmssL2AirEval`, authenticates the 128-leaf Keccak-256 roster and count-mode policy, reconstructs all `240` public `Fp` words, replays the `K320` Fiat-Shamir transcript (including the `0x0f` quartic domain transition before the four `0x05` limb draws and `22`-bit PoW grinding), authenticates all `7` deduplicated `K320` multiproof trees, and verifies `Fp4` DEEP and 3-round radix-8 FRI.
-* `LeanXmssStarkErc8569Adapter.sol`: `IQuorumVerifier` (`0xcf61b5e4`) and `IERC165` (`0x01ffc9a7`) adapter with `SELF` delegatecall protection, `EXTCODEHASH` pinning, `0xef01` delegation-indicator rejection, `PROGRAM_ID` constructor probe, and revert-isolated `staticcall`.
+* `LeanXmssStarkErc8569Adapter.sol`: `IQuorumVerifier` (`0xcf61b5e4`) and `IERC165` (`0x01ffc9a7`) adapter with `SELF` delegatecall protection, `EXTCODEHASH` pinning, rejection of empty code and all `0xef`-prefixed bytecode, `PROGRAM_ID` constructor probe, and revert-isolated `staticcall`.
 
 ## 2. Statement Binding & Canonical `actionDigest` Packing
 

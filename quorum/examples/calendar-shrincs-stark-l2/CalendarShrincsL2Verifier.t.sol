@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+import {rejectedCodeTargets} from "../CodePrefixFixtures.sol";
 import {IQuorumVerifier, IERC165} from "../IQuorumVerifier.sol";
 import {VerifierCall} from "../ZeroDkgQuorumVerifierAdapter.sol";
 import {CalendarShrincsL2Verifier as Verifier} from "./CalendarShrincsL2Verifier.sol";
@@ -240,14 +241,17 @@ contract CalendarShrincsL2VerifierTest {
         new Adapter(Verifier(target));
     }
 
-    function testRejectDelegation() public {
-        address target = address(0x1234);
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+    function testRejectEmptyAndEfPrefixedCode() public {
+        address[6] memory targets = rejectedCodeTargets(address(verifier));
+        for (uint256 i; i < targets.length; ++i) {
+            vm.expectRevert(VerifierCall.InvalidVerifier.selector);
+            new Adapter(Verifier(targets[i]));
+        }
+        require(address(_deploy(targets[1], DOMAIN, _key())) == address(0));
+
+        address target = targets[0];
+        vm.etch(target, bytes.concat(address(verifier).code, hex"00ef01"));
         new Adapter(Verifier(target));
-        vm.etch(target, abi.encodePacked(hex"ef0100", address(verifier)));
-        vm.expectRevert(VerifierCall.InvalidVerifier.selector);
-        new Adapter(Verifier(target));
-        require(address(_deploy(target, DOMAIN, _key())) == address(0));
     }
 
     function testDelegatecall() public {

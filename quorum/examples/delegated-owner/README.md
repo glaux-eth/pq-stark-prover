@@ -13,7 +13,8 @@
 | `testEoaKeyPassesSafeEthSignBranch` | Its key passes `v > 30` (eth_sign) |
 | `testEoaPassesSafeSenderAndApprovedHashBranch` | It passes `v = 1` as `msg.sender` or through `approveHash` |
 | `testRedelegationReplacesTheSignerForPure1271Consumers` | After a Type-4 re-delegation to code without `SELF`, a pure ERC-1271 consumer accepts any signature |
-| `testConfigurationCheckRejectsTheDelegatedEoa` | The [configuration check](../README.md) (non-empty code, no `0xef01` prefix, expected code hash) rejects it and accepts the canonical signer |
+| `testConfigurationCheckRejectsEmptyAndEfPrefixedCode` | Rejects empty and `0xef`-prefixed code even when its hash matches. Accepts code that starts with `0x00ef01` |
+| `testConfigurationCheckRejectsTheDelegatedEoa` | The [configuration check](../README.md) (non-empty code, no `0xef` prefix, expected code hash) rejects it and accepts the canonical signer |
 
 `SafeOwnerBranchProbe` reproduces only the non-contract owner branches of Safe 1.5.0 `checkNSignatures`
 for one owner. It is not Safe code.

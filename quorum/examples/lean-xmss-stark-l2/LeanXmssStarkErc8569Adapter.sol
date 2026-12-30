@@ -5,14 +5,18 @@ import {IERC165, IQuorumVerifier} from "../IQuorumVerifier.sol";
 import {LeanXmssL2Constants as C} from "./LeanXmssL2AirEval.sol";
 import {ILeanXmssL2Verifier} from "./LeanXmssL2Verifier.sol";
 
-/// @dev Pins an immediate contract dependency by EXTCODEHASH, rejects empty accounts and `0xef01`-prefixed
-///      delegation indicators (including EIP-7702 `0xef0100`), and performs non-reverting static calls.
+/// @dev Pins an immediate contract dependency by EXTCODEHASH, rejects empty accounts and all
+///      `0xef`-prefixed bytecode, and performs non-reverting static calls.
 library LeanXmssVerifierCall {
     error InvalidVerifier();
 
     function pin(address target) internal view returns (bytes32) {
-        uint256 size = target.code.length;
-        if (size == 0 || (size >= 2 && bytes2(target.code) == hex"ef01")) revert InvalidVerifier();
+        bool invalidCode;
+        assembly ("memory-safe") {
+            extcodecopy(target, 0, 0, 1)
+            invalidCode := or(iszero(extcodesize(target)), eq(byte(0, mload(0)), 0xef))
+        }
+        if (invalidCode) revert InvalidVerifier();
         return target.codehash;
     }
 
@@ -36,7 +40,7 @@ library LeanXmssVerifierCall {
 /// @notice ERC-8569 `IQuorumVerifier` (`0xcf61b5e4`) adapter for `LeanXmssL2Verifier`.
 /// @dev Unaudited research example for a STATEFUL signature scheme.
 ///      Pins `LeanXmssL2Verifier` by `EXTCODEHASH` and `PROGRAM_ID` at deployment, refuses delegated
-///      execution (`address(this) != SELF`), rejects empty or `0xef01`-prefixed targets, and isolates
+///      execution (`address(this) != SELF`), rejects empty or `0xef`-prefixed code, and isolates
 ///      any downstream revert into `false`.
 contract LeanXmssStarkErc8569Adapter is IQuorumVerifier {
     error InvalidProgramId();

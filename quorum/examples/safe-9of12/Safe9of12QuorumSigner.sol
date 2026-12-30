@@ -37,9 +37,12 @@ abstract contract QuorumErc1271Core is IERC1271 {
     uint256 public immutable POLICY_WORD;
 
     constructor(address verifier, bytes32 rosterRootHi, bytes16 rosterRootLo, uint256 policyWord) {
-        uint256 size = verifier.code.length;
-        // Reject EOAs and 0xef01-prefixed delegation indicators (including EIP-7702 0xef0100).
-        if (size == 0 || (size >= 2 && bytes2(verifier.code) == hex"ef01")) revert InvalidVerifier();
+        bool invalidCode;
+        assembly ("memory-safe") {
+            extcodecopy(verifier, 0, 0, 1)
+            invalidCode := or(iszero(extcodesize(verifier)), eq(byte(0, mload(0)), 0xef))
+        }
+        if (invalidCode) revert InvalidVerifier();
         if (!Wire.isCanonicalDigest48(rosterRootHi, rosterRootLo)) revert InvalidRoster();
         if (Wire.capacity(policyWord) == 0) revert InvalidPolicy();
         SELF = address(this);

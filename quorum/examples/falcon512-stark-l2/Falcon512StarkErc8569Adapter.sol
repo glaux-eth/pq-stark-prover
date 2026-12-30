@@ -21,7 +21,7 @@ contract Falcon512StarkErc8569Adapter is IQuorumVerifier {
 
     constructor(address verifier) {
         SELF = address(this);
-        // Rejects empty accounts and 0xef01-prefixed delegation indicators.
+        // Rejects empty accounts and all 0xef-prefixed bytecode.
         bytes32 codeHash = Fp4VerifierCall.pin(verifier);
         bytes memory probe = abi.encodeWithSignature("PROGRAM_ID()");
         if (!Fp4VerifierCall.checkWord(verifier, codeHash, probe, PROGRAM_ID)) revert InvalidProgramId();
