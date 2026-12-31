@@ -1,4 +1,4 @@
-"""Exercise the v0.9.0 scheme matrix gate on synthetic six-scheme trees."""
+"""Exercise the v0.9.0 scheme matrix gate on synthetic five-scheme trees."""
 
 import contextlib
 import io
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import check_v090_scheme_matrix as checker
 
-SLH, LEAN, FALCON, MLDSA, CALENDAR, XMSS = (scheme.slug for scheme in checker.SCHEMES)
+SLH, LEAN, FALCON, MLDSA, XMSS = (scheme.slug for scheme in checker.SCHEMES)
 BY_SLUG = {scheme.slug: scheme for scheme in checker.SCHEMES}
 TEST_CONTRACT = "contract T { function test_ok() public {} }\n"
 
@@ -65,7 +65,7 @@ class SchemeMatrixChecks(unittest.TestCase):
             )
         self.write(
             checker.DOC,
-            f"| `{CALENDAR}` | experimental |\n| `{XMSS}` | stateful |\n",
+            f"| `{XMSS}` | stateful |\n",
         )
 
     def program(self, slug: str, expression: str) -> None:
@@ -113,14 +113,14 @@ class SchemeMatrixChecks(unittest.TestCase):
         self.assertTrue(any(fragment in error for error in report.errors), report.errors)
         self.assertEqual(self.run_main("strict")[0], 1)
 
-    def test_complete_six_scheme_tree_passes(self) -> None:
+    def test_complete_five_scheme_tree_passes(self) -> None:
         self.build()
         report = self.evaluate()
         self.assertEqual(report.missing(), set())
         self.assertEqual(report.errors, [])
         status, output = self.run_main("strict")
         self.assertEqual(status, 0, output)
-        self.assertIn("PASS: 6/6", output)
+        self.assertIn("PASS: 5/5", output)
 
     def test_slh_dsa_missing_adapter(self) -> None:
         self.build()
@@ -142,10 +142,12 @@ class SchemeMatrixChecks(unittest.TestCase):
         self.remove(BY_SLUG[MLDSA].hints["l0_crate"])
         self.assert_gap(MLDSA, "l0_crate", "ci_l0")
 
-    def test_calendar_shrincs_missing_direct_verifier(self) -> None:
+    def test_reserved_scheme_id_is_rejected(self) -> None:
         self.build()
-        self.remove(BY_SLUG[CALENDAR].hints["direct_verifier"])
-        self.assert_gap(CALENDAR, "direct_verifier", "disclosure")
+        self.write("crates/new/src/lib.rs", "pub const SCHEME_ID: u8 = 0x05;\n")
+        self.assert_error("SCHEME_ID 0x05 is permanently reserved")
+        schemes = tuple(replace(s, scheme_id=5) if s.slug == XMSS else s for s in checker.SCHEMES)
+        self.assertIn("0x05 reserved", checker.registry_errors(schemes)[0])
 
     def test_lean_xmss_missing_direct_verifier_keeps_disclosure_when_present_contracts_disclose(self) -> None:
         self.build()
@@ -232,16 +234,16 @@ class SchemeMatrixChecks(unittest.TestCase):
             "          forge test --offline --isolate -vv\n",
         )
         self.write(
-            "quorum/examples/direct-calendar-shrincs/foundry.toml",
-            '[profile.default]\ntest = "test"\n',
+            "quorum/examples/direct-lean-xmss/foundry.toml",
+            '[profile.default]\ntest = "."\n',
         )
         self.workflow(
-            CALENDAR,
-            cargo_step(BY_SLUG[CALENDAR])
-            + "      - name: Test direct Calendar-SHRINCS in local dir\n"
-            "        working-directory: quorum/examples/direct-calendar-shrincs\n"
+            XMSS,
+            cargo_step(BY_SLUG[XMSS])
+            + "      - name: Test direct leanXMSS in local dir\n"
+            "        working-directory: quorum/examples/direct-lean-xmss\n"
             "        run: forge test --root . --offline -vv\n"
-            + forge_step(BY_SLUG[CALENDAR].hints["l2_test"]),
+            + forge_step(BY_SLUG[XMSS].hints["l2_test"]),
         )
         self.assertEqual(self.evaluate().missing(), set())
 
@@ -249,17 +251,15 @@ class SchemeMatrixChecks(unittest.TestCase):
         self.build()
         self.write(
             checker.DOC,
-            "| **`Calendar-SHRINCS` Fast (`0x01`)** *(EXPERIMENTAL)* | **EXPERIMENTAL / PROTOTYPE** |\n"
             "| **`leanXMSS`** | **STATEFUL** hash-based |\n",
         )
         self.assertEqual(self.evaluate().missing(), set())
-        # Mentioning Calendar-SHRINCS in another scheme's row must not satisfy disclosure.
+        # Mentioning leanXMSS in another scheme's row must not satisfy disclosure.
         self.write(
             checker.DOC,
-            "| **`leanSPHINCS-160`** | fallback for Calendar-SHRINCS experimental |\n"
-            "| **`leanXMSS`** | stateful |\n",
+            "| **`leanSPHINCS-160`** | distinct from stateful leanXMSS |\n"
         )
-        self.assert_gap(CALENDAR, "disclosure")
+        self.assert_gap(XMSS, "disclosure")
 
     def test_suite_imported_by_default_tests_is_wired(self) -> None:
         self.build()
@@ -307,9 +307,9 @@ class SchemeMatrixChecks(unittest.TestCase):
         self.program(FALCON, 'keccak256("glaux.quorum.stark.zk.v1.fp4.single-l2")')
         self.assert_error(f"{FALCON} reuses 'glaux.quorum.stark.zk.v1.fp4.single-l2'")
 
-    def test_all_six_schemes_have_disjoint_reserved_program_ids(self) -> None:
-        by_owner: dict[str, set[bytes]] = {}
-        seen_digests: dict[bytes, tuple[str, str]] = {}
+    def test_all_five_schemes_have_disjoint_reserved_program_ids(self) -> None:
+        by_owner: dict[str | None, set[bytes]] = {}
+        seen_digests: dict[bytes, tuple[str, str | None]] = {}
         for domain, owner in checker.RESERVED_PROGRAMS.items():
             digest = checker.keccak256(domain.encode())
             self.assertNotIn(
@@ -334,8 +334,8 @@ class SchemeMatrixChecks(unittest.TestCase):
             (FALCON, LEAN, "glaux.quorum.stark.leansphincs.v1"),
             (MLDSA, FALCON, "glaux.quorum.falcon512.l2.v1"),
             (FALCON, MLDSA, "glaux.mldsa65.stark.l2.v1"),
-            (XMSS, CALENDAR, "glaux.quorum.calendar-shrincs.l2.v1"),
-            (CALENDAR, XMSS, "glaux.quorum.leanxmss.l2.v1"),
+            (XMSS, "a retired scheme", "glaux.quorum.calendar-shrincs.l2.v1"),
+            (MLDSA, XMSS, "glaux.quorum.leanxmss.l2.v1"),
         )
         for intruder, owner, domain in cross_cases:
             with self.subTest(intruder=intruder, owner=owner, domain=domain):
@@ -354,24 +354,21 @@ class SchemeMatrixChecks(unittest.TestCase):
         )
 
     def test_registry_covers_ids_and_required_flags(self) -> None:
-        self.assertEqual([s.scheme_id for s in checker.SCHEMES], [1, 2, 3, 4, 5, 6])
-        self.assertIn("experimental", BY_SLUG[CALENDAR].flags)
+        self.assertEqual([s.scheme_id for s in checker.SCHEMES], [1, 2, 3, 4, 6])
         self.assertIn("stateful", BY_SLUG[XMSS].flags)
         self.assertEqual(checker.registry_errors(checker.SCHEMES), [])
 
     def test_dropping_a_required_flag_fails(self) -> None:
         self.build()
-        for slug in (CALENDAR, XMSS):
-            with self.subTest(slug=slug):
-                schemes = tuple(replace(s, flags=()) if s.slug == slug else s for s in checker.SCHEMES)
-                status, output = self.run_main("strict", schemes)
-                self.assertEqual(status, 1)
-                self.assertIn(f"{slug} must carry", output)
+        schemes = tuple(replace(s, flags=()) if s.slug == XMSS else s for s in checker.SCHEMES)
+        status, output = self.run_main("strict", schemes)
+        self.assertEqual(status, 1)
+        self.assertIn(f"{XMSS} must carry", output)
 
     def test_flags_must_be_disclosed_in_docs_and_contracts(self) -> None:
         self.build()
-        self.write(checker.DOC, f"| `{CALENDAR}` | hybrid |\n| `{XMSS}` | stateful |\n")
-        self.assert_gap(CALENDAR, "disclosure")
+        self.write(checker.DOC, f"| `{XMSS}` | hash-based |\n")
+        self.assert_gap(XMSS, "disclosure")
         self.build()
         self.write(BY_SLUG[XMSS].hints["l2_adapter"], "contract Adapter is IQuorumVerifier {}\n")
         self.assert_gap(XMSS, "disclosure")
@@ -379,7 +376,7 @@ class SchemeMatrixChecks(unittest.TestCase):
     def test_report_mode_exits_zero_and_strict_mode_fails(self) -> None:
         status, output = self.run_main("report")
         self.assertEqual(status, 0)
-        self.assertIn("FAIL: 0/6", output)
+        self.assertIn("FAIL: 0/5", output)
         self.assertEqual(self.run_main("strict")[0], 1)
         self.build()
         self.program(MLDSA, f'keccak256("test.{FALCON}")')

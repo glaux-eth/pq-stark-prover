@@ -23,9 +23,9 @@ ARB = 421614
 ADDRESS = "0x" + "ab" * 20
 ALL_CHAINS = (SEPOLIA, BASE, OP, ARB)
 EXPECTED_GAS = {
-    "deploy-only": (98_366_768, 0, 98_366_768),
-    "direct-only": (29_782_232, 49_160_703, 78_942_935),
-    "full": (98_366_768, 122_437_899, 220_804_667),
+    "deploy-only": (84_296_720, 0, 84_296_720),
+    "direct-only": (25_808_072, 47_607_775, 73_415_847),
+    "full": (84_296_720, 110_796_597, 195_093_317),
 }
 RPC_ENV = "FUNDING_TEST_RPC_URL"
 RPC_URL = "https://rpc.example.invalid"
@@ -117,24 +117,24 @@ class OfflineTests(FundingTest):
         self.assertEqual(row["gas_price_wei"], 1_234_567_890_123_456_789)
         self.assertEqual(row["balance_wei"], 10**27 + 1)
         self.assertEqual(row["balance_eth"], "1000000000.000000000000000001")
-        self.assertEqual(row["required_wei"], 2 * 78_942_935 * 1_234_567_890_123_456_789)
+        self.assertEqual(row["required_wei"], 2 * 73_415_847 * 1_234_567_890_123_456_789)
 
     def test_sub_wei_budget_rounds_up(self):
         args = offline_args(price="0.000000001") + ["--safety-multiplier", "1.00000000000000000001"]
         row = self.report(args)["chains"][0]
         self.assertEqual(row["gas_price_wei"], 1)
-        self.assertEqual(row["required_wei"], 78_942_936)
-        self.assertEqual(row["required_eth"], "0.000000000078942936")
+        self.assertEqual(row["required_wei"], 73_415_848)
+        self.assertEqual(row["required_eth"], "0.000000000073415848")
 
     def test_exact_budget_balance_is_ready(self):
-        args = offline_args(price="0.000000001", balance="0.000000000078942935")
+        args = offline_args(price="0.000000001", balance="0.000000000073415847")
         row = self.report(args + ["--safety-multiplier", "1"])["chains"][0]
         self.assertEqual(row["required_wei"], row["balance_wei"])
         self.assertEqual((row["status"], row["deficit_wei"]), ("READY", 0))
 
     def test_one_wei_deficit_on_one_chain_returns_three(self):
-        args = offline_args((SEPOLIA, BASE), price="0.000000001", balance="0.000000000078942935")
-        args[args.index(f"{BASE}=0.000000000078942935")] = f"{BASE}=0.000000000078942934"
+        args = offline_args((SEPOLIA, BASE), price="0.000000001", balance="0.000000000073415847")
+        args[args.index(f"{BASE}=0.000000000073415847")] = f"{BASE}=0.000000000073415846"
         rows = self.report(args + ["--safety-multiplier", "1"], expected_code=3)["chains"]
         self.assertEqual([row["status"] for row in rows], ["INSUFFICIENT_FUNDS", "READY"])
         self.assertEqual(rows[0]["deficit_wei"], 1)
@@ -148,7 +148,7 @@ class OfflineTests(FundingTest):
         report = self.report(offline_args(ALL_CHAINS))
         self.assertIn("L1 data fees", report["l1_data_fee_note"])
         for row in report["chains"]:
-            expected = None if row["chain_id"] == SEPOLIA else 78_942_935 * 10**9
+            expected = None if row["chain_id"] == SEPOLIA else 73_415_847 * 10**9
             self.assertEqual(row["l1_data_fee_headroom_wei"], expected)
 
     def test_l1_headroom_at_multiplier_one(self):
@@ -165,7 +165,7 @@ class OfflineTests(FundingTest):
         self.assertEqual((code, err), (3, ""))
         self.assertEqual((code, out, err), self.invoke(args))
         self.assertIn("L1 data-fee headroom (ETH)", out)
-        self.assertIn("0.157885870000000000", out)
+        self.assertIn("0.146831694000000000", out)
         self.assertEqual(out.count("INSUFFICIENT_FUNDS"), 4)
         self.assertLess(out.index("Base Sepolia"), out.index("Ethereum Sepolia"))
 
@@ -223,7 +223,7 @@ class OfflineTests(FundingTest):
 
     def test_maximum_multiplier_and_exponent_form(self):
         report = self.report(offline_args() + ["--safety-multiplier", "1e1"])
-        self.assertEqual(report["chains"][0]["required_wei"], 78_942_935 * 10**10)
+        self.assertEqual(report["chains"][0]["required_wei"], 73_415_847 * 10**10)
 
     def test_invalid_offline_gas_price(self):
         for price in ("-1", "nan", "1e1", "1.0000000001", "9" * 78):

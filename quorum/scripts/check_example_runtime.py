@@ -20,19 +20,13 @@ from check_runtime import (
 FALCON = "falcon512-stark-l2"
 
 # Pin concrete contracts by source and name. The delegated-owner, direct-slh,
-# direct-leansphincs and direct-calendar-shrincs directories contain only tests,
+# and direct-leansphincs directories contain only tests,
 # and GoldilocksExt4.sol and Fp4Compact128Erc8569Adapter.sol also emit library stubs.
 EXAMPLES = {
     "delegated-owner": EXAMPLE_CONTRACTS,
     "safe-9of12": {
         "Safe9of12QuorumSigner": "Safe9of12QuorumSigner.sol",
         "ZeroDkgQuorumVerifierAdapter": ADAPTER_SOURCE,
-    },
-    "calendar-shrincs-stark-l2": {
-        "CalendarShrincsL2AirEval": "CalendarShrincsL2AirEval.sol",
-        "CalendarShrincsL2Fri": "CalendarShrincsL2Fri.sol",
-        "CalendarShrincsL2Verifier": "CalendarShrincsL2Verifier.sol",
-        "CalendarShrincsStarkErc8569Adapter": "CalendarShrincsStarkErc8569Adapter.sol",
     },
     "fp4-bench": {"GoldilocksExt4Bench": "GoldilocksExt4.sol"},
     "fp4-erc8569": {
@@ -56,10 +50,6 @@ EXAMPLES = {
     "direct-falcon512": {
         "DirectFalcon512Verifier": "DirectFalcon512Verifier.sol",
         "DirectFalcon512QuorumErc8569Verifier": "DirectFalcon512QuorumErc8569Verifier.sol",
-    },
-    "direct-calendar-shrincs": {
-        "DirectCalendarShrincsVerifier": "DirectCalendarShrincsVerifier.sol",
-        "DirectCalendarShrincsQuorumErc8569Verifier": "DirectCalendarShrincsQuorumErc8569Verifier.sol",
     },
     FALCON: {
         "Falcon512L2Verifier": "Falcon512L2Verifier.sol",
@@ -94,13 +84,6 @@ HARDENED_CALLS: dict[str, dict[str, tuple[str, str]]] = {
         "Fp4Compact128V2Erc8569Adapter": FP4_STATIC,
         "SafeFp4Compact128V2Signer": FP4_STATIC,
     },
-    "calendar-shrincs-stark-l2": {
-        "CalendarShrincsL2Verifier": (
-            "CalendarShrincsL2Verifier.sol",
-            "AIR.evaluate(p[Fri.OOD:Fri.FRI], r.z, r.gamma, r.beta, r.publicEval, r.alpha, childKey)",
-        ),
-        "CalendarShrincsStarkErc8569Adapter": ADAPTER_STATIC,
-    },
     "lean-xmss-stark-l2": {
         "LeanXmssL2Verifier": (
             "LeanXmssL2Verifier.sol",
@@ -116,12 +99,6 @@ HARDENED_CALLS: dict[str, dict[str, tuple[str, str]]] = {
     },
     "direct-falcon512": {
         "DirectFalcon512QuorumErc8569Verifier": ADAPTER_STATIC,
-    },
-    "direct-calendar-shrincs": {
-        "DirectCalendarShrincsQuorumErc8569Verifier": (
-            "DirectCalendarShrincsQuorumErc8569Verifier.sol",
-            "staticcall(gas(), target, add(input, 32), mload(input), 0, 32)",
-        ),
     },
     "direct-slh": {
         "DirectSlhQuorumErc8569Verifier": ADAPTER_STATIC,

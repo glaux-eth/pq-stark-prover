@@ -48,7 +48,9 @@ _HTML_RE = re.compile(
 _MARKDOWN_SUFFIXES = {".md", ".markdown"}
 _UPSTREAM_EIP_SNAPSHOT_DIR = Path("vectors/eip8288/upstream")
 
-_LOCAL_PATH_RE = re.compile(r"/(?:Users|home)/|\b[A-Za-z]:[\\/](?i:users)[\\/]")
+_USERS_ROOT = "/" + "Users" + "/"
+_HOME_ROOT = "/" + "home" + "/"
+_LOCAL_PATH_RE = re.compile(rf"{_USERS_ROOT}|{_HOME_ROOT}|\b[A-Za-z]:[\\/](?i:users)[\\/]")
 _INTERNAL_ID_RE = re.compile(r"\b(?:D-\d{3,}|F-\d{2,})\b")
 _PERSONAL_EMAIL_RE = re.compile(r"(?i)(?:@(?:gmail|icloud)\.com(?![\w-]|\.[\w-])|\bbernalli@)")
 _CANONICAL_EMAIL_RE = re.compile(
@@ -446,7 +448,8 @@ def find_broken_links(repo_root: Path, rel_files: list[Path]) -> list[str]:
             continue
         try:
             path = _markdown_path(root, rel)
-            documents[rel], anchors[path] = _markdown_parts(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            documents[rel], anchors[path] = _markdown_parts(text)
         except (OSError, RuntimeError, ValueError) as error:
             errors.append(f"{rel}: {error}")
     for rel, links in documents.items():
@@ -758,8 +761,8 @@ class CheckerSelfTest(unittest.TestCase):
 
             leaky = (
                 "```sh\n"
-                "cd /Users/example/repo\n"
-                "cd /home/example/repo\n"
+                f"cd {_USERS_ROOT}example/repo\n"
+                f"cd {_HOME_ROOT}example/repo\n"
                 "```\n"
                 "See D-1234 and F-42.\n"
                 "Email a@gmail.com, b@icloud.com, bernalli@example.com\n"

@@ -478,18 +478,19 @@ class ExampleRuntimeChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "OtherAdapter: storage opcode"):
             self.check(example.name)
 
-    def test_direct_calendar_shrincs_requires_both_imported_runtimes(self):
-        example = self.examples / "direct-calendar-shrincs"
+    def test_direct_lean_xmss_requires_both_imported_runtimes(self):
+        example = self.examples / "direct-lean-xmss"
         (example / "test").mkdir(parents=True)
-        (example / "test" / "DirectCalendarShrincsVerifier.t.sol").touch()
-        adapter = "DirectCalendarShrincsQuorumErc8569Verifier"
-        verifier = "DirectCalendarShrincsVerifier"
+        (example / "test" / "DirectLeanXmssVerifier.t.sol").touch()
+        adapter = "DirectLeanXmssQuorumErc8569Verifier"
+        verifier = "DirectLeanXmssVerifier"
         self.write_hardened(
             "demo",
             f"{adapter}.sol",
             adapter,
             "fa",
             call_target=checker.HARDENED_CALLS[example.name][adapter],
+            compilation_target={checker.ADAPTER_SOURCE: "VerifierCall"},
         )
         with self.assertRaisesRegex(ValueError, f"{verifier}.sol"):
             self.check(example.name)
@@ -530,11 +531,11 @@ class ExampleRuntimeChecks(unittest.TestCase):
         )
         self.assertEqual(self.check(example.name), 3)
 
-    def test_calendar_requires_the_evaluator_alongside_its_key_library(self):
-        example = self.examples / "calendar-shrincs-stark-l2"
+    def test_lean_xmss_requires_the_evaluator_alongside_its_key_library(self):
+        example = self.examples / "lean-xmss-stark-l2"
         example.mkdir()
         for idx, name in enumerate(
-            ("CalendarShrincsL2Verifier", "CalendarShrincsL2Fri", "CalendarShrincsStarkErc8569Adapter")
+            ("LeanXmssL2Verifier", "LeanXmssL2Fri", "LeanXmssStarkErc8569Adapter")
         ):
             (example / f"{name}.sol").touch()
             call_target = checker.HARDENED_CALLS[example.name].get(name)
@@ -549,12 +550,12 @@ class ExampleRuntimeChecks(unittest.TestCase):
                 call_target=call_target,
                 compilation_target=compilation_target,
             )
-        source = "CalendarShrincsL2AirEval.sol"
+        source = "LeanXmssL2AirEval.sol"
         (example / source).touch()
-        self.write_hardened("demo", source, "CalendarShrincsL2Key", "5f5ffd", source_id=10)
-        with self.assertRaisesRegex(ValueError, "CalendarShrincsL2AirEval.json"):
+        self.write_hardened("demo", source, "LeanXmssL2Key", "5f5ffd", source_id=10)
+        with self.assertRaisesRegex(ValueError, "LeanXmssL2AirEval.json"):
             self.check(example.name)
-        self.write_hardened("demo", source, "CalendarShrincsL2AirEval", "00", source_id=10)
+        self.write_hardened("demo", source, "LeanXmssL2AirEval", "00", source_id=10)
         self.assertEqual(self.check(example.name), 5)
 
     def test_hardened_examples_enforce_storage_calls_and_via_ir(self):
@@ -565,8 +566,8 @@ class ExampleRuntimeChecks(unittest.TestCase):
                 target_file = self.root / "tmp-unused.sol"
                 for idx, (contract_name, target) in enumerate(calls.items()):
                     filename, expression = target
-                    base = example_dir if filename.startswith(("Calendar", "LeanXmss")) else self.examples
-                    if filename in {"CalendarShrincsStarkErc8569Adapter.sol", "Fp4Compact128Erc8569Adapter.sol"}:
+                    base = example_dir if filename.startswith("LeanXmss") else self.examples
+                    if filename == "Fp4Compact128Erc8569Adapter.sol":
                         base = example_dir
                     if filename == checker.ADAPTER_SOURCE:
                         base = self.examples
@@ -674,14 +675,6 @@ class ExampleRuntimeChecks(unittest.TestCase):
         self.assertTrue(command)
         for name in checker.EXAMPLES:
             with self.subTest(example=name):
-                if name == "direct-calendar-shrincs":
-                    project = workflow.parents[2] / "quorum" / "examples" / name
-                    self.assertEqual(before.count(f"working-directory: quorum/examples/{name}"), 2)
-                    for config, suffix in (("foundry.toml", ""), ("foundry.osaka.toml", "-osaka")):
-                        self.assertIn(
-                            f'out = "../../target/{name}-out{suffix}"', (project / config).read_text("utf-8")
-                        )
-                    continue
                 self.assertIn(f"--out quorum/target/{name}-out ", before)
                 self.assertIn(f"--out quorum/target/{name}-out-osaka ", before)
 

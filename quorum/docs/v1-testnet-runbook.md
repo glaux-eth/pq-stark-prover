@@ -2,14 +2,14 @@
 
 **Unaudited research. Testnets only. Never use these contracts, keys or proofs to protect real funds.**
 
-This runbook covers the six-scheme `v0.9.0 -> v1.0.0` testnet pipeline (`slh-dsa-sha2-128s`,
-`leansphincs-160`, `falcon-512`, `ml-dsa-65`, `calendar-shrincs`, and `lean-xmss-poseidon2`):
+This runbook covers the five-scheme `v0.9.0 -> v1.0.0` testnet pipeline (`slh-dsa-sha2-128s`,
+`leansphincs-160`, `falcon-512`, `ml-dsa-65`, and `lean-xmss-poseidon2`):
 
 - [`scripts/deploy_v1_testnet_verifiers.py`](../../scripts/deploy_v1_testnet_verifiers.py) plans
-  the 32-role deployment DAG, estimates static gas, and verifies manifests read-only (see the
+  the 27-role deployment DAG, estimates static gas, and verifies manifests read-only (see the
   [deployment guide](../../docs/v1-testnet-deployment-guide.md)).
 - [`run_v1_testnet_campaign.py`](../scripts/run_v1_testnet_campaign.py) plans, preflights,
-  broadcasts (with a durable write-before-sign journal), and checks receipts across all six schemes.
+  broadcasts (with a durable write-before-sign journal), and checks receipts across all five schemes.
 - [`v1_testnet_matrix.py`](../scripts/v1_testnet_matrix.py) reads live receipts without signing
   and renders the *Glaux Signature Selection* report. `collect` calls `eth_chainId`,
   `eth_getTransactionReceipt`, `eth_getTransactionByHash`, `eth_getCode`, `eth_call` and
@@ -17,7 +17,7 @@ This runbook covers the six-scheme `v0.9.0 -> v1.0.0` testnet pipeline (`slh-dsa
 - [`verify_v1_publication_bundle.py`](../../scripts/verify_v1_publication_bundle.py) checks saved
   campaign evidence, receipts, and independent local runtime pins offline before publication.
 
-Published live 4-chain Sepolia direct verification receipts (`48/48` `distinct_keys` transactions)
+The 40 `distinct_keys` direct verification receipts for the five active schemes across four Sepolia networks
 and Ethereum Sepolia `Fp4Compact128V2` receipts (`C64`/`C128`, under `128 KiB`; repeated-inactive-group
 fixtures, not `distinct_keys` evidence) are in
 [`quorum/reports/v1-testnet/README.md`](../reports/v1-testnet/README.md).
@@ -32,7 +32,6 @@ Run every command from the repository root.
 | `leansphincs-160` | Yes (`DirectLeanSphincsQuorumErc8569Verifier.sol`, section 3.4) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/leansphincs-stark-l2/`) |
 | `falcon-512` | Yes (`quorum/examples/direct-falcon512/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/falcon512-stark-l2/`) |
 | `ml-dsa-65` | Yes (`quorum/examples/direct-mldsa65/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/mldsa65-stark-l2/`) |
-| `calendar-shrincs` (experimental) | Yes (`DirectCalendarShrincsVerifier.sol` & `DirectCalendarShrincsQuorumErc8569Verifier.sol`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/calendar-shrincs-stark-l2/`) |
 | `lean-xmss-poseidon2` (stateful) | Yes (`quorum/examples/direct-lean-xmss/`) | Yes (L0 + L1 + L2 Solidity in `quorum/examples/lean-xmss-stark-l2/`) |
 
 Leave the other slots empty. The report prints them as `TBD (unmeasured)`. The harness accepts rows
@@ -70,7 +69,7 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
   - *Exceeds `128 KiB` (requires an L2 sequencer, private builder, or custom node with raised
     limits):* the checked-in `v0.9.0` single-L2 vectors (C16, plus SLH-DSA C64 and C128) and the
     Merge Tree C16 vector before ABI framing and RLP overhead:
-    `calendar-shrincs-l2-c16.bin` (`136,587` B), `leansphincs-l2-c16.bin`
+    `leansphincs-l2-c16.bin`
     (`138,483` B), `mldsa65-l2-c16.bin` (`138,911` B), `falcon512-l2-c16.bin` (`171,536` B),
     `fp4-single-l2-c16-test.bin` (`171,705` B), `fp4-single-l2-c64-test.bin` (`171,545` B),
     `fp4-single-l2-c128-test.bin` (`172,105` B), `lean-xmss-l2-c16.bin` (`198,760` B), and
@@ -106,19 +105,17 @@ The [merge tree](merge-tree-scaling.md) is a prototype that cannot authorize a t
 
 ## 3. Deploy, run the campaign, and verify
 
-### 3.1 Ordered six-scheme deployment (`deploy_v1_testnet_verifiers.py`)
+### 3.1 Ordered five-scheme deployment (`deploy_v1_testnet_verifiers.py`)
 
 With `--schemes all`, [`deploy_v1_testnet_verifiers.py`](../../scripts/deploy_v1_testnet_verifiers.py)
-emits `32` canonically ordered DAG roles: five roles per scheme across all six schemes
+emits `27` canonically ordered DAG roles: five roles per scheme across all five schemes
 (`direct-verifier`, `direct-erc8569-adapter`, `stark-l2-air-eval`, `stark-l2-verifier`,
 `stark-l2-erc8569-adapter`) plus `merge-tree-l2.air-eval` and `merge-tree-l2.verifier`.
-This repository contains `30` of the contracts; the two baseline direct verifiers
+This repository contains `25` of the contracts; the two baseline direct verifiers
 (`slh-dsa-sha2-128s.direct-verifier` and `leansphincs-160.direct-verifier`) expect optional
 checkouts under `deploy-companions/`. There are `0` `implementation_unavailable` roles.
 
-Build the Foundry artifacts and check the special constructor inputs (`@calendar_shrincs_domain_hash`
-and `calendar-shrincs-l2-c16.vk`, `192` B; `merge-compact-c16-k320.vk`, `187` B; and the separate
-`quorum/examples/direct-calendar-shrincs/foundry.toml` project) using the
+Build the Foundry artifacts and check the `187`-byte `merge-compact-c16-k320.vk` using the
 [deployment guide](../../docs/v1-testnet-deployment-guide.md). Then plan, estimate gas, deploy
 manually in plan order with a Foundry keystore (`--account`), and verify the resulting manifest:
 
@@ -144,17 +141,17 @@ Supported `--chain-id` values are `11155111` (Ethereum Sepolia), `421614` (Arbit
 `verify-manifest` calls only `eth_chainId` and `eth_getCode`, enforces EIP-170 (`1..24,576` B),
 and rejects EIP-7702 delegation designators (`0xef01`).
 
-### 3.2 Six-scheme campaign runner (`run_v1_testnet_campaign.py`)
+### 3.2 Five-scheme campaign runner (`run_v1_testnet_campaign.py`)
 
-[`run_v1_testnet_campaign.py`](../scripts/run_v1_testnet_campaign.py) executes the full six-scheme
+[`run_v1_testnet_campaign.py`](../scripts/run_v1_testnet_campaign.py) executes the full five-scheme
 matrix against deployed contracts. Repeat `--manifest` to supply either native deployer manifests
 (`contracts[]` with `codehash`) or flat `glaux-v1-testnet-deployments` indexes (`deployments[]`
 with `codeHash`). Each `*.json` file in `--fixtures` describes one call with `scheme`, `regime`,
 `contract_name`, `calldata_hex`, `fixture_mode`, `distinctKeys`, `successCheck`, and `exec_gas`
 (plus optional `refund_gas`, `chainId`, and `signers >= 256` for merge rows). Every selected chain
-must provide fixtures covering all supported scheme/regime slots (`34` slots per chain under
+must provide fixtures covering all supported scheme/regime slots (`29` slots per chain under
 `--scope all` — all 7 regimes for `slh-dsa-sha2-128s` and `falcon-512`, and 5 regimes omitting
-`stark_n64`/`stark_n128` for the other four schemes — or `12` direct slots per chain under
+`stark_n64`/`stark_n128` for the other three schemes — or `10` direct slots per chain under
 `--scope direct-only`) within the `128 KiB` signed RLP ceiling unless `--allow-over-128kib-builder`
 is passed for STARK/Merge Tree rows (see section 2).
 
@@ -216,13 +213,13 @@ Before publishing `v1.0.0` numbers, verify the saved output directory from
 raw `run_v1_testnet_campaign.py` receipts. For each receipt chain, pass a native deployer manifest
 (`--manifest`, with `contracts[]` and `codehash`) and a separate manifest in the same format with
 independent local build runtime pins (`--local-build-manifest`). Both manifests must cover all
-32 roles. All paths must be inside the current working directory, and `--out-json` / `--out-md`
+27 roles. All paths must be inside the current working directory, and `--out-json` / `--out-md`
 must be new files.
 
 Generate the `--local-build-manifest` for each chain with
 [`scripts/generate_v1_local_pins.py`](../../scripts/generate_v1_local_pins.py). Use `plan-replay --format sh`
-with the deployment plan, the live deployer's public address and starting nonce, and the live
-Calendar-SHRINCS domain hash if the plan includes that scheme. Run the generated commands on fresh,
+with the deployment plan, the live deployer's public address and starting nonce.
+Run the generated commands on fresh,
 unforked Anvil with the plan's chain ID. Use `collect-local` with the same plan, address and nonce to
 write the pin manifest. See the [deployment guide commands](../../docs/v1-testnet-deployment-guide.md#4-generate-local-build-pins---local-build-manifest).
 
@@ -470,7 +467,6 @@ by scheme and selector, and a word in no known format is rejected.
 | Call | Policy word |
 | --- | --- |
 | `verifyQuorum` and the three-argument `verifyQuorumProof` | Version-1 word (`quorum/PROFILE.md`), count mode (`mode = 0`) only: `threshold == signers`, and a STARK row needs `capacity >= signers` (weighted policies are rejected because they do not commit to a signer count) |
-| Calendar-SHRINCS `verifyProof`, or `verifyQuorum` through its adapter | The whole word is the signer count, 1 to 16 |
 | leanSPHINCS-160 `verifyProof`, or `verifyQuorum` through its adapter | The low 192 bits are the signer count, 1 to 16 |
 | ML-DSA-65 `verifyProof` and leanXMSS `verifyQuorumProof(bytes32,bytes32,uint256,bytes)` | Version-1 word with capacity 16, count mode (`mode = 0`) only (`threshold == signers`) |
 
@@ -573,7 +569,6 @@ on its own. Copy it, then add these fields to every row you want in the dossier:
 | `capacity` | Required on `stark_n2` rows (`C16`..`C16384`); optional consistency check on fixed STARK/merge rows |
 | `proof_bytes` | Bare proof payload, smaller than `rlpBytes`. Required on `stark_l2` rows (checked, not emitted in `testnet_receipts`) |
 | `wire_bytes` | Optional cross-check. Must equal `rlpBytes` |
-| `signing_path` | `calendar-shrincs` only: `fast`/`fallback` on direct rows, `fast`/`fallback`/`mixed` on `stark_l2` |
 | `rpc_receipt` | Optional raw `eth_getTransactionReceipt` result. Its transaction hash, gas and status must agree with the manifest, as must its block number and recipient when present. When omitted, the adapter builds a minimal receipt from the manifest |
 
 `collect`, `validate` and `render` reject these extra fields, so keep the original manifest.
@@ -599,8 +594,7 @@ The renderer accepts dossier files up to 4 MiB.
 rescaling. Entries populate `schemes.<scheme>.offchain_prover_distinct_keys.C*` only when `status`
 is `MEASURED`, `slot_count` matches a dossier capacity (`C16`..`C16384`), `distinct_keys_count`
 equals `slot_count`, and `soundness_bits` is present. The adapter checks the summaries against
-successful samples and reports skipped entries on stderr. For a measured `calendar-shrincs`
-entry, pass `--calendar-signing-path`.
+successful samples and reports skipped entries on stderr.
 
 ## 8. Test the harness
 

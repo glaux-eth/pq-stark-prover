@@ -46,12 +46,12 @@ else:
     import deploy_v1_testnet_verifiers as deploy
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "quorum" / "scripts"))
-import bench_full_6schemes_capacity as capacity
+import bench_scheme_capacity as capacity
 import run_v1_full_benchmark_suite as suite
 import verify_v1_testnet_receipts as receipts
 
 matrix = receipts.matrix
-# ERC-8569 scheme byte order, starting at 0x01. Reports use these canonical IDs
+# ERC-8569 scheme byte order, with 0x05 reserved. Reports use these canonical IDs
 # unchanged, as the sibling tools do; "lean-sphincs-160" is only an input alias.
 SCHEMES = deploy.SCHEMES
 BUILTIN_COMMANDS = tuple(
@@ -366,10 +366,6 @@ class Gate:
             require(metric["signature_verification"] in ("in_proof", "external"),
                     "invalid prover signature verification profile")
             profile = ("verifier", "model_id", "signature_verification")
-            if scheme == "calendar-shrincs":
-                require(metric["signing_path"] in ("fast", "fallback", "mixed"),
-                        "invalid Calendar-SHRINCS signing path")
-                profile += ("signing_path",)
             require(all(metric[key] == cpu[key] for key in profile), "prover sample profile disagrees")
             cpu_times.append(metric["cpu_s"])
             verify_times.append(metric["verify_ms"])
@@ -408,7 +404,7 @@ class Gate:
                                 scheme=scheme, status="FAIL")
         for n in sorted({n for _, regime, n in calls if regime == "stark"}):
             entries = self.check(f"prover_receipt_{n}", load_prover,
-                                 "invalid or missing six-scheme distinct-key prover receipt",
+                                 "invalid or missing five-scheme distinct-key prover receipt",
                                  f"prover_n{n}.json")
             if entries is None:
                 continue
@@ -675,8 +671,8 @@ class Gate:
             "gas_tolerance": self.args.gas_tolerance, "osaka_tx_gas_cap": CAP,
             "input_sha256": self.input_digests, "checks": self.checks,
             "schemes": {
-                scheme: {"scheme_id": f"0x{i:02x}", **self.schemes[scheme]}
-                for i, scheme in enumerate(SCHEMES, 1)
+                scheme: {"scheme_id": f"0x{deploy.SCHEME_IDS[scheme]:02x}", **self.schemes[scheme]}
+                for scheme in SCHEMES
             },
         }
 

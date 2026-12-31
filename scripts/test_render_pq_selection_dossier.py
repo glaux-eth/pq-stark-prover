@@ -26,7 +26,6 @@ SCHEMES = (
     "leansphincs-160",
     "falcon-512",
     "ml-dsa-65",
-    "calendar-shrincs",
     "lean-xmss-poseidon2",
 )
 TX = "0x" + "ab12" * 16
@@ -164,7 +163,7 @@ class ValidationTests(unittest.TestCase):
     def assert_valid(self, bundle):
         self.assertEqual(dossier.validate_bundle(bundle), [])
 
-    def test_template_is_valid_with_six_schemes_and_no_values(self):
+    def test_template_is_valid_with_five_schemes_and_no_values(self):
         bundle = dossier.template_bundle()
         self.assert_valid(bundle)
         self.assertEqual(tuple(bundle["schemes"]), SCHEMES)
@@ -275,20 +274,18 @@ class ValidationTests(unittest.TestCase):
         self.assert_invalid(with_cell("direct_1sig", empty), "no measured value")
 
     def test_experimental_flag_is_enforced(self):
-        for value in (False, None, 1):
+        for value in (True, None, 0):
             with self.subTest(value=value):
                 bundle = dossier.template_bundle()
-                bundle["schemes"]["calendar-shrincs"]["experimental"] = value
-                self.assert_invalid(bundle, "calendar-shrincs.experimental: must be true")
+                bundle["schemes"]["ml-dsa-65"]["experimental"] = value
+                self.assert_invalid(bundle, "ml-dsa-65.experimental: must be false")
                 with self.assertRaises(dossier.BundleError):
                     dossier.render_dossier(bundle)
 
     def test_stateful_flag_is_enforced(self):
-        for scheme in ("calendar-shrincs", "lean-xmss-poseidon2"):
-            with self.subTest(scheme=scheme):
-                bundle = dossier.template_bundle()
-                del bundle["schemes"][scheme]["stateful"]
-                self.assert_invalid(bundle, f"{scheme}.stateful: must be true")
+        bundle = dossier.template_bundle()
+        del bundle["schemes"]["lean-xmss-poseidon2"]["stateful"]
+        self.assert_invalid(bundle, "lean-xmss-poseidon2.stateful: must be true")
 
     def test_rpc_receipt_must_agree_with_the_claim(self):
         good = chain()["rpc_receipt"]
@@ -321,15 +318,7 @@ class ValidationTests(unittest.TestCase):
             with_cell("testnet_receipts", chain(chain_id=31337)), "local development"
         )
 
-    def test_signing_path_is_required_for_calendar_shrincs_only(self):
-        self.assert_invalid(
-            with_cell("direct_1sig", direct(), "calendar-shrincs"),
-            "missing required boundary field 'signing_path'",
-        )
-        self.assert_invalid(
-            with_cell("direct_1sig", direct(signing_path="mixed"), "calendar-shrincs"),
-            "must be one of fast, fallback",
-        )
+    def test_signing_path_is_rejected(self):
         self.assert_invalid(
             with_cell("direct_1sig", direct(signing_path="fast")), "unknown field 'signing_path'"
         )
@@ -365,11 +354,11 @@ class ValidationTests(unittest.TestCase):
 class RenderingTests(unittest.TestCase):
     def test_empty_bundle_renders_every_value_unmeasured(self):
         text = dossier.render_dossier(dossier.template_bundle())
-        for heading, count in ((DIRECT, 12), (STARK, 42), (PROVER, 42), (CHAIN, 6)):
+        for heading, count in ((DIRECT, 10), (STARK, 35), (PROVER, 35), (CHAIN, 5)):
             rows = table(text, heading)
             self.assertEqual(len(rows), count, heading)
             for cells in rows:
-                self.assertEqual(set(cells[3:]), {"UNMEASURED"}, cells)
+                self.assertEqual(set(cells[2:]), {"UNMEASURED"}, cells)
         self.assertIn("No receipts supplied.", text)
 
     def test_partial_bundle_never_copies_values(self):
@@ -380,16 +369,16 @@ class RenderingTests(unittest.TestCase):
         text = dossier.render_dossier(bundle)
         self.assertEqual(text.count("1,234,567"), 1)
         measured = row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")
-        self.assertEqual(measured[5], "1,234,567")
-        self.assertEqual(measured[7], "UNMEASURED")
+        self.assertEqual(measured[4], "1,234,567")
+        self.assertEqual(measured[6], "UNMEASURED")
         for scheme, path in (
             ("slh-dsa-sha2-128s", "2-sig"),
             ("leansphincs-160", "1-sig"),
             ("ml-dsa-65", "1-sig"),
         ):
-            self.assertEqual(set(row(text, DIRECT, scheme, path)[3:]), {"UNMEASURED"})
+            self.assertEqual(set(row(text, DIRECT, scheme, path)[2:]), {"UNMEASURED"})
         self.assertEqual(
-            row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[13], "UNMEASURED"
+            row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[12], "UNMEASURED"
         )
 
     def test_derived_metrics(self):
@@ -398,19 +387,19 @@ class RenderingTests(unittest.TestCase):
         entry["stark_l2"]["C16"] = stark()
         entry["offchain_prover_distinct_keys"]["C16"] = prover()
         text = dossier.render_dossier(bundle)
-        self.assertEqual(row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[8], "15,777,216")
+        self.assertEqual(row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[7], "15,777,216")
         aggregate = row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")
-        self.assertEqual(aggregate[7], "98,000")
-        self.assertEqual(aggregate[8], "100,000")
-        self.assertEqual(aggregate[11], "6,777,216")
+        self.assertEqual(aggregate[6], "98,000")
+        self.assertEqual(aggregate[7], "100,000")
+        self.assertEqual(aggregate[10], "6,777,216")
         # Ten separate transactions only equal the proof; eleven exceed it.
-        self.assertEqual(aggregate[13], "11")
-        self.assertEqual(row(text, PROVER, "slh-dsa-sha2-128s", "C16 (single L2)")[9], "1,800.00")
+        self.assertEqual(aggregate[12], "11")
+        self.assertEqual(row(text, PROVER, "slh-dsa-sha2-128s", "C16 (single L2)")[8], "1,800.00")
 
         entry["direct_1sig"] = direct(tx_gas_eip7623=600_000)
         text = dossier.render_dossier(bundle)
         self.assertEqual(
-            row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[13], "17 (above capacity)"
+            row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[12], "17 (above capacity)"
         )
 
     def test_prague_receipts_never_project_osaka_headroom(self):
@@ -420,27 +409,27 @@ class RenderingTests(unittest.TestCase):
         entry["testnet_receipts"] = [chain(fork="prague")]
         text = dossier.render_dossier(bundle)
         self.assertEqual(
-            row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[8],
+            row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[7],
             "NOT_COMPARABLE: fork is prague",
         )
         self.assertEqual(
-            row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[11],
+            row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[10],
             "NOT_COMPARABLE: fork is prague",
         )
         self.assertEqual(
-            row(text, CHAIN, "slh-dsa-sha2-128s", "1-sig")[9],
+            row(text, CHAIN, "slh-dsa-sha2-128s", "1-sig")[8],
             "NOT_COMPARABLE: fork is prague",
         )
 
     def test_txpool_limit_is_inclusive_and_over_cap_gas_is_flagged(self):
         for wire, expected in ((131_072, "yes"), (131_073, "**NO**")):
             text = dossier.render_dossier(with_cell("direct_1sig", direct(wire_bytes=wire)))
-            self.assertEqual(row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[9], expected)
+            self.assertEqual(row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[8], expected)
         text = dossier.render_dossier(
             with_cell("direct_1sig", direct(tx_gas_eip7623=16_777_217))
         )
         self.assertEqual(
-            row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[8], "**-1 (OVER CAP)**"
+            row(text, DIRECT, "slh-dsa-sha2-128s", "1-sig")[7], "**-1 (OVER CAP)**"
         )
 
     def test_mismatched_boundaries_are_not_compared(self):
@@ -453,7 +442,7 @@ class RenderingTests(unittest.TestCase):
                 bundle = with_cell("direct_1sig", direct())
                 bundle["schemes"]["slh-dsa-sha2-128s"]["stark_l2"]["C16"] = stark(**changes)
                 text = dossier.render_dossier(bundle)
-                result = row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[13]
+                result = row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[12]
                 self.assertTrue(result.startswith("NOT_COMPARABLE"), result)
                 self.assertIn(reason, result)
 
@@ -463,36 +452,29 @@ class RenderingTests(unittest.TestCase):
             fork="prague", signature_verification="external", soundness_bits=64
         )
         text = dossier.render_dossier(bundle)
-        combined = row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[13]
+        combined = row(text, STARK, "slh-dsa-sha2-128s", "C16 (single L2)")[12]
         self.assertIn("fork differs", combined)
         self.assertIn("outside the proof", combined)
         self.assertIn("below 96 bits", combined)
 
-        bundle = with_cell("direct_1sig", direct(signing_path="fast"), "calendar-shrincs")
-        bundle["schemes"]["calendar-shrincs"]["stark_l2"]["C16"] = stark(signing_path="mixed")
-        text = dossier.render_dossier(bundle)
-        self.assertIn(
-            "signing path differs", row(text, STARK, "calendar-shrincs", "C16 (single L2)")[13]
-        )
-
         external = prover(signature_verification="external", soundness_bits=64)
         text = dossier.render_dossier(with_cell("offchain_prover_distinct_keys", external))
-        rate = row(text, PROVER, "slh-dsa-sha2-128s", "C16 (single L2)")[9]
+        rate = row(text, PROVER, "slh-dsa-sha2-128s", "C16 (single L2)")[8]
         self.assertTrue(rate.startswith("NOT_COMPARABLE"), rate)
         self.assertIn("outside the proof", rate)
         self.assertIn("below 96 bits", rate)
 
     def test_experimental_and_stateful_badges_follow_every_row(self):
         text = dossier.render_dossier(dossier.template_bundle())
-        self.assertIn("`experimental: true`", text)
+        self.assertNotIn("`experimental: true`", text)
         for heading in (DIRECT, STARK, PROVER, CHAIN):
             for cells in table(text, heading):
                 name = cells[0]
-                self.assertEqual("calendar-shrincs" in name, "**EXPERIMENTAL**" in name)
-                stateful = "calendar-shrincs" in name or "lean-xmss-poseidon2" in name
+                self.assertNotIn("**EXPERIMENTAL**", name)
+                stateful = "lean-xmss-poseidon2" in name
                 self.assertEqual(stateful, "**STATEFUL**" in name)
         for scheme in SCHEMES:
-            stateful = scheme in ("calendar-shrincs", "lean-xmss-poseidon2")
+            stateful = scheme == "lean-xmss-poseidon2"
             self.assertEqual(f"- **STATEFUL** `{scheme}`" in text, stateful)
 
     def test_output_does_not_depend_on_key_order(self):
@@ -702,17 +684,16 @@ class ExecutiveMatrixTests(unittest.TestCase):
                     [row[key] for key in SCHEMES], ["PENDING"] * len(SCHEMES)
                 )
         custody = cells["2029+ custody", "Encoding and deployment", "Custody state"]
-        for key in ("calendar-shrincs", "lean-xmss-poseidon2"):
-            self.assertTrue(custody[key].startswith("STATEFUL"))
+        self.assertTrue(custody["lean-xmss-poseidon2"].startswith("STATEFUL"))
         pk = cells["2029+ custody", "Encoding and deployment", "Public key bytes"]
         self.assertEqual(
-            [pk[key] for key in SCHEMES], ["32", "40", "897", "1952", "40", "56"]
+            [pk[key] for key in SCHEMES], ["32", "40", "897", "1952", "56"]
         )
         md = self.markdown.read_text(encoding="utf-8")
         self.assertIn("| " + " | ".join(SCHEMES) + " |", md)
         self.assertIn(
             f"| {MATRIX_STARK} | N = 1 | EIP-7623 transaction gas | "
-            + " | ".join(["PENDING"] * 6)
+            + " | ".join(["PENDING"] * len(SCHEMES))
             + " |",
             md.splitlines(),
         )
@@ -896,20 +877,19 @@ class ExecutiveMatrixTests(unittest.TestCase):
                 self.assertFalse(self.markdown.exists())
                 self.assertFalse(self.csv.exists())
 
-    def test_strict_complete_can_pass_with_all_six_schemes_and_fails_for_one_missing_cell(
+    def test_strict_complete_can_pass_with_all_five_schemes_and_fails_for_one_missing_cell(
         self,
     ):
         for key, entry in self.bundle["schemes"].items():
-            path = {"signing_path": "fast"} if key == "calendar-shrincs" else {}
             for field in dossier.DIRECT_PATHS:
                 entry[field] = direct(
-                    calldata_bytes=8000, sign_ms=1, verify_ms=1, **path
+                    calldata_bytes=8000, sign_ms=1, verify_ms=1
                 )
             for n in dossier.MATRIX_COUNTS:
                 verifier = dossier.SINGLE_L2 if n <= 128 else dossier.MERGE_L2
-                entry["stark_l2"][f"C{n}"] = matrix_stark(n, verifier, **path)
+                entry["stark_l2"][f"C{n}"] = matrix_stark(n, verifier)
                 entry["offchain_prover_distinct_keys"][f"C{n}"] = matrix_prover(
-                    n, **path
+                    n
                 )
 
         args = (
@@ -966,15 +946,15 @@ class ExecutiveMatrixTests(unittest.TestCase):
         self.assertTrue(any("soundness_bits" in e for e in errors), errors)
 
     def test_csv_and_markdown_escape_untrusted_cells(self):
-        for key, value in zip(SCHEMES, ("=1", "+1", "-1", "@test", "  =1", "<b>|x")):
-            path = {"signing_path": "fast"} if key == "calendar-shrincs" else {}
-            self.bundle["schemes"][key]["direct_1sig"] = direct(source=value, **path)
+        for key, value in zip(SCHEMES, ("=1", "+1", "-1", "@test", "  =1")):
+            self.bundle["schemes"][key]["direct_1sig"] = direct(source=value)
+        self.entry["direct_2sig"] = direct(source="<b>|x")
         result = self.render()
         self.assertEqual(result.returncode, 0, result.stderr)
         source = self.read_matrix()[MATRIX_DIRECT, "1-sig", "Source"]
         self.assertEqual(
             [source[key] for key in SCHEMES],
-            ["'=1", "'+1", "'-1", "'@test", "'  =1", "<b>|x"],
+            ["'=1", "'+1", "'-1", "'@test", "'  =1"],
         )
         self.assertIn("&#60;b&#62;&#124;x", self.markdown.read_text(encoding="utf-8"))
         for dangerous in ("\t1", "\r1", "\t=cmd", "  \tcmd", "  \rcmd", "\n=1"):

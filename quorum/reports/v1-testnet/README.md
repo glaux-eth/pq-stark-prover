@@ -1,5 +1,7 @@
 # Live Testnet Verification Receipts
 
+> **Historical record.** These v1.0.0 Sepolia deployments and receipts predate the retirement of Calendar-SHRINCS. The original bundle includes 48 direct transactions. The five active schemes account for 40 of them.
+
 > **Unaudited research software. Testnets only. Never use these contracts, keys or proofs to protect real funds.**
 >
 > **`calendar-shrincs` is an experimental, non-NIST prototype.** Its fast path (`0x01`) is stateful and consumes one-time WOTS+C leaves; its fallback path (`0x02`) is stateless `leanSPHINCS-160`.
@@ -72,7 +74,7 @@ These receipts were captured on `v1.0.0` with the deployed `23,305 B` `QuorumFp4
 
 ## Offline Verification
 
-Run from the repository root with Python 3 (zero third-party packages):
+Run from the root of a `v1.2.0` checkout with Python 3 (zero third-party packages). Later tools accept only the five active schemes and reject this bundle's `calendar-shrincs` rows.
 
 ```sh
 receipt_check_dir=$(mktemp -d "${TMPDIR:-/tmp}/v1-testnet-receipts.XXXXXX") || exit 1

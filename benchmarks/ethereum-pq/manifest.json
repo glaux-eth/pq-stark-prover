@@ -3,8 +3,8 @@
   "local_artifacts": [
     {
       "path": "README.md",
-      "bytes": 43376,
-      "sha256": "0f9f728940960237aea395298f1abab720900fd0052c5736f74da0fd4e45982a"
+      "bytes": 41963,
+      "sha256": "e6669574101edb2b058370f2f283bece51670d6966cbfe40dd3616153df64d73"
     },
     {
       "path": "benchmarks/ethereum-pq/models/eip7623.json",
@@ -33,8 +33,8 @@
     },
     {
       "path": "docs/offchain-prover-benchmark-methodology.md",
-      "bytes": 14021,
-      "sha256": "032f5ae91122539f1eeefa4fc6d78a506356fe99f297193559909cfb8a8ce2a9"
+      "bytes": 13443,
+      "sha256": "8f265b89672d46263b2709600df4293aa0b114d80d081074d7a166baf87de4e9"
     },
     {
       "path": "quorum/examples/safe-9of12/README.md",
@@ -43,8 +43,8 @@
     },
     {
       "path": "quorum/reports/v1-testnet/README.md",
-      "bytes": 12955,
-      "sha256": "b54d67ffbc91fe20d396af01008d7dc10cf179b29dcfbd6383c1a649c8c1fcff"
+      "bytes": 13282,
+      "sha256": "7c461d84a6d7c350a3c08ac4736cc178d0d3fa2fdf9a6d83aecef4197e1187f2"
     },
     {
       "path": "quorum/reports/v1-testnet/receipts-direct-4chains.json",

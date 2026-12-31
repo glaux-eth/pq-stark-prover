@@ -15,11 +15,6 @@ import {Falcon512StarkErc8569Adapter} from "../../examples/falcon512-stark-l2/Fa
 import {MlDsa65L2AirEval} from "../../examples/mldsa65-stark-l2/MlDsa65L2AirEval.sol";
 import {MlDsa65L2Verifier} from "../../examples/mldsa65-stark-l2/MlDsa65L2Verifier.sol";
 import {MlDsa65StarkErc8569Adapter} from "../../examples/mldsa65-stark-l2/MlDsa65StarkErc8569Adapter.sol";
-import {CalendarShrincsL2AirEval} from "../../examples/calendar-shrincs-stark-l2/CalendarShrincsL2AirEval.sol";
-import {CalendarShrincsL2Verifier} from "../../examples/calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol";
-import {
-    CalendarShrincsStarkErc8569Adapter
-} from "../../examples/calendar-shrincs-stark-l2/CalendarShrincsStarkErc8569Adapter.sol";
 import {LeanXmssL2AirEval} from "../../examples/lean-xmss-stark-l2/LeanXmssL2AirEval.sol";
 import {LeanXmssL2Verifier} from "../../examples/lean-xmss-stark-l2/LeanXmssL2Verifier.sol";
 import {LeanXmssStarkErc8569Adapter} from "../../examples/lean-xmss-stark-l2/LeanXmssStarkErc8569Adapter.sol";
@@ -40,7 +35,6 @@ abstract contract StarkProbe is V1Probe {
         string modelId;
         /// @dev Documented classical Johnson figure for the verifier, or empty where the repository states none.
         string soundnessField;
-        string signingPathField;
         address evaluator;
         address verifier;
         address adapter;
@@ -85,7 +79,7 @@ abstract contract StarkProbe is V1Probe {
         );
         _emitRow(
             row,
-            string.concat(sizes, c.soundnessField, ',"signature_verification":"in_proof"', c.signingPathField)
+            string.concat(sizes, c.soundnessField, ',"signature_verification":"in_proof"')
         );
     }
 
@@ -127,7 +121,6 @@ contract StarkSlhGasProbe is StarkProbe {
                 n: 1,
                 modelId: "slh-fp4-c16",
                 soundnessField: ',"soundness_bits":129.20',
-                signingPathField: "",
                 evaluator: evaluator,
                 verifier: verifier,
                 adapter: adapter,
@@ -154,7 +147,6 @@ contract StarkLeanSphincsGasProbe is StarkProbe {
                 n: 1,
                 modelId: "leansphincs-ext3-c16",
                 soundnessField: ',"soundness_bits":101.815091603348',
-                signingPathField: "",
                 evaluator: evaluator,
                 verifier: address(verifier),
                 adapter: adapter,
@@ -181,7 +173,6 @@ contract StarkFalconGasProbe is StarkProbe {
                 n: 1,
                 modelId: "falcon512-fp4-c16",
                 soundnessField: ',"soundness_bits":129.20',
-                signingPathField: "",
                 evaluator: evaluator,
                 verifier: verifier,
                 adapter: adapter,
@@ -212,7 +203,6 @@ contract StarkMlDsaGasProbe is StarkProbe {
                 n: 4,
                 modelId: "mldsa65-ext3-c16",
                 soundnessField: "",
-                signingPathField: "",
                 evaluator: evaluator,
                 verifier: address(verifier),
                 adapter: adapter,
@@ -222,53 +212,6 @@ contract StarkMlDsaGasProbe is StarkProbe {
                 proof: proof
             })
         );
-    }
-}
-
-/// @notice Two Calendar-SHRINCS signers, one on each signing path, transparent `Fp3`.
-contract StarkCalendarGasProbe is StarkProbe {
-    function testStarkCalendar() public {
-        address evaluator = _deploy("CalendarShrincsL2AirEval", "");
-        CalendarShrincsL2Verifier verifier = CalendarShrincsL2Verifier(
-            _deploy(
-                "CalendarShrincsL2Verifier",
-                abi.encode(
-                    evaluator,
-                    keccak256("calendar-shrincs.c16.example.domain"),
-                    _proofFile("calendar-shrincs-l2-c16.vk")
-                )
-            )
-        );
-        address adapter = address(new CalendarShrincsStarkErc8569Adapter(verifier));
-        bytes memory proof = _proofFile("calendar-shrincs-l2-c16.bin");
-        require(uint8(proof[241]) == 1 && uint8(proof[242]) == 2, "V1 probe: unexpected Calendar signing paths");
-        _measure(
-            Case({
-                scheme: "calendar-shrincs",
-                n: 2,
-                modelId: "calendar-shrincs-ext3-c16",
-                soundnessField: "",
-                signingPathField: ',"signing_path":"mixed"',
-                evaluator: evaluator,
-                verifier: address(verifier),
-                adapter: adapter,
-                root: _root(proof),
-                digest: keccak256("calendar-shrincs.c16.example.action"),
-                policy: 2,
-                proof: proof
-            })
-        );
-    }
-
-    /// @dev The same roster commitment as CalendarShrincsL2Verifier.t.sol.
-    function _root(bytes memory proof) private pure returns (bytes32) {
-        bytes32 a = keccak256(
-            abi.encodePacked("glaux.calendar-shrincs.key.v1", _word(proof, 161), bytes8(_word(proof, 193)))
-        );
-        bytes32 b = keccak256(
-            abi.encodePacked("glaux.calendar-shrincs.key.v1", _word(proof, 201), bytes8(_word(proof, 233)))
-        );
-        return keccak256(abi.encodePacked("glaux.calendar-shrincs.roster.v1", hex"0502", a, b));
     }
 }
 
@@ -285,7 +228,6 @@ contract StarkLeanXmssGasProbe is StarkProbe {
                 n: 16,
                 modelId: "lean-xmss-fp4-c16",
                 soundnessField: ',"soundness_bits":129.82',
-                signingPathField: "",
                 evaluator: evaluator,
                 verifier: verifier,
                 adapter: adapter,
@@ -331,7 +273,7 @@ contract StarkMergeTreeGasProbe is V1Probe {
         require(valid, "V1 probe: the verifier rejected the committed merge proof");
         uint256 scheme = uint32(bytes4(_word(proof, 112)));
         require(uint32(bytes4(_word(proof, 116))) == 16, "V1 probe: unexpected merge signer count");
-        if (scheme < 1 || scheme > 6) {
+        if (scheme < 1 || scheme == 0x05 || scheme > 6) {
             emit log_string("note: the synthetic merge-tree fixture has no campaign scheme");
             return;
         }
@@ -350,7 +292,7 @@ contract StarkMergeTreeGasProbe is V1Probe {
         if (id == 2) return "leansphincs-160";
         if (id == 3) return "falcon-512";
         if (id == 4) return "ml-dsa-65";
-        return "calendar-shrincs";
+        revert("V1 probe: unsupported merge scheme");
     }
 
     function _emitSynthetic(

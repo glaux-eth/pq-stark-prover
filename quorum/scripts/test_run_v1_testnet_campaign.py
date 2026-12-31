@@ -14,7 +14,7 @@ from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-import bench_full_6schemes_capacity as capacity
+import bench_scheme_capacity as capacity
 import run_v1_testnet_campaign as runner
 import v1_testnet_matrix as matrix
 import verify_v1_testnet_receipts as verifier
@@ -264,7 +264,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.plan.read_bytes(), original)
         report = self.read(self.plan)
         rows = report["transactions"]
-        self.assertEqual(len(rows), 168)
+        self.assertEqual(len(rows), 140)
         self.assertEqual({row["chainId"] for row in rows}, set(CHAINS))
         self.assertEqual({(row["mode"], row["signers"]) for row in rows}, {
             ("direct_1sig", 1), ("direct_2sig", 2), ("stark_l2", 2), ("stark_l2", 16),
@@ -316,6 +316,9 @@ class CampaignTests(unittest.TestCase):
             chain=SEPOLIA,
         ))
         self.assertEqual(rows["scope"], "direct-only")
+        self.assertEqual(len(rows["transactions"]), 10)
+        all_chains = json.loads(self.invoke("plan", "--scope", "direct-only"))
+        self.assertEqual(len(all_chains["transactions"]), 40)
         self.assertEqual({(row["scheme"], row["regime"]) for row in rows["transactions"]},
                          {(scheme, regime) for scheme in matrix.SCHEMES for regime in matrix.DIRECT})
         self.assertIn("requires both Direct regimes", self.invoke(
@@ -390,7 +393,7 @@ class CampaignTests(unittest.TestCase):
         for file in self.files:
             self.change(file, contract_name="GlauxSlhVerifier")
         rows = json.loads(self.invoke("plan"))["transactions"]
-        self.assertEqual(len(rows), 42)
+        self.assertEqual(len(rows), 35)
         self.assertEqual({r["contract_name"] for r in rows}, {"GlauxSlhVerifier"})
 
     def test_manifest_requires_nonempty_codehash(self):
@@ -406,7 +409,7 @@ class CampaignTests(unittest.TestCase):
         self.assertIn("zero address", self.invoke("preflight", "--dry-run", success=False))
 
     def test_dry_preflight_checks_no_tools_or_network(self):
-        self.assertIn("168 transactions", self.invoke("preflight", "--dry-run"))
+        self.assertIn("140 transactions", self.invoke("preflight", "--dry-run"))
         self.open.assert_not_called()
         self.tools.assert_not_called()
 
@@ -418,7 +421,7 @@ class CampaignTests(unittest.TestCase):
     def test_live_preflight_validates_code_and_estimates_gas(self):
         self.invoke("preflight", "--rpc-env", f"RPC_{SEPOLIA}", chain=SEPOLIA)
         self.assertIn((SEPOLIA, "eth_getCode"), self.network.calls)
-        self.assertEqual(self.network.calls.count((SEPOLIA, "eth_estimateGas")), 42)
+        self.assertEqual(self.network.calls.count((SEPOLIA, "eth_estimateGas")), 35)
         self.assertFalse(self.network.sent)
 
     def test_live_preflight_rejects_code_hash_mismatch(self):
@@ -571,7 +574,7 @@ class CampaignTests(unittest.TestCase):
             self.assertEqual(self.open.call_args.args[0].full_url, url)
             self.open.side_effect = self.network.open
             stdout = self.execute(extra=allowed)
-            self.assertIn("Collected 12 receipts", stdout)
+            self.assertIn("Collected 10 receipts", stdout)
 
         for artifact in (rejected, failure, stdout, self.journal.read_text(), self.output.read_text()):
             self.assertNotIn(fake_key, artifact)
@@ -661,7 +664,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(self.output.read_bytes(), before)
 
     def test_dry_run_strict_roundtrip_and_benchmark_import(self):
-        self.assertIn("Simulated 42 receipts", self.execute(dry=True))
+        self.assertIn("Simulated 35 receipts", self.execute(dry=True))
         self.open.assert_not_called()
         self.address.assert_not_called()
         self.assertFalse(self.network.sign_calls)
@@ -669,9 +672,9 @@ class CampaignTests(unittest.TestCase):
         with redirect_stdout(stdout):
             status = verifier.main(["--input", str(self.output), "--out", str(self.summary), "--strict"])
         self.assertEqual(status, 0)
-        self.assertIn("consistent: 42 receipts", stdout.getvalue())
+        self.assertIn("consistent: 35 receipts", stdout.getvalue())
         imported = capacity.parse_receipts(self.read(self.summary))
-        self.assertEqual(len(imported), 42)
+        self.assertEqual(len(imported), 35)
         self.assertTrue(all(row["synthetic"] for entries in imported.values() for row in entries.values()))
         table = self.invoke("check-receipts", "--input", self.output, "--manifest", self.manifest)
         self.assertIn("| falcon-512 | 1 | 1 | 4 | 1 |", table)
@@ -691,7 +694,7 @@ class CampaignTests(unittest.TestCase):
             self.invoke("execute", "--rpc-env", f"RPC_{SEPOLIA}", "--key-env", "MOCK_SIGNER_PK",
                         chain=SEPOLIA)
         self.assertEqual(dry_output.read_bytes(), before)
-        self.assertEqual(len(self.read(self.output)["receipts"]), 42)
+        self.assertEqual(len(self.read(self.output)["receipts"]), 35)
 
     def test_changed_plan_rejected_by_journal(self):
         self.execute(dry=True)
@@ -751,13 +754,13 @@ class CampaignTests(unittest.TestCase):
     def test_live_sepolia_raw_rlp_matches_and_is_idempotent(self):
         self.execute()
         rows = self.read(self.output)["receipts"]
-        self.assertEqual(len(rows), 42)
+        self.assertEqual(len(rows), 35)
         first = rows[0]
         self.assertEqual(first["rlpBytes"], len(self.network.signed[first["txHash"]][0]))
         self.assertNotIn("l1FeeWei", first)
         self.execute()
-        self.assertEqual(len(self.network.sent), 42)
-        self.assertEqual(self.network.sign_calls, 42)
+        self.assertEqual(len(self.network.sent), 35)
+        self.assertEqual(self.network.sign_calls, 35)
         self.assertIn((SEPOLIA, "eth_getRawTransactionByHash"), self.network.calls)
 
     def test_live_base_l1_fee_and_exact_rlp_with_unavailable_raw_method(self):
@@ -769,7 +772,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(row["rlpBytes"], len(self.network.signed[row["txHash"]][0]))
         summary = verifier.verify(self.read(self.output), strict=True)
         indexed = capacity.parse_receipts(summary)
-        self.assertEqual(len(indexed), 42)
+        self.assertEqual(len(indexed), 35)
         self.assertTrue(all(not r["synthetic"] for group in indexed.values() for r in group.values()))
 
     def test_live_op_l1_fee(self):
@@ -813,9 +816,9 @@ class CampaignTests(unittest.TestCase):
         first = self.network.sent[0]
         self.assertFalse(self.output.exists())
         self.execute()
-        self.assertEqual(len(self.network.sent), 42)
+        self.assertEqual(len(self.network.sent), 35)
         self.assertEqual(self.network.sent.count(first), 1)
-        self.assertEqual(self.network.sign_calls, 42)
+        self.assertEqual(self.network.sign_calls, 35)
 
     def test_stale_pending_nonce_stays_increasing_and_unique_after_resume(self):
         self.network.pending_nonce = 7
@@ -824,7 +827,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(len(self.network.sent), 1)
         self.execute()
         nonces = [int(self.network.mined[tx_hash]["nonce"], 16) for tx_hash in self.network.sent]
-        self.assertEqual(nonces, list(range(7, 49)))
+        self.assertEqual(nonces, list(range(7, 42)))
         entries = map(json.loads, self.journal.read_bytes().splitlines())
         self.assertEqual([entry["nonce"] for entry in entries if "nonce" in entry], nonces)
 
@@ -835,7 +838,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(len(self.network.sent), 1)
         self.network.pending = False
         self.execute()
-        self.assertEqual(len(self.network.sent), 42)
+        self.assertEqual(len(self.network.sent), 35)
 
     def test_reverted_live_receipt_rejected(self):
         self.network.revert = True

@@ -9,8 +9,6 @@ Inputs:
     * source       (non-empty single printable line, <= 500 chars)
     * capacity     (required on stark_n2 rows; C16..C16384)
     * proof_bytes  (required on stark_l2 rows; positive int < rlpBytes)
-    * signing_path (calendar-shrincs only: fast/fallback for direct,
-                    fast/fallback/mixed for stark_l2)
     * rpc_receipt  (optional raw eth_getTransactionReceipt result; when omitted,
                     a minimal receipt is built from the manifest's txHash,
                     gasUsed, status, blockNumber and to fields)
@@ -68,18 +66,14 @@ SCHEME_META = {
     "leansphincs-160": (False, False),
     "falcon-512": (False, False),
     "ml-dsa-65": (False, False),
-    "calendar-shrincs": (True, True),
     "lean-xmss-poseidon2": (False, True),
 }
-SIGNING_PATH_SCHEME = "calendar-shrincs"
-DIRECT_SIGNING_PATHS = ("fast", "fallback")
-AGG_SIGNING_PATHS = ("fast", "fallback", "mixed")
 LEGACY_SCHEMES = {"lean-xmss-poseidon": "lean-xmss-poseidon2"}
 
 OPTIONAL_EVIDENCE_FIELDS = set(matrix.L2_FIELDS) | {"proverCommand"}
 EVIDENCE_FIELDS = matrix.ROW_FIELDS | OPTIONAL_EVIDENCE_FIELDS
 ANNOTATION_FIELDS = {
-    "fork", "exec_gas", "source", "capacity", "proof_bytes", "wire_bytes", "signing_path", "rpc_receipt",
+    "fork", "exec_gas", "source", "capacity", "proof_bytes", "wire_bytes", "rpc_receipt",
 }
 RECEIPT_KEYS = {"schema_version", "recorded_utc", "host", "git_sha", "git_dirty", "schemes"}
 HOST_KEYS = {"cpu_model", "logical_cores", "os", "os_release", "arch", "ram_gib"}
@@ -152,17 +146,6 @@ def check_rpc_metadata(rpc: dict, what: str) -> None:
     check(rpc)
 
 
-def path_fields(scheme: str, signing_path: object, aggregated: bool, what: str) -> dict:
-    """calendar-shrincs must name its signing path. No other scheme has one."""
-    if scheme == SIGNING_PATH_SCHEME:
-        allowed = AGG_SIGNING_PATHS if aggregated else DIRECT_SIGNING_PATHS
-        chosen = matrix.choice(signing_path, allowed, f"{what}: signing_path")
-        return {"signing_path": chosen}
-    if signing_path is not None:
-        raise ValueError(f"{what}: signing_path is only valid for {SIGNING_PATH_SCHEME}")
-    return {}
-
-
 def dossier_path_and_capacity(item: dict, regime: str, signers: int, what: str) -> tuple[str, str | None]:
     if regime in DIRECT_PATHS:
         if "capacity" in item and item["capacity"] is not None:
@@ -233,7 +216,7 @@ def check_rpc_receipt(item: dict, tx_hash: str, gas_used: int, block_number: int
     return dict(rpc)
 
 
-def evidence_receipt(item: dict, base: dict, scheme: str, tx_hash: str, what: str) -> dict:
+def evidence_receipt(item: dict, base: dict, tx_hash: str, what: str) -> dict:
     chain_id = check_pos_int(base["chainId"], f"{what}: chainId")
     if chain_id in LOCAL_CHAIN_IDS:
         raise ValueError(f"{what}: local development chain {chain_id} is not a testnet receipt")
@@ -268,9 +251,6 @@ def evidence_receipt(item: dict, base: dict, scheme: str, tx_hash: str, what: st
             raise ValueError(f"{what}: wire_bytes {wire} must exceed proof_bytes {proof}")
 
     source = check_text(item.get("source"), f"{what}: source")
-    if scheme != SIGNING_PATH_SCHEME and "signing_path" in item:
-        raise ValueError(f"{what}: signing_path is only valid for {SIGNING_PATH_SCHEME}")
-    signing = path_fields(scheme, item.get("signing_path"), aggregated, what)
     rpc = check_rpc_receipt(item, tx_hash, gas_used, base["blockNumber"], base["to"], what)
 
     return {
@@ -284,7 +264,6 @@ def evidence_receipt(item: dict, base: dict, scheme: str, tx_hash: str, what: st
         "wire_bytes": wire,
         "rpc_receipt": rpc,
         "source": source,
-        **signing,
     }
 
 
@@ -339,13 +318,12 @@ def convert_evidence(
             continue
         if tx_hash in seen_hashes:
             raise ValueError(f"{what}: transaction {tx_hash} is used twice")
-        receipt = evidence_receipt(raw, base, scheme, tx_hash, what)
+        receipt = evidence_receipt(raw, base, tx_hash, what)
         slot = (
             scheme,
             raw["regime"],
             receipt["capacity"],
             receipt["chain_id"],
-            receipt.get("signing_path"),
         )
         if slot in seen_slots:
             raise ValueError(f"duplicate measurement slot {slot}")
@@ -577,7 +555,6 @@ def validate_offchain_host(host: object) -> tuple[dict, float]:
 def convert_offchain(
     offchain: object,
     *,
-    calendar_signing_path: str | None = None,
     signature_verification: dict[str, str] | None = None,
     executive: bool = False,
 ) -> tuple[dict[str, dict[str, dict]], list[str]]:
@@ -612,8 +589,6 @@ def convert_offchain(
     if missing_schemes:
         raise ValueError(f"offchain schemes missing {missing_schemes}")
 
-    if calendar_signing_path is not None:
-        matrix.choice(calendar_signing_path, AGG_SIGNING_PATHS, "--calendar-signing-path")
 
     sig_ver_overrides = signature_verification or {}
     capacities = ("C1", "C2", *CAPACITIES) if executive else CAPACITIES
@@ -695,8 +670,6 @@ def convert_offchain(
         if not math.isfinite(distinct * 3600 / median):
             raise ValueError(f"{what}: total_s.median is too small for finite throughput")
 
-        signing_path = calendar_signing_path if name == SIGNING_PATH_SCHEME else None
-        signing = path_fields(name, signing_path, True, what)
         source = format_offchain_source(git_sha, git_dirty, recorded_utc, entry.get("soundness_source"))
         mapped.setdefault(name, {})[capacity] = {
             "source": source,
@@ -707,7 +680,6 @@ def convert_offchain(
             "hardware": hardware,
             "prover_median_s": median,
             "peak_rss_mb": entry["peak_rss_mb"],
-            **signing,
         }
         if executive:
             mapped[name][capacity].update(
@@ -742,7 +714,6 @@ def adapt_with_notes(
     offchain: object = None,
     *,
     drop_repeated_witness: bool = False,
-    calendar_signing_path: str | None = None,
     signature_verification: dict[str, str] | None = None,
 ) -> tuple[dict, list[str]]:
     if release != DOSSIER_RELEASE:
@@ -761,7 +732,6 @@ def adapt_with_notes(
     if offchain is not None:
         prover, off_notes = convert_offchain(
             offchain,
-            calendar_signing_path=calendar_signing_path,
             signature_verification=signature_verification,
         )
         notes.extend(off_notes)
@@ -784,7 +754,6 @@ def adapt(
     offchain: object = None,
     *,
     drop_repeated_witness: bool = False,
-    calendar_signing_path: str | None = None,
     signature_verification: dict[str, str] | None = None,
 ) -> dict:
     dossier, _ = adapt_with_notes(
@@ -792,7 +761,6 @@ def adapt(
         release,
         offchain,
         drop_repeated_witness=drop_repeated_witness,
-        calendar_signing_path=calendar_signing_path,
         signature_verification=signature_verification,
     )
     return dossier
@@ -816,7 +784,6 @@ def main(argv=None) -> int:
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--offchain", type=Path)
     parser.add_argument("--release", default=DOSSIER_RELEASE)
-    parser.add_argument("--calendar-signing-path", choices=AGG_SIGNING_PATHS)
     parser.add_argument("--drop-repeated-witness", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -834,7 +801,6 @@ def main(argv=None) -> int:
             args.release,
             offchain,
             drop_repeated_witness=args.drop_repeated_witness,
-            calendar_signing_path=args.calendar_signing_path,
         )
         text = dossier_json(dossier)
         inputs = [p for p in (args.evidence, args.offchain) if p is not None]

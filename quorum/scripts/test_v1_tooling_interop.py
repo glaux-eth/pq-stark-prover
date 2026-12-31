@@ -19,7 +19,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import bench_full_6schemes_capacity as capacity_bench
+import bench_scheme_capacity as capacity_bench
 import bench_offchain_distinct_keys as offchain_bench
 import check_v090_scheme_matrix as scheme_matrix
 import deploy_v1_testnet_verifiers as deploy_planner
@@ -42,7 +42,6 @@ CANONICAL_SCHEMES = (
     "leansphincs-160",
     "falcon-512",
     "ml-dsa-65",
-    "calendar-shrincs",
     "lean-xmss-poseidon2",
 )
 SEPOLIA = 11_155_111
@@ -137,7 +136,7 @@ def _quorum_v1_receipt() -> dict:
 
 
 class ToolingInteropTests(unittest.TestCase):
-    def test_all_tools_agree_on_six_canonical_scheme_ids(self):
+    def test_all_tools_agree_on_five_canonical_scheme_ids(self):
         self.assertEqual(tuple(s.slug for s in scheme_matrix.SCHEMES), CANONICAL_SCHEMES)
         self.assertEqual(tuple(deploy_planner.SCHEMES), CANONICAL_SCHEMES)
         self.assertEqual(tuple(offchain_bench.SCHEMES), CANONICAL_SCHEMES)
@@ -157,7 +156,7 @@ class ToolingInteropTests(unittest.TestCase):
         self.assertIn("101.578338", rendered)
         self.assertIn("`slh-dsa-sha2-128s`", rendered)
 
-        # 2) offchain_bench -> bench_full_6schemes_capacity (--offchain-json)
+        # 2) offchain_bench -> bench_scheme_capacity (--offchain-json)
         report_from_bench = capacity_bench.build_report({"offchain": receipt}, {}, PRICES)
         slh_c16 = next(
             row
@@ -169,7 +168,7 @@ class ToolingInteropTests(unittest.TestCase):
         self.assertEqual(slh_c16["offchain"]["peak_rss_mb"], 2368.22528)
         self.assertEqual(slh_c16["offchain"]["johnson_bits"], 101.578338)
 
-        # 3) v1_schema_adapter dossier -> bench_full_6schemes_capacity (--offchain-json)
+        # 3) v1_schema_adapter dossier -> bench_scheme_capacity (--offchain-json)
         report_from_dossier = capacity_bench.build_report({"offchain": dossier}, {}, PRICES)
         slh_c16_dossier = next(
             row
@@ -181,7 +180,7 @@ class ToolingInteropTests(unittest.TestCase):
         self.assertEqual(slh_c16_dossier["offchain"]["peak_rss_mb"], 2368.22528)
         self.assertEqual(slh_c16_dossier["offchain"]["johnson_bits"], 101.578338)
 
-    def test_verify_v1_testnet_receipts_feeds_bench_full_6schemes_capacity(self):
+    def test_verify_v1_testnet_receipts_feeds_bench_scheme_capacity(self):
         calldata_bytes = bytes.fromhex("deadbeef" + "00" * 30 + "11" * 66)
         calldata_hex = "0x" + calldata_bytes.hex()
         metrics = testnet_matrix.calldata_metrics(calldata_bytes)
@@ -320,7 +319,7 @@ class ToolingInteropTests(unittest.TestCase):
             ),
             ("v1_schema_adapter", ValueError, lambda: schema_adapter.adapt(offchain=receipt)),
             (
-                "bench_full_6schemes_capacity",
+                "bench_scheme_capacity",
                 ValueError,
                 lambda: capacity_bench.build_report({"offchain": receipt}, {}, PRICES),
             ),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the six-scheme post-quantum signature selection dossier from receipts.
+"""Render the five-scheme post-quantum signature selection dossier from receipts.
 
 Usage:
   render_pq_selection_dossier.py template --out bundle.json
@@ -150,18 +150,6 @@ SCHEMES = (
         "are aggregated.",
     ),
     Scheme(
-        "calendar-shrincs",
-        "EXPERIMENTAL",
-        True,
-        True,
-        "Hash only, stateful fast path with stateless fallback",
-        "HIGH: a restored backup or cloned key can reuse a one-time leaf",
-        "Fast signing needs a durable write before each signature, one writer per "
-        "replica and a trustworthy clock. A restored device must quarantine its state.",
-        "Experimental design with no standard. Do not rely on it as the only key of a "
-        "long-lived account.",
-    ),
-    Scheme(
         "lean-xmss-poseidon2",
         "ETHEREUM_RESEARCH",
         False,
@@ -176,7 +164,6 @@ SCHEMES = (
     ),
 )
 SCHEME_KEYS = tuple(scheme.key for scheme in SCHEMES)
-SIGNING_PATH_SCHEME = "calendar-shrincs"
 
 GAS_METRICS = ("exec_gas", "tx_gas_eip7623", "wire_bytes", "runtime_bytes")
 STARK_METRICS = ("exec_gas", "tx_gas_eip7623", "proof_bytes", "wire_bytes", "runtime_bytes")
@@ -315,15 +302,13 @@ def _check_value(name, value, where, errors):
         )
 
 
-def _check_receipt(receipt, where, scheme_key, context, metrics, aggregated, errors):
+def _check_receipt(receipt, where, context, metrics, errors):
     """Check field presence, nullability and types. Return True if well formed."""
     if not isinstance(receipt, dict):
         errors.append(f"{where}: must be an object or null")
         return False
     before = len(errors)
     required = set(context) | set(metrics)
-    if scheme_key == SIGNING_PATH_SCHEME:
-        required.add("signing_path")
     for name in sorted(required - set(receipt)):
         errors.append(f"{where}: missing required boundary field '{name}'")
     optional = EXECUTIVE_FIELDS.get(context, ())
@@ -346,10 +331,6 @@ def _check_receipt(receipt, where, scheme_key, context, metrics, aggregated, err
     for name in (*metrics, *optional):
         if receipt.get(name) is not None:
             _check_value(name, receipt[name], where, errors)
-    if "signing_path" in required and "signing_path" in receipt:
-        allowed = ("fast", "fallback", "mixed") if aggregated else ("fast", "fallback")
-        if receipt["signing_path"] not in allowed:
-            errors.append(f"{where}.signing_path: must be one of {', '.join(allowed)}")
     return len(errors) == before
 
 
@@ -390,11 +371,11 @@ def _has_non_finite(value) -> bool:
     return False
 
 
-def _check_cell(receipt, where, scheme_key, context, metrics, aggregated, errors):
+def _check_cell(receipt, where, context, metrics, errors):
     """Check one direct, STARK or prover cell."""
     if receipt is None:
         return False
-    if not _check_receipt(receipt, where, scheme_key, context, metrics, aggregated, errors):
+    if not _check_receipt(receipt, where, context, metrics, errors):
         return False
     measurements = (
         *metrics,
@@ -416,7 +397,7 @@ def _check_cell(receipt, where, scheme_key, context, metrics, aggregated, errors
 
 
 def _check_capacity_map(
-    section, where, scheme_key, context, metrics, errors, *, merge=False
+    section, where, context, metrics, errors, *, merge=False
 ):
     if section is None:
         return
@@ -432,7 +413,7 @@ def _check_capacity_map(
         ):
             errors.append(f"{where}: unknown capacity '{capacity}'")
             continue
-        if not _check_cell(receipt, cell, scheme_key, context, metrics, True, errors):
+        if not _check_cell(receipt, cell, context, metrics, errors):
             continue
         n = int(capacity[1:])
         if context == STARK_CONTEXT:
@@ -471,13 +452,12 @@ def _check_capacity_map(
                     )
 
 
-def _check_chain_receipt(receipt, where, scheme_key, seen_hashes, errors):
+def _check_chain_receipt(receipt, where, seen_hashes, errors):
     if not isinstance(receipt, dict):
         errors.append(f"{where}: must be an object")
         return
-    aggregated = receipt.get("path") == "stark_l2"
     if not _check_receipt(
-        receipt, where, scheme_key, CHAIN_CONTEXT, CHAIN_METRICS, aggregated, errors
+        receipt, where, CHAIN_CONTEXT, CHAIN_METRICS, errors
     ):
         return
 
@@ -571,19 +551,16 @@ def validate_bundle(bundle) -> list:
             _check_cell(
                 entry.get(path),
                 f"{key}.{path}",
-                key,
                 DIRECT_CONTEXT,
                 GAS_METRICS,
-                False,
                 errors,
             )
         _check_capacity_map(
-            entry.get("stark_l2"), f"{key}.stark_l2", key, STARK_CONTEXT, STARK_METRICS, errors
+            entry.get("stark_l2"), f"{key}.stark_l2", STARK_CONTEXT, STARK_METRICS, errors
         )
         _check_capacity_map(
             entry.get("merge_tree_l2"),
             f"{key}.merge_tree_l2",
-            key,
             STARK_CONTEXT,
             STARK_METRICS,
             errors,
@@ -592,7 +569,6 @@ def validate_bundle(bundle) -> list:
         _check_capacity_map(
             entry.get("offchain_prover_distinct_keys"),
             f"{key}.offchain_prover_distinct_keys",
-            key,
             PROVER_CONTEXT,
             PROVER_METRICS,
             errors,
@@ -605,7 +581,7 @@ def validate_bundle(bundle) -> list:
             continue
         for index, receipt in enumerate(receipts):
             where = f"{key}.testnet_receipts[{index}]"
-            _check_chain_receipt(receipt, where, key, seen_hashes, errors)
+            _check_chain_receipt(receipt, where, seen_hashes, errors)
     return errors
 
 
@@ -651,8 +627,6 @@ def break_even_signers_vs_1sig(direct, stark, metric="tx_gas_eip7623"):
     reasons = []
     if direct["fork"] != stark["fork"]:
         reasons.append("fork differs")
-    if direct.get("signing_path") != stark.get("signing_path"):
-        reasons.append("signing path differs")
     reasons.extend(_aggregate_blockers(stark))
     if reasons:
         return None, "; ".join(reasons)
@@ -702,12 +676,6 @@ def _txpool(wire_bytes):
     return "yes" if ok else "**NO**"
 
 
-def _signing_path(scheme_key, receipt):
-    if scheme_key != SIGNING_PATH_SCHEME:
-        return NOT_APPLICABLE
-    return receipt.get("signing_path", UNMEASURED)
-
-
 def _label(scheme):
     badges = ""
     if scheme.experimental:
@@ -753,7 +721,6 @@ def _direct_rows(entries):
                 [
                     _label(scheme),
                     title,
-                    _signing_path(scheme.key, receipt),
                     fork or UNMEASURED,
                     _number(receipt.get("exec_gas")),
                     _number(tx_gas),
@@ -787,7 +754,6 @@ def _stark_rows(entries):
                 [
                     _label(scheme),
                     _capacity_label(capacity),
-                    _signing_path(scheme.key, receipt),
                     receipt.get("signature_verification", UNMEASURED),
                     fork or UNMEASURED,
                     _number(receipt.get("exec_gas")),
@@ -819,7 +785,6 @@ def _prover_rows(entries):
                 [
                     _label(scheme),
                     _capacity_label(capacity),
-                    _signing_path(scheme.key, receipt),
                     receipt.get("signature_verification", UNMEASURED),
                     _number(receipt.get("distinct_keys")),
                     _number(receipt.get("runs")),
@@ -857,8 +822,7 @@ def _chain_rows(entries):
     for scheme in SCHEMES:
         receipts = _chain_receipts(entries[scheme.key])
         if not receipts:
-            missing = [UNMEASURED] * 10
-            missing[1] = _signing_path(scheme.key, {})
+            missing = [UNMEASURED] * 9
             rows.append([_label(scheme)] + missing)
         for receipt in receipts:
             tx_gas, wire = receipt["tx_gas_eip7623"], receipt["wire_bytes"]
@@ -866,7 +830,6 @@ def _chain_rows(entries):
                 [
                     _label(scheme),
                     _chain_title(receipt),
-                    _signing_path(scheme.key, receipt),
                     str(receipt["chain_id"]),
                     receipt["fork"],
                     f"`{receipt['tx_hash'].lower()}`",
@@ -992,7 +955,6 @@ def render_dossier(bundle) -> str:
         [
             "Scheme",
             "Path",
-            "Signing path",
             "fork",
             "exec_gas",
             "tx_gas_eip7623",
@@ -1013,7 +975,7 @@ def render_dossier(bundle) -> str:
             "envelope; `wire_bytes` is the complete signed RLP transaction checked by "
             "`txpool_128kib_ok`. `break_even_signers_vs_1sig` is the smallest number of separate "
             "one-signature transactions whose total `tx_gas_eip7623` is greater than that of the "
-            "proof. It needs the same fork and signing path, signatures checked in the proof and "
+            "proof. It needs the same fork, signatures checked in the proof and "
             f"at least {MIN_COMPARABLE_SOUNDNESS_BITS} soundness bits."
         ),
         "",
@@ -1022,7 +984,6 @@ def render_dossier(bundle) -> str:
         [
             "Scheme",
             "Capacity",
-            "Signing path",
             "signature_verification",
             "fork",
             "exec_gas",
@@ -1052,7 +1013,6 @@ def render_dossier(bundle) -> str:
         [
             "Scheme",
             "Capacity",
-            "Signing path",
             "signature_verification",
             "distinct_keys",
             "runs",
@@ -1079,7 +1039,6 @@ def render_dossier(bundle) -> str:
         [
             "Scheme",
             "Path",
-            "Signing path",
             "chain_id",
             "fork",
             "tx_hash",
@@ -1157,12 +1116,10 @@ PROVER_MATRIX_FIELDS = (
     ("Runs", "runs"),
     ("Signature verification scope", "signature_verification"),
     ("Host", "hardware"),
-    ("Signing path", "signing_path"),
     ("Source", "source"),
 )
 RECEIPT_MATRIX_FIELDS = (
     ("Fork", "fork"),
-    ("Signing path", "signing_path"),
     ("Source", "source"),
 )
 
@@ -1203,15 +1160,6 @@ CUSTODY_PROFILES = {
         "NIST FIPS 204 final",
         "EIP-8141 contract proof frame for the ML-DSA-65 profile",
         "SHAKE can use the proposed opcode",
-    ),
-    "calendar-shrincs": (
-        40,
-        "2261 fast / 6834 fallback",
-        "Small key QR. Fast path requires durable state and clock",
-        "Hash-based signer without floating point. Restoring old state can reuse a leaf",
-        "Experimental non-NIST prototype",
-        "EIP-8141 contract proof frame",
-        "Keccak profile can use the proposed opcode",
     ),
     "lean-xmss-poseidon2": (
         56,
@@ -1302,12 +1250,12 @@ def _osaka_fits(receipt):
 
 def _measured_maximum(stark, scheme, verifier, counts):
     profile = None
-    for n in reversed(counts):
+    for index, n in enumerate(reversed(counts)):
         receipt = stark.get((scheme, verifier, n))
         if not receipt or receipt["signature_verification"] != "in_proof":
             return None
-        boundary = receipt.get("profile"), receipt.get("signing_path")
-        if profile is not None and (boundary[0] is None or boundary != profile):
+        boundary = receipt.get("profile")
+        if index and (boundary is None or boundary != profile):
             return None
         fits = _osaka_fits(receipt)
         if fits is None:
@@ -1318,11 +1266,10 @@ def _measured_maximum(stark, scheme, verifier, counts):
     return 0
 
 
-def _priced_receipt(receipt, key, eth_usd, l1_gwei, l2_gwei):
+def _priced_receipt(receipt, eth_usd, l1_gwei, l2_gwei):
     if not receipt:
         return {}
     result = dict(receipt)
-    result["signing_path"] = _signing_path(key, receipt)
     gas = receipt.get("tx_gas_eip7623")
     for label, rate in (("l1_usd", l1_gwei), ("l2_usd", l2_gwei)):
         if gas is not None and eth_usd is not None and rate is not None:
@@ -1332,8 +1279,8 @@ def _priced_receipt(receipt, key, eth_usd, l1_gwei, l2_gwei):
     return result
 
 
-def _matrix_stark_row(receipt, direct, key, prices):
-    result = _priced_receipt(receipt, key, *prices)
+def _matrix_stark_row(receipt, direct, prices):
+    result = _priced_receipt(receipt, *prices)
     fits = _osaka_fits(receipt)
     if fits is not None:
         result["fits"] = "YES" if fits else "NO"
@@ -1352,10 +1299,10 @@ def _matrix_stark_row(receipt, direct, key, prices):
     return result
 
 
-def _matrix_prover_row(receipt, key):
+def _matrix_prover_row(receipt):
     if not receipt:
         return {}
-    result = dict(receipt, signing_path=_signing_path(key, receipt))
+    result = dict(receipt)
     rss = receipt["peak_rss_mb"]
     if rss is not None:
         result["rss_mib"] = rss * 1_000_000 / (1024 * 1024)
@@ -1379,7 +1326,7 @@ def _matrix_rows(bundle, prices):
 
     for n in (1, 2):
         values = [
-            _priced_receipt(direct.get((s.key, n)), s.key, *prices) for s in SCHEMES
+            _priced_receipt(direct.get((s.key, n)), *prices) for s in SCHEMES
         ]
         add(
             "Direct on-chain (no STARK)",
@@ -1398,7 +1345,6 @@ def _matrix_rows(bundle, prices):
                 _matrix_stark_row(
                     stark.get((s.key, verifier, n)),
                     direct.get((s.key, 1)),
-                    s.key,
                     prices,
                 )
                 for s in SCHEMES
@@ -1454,7 +1400,7 @@ def _matrix_rows(bundle, prices):
             "Off-chain CPU prover",
             f"N = {n}",
             PROVER_MATRIX_FIELDS,
-            [_matrix_prover_row(prover.get((key, n)), key) for key in SCHEME_KEYS],
+            [_matrix_prover_row(prover.get((key, n))) for key in SCHEME_KEYS],
         )
 
     custody_metrics = (
@@ -1519,7 +1465,7 @@ def _matrix_markdown(rows, digest):
             "- Break-even holds each measured proof fixed. Each threshold is the first number of "
             "separate direct 1-sig transactions that strictly exceeds its gas or calldata. "
             "If the threshold exceeds the proof's N, the proof does not break even at that N. "
-            "Comparison requires the same fork and signing path, in-proof verification and "
+            "Comparison requires the same fork, in-proof verification and "
             f"at least {MIN_COMPARABLE_SOUNDNESS_BITS} supplied soundness bits."
         ),
         (

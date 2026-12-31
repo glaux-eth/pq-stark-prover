@@ -22,7 +22,6 @@ DIRECT_SUITES = (
     "direct-leansphincs",
     "direct-falcon512",
     "direct-mldsa65",
-    "direct-calendar-shrincs",
     "direct-lean-xmss",
 )
 DIRECT_PATHS = {f"quorum/examples/{suite}": suite for suite in DIRECT_SUITES}
@@ -213,17 +212,17 @@ def check_command_hygiene(text: str) -> list[str]:
     ]
 
 
-CALENDAR_WORKFLOW = """\
+XMSS_WORKFLOW = """\
 name: Sample
 on: push
 jobs:
   solidity:
     runs-on: ubuntu-latest
     steps:
-      - working-directory: quorum/examples/direct-calendar-shrincs
-        run: forge test --root . --offline --isolate -vv
-      - working-directory: quorum/examples/direct-calendar-shrincs
-        run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline --isolate -vv
+      - working-directory: quorum/examples/direct-lean-xmss
+        run: FOUNDRY_CONFIG=../../foundry.direct-lean-xmss.toml forge test --root . --offline --isolate -vv
+      - working-directory: quorum/examples/direct-lean-xmss
+        run: FOUNDRY_CONFIG=../../foundry.direct-lean-xmss.toml FOUNDRY_PROFILE=osaka forge test --root . --offline --isolate -vv
 """
 
 
@@ -245,39 +244,39 @@ class WorkflowHygieneTests(unittest.TestCase):
 
     def test_additional_direct_run_in_flow_yaml_requires_isolate(self) -> None:
         extra_step = (
-            "      - {working-directory: quorum/examples/direct-calendar-shrincs, "
-            "run: 'forge test --root . --offline -vv'}\n"
+            "      - {working-directory: quorum/examples/direct-lean-xmss, "
+            "run: 'FOUNDRY_CONFIG=../../foundry.direct-lean-xmss.toml forge test --root . --offline -vv'}\n"
         )
         self.assertIn(
-            "direct-calendar-shrincs (prague): missing --isolate",
-            check_direct_isolate_parity(CALENDAR_WORKFLOW + extra_step),
+            "direct-lean-xmss (prague): missing --isolate",
+            check_direct_isolate_parity(XMSS_WORKFLOW + extra_step),
         )
 
     def test_direct_parity_uses_effective_evm_version(self) -> None:
-        workflow = CALENDAR_WORKFLOW.replace(
-            "foundry.osaka.toml forge test", "foundry.osaka.toml forge test --evm-version=prague",
+        workflow = XMSS_WORKFLOW.replace(
+            "FOUNDRY_PROFILE=osaka forge test", "FOUNDRY_PROFILE=osaka forge test --evm-version=prague",
         )
         self.assertIn(
-            "direct-calendar-shrincs (osaka): missing forge test run",
+            "direct-lean-xmss (osaka): missing forge test run",
             check_direct_isolate_parity(workflow),
         )
 
     def test_nonexecuting_shell_text_cannot_supply_a_direct_run(self) -> None:
-        command = "forge test --root . --offline --isolate -vv"
+        command = "FOUNDRY_CONFIG=../../foundry.direct-lean-xmss.toml forge test --root . --offline --isolate -vv"
         for script in (
             f"|\n          cat <<'END'\n          {command}\n          END",
             f"|\n          # {command}",
         ):
             with self.subTest(script=script):
-                workflow = CALENDAR_WORKFLOW.replace(f"run: {command}", f"run: {script}", 1)
+                workflow = XMSS_WORKFLOW.replace(f"run: {command}", f"run: {script}", 1)
                 self.assertIn(
-                    "direct-calendar-shrincs (prague): missing forge test run",
+                    "direct-lean-xmss (prague): missing forge test run",
                     check_direct_isolate_parity(workflow),
                 )
 
     def test_isolate_after_end_of_options_does_not_count(self) -> None:
-        workflow = CALENDAR_WORKFLOW.replace("--isolate", "-- --isolate", 1)
-        self.assertIn("direct-calendar-shrincs (prague): missing --isolate", check_direct_isolate_parity(workflow))
+        workflow = XMSS_WORKFLOW.replace("--isolate", "-- --isolate", 1)
+        self.assertIn("direct-lean-xmss (prague): missing --isolate", check_direct_isolate_parity(workflow))
 
     def test_workflow_command_hygiene_catches_violations(self) -> None:
         values = (
@@ -289,7 +288,7 @@ class WorkflowHygieneTests(unittest.TestCase):
         )
         for value, label in values:
             with self.subTest(label=label):
-                workflow = CALENDAR_WORKFLOW + f"      - {{run: 'echo {value}'}}\n"
+                workflow = XMSS_WORKFLOW + f"      - {{run: 'echo {value}'}}\n"
                 self.assertEqual(check_command_hygiene(workflow), [f"solidity step 3: {label}"])
 
 

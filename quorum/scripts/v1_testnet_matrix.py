@@ -122,18 +122,6 @@ SCHEMES = {
         "NIST FIPS 204 (final)",
         "EIP-8141 is scheme-agnostic; its SHAKE hashing could use EIP-8563; not a leanVM target",
     ),
-    "calendar-shrincs": Scheme(
-        "EXPERIMENTAL / PROTOTYPE / NON-NIST / STATEFUL+STATELESS FALLBACK",
-        "STATEFUL fast path with stateless fallback",
-        40,
-        (2_261, 6_834),
-        "40 B key; needs durable write-before-sign storage, one owner per replica "
-        "and a monotonic clock",
-        "No floating point; reusing a one-time leaf after a restore or clone breaks security",
-        "EXPERIMENTAL / PROTOTYPE / NON-NIST",
-        "EIP-8141 is scheme-agnostic; EIP-8563 applies to its Keccak hashing; "
-        "not a leanVM target",
-    ),
     "lean-xmss-poseidon2": Scheme(
         "EF leanSig / EIP-8310, STATEFUL, Poseidon2",
         "STATEFUL (one-time XMSS keys)",
@@ -365,7 +353,7 @@ VERIFY_SELECTOR = selector("verify(bytes,bytes32,bytes)")
 ERC1271_SELECTOR = selector("isValidSignature(bytes32,bytes)")
 # DirectFalcon512Verifier.
 VERIFY_BYTES_SELECTOR = selector("verify(bytes,bytes,bytes)")
-# CalendarShrincsL2Verifier, MlDsa65L2Verifier and LeanSphincsL2Verifier.
+# MlDsa65L2Verifier and LeanSphincsL2Verifier.
 L2_PROOF_SELECTOR = selector("verifyProof(bytes32,bytes32,uint256,bytes)")
 # LeanXmssL2Verifier.
 L2_QUORUM_PROOF_SELECTOR = selector("verifyQuorumProof(bytes32,bytes32,uint256,bytes)")
@@ -740,17 +728,15 @@ POLICY_OFFSETS = {
 }
 # Policy encoding of each scheme's C16 L2 verifier. Its ERC-8569 adapter forwards
 # the word unchanged, so verifyQuorum sees the same encoding.
-#   count         the whole word is the signer count      CalendarShrincsL2Verifier
 #   count192      the low 192 bits are the signer count   LeanSphincsL2Verifier
 #   v1-c16        version-1 word, capacity 16             MlDsa65L2Verifier
 #   v1-c16-count  version-1 word, capacity 16, count mode LeanXmssL2Verifier
 L2_POLICY_FORMATS = {
-    (L2_PROOF_SELECTOR, "calendar-shrincs"): "count",
     (L2_PROOF_SELECTOR, "leansphincs-160"): "count192",
     (L2_PROOF_SELECTOR, "ml-dsa-65"): "v1-c16",
     (L2_QUORUM_PROOF_SELECTOR, "lean-xmss-poseidon2"): "v1-c16-count",
 }
-ADAPTER_COUNT_FORMATS = {"calendar-shrincs": "count", "leansphincs-160": "count192"}
+ADAPTER_COUNT_FORMATS = {"leansphincs-160": "count192"}
 L2_MAX_SIGNERS = 16
 
 
@@ -809,8 +795,8 @@ def check_policy(
         if function == QUORUM_SELECTOR and compact and parse_v1_policy(policy) is None:
             layout = compact
 
-    if layout in ("count", "count192"):
-        count = policy if layout == "count" else policy & ((1 << 192) - 1)
+    if layout == "count192":
+        count = policy & ((1 << 192) - 1)
         if not 1 <= count <= L2_MAX_SIGNERS:
             raise unknown
         if count != signers:
@@ -1293,8 +1279,7 @@ def render(manifest: object, prover: object = None) -> str:
         "",
         (
             "> **UNAUDITED research evidence.** Do not use any contract, prover or signer measured "
-            "here to protect real funds. `calendar-shrincs` is EXPERIMENTAL / PROTOTYPE / NON-NIST / "
-            "STATEFUL+STATELESS FALLBACK. This report orders no scheme and recommends none."
+            "here to protect real funds. This report orders no scheme and recommends none."
         ),
         "",
         (

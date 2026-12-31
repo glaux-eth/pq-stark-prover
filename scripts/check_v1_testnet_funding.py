@@ -40,9 +40,8 @@ RUNTIME_BYTES = dict(zip(deploy.SCHEMES, (
     (5_692, 3_421, 17_564, 13_756, 1_204),
     (9_419, 3_546, 15_466, 16_026, 2_187),
     (12_860, 3_598, 17_878, 15_652, 1_204),
-    (4_168, 3_955, 17_805, 14_314, 1_254),
     (5_358, 3_470, 14_271, 18_476, 1_690),
-)))
+), strict=True))
 
 
 def verification_tx_gas(execution, calldata_bytes):
@@ -50,22 +49,20 @@ def verification_tx_gas(execution, calldata_bytes):
     return INTRINSIC_GAS + max(execution + 16 * calldata_bytes, 40 * calldata_bytes)
 
 
-# One ERC-8569 transaction per documented direct k=1 and k=2 fixture, including
-# both Calendar modes. Calendar and XMSS use the documented rounded execution figures.
+# One ERC-8569 transaction per documented direct k=1 and k=2 fixture.
+# leanXMSS uses the documented rounded execution figures.
 DIRECT_TX_GAS = dict(zip(deploy.SCHEMES, (
     (1_014_645, 1_928_602),
     (310_440, 592_040),
     (884_988, 1_789_082),
     (6_183_972, 12_280_566),
-    (verification_tx_gas(114_000, 2_756), verification_tx_gas(218_000, 5_284),
-     verification_tx_gas(223_000, 7_332), verification_tx_gas(437_000, 14_436)),
     (verification_tx_gas(7_470_000, 3_012), verification_tx_gas(14_970_000, 5_828)),
-)))
+), strict=True))
 # One C16 ERC-8569 fixture per scheme, plus one shared Compact Merge Tree C16
 # verification. SLH's C16 total is from quorum/examples/single-l2-erc8569/README.md.
 L2_TX_GAS = dict(zip(deploy.SCHEMES, (
-    8_449_227, 10_042_734, 8_460_000, 10_145_548, 10_088_374, 14_081_224,
-)))
+    8_449_227, 10_042_734, 8_460_000, 10_145_548, 14_081_224,
+), strict=True))
 MERGE_TX_GAS = 12_010_089
 
 
@@ -216,12 +213,12 @@ def artifact_deployment_gas(contract):
         if not creation:
             raise ValueError
         args = [{"type": "address"} for _ in contract.dependencies]
-        if contract.domain_hash:
-            args.append({"type": "bytes32"})
         initcode_bytes = len(creation) + 32 * len(args)
         if contract.verification_key_file:
-            key = read_regular(deploy.ROOT / contract.verification_key_file, 192, "verification key")
-            deploy.check_verification_key(contract.verification_key_file, key)
+            key = read_regular(
+                deploy.ROOT / contract.verification_key_file, deploy.MERGE_KEY_BYTES, "verification key"
+            )
+            deploy.check_verification_key(key)
             args.append({"type": "bytes", "value": "0x" + key.hex()})
             initcode_bytes += 64 + ((len(key) + 31) // 32) * 32
         if initcode_bytes > MAX_INITCODE_BYTES:
