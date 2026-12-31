@@ -221,6 +221,46 @@ fn multiproof_roundtrip() {
 }
 
 #[test]
+fn parallel_query_openings_match_sequential() {
+    fn run<H: StarkHasher>() {
+        let (n, b) = (64usize, 8usize);
+        let cols: Columns<Fp> = (1..=5u32)
+            .map(|c| (0..n as u32).map(|i| -Fp::from(i * i + c)).collect())
+            .collect();
+        let tree = fft::commit::<H, _>(&cols, n, b, W);
+        // More queries than threads, unsorted and with repeats.
+        let ids: Vec<usize> = (0..41)
+            .map(|i| (i * 211 + 7) % (n * b))
+            .chain([7, 0, n * b - 1, 7])
+            .collect();
+        let open = |&i: &usize| {
+            let o = fft::open(&tree, &cols, i, b, W);
+            (o.row, o.path.siblings)
+        };
+        let expected: Vec<_> = ids.iter().map(open).collect();
+        for count in [0, 1, 3, 4, ids.len()] {
+            assert_eq!(fft::map(&ids[..count], open), expected[..count]);
+        }
+        #[cfg(feature = "std")]
+        for workers in [1, 2, 3, 7, 16, 64] {
+            let mut out = vec![None; ids.len()];
+            fft::chunks_on(&mut out, workers, |start, part| {
+                for (v, i) in part.iter_mut().zip(&ids[start..]) {
+                    *v = Some(open(i));
+                }
+            });
+            assert!(out.iter().flatten().eq(&expected), "workers={workers}");
+        }
+        for (i, (row, siblings)) in ids.iter().zip(expected) {
+            let path = GenericMerkleProof::<H> { siblings };
+            assert!(path.verify(tree.root(), n * b, position(*i, n, b), &row));
+        }
+    }
+    run::<K384>();
+    run::<Poseidon2W12>();
+}
+
+#[test]
 fn quartic_two_phase_and_fourth_limb_mutations() {
     fn run<H: StarkHasher>()
     where

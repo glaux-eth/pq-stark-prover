@@ -65,8 +65,9 @@ pub fn coset<F: Scalar>(cols: &[Vec<F>], fft: &Fft, shift: Fp, out: &mut Columns
 pub fn position(i: usize, n: usize, b: usize) -> usize {
     (i % b) * n + i / b
 }
-// A physical chunk is exactly one coset. Keep the FFT plan and column
-// buffers for this pass only, including when opening a cached fixed tree.
+// A physical chunk is exactly one coset, and a retained group is an aligned
+// part of one. Keep the FFT plan and column buffers for this pass only,
+// including when opening a cached fixed tree.
 struct Cosets<'a, F> {
     cols: &'a [Vec<F>],
     n: usize,
@@ -96,15 +97,22 @@ impl<'a, F: Scalar> Cosets<'a, F> {
         }
     }
 
-    fn fill<H: LeafHasher>(&mut self, start: usize, hashes: &mut Vec<H::Digest>) -> Result<()> {
-        let shift = self.offset * self.step.pow((start / self.n) as u64);
+    /// Evaluate every column on one coset.
+    fn evaluate(&mut self, id: usize) {
+        let shift = self.offset * self.step.pow(id as u64);
         coset(self.cols, &self.fft, shift, &mut self.values);
-        hashes.resize(self.n, H::hash_leaf(&[]));
-        chunks(hashes, |base, part| {
+    }
+
+    /// Hash `count` consecutive leaves of the evaluated coset, from physical
+    /// index `start`, into an empty buffer.
+    fn hash<H: LeafHasher>(&self, start: usize, count: usize, hashes: &mut Vec<H::Digest>) {
+        let first = start % self.n;
+        hashes.resize(count, H::hash_leaf(&[]));
+        let run = |base: usize, part: &mut [H::Digest]| {
             let mut row = Vec::with_capacity(self.cols.len() * size_of::<F>() / size_of::<Fp>());
             for (i, h) in part.iter_mut().enumerate() {
                 row.clear();
-                append_row(&self.values, base + i, &mut row);
+                append_row(&self.values, first + base + i, &mut row);
                 *h = self.key.map_or_else(
                     || H::hash_leaf(&row),
                     |k| {
@@ -113,8 +121,27 @@ impl<'a, F: Scalar> Cosets<'a, F> {
                     },
                 );
             }
-        });
-        Ok(())
+        };
+        // One retained group is too little work to pay for thread spawns.
+        if count > 1 << GROUP_BITS {
+            chunks(hashes, run);
+        } else {
+            run(0, hashes);
+        }
+    }
+}
+
+const GROUP_BITS: u32 = 4;
+/// Leaves per retained group, as a power of two. Retaining the levels above
+/// 16-leaf groups costs one eighth of the full tree. At low blowup the draws
+/// touch about half of the cosets, so this avoids most of the hashing in the
+/// second pass. The L2 profiles touch only a few cosets out of 512 or more,
+/// and keep just the coset roots to preserve their memory bound.
+fn group_bits(n: usize, b: usize) -> u32 {
+    if b <= 64 && n * b <= 1 << 24 {
+        GROUP_BITS.min(n.ilog2())
+    } else {
+        n.ilog2()
     }
 }
 
@@ -125,9 +152,22 @@ pub fn commit<H: LeafHasher, F: Scalar>(
     offset: Fp,
     key: Option<&LeafKey>,
 ) -> Result<StreamingMerkleTree<H>> {
+    commit_grouped(cols, n, b, offset, key, group_bits(n, b))
+}
+
+fn commit_grouped<H: LeafHasher, F: Scalar>(
+    cols: &[Vec<F>],
+    n: usize,
+    b: usize,
+    offset: Fp,
+    key: Option<&LeafKey>,
+    group_bits: u32,
+) -> Result<StreamingMerkleTree<H>> {
     let mut pass = Cosets::new(cols, n, b, offset, key);
-    StreamingMerkleTree::<H>::commit_from_chunks(n * b, n.ilog2(), |start, hashes| {
-        pass.fill::<H>(start, hashes)
+    StreamingMerkleTree::<H>::commit_grouped(n * b, n.ilog2(), group_bits, |start, hashes| {
+        pass.evaluate(start / n);
+        pass.hash::<H>(start, n, hashes);
+        Ok(())
     })
 }
 
@@ -143,10 +183,18 @@ pub fn open_many<H: LeafHasher, F: Scalar>(
     let mut pass = Cosets::new(cols, n, b, offset, key);
     let indices: Vec<_> = ids.iter().map(|&i| position(i, n, b)).collect();
     let mut rows = vec![Vec::new(); ids.len()];
+    let mut evaluated = None;
     let paths = tree.open_chunks(&indices, |start, hashes, slots| {
-        pass.fill::<H>(start, hashes)?;
+        // Groups arrive in ascending order, so each touched coset is
+        // evaluated once even when several of its groups are opened.
+        let id = start / n;
+        if evaluated != Some(id) {
+            pass.evaluate(id);
+            evaluated = Some(id);
+        }
+        pass.hash::<H>(start, tree.group_len(), hashes);
         for &slot in slots {
-            append_row(&pass.values, indices[slot] - start, &mut rows[slot]);
+            append_row(&pass.values, indices[slot] % n, &mut rows[slot]);
         }
         Ok(())
     })?;
@@ -249,6 +297,76 @@ mod tests {
         profile::<Poseidon2W12, Fp3>(Layer::L0);
         profile::<Poseidon2W12, Fp3>(Layer::L1a);
         profile::<Poseidon2K384, Fp4>(Layer::L1b(Capacity::C16));
+    }
+
+    // The reference tree retains coset roots only and replays whole cosets.
+    #[test]
+    fn retained_groups_match_whole_coset_replay() {
+        fn check<H: LeafHasher, E: ExtField>(layer: Layer) {
+            let (n, b) = (64usize, 8);
+            let mut rng = ProofRng::from_seed(layer, 3, [0x71; 32]);
+            let salted = rng.leaves_ext::<E>(Oracle::Main).unwrap();
+            let cols: Columns<Fp> = (0..salted.domain().width())
+                .map(|c| {
+                    (0..n + 3)
+                        .map(|i| Fp::from((c * 67 + i + 1) as u32))
+                        .collect()
+                })
+                .collect();
+            // Repeats, neighbours, several groups of one coset, and both ends.
+            let ids = [n * b - 1, 0, 3, 3 + b, 3, b, 3 + 40 * b, 0, n * b - 1];
+            for key in [Some(&salted), None] {
+                let plain = commit_grouped::<H, _>(&cols, n, b, W, key, n.ilog2()).unwrap();
+                let expected = open_many(&plain, &cols, &ids, b, W, key).unwrap();
+                for bits in [0, 1, GROUP_BITS, 5] {
+                    let tree = commit_grouped::<H, _>(&cols, n, b, W, key, bits).unwrap();
+                    assert_eq!(tree.root(), plain.root());
+                    assert_eq!(
+                        tree.retained_bytes(),
+                        (2 * ((n * b) >> bits) - 1) * size_of::<H::Digest>()
+                    );
+                    let openings = open_many(&tree, &cols, &ids, b, W, key).unwrap();
+                    assert_eq!(openings.len(), expected.len());
+                    for (got, want) in openings.iter().zip(&expected) {
+                        assert_eq!(got.salt, want.salt);
+                        assert_eq!(got.row, want.row);
+                        assert_eq!(got.path.siblings, want.path.siblings);
+                    }
+                }
+            }
+        }
+        check::<K384, Fp4>(Layer::L2);
+        check::<K320, Fp4>(Layer::SingleStatementL2);
+        check::<Poseidon2W12, Fp3>(Layer::L0);
+        check::<Poseidon2W12, Fp4>(Layer::L1a);
+        check::<Poseidon2K384, Fp4>(Layer::L1b(Capacity::C16));
+    }
+
+    #[test]
+    fn only_low_blowup_profiles_retain_groups() {
+        fn retains<E: ExtField>(layer: Layer) -> bool {
+            let n = layer.degree_ext::<E>().n();
+            group_bits(n, layer.blowup_ext::<E>()) == GROUP_BITS
+        }
+        for layer in [
+            Layer::L0,
+            Layer::L1a,
+            Layer::L1b(Capacity::C16),
+            Layer::L1b(Capacity::C64),
+        ] {
+            assert!(retains::<Fp3>(layer) && retains::<Fp4>(layer), "{layer:?}");
+        }
+        // The documented memory bound of the outer profiles stays intact.
+        assert!(!retains::<Fp3>(Layer::L2));
+        for layer in [
+            Layer::L2,
+            Layer::Fp4Compact128,
+            Layer::Fp4Compact128V2,
+            Layer::SingleStatementL2,
+            Layer::L1b(Capacity::C128),
+        ] {
+            assert!(!retains::<Fp4>(layer), "{layer:?}");
+        }
     }
 
     #[test]
