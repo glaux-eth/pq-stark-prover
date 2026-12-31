@@ -26,6 +26,12 @@ FILES = {
 }
 LABELS = {"upstream", "derived", "local"}
 HEADER = ["id", "origin", "operation", "arguments", "expected"]
+CORPUS_SHA256 = {
+    "master": "c36ec6ede3b38adb8ad42bd41451a5d4d3b457beafbd097f85c6d515b81b305f",
+    "proof-frames": "ed17dac516478dc7077674e2ec68688bfeed4723497e7cc06779d81064e7f0e4",
+    "committed-vk": "4577b36c98920ca6926d5b45c13cd46320edd025964e7d4258eeb4707955239c",
+    "aggregation": "4dc4d6c8513fd2c5204b676eeb944c830ca1abeadc1075fb58460bdb173c4e6b",
+}
 
 
 class Rejected(ValueError):
@@ -35,6 +41,18 @@ class Rejected(ValueError):
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def uint(text, bits, label):
+    value = int(text)
+    require(0 <= value < (1 << bits), f"{label} outside unsigned {bits}-bit range")
+    return value
+
+
+def fixed_bytes(text, width, label):
+    value = unpack(text)
+    require(len(value) == width, f"{label} must be exactly {width} bytes")
+    return value
 
 
 def reject(condition, error):
@@ -110,17 +128,23 @@ def canonical(items):
 
 def master_frame(args):
     mode, flags, target, value, execution, state, preceding, raw = args
-    reject(int(mode) != 5, "Mode")
-    reject(int(flags) != 0, "Flags")
+    mode = uint(mode, 8, "mode")
+    flags = uint(flags, 8, "flags")
+    value = uint(value, 256, "value")
+    execution = uint(execution, 64, "execution gas")
+    state = uint(state, 64, "state gas")
+    preceding = uint(preceding, 8, "preceding flags")
+    reject(mode != 5, "Mode")
+    reject(flags != 0, "Flags")
     reject(target != "-", "Target")
-    reject(int(value) != 0, "Value")
-    reject(int(preceding) & 4, "AtomicBatch")
+    reject(value != 0, "Value")
+    reject(preceding & 4, "AtomicBatch")
     raw = unpack(raw)
     reject(len(raw) % 96 != 0, "Length")
     count = len(raw) // 96
     reject(not 1 <= count <= 256, "Count")
     dependencies(raw, 96)
-    reject(int(state) != 0 or int(execution) != 3000 * count, "Gas")
+    reject(state != 0 or execution != 3000 * count, "Gas")
     return str(count)
 
 
@@ -152,6 +176,7 @@ def resolve(message, sig_hash):
 
 
 def proof_frame(context, mode, flags, target, execution, state, value, data):
+    require(context in ("standalone", "block", "mempool"), "invalid context")
     if mode != 3:
         reject(flags & 0x40, "Flags")
         return None
@@ -171,15 +196,18 @@ def proof_frame(context, mode, flags, target, execution, state, value, data):
 
 def proof_frame_case(args):
     context, mode, flags, target, execution, state, value, data, sig_hash = args
-    proof = proof_frame(context, int(mode), int(flags), target, int(execution),
-                        int(state), int(value), unpack(data))
+    target = fixed_bytes(target, 20, "target").hex()
+    sig_hash = fixed_bytes(sig_hash, 40, "signature hash")
+    proof = proof_frame(context, uint(mode, 8, "mode"), uint(flags, 8, "flags"), target,
+                        uint(execution, 64, "execution gas"), uint(state, 64, "state gas"),
+                        uint(value, 256, "value"), unpack(data))
     if proof is None:
         return "skip"
     key, msg, claim, _, length, aggregatable = proof
     rate = 48 if target in (LEAN_TARGET, SECP_TARGET) else 64
     floor = 64 * (70 + len(claim)) + rate * length
     tokens = sum(4 if byte else 1 for byte in claim) + 4 * length
-    dep = (bytes(31) + b"\x10" + key + resolve(msg, unpack(sig_hash))).hex() if aggregatable else "-"
+    dep = (bytes(31) + b"\x10" + key + resolve(msg, sig_hash)).hex() if aggregatable else "-"
     return f"{dep}:{floor}:{tokens}:{length}"
 
 
@@ -225,16 +253,27 @@ def container(*fields):
 
 def ssz(args):
     context, chain_id, nonce, sender, fee, priority, blobs, frames = args
+    require(context in ("standalone", "block", "mempool"), "invalid context")
+    chain_id = uint(chain_id, 256, "chain id")
+    nonce = uint(nonce, 64, "nonce")
+    sender = fixed_bytes(sender, 20, "sender")
+    fee = uint(fee, 128, "max fee")
+    priority = uint(priority, 128, "priority fee")
     frames = [] if frames == "-" else frames.split(";")
-    reject(not 1 <= len(frames) <= 64 or int(nonce) == UINT64_MAX, "Transaction")
+    reject(not 1 <= len(frames) <= 64 or nonce == UINT64_MAX, "Transaction")
     frame_roots, proof_roots, stripped = [], [], []
     past_proofs = False
     for raw in frames:
         mode, flags, target, execution, state, value, data = raw.split(":")
-        mode, flags, execution, state, value = map(int, (mode, flags, execution, state, value))
+        mode = uint(mode, 8, "mode")
+        flags = uint(flags, 8, "flags")
+        target = fixed_bytes(target, 20, "target")
+        execution = uint(execution, 64, "execution gas")
+        state = uint(state, 64, "state gas")
+        value = uint(value, 256, "value")
         reject(mode > 3 or (past_proofs and mode == 3), "Mode")
         data = unpack(data)
-        proof = proof_frame(context, mode, flags, target, execution, state, value, data)
+        proof = proof_frame(context, mode, flags, target.hex(), execution, state, value, data)
         if proof is None:
             past_proofs = True
         else:
@@ -244,14 +283,15 @@ def ssz(args):
             if flags:
                 stripped.append((key, msg))
             flags = 0
-        fields = container(scalar(mode), scalar(flags), chunk(unpack(target)),
+        fields = container(scalar(mode), scalar(flags), chunk(target),
                            container(scalar(execution), scalar(state)), scalar(value), byte_list(data))
         frame_roots.append(parent(fields, scalar(1)))
-    blobs = [] if blobs == "-" else [chunk(unpack(blob)) for blob in blobs.split("/")]
+    blobs = [] if blobs == "-" else [chunk(fixed_bytes(blob, 32, "blob versioned hash"))
+                                      for blob in blobs.split("/")]
     payload = parent(container(
-        scalar(int(chain_id)), parent(bytes(40), scalar(0)), scalar(int(nonce)), chunk(unpack(sender)),
+        scalar(chain_id), parent(bytes(40), scalar(0)), scalar(nonce), chunk(sender),
         parent(progressive(frame_roots), scalar(len(frame_roots))),
-        container(scalar(int(fee)), scalar(int(priority))),
+        container(scalar(fee), scalar(priority)),
         parent(progressive(blobs), scalar(len(blobs))),
     ), scalar(1))
     signature = hashlib.shake_256(b"\x81" + payload + bytes.fromhex("06000008") + bytes(36)).digest(40)
@@ -295,19 +335,21 @@ def evaluate(operation, fields):
         if operation == "master-wrapper":
             return master_wrapper(args)
         if operation == "master-resolve":
-            sig_hash, raw = map(unpack, args)
+            sig_hash = fixed_bytes(args[0], 32, "signature hash")
+            raw = unpack(args[1])
             items = dependencies(raw, 96)
             return b"".join(canonical([
                 item[:32] + sig_hash + item[64:] if not any(item[32:64]) else item for item in items
             ])).hex() or "-"
         if operation == "master-gas":
-            gas = int(fields) * 30000
+            gas = uint(fields, 64, "declaration count") * 30000
             reject(gas > UINT64_MAX, "Overflow")
             return str(gas)
         if operation == "proof-frame":
             return proof_frame_case(args)
         if operation == "claim":
-            raw, signature = map(unpack, args)
+            raw = unpack(args[0])
+            signature = fixed_bytes(args[1], 40, "signature hash")
             key, msg, _, _ = split_claim(raw)
             return (key + resolve(msg, signature)).hex()
         if operation in ("deps-hash", "canonical-hash"):
@@ -315,7 +357,7 @@ def evaluate(operation, fields):
             reject(operation == "deps-hash" and items != canonical(items), "NonCanonical")
             return keccak256(b"".join(canonical(items))).hex()
         if operation == "proof-limit":
-            reject(int(fields) > MAX_PROOF, "ProofTooLarge")
+            reject(uint(fields, 64, "proof length") > MAX_PROOF, "ProofTooLarge")
             return "ok"
         if operation == "block-check":
             return block_check(args)
@@ -332,10 +374,13 @@ def evaluate(operation, fields):
         if operation == "statement":
             return statement(args)
         if operation == "bounds":
-            bounds = tuple(map(int, args[0].split(":")))
+            bounds = tuple(uint(value, 64, "circuit bound") for value in args[0].split(":"))
+            require(len(bounds) == 3, "invalid circuit bounds")
             samples = [] if args[1] == "-" else [
-                tuple(map(int, sample.split(":"))) for sample in args[1].split("/")
+                tuple(uint(value, 64, "circuit sample") for value in sample.split(":"))
+                for sample in args[1].split("/")
             ]
+            require(all(len(sample) == 3 for sample in samples), "invalid circuit sample")
             return str(bool(samples) and all(
                 all(cost <= limit for cost, limit in zip(sample, bounds, strict=True))
                 for sample in samples
@@ -445,7 +490,10 @@ def check(root=ROOT):
     seen = set()
     for profile, operations in FILES.items():
         counts = Counter()
-        with (vectors / profile / "cases.tsv").open(encoding="utf-8", newline="") as handle:
+        corpus_path = vectors / profile / "cases.tsv"
+        require(hashlib.sha256(corpus_path.read_bytes()).hexdigest() == CORPUS_SHA256[profile],
+                f"{profile}: cases.tsv SHA-256 mismatch")
+        with corpus_path.open(encoding="utf-8", newline="") as handle:
             rows = csv.reader(handle, delimiter="\t", quoting=csv.QUOTE_NONE)
             require(next(rows) == HEADER, f"{profile}: incorrect vector header")
             for case, origin, operation, args, expected in rows:

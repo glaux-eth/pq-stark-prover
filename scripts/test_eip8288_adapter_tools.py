@@ -81,7 +81,16 @@ class VectorTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 vectors.unpack(value)
 
-    def test_derived_result_is_recomputed(self):
+    def test_ssz_rejects_short_fixed_width_fields(self):
+        cases = (
+            "block,1,7,-,1,0,-,0:0:1111111111111111111111111111111111111111:1:0:0:-",
+            "block,1,7,1111111111111111111111111111111111111111,1,0,-,0:0:-:1:0:0:-",
+        )
+        for args in cases:
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "exactly"):
+                vectors.evaluate("ssz", args)
+
+    def test_tampered_derived_corpus_is_rejected(self):
         with tempfile.TemporaryDirectory(dir=vectors.VECTORS) as temp:
             root = Path(temp)
             path = root / "vectors" / "eip8288"
@@ -92,7 +101,7 @@ class VectorTests(unittest.TestCase):
             rows[1][-1] = "incorrect"
             with corpus.open("w", encoding="utf-8", newline="") as stream:
                 csv.writer(stream, delimiter="\t", lineterminator="\n").writerows(rows)
-            with self.assertRaisesRegex(ValueError, r"master-count-1: expected incorrect, computed 1"):
+            with self.assertRaisesRegex(ValueError, r"master: cases.tsv SHA-256 mismatch"):
                 vectors.check(root)
 
 

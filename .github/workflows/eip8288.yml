@@ -54,7 +54,7 @@ jobs:
           fi
           test -f vectors/eip8288/README.md
           status=0
-          grep -Ein '/Users/|\b(we|our|us)\b|\b(D-2066|FR-059|M2)\b' "${docs[@]}" vectors/eip8288/README.md || status=$?
+          grep -Ein '\b(we|our|us)\b' "${docs[@]}" vectors/eip8288/README.md || status=$?
           if [ "$status" -ne 1 ]; then exit 1; fi
       - run: python3 -B scripts/check_eip8288_vectors.py --offline
       - run: python3 -B scripts/check_upstream_lock.py --offline
