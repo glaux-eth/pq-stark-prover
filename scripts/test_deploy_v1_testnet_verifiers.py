@@ -69,10 +69,9 @@ class PlanTests(unittest.TestCase):
         workspace = tempfile.TemporaryDirectory(dir=deploy.ROOT)
         self.addCleanup(workspace.cleanup)
         self.root = Path(workspace.name)
-        for name in (deploy.MERGE_KEY, deploy.CALENDAR_KEY):
-            key = self.root / name
-            key.parent.mkdir(parents=True, exist_ok=True)
-            key.write_bytes((deploy.ROOT / name).read_bytes())
+        key = self.root / deploy.MERGE_KEY
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_bytes((deploy.ROOT / deploy.MERGE_KEY).read_bytes())
 
     def artifact(self, role, creation=b"\0\x01", runtime=b"abc"):
         contract = next(contract for contract in deploy.canonical_dag(deploy.SCHEMES) if contract.role == role)
@@ -90,9 +89,9 @@ class PlanTests(unittest.TestCase):
     def test_all_schemes_and_roles(self):
         plan = deploy.make_plan(SEPOLIA, root=self.root)
         expected = ("slh-dsa-sha2-128s", "leansphincs-160", "falcon-512", "ml-dsa-65",
-                    "calendar-shrincs", "lean-xmss-poseidon2")
+                    "lean-xmss-poseidon2")
         self.assertEqual(plan["schemes"], list(expected))
-        self.assertEqual(len(plan["contracts"]), 32)
+        self.assertEqual(len(plan["contracts"]), 27)
         for scheme in expected:
             roles = {item["role"].split(".")[1] for item in plan["contracts"]
                      if item["role"].startswith(scheme + ".")}
@@ -196,12 +195,6 @@ class PlanTests(unittest.TestCase):
             "ml-dsa-65.stark-l2-air-eval": f"{examples}/mldsa65-stark-l2/MlDsa65L2AirEval.sol",
             "ml-dsa-65.stark-l2-verifier": f"{examples}/mldsa65-stark-l2/MlDsa65L2Verifier.sol",
             "ml-dsa-65.stark-l2-erc8569-adapter": f"{examples}/mldsa65-stark-l2/MlDsa65StarkErc8569Adapter.sol",
-            "calendar-shrincs.direct-verifier": f"{examples}/DirectCalendarShrincsVerifier.sol",
-            "calendar-shrincs.direct-erc8569-adapter": f"{examples}/DirectCalendarShrincsQuorumErc8569Verifier.sol",
-            "calendar-shrincs.stark-l2-air-eval": f"{examples}/calendar-shrincs-stark-l2/CalendarShrincsL2AirEval.sol",
-            "calendar-shrincs.stark-l2-verifier": f"{examples}/calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol",
-            "calendar-shrincs.stark-l2-erc8569-adapter":
-                f"{examples}/calendar-shrincs-stark-l2/CalendarShrincsStarkErc8569Adapter.sol",
             "lean-xmss-poseidon2.direct-verifier": f"{examples}/direct-lean-xmss/DirectLeanXmssVerifier.sol",
             "lean-xmss-poseidon2.direct-erc8569-adapter":
                 f"{examples}/direct-lean-xmss/DirectLeanXmssQuorumErc8569Verifier.sol",
@@ -210,7 +203,7 @@ class PlanTests(unittest.TestCase):
             "lean-xmss-poseidon2.stark-l2-erc8569-adapter":
                 f"{examples}/lean-xmss-stark-l2/LeanXmssStarkErc8569Adapter.sol",
         }
-        self.assertEqual(len(expected_active), 23)
+        self.assertEqual(len(expected_active), 18)
         plan = deploy.make_plan(SEPOLIA, root=deploy.ROOT)
         by_role = {entry["role"]: entry for entry in plan["contracts"]}
         for contract_role, source in expected_active.items():
@@ -222,9 +215,8 @@ class PlanTests(unittest.TestCase):
                 self.assertIn(entry["status"], {"artifact_missing", "compiled"})
                 self.assertTrue(entry["artifact"].endswith(f"/{name}.sol/{name}.json"))
                 self.assertIsNotNone(entry["forge_create"])
-                if contract_role != "calendar-shrincs.stark-l2-verifier":
-                    self.assertEqual(entry["constructor_args"],
-                                     [{"type": "address", "ref": ref} for ref in entry["depends_on"]])
+                self.assertEqual(entry["constructor_args"],
+                                 [{"type": "address", "ref": ref} for ref in entry["depends_on"]])
         self.assertEqual(
             [entry["role"] for entry in plan["contracts"] if entry["status"] == "implementation_unavailable"],
             [],
@@ -247,7 +239,7 @@ class PlanTests(unittest.TestCase):
                 contract_role = contract_role.strip().strip("`")
                 self.assertNotIn(contract_role, documented)
                 documented[contract_role] = (name.strip().strip("`"), source.strip().strip("`"))
-        self.assertEqual(len(documented), 32)
+        self.assertEqual(len(documented), 27)
         for entry in plan["contracts"]:
             with self.subTest(role=entry["role"]):
                 name, source = documented[entry["role"]]
@@ -293,59 +285,32 @@ class PlanTests(unittest.TestCase):
         argv = merge["forge_create"]["argv"]
         self.assertEqual(argv[-2:], [f"@address:{deploy.MERGE_AIR}", "0x" + key.hex()])
 
-    def test_calendar_l2_verifier_takes_evaluator_domain_and_key(self):
-        role = "calendar-shrincs.stark-l2-verifier"
-        self.artifact(role)
-        plan = deploy.make_plan(SEPOLIA, "calendar-shrincs", root=self.root)
-        entry = next(entry for entry in plan["contracts"] if entry["role"] == role)
-        key = (self.root / deploy.CALENDAR_KEY).read_bytes()
-        self.assertEqual(len(key), 192)
-        self.assertEqual(entry["constructor_args"], [
-            {"type": "address", "ref": "calendar-shrincs.stark-l2-air-eval"},
-            {"type": "bytes32", "value": deploy.CALENDAR_DOMAIN},
-            {"type": "bytes", "file": deploy.CALENDAR_KEY, "value": "0x" + key.hex()},
-        ])
-        self.assertEqual(entry["forge_create"]["argv"][-4:], [
-            "--constructor-args", "@address:calendar-shrincs.stark-l2-air-eval", deploy.CALENDAR_DOMAIN,
-            "0x" + key.hex(),
-        ])
-        budget = deploy.estimate_budget(plan, "1", root=self.root)
-        self.assertEqual([item["role"] for item in budget["contracts"]], [role])
-
-    def test_calendar_key_is_validated(self):
-        path = self.root / deploy.CALENDAR_KEY
+    def test_merge_tree_rejects_missing_or_malformed_key(self):
+        path = self.root / deploy.MERGE_KEY
         key = path.read_bytes()
-        for invalid in (b"", key[:-1], key + b"\0", key[:96] + b"\xff" * 8 + key[104:], key[:-8] + b"\xff" * 8):
-            with self.subTest(size=len(invalid)), self.assertRaisesRegex(ValueError, "Calendar-SHRINCS"):
+        for invalid in (b"", key[:-1], key + b"\0", b"\0" + key[1:]):
+            with self.subTest(size=len(invalid)), self.assertRaisesRegex(ValueError, "Compact C16 K320"):
                 path.write_bytes(invalid)
-                deploy.make_plan(SEPOLIA, "calendar-shrincs", root=self.root)
+                deploy.make_plan(SEPOLIA, SLH, root=self.root)
         path.unlink()
         with self.assertRaisesRegex(ValueError, "cannot read verification key"):
-            deploy.make_plan(SEPOLIA, "calendar-shrincs", root=self.root)
+            deploy.make_plan(SEPOLIA, SLH, root=self.root)
 
-    def test_direct_calendar_uses_its_own_foundry_project(self):
-        root = "quorum/examples/direct-calendar-shrincs"
-        plan = deploy.make_plan(SEPOLIA, "calendar-shrincs", root=deploy.ROOT)
+    def test_direct_xmss_uses_quorum_project_and_its_own_output_directory(self):
+        plan = deploy.make_plan(SEPOLIA, "lean-xmss-poseidon2", root=deploy.ROOT)
         for entry in plan["contracts"][:2]:
             with self.subTest(role=entry["role"]):
-                command = entry["forge_create"]
-                argv = command["argv"]
                 name = entry["contract_name"]
+                command = entry["forge_create"]
                 self.assertEqual(command["env"], {
-                    "FOUNDRY_PROFILE": "default",
-                    "FOUNDRY_CONFIG": f"{root}/foundry.toml",
+                    "FOUNDRY_PROFILE": "default", "FOUNDRY_CONFIG": "quorum/foundry.toml",
                 })
-                self.assertTrue((deploy.ROOT / command["env"]["FOUNDRY_CONFIG"]).is_file())
-                self.assertEqual(argv[2], f"../{name}.sol:{name}")
-                self.assertEqual(argv[argv.index("--root") + 1], root)
-                self.assertEqual(argv[argv.index("--out") + 1], "../../target/direct-calendar-shrincs-out")
-                self.assertEqual(entry["artifact"],
-                                 f"quorum/target/direct-calendar-shrincs-out/{name}.sol/{name}.json")
-        for entry in plan["contracts"][2:5]:
-            self.assertEqual(entry["forge_create"]["env"], {
-                "FOUNDRY_PROFILE": "default",
-                "FOUNDRY_CONFIG": "quorum/foundry.toml",
-            })
+                argv = command["argv"]
+                self.assertEqual(argv[2], f"quorum/examples/direct-lean-xmss/{name}.sol:{name}")
+                self.assertEqual(argv[argv.index("--root") + 1], ".")
+                output = "quorum/target/direct-lean-xmss-out"
+                self.assertEqual(argv[argv.index("--out") + 1], output)
+                self.assertEqual(entry["artifact"], f"{output}/{name}.sol/{name}.json")
 
     def test_companion_projects_use_their_own_config(self):
         role = f"{SLH}.direct-verifier"
@@ -402,17 +367,12 @@ class PlanTests(unittest.TestCase):
         # Each bytes offset/length word costs 140 gas, and its padded payload costs 152 gas.
         self.assertEqual(deploy.creation_gas(b"\0", b"\x01", args), 32_000 + 200 + 4 + 368 + 280 + 152)
 
-    def test_budget_prices_bytes32_placeholder_as_nonzero(self):
-        args = [{"type": "address", "ref": AIR}, {"type": "bytes32", "value": deploy.CALENDAR_DOMAIN},
-                {"type": "bytes", "value": "0x0102"}]
-        self.assertEqual(deploy.creation_gas(b"\0", b"\x01", args), 32_000 + 200 + 4 + 368 + 512 + 280 + 152)
-
     def test_budget_does_not_invent_cost_for_missing_artifacts(self):
         plan = deploy.make_plan(SEPOLIA, root=self.root)
         budget = deploy.estimate_budget(plan, "1", root=self.root)
         self.assertIsNone(budget["estimated_eth"])
         self.assertEqual(len(budget["unavailable_roles"]), 0)
-        self.assertEqual(len(budget["missing_artifacts"]), 32)
+        self.assertEqual(len(budget["missing_artifacts"]), 27)
 
     def test_budget_rejects_tampered_plan_paths_and_invalid_prices(self):
         plan = deploy.make_plan(SEPOLIA, root=self.root)

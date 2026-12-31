@@ -87,7 +87,7 @@ fn scheme_ids_and_domain_tags_are_disjoint() {
     assert_eq!(SCHEME_ID_LEAN_SPHINCS, 0x02);
     assert_eq!(SCHEME_ID_FALCON_512, 0x03);
     assert_eq!(SCHEME_ID_ML_DSA_65, 0x04);
-    assert_eq!(SCHEME_ID_CALENDAR_SHRINCS, 0x05);
+    assert!(!ALL_SCHEME_IDS.contains(&0x05));
     assert_eq!(SCHEME_ID_LEAN_XMSS, 0x06);
 
     let tags = [

@@ -16,15 +16,14 @@ import v1_testnet_matrix as matrix
 from test_v1_testnet_matrix import evidence, manifest, prover
 
 SEPOLIA, BASE = 11_155_111, 84_532
-SLH, LEAN, FALCON, MLDSA, CALENDAR, XMSS = (
+SLH, LEAN, FALCON, MLDSA, XMSS = (
     "slh-dsa-sha2-128s",
     "leansphincs-160",
     "falcon-512",
     "ml-dsa-65",
-    "calendar-shrincs",
     "lean-xmss-poseidon2",
 )
-SCHEMES = (SLH, LEAN, FALCON, MLDSA, CALENDAR, XMSS)
+SCHEMES = (SLH, LEAN, FALCON, MLDSA, XMSS)
 CAPACITIES = ("C16", "C64", "C128", "C256", "C1024", "C4096", "C16384")
 RENDERER_DEFAULT = Path(__file__).resolve().parents[2] / "scripts" / "render_pq_selection_dossier.py"
 OFFCHAIN_REQUIRED = (
@@ -48,8 +47,6 @@ def annotated(regime="direct_1sig", chain=SEPOLIA, n=1, *, gas=1_004_029, size=7
     if regime == "stark_n2":
         row["capacity"] = "C16"
     row.update(changes)
-    if row["scheme"] == CALENDAR:
-        row.setdefault("signing_path", "fast")
     return row
 
 
@@ -222,7 +219,7 @@ class AdapterCase(unittest.TestCase):
 
 
 class OnChainEvidenceTests(AdapterCase):
-    def test_all_six_schemes_emit_canonical_dossier_shape(self):
+    def test_all_five_schemes_emit_canonical_dossier_shape(self):
         self.assertEqual(tuple(matrix.SCHEMES), SCHEMES)
         rows = [annotated(n=i + 1, scheme=scheme) for i, scheme in enumerate(SCHEMES)]
         bench = offchain_receipt(
@@ -257,8 +254,6 @@ class OnChainEvidenceTests(AdapterCase):
             self.assertEqual(set(entry["stark_l2"]), set(CAPACITIES))
             self.assertEqual(set(entry["stark_l2"].values()), {None})
             self.assertEqual(len(entry["testnet_receipts"]), 1)
-        self.assertTrue(dossier["schemes"][CALENDAR]["experimental"])
-        self.assertTrue(dossier["schemes"][CALENDAR]["stateful"])
         self.assertFalse(dossier["schemes"][XMSS]["experimental"])
         self.assertTrue(dossier["schemes"][XMSS]["stateful"])
         self.assertIsNotNone(dossier["schemes"][SLH]["offchain_prover_distinct_keys"]["C16"])
@@ -359,19 +354,9 @@ class OnChainEvidenceTests(AdapterCase):
                 self.assertEqual((r["path"], r["capacity"]), ("stark_l2", tier))
         self.reject("largest merge capacity", annotated("stark_merge_256plus", signers=16_385))
 
-    def test_calendar_signing_path_and_legacy_alias(self):
-        row = annotated(scheme=CALENDAR)
-        del row["signing_path"]
-        self.reject("signing_path", row)
-        self.reject("signing_path", annotated(scheme=CALENDAR, signing_path="mixed"))
-        self.assertEqual(
-            adapt(annotated("stark_n16", scheme=CALENDAR, signing_path="mixed"))["schemes"][CALENDAR][
-                "testnet_receipts"
-            ][0]["signing_path"],
-            "mixed",
-        )
-        self.reject("only valid for calendar-shrincs", annotated(signing_path="fast"))
-        self.reject("only valid for calendar-shrincs", annotated(signing_path=None))
+    def test_unsupported_signing_path_and_legacy_alias(self):
+        self.reject("signing_path", annotated(signing_path="fast"))
+        self.reject("signing_path", annotated(signing_path=None))
         self.reject("use lean-xmss-poseidon2", annotated(scheme="lean-xmss-poseidon"))
         with self.assertRaisesRegex(ValueError, "scheme must be one of"):
             matrix.validate_manifest(manifest(evidence(scheme="lean-xmss-poseidon")))
@@ -560,26 +545,26 @@ class OffChainReceiptTests(AdapterCase):
             "builtin slot_count 64 differs from registry",
             bench=offchain_receipt(**{SLH: wrong_slots}),
         )
-        # CALENDAR now has a builtin command; a spoofed one must be rejected.
+        # MLDSA now has a builtin command; a spoofed one must be rejected.
         no_builtin = measured_entry(
-            CALENDAR,
+            MLDSA,
             slots=16,
-            command=["calendar-prover", "--slots", "16"],
+            command=["mldsa-prover", "--slots", "16"],
             command_source="builtin",
             pubkey_digests=None,
             distinct_key_evidence="prover-check",
         )
         self.reject(
             "builtin command differs from the registry",
-            bench=offchain_receipt(**{CALENDAR: no_builtin}),
+            bench=offchain_receipt(**{MLDSA: no_builtin}),
         )
         # Schemes without a builtin command cannot claim command_source == "builtin".
         schemes = dict(adapter._builtin_bench_schemes())
-        schemes[CALENDAR] = dataclasses.replace(schemes[CALENDAR], command=(), blocker="mock")
+        schemes[MLDSA] = dataclasses.replace(schemes[MLDSA], command=(), blocker="mock")
         with patch.object(adapter, "_builtin_bench_schemes", return_value=schemes):
             self.reject(
                 "scheme has no builtin prover command in the registry",
-                bench=offchain_receipt(**{CALENDAR: no_builtin}),
+                bench=offchain_receipt(**{MLDSA: no_builtin}),
             )
 
     def test_multi_slot_override_needs_key_digests(self):
@@ -636,11 +621,10 @@ class OffChainReceiptTests(AdapterCase):
         entry["status"] = "MEASURED"
         self.reject("status must be PARTIAL", bench=bench)
 
-    def test_calendar_offchain_requires_scoped_signing_path_in_mixed_receipt(self):
-        bench = offchain_receipt(**{SLH: measured_entry(SLH), CALENDAR: measured_entry(CALENDAR)})
-        self.reject("signing_path", bench=bench)
-        schemes = adapt(bench=bench, calendar_signing_path="mixed")["schemes"]
-        self.assertEqual(schemes[CALENDAR]["offchain_prover_distinct_keys"]["C16"]["signing_path"], "mixed")
+    def test_mixed_offchain_receipt_omits_signing_path(self):
+        bench = offchain_receipt(**{SLH: measured_entry(SLH), MLDSA: measured_entry(MLDSA)})
+        schemes = adapt(bench=bench)["schemes"]
+        self.assertNotIn("signing_path", schemes[MLDSA]["offchain_prover_distinct_keys"]["C16"])
         self.assertNotIn("signing_path", schemes[SLH]["offchain_prover_distinct_keys"]["C16"])
 
     def test_only_partial_l0_offchain_without_evidence_fails_closed(self):
@@ -661,11 +645,11 @@ class OffChainReceiptTests(AdapterCase):
             annotated("direct_1sig", SEPOLIA, n=1, scheme=SLH),
             annotated("direct_2sig", BASE, n=2, scheme=SLH, l1FeeWei=7),
             annotated("stark_n16", SEPOLIA, n=3, scheme=SLH, gas=10_000_000, size=103_800, proof_bytes=103_000),
-            annotated("direct_1sig", SEPOLIA, n=4, scheme=CALENDAR, signing_path="fast"),
+            annotated("direct_1sig", SEPOLIA, n=4, scheme=MLDSA),
             annotated("stark_merge_256plus", SEPOLIA, n=5, scheme=XMSS, signers=256, gas=6_000_000, size=100_000, proof_bytes=99_000),
         ]
-        bench = offchain_receipt(**{SLH: measured_entry(SLH), CALENDAR: measured_entry(CALENDAR)})
-        dossier = adapt(*rows, bench=bench, calendar_signing_path="mixed")
+        bench = offchain_receipt(**{SLH: measured_entry(SLH), MLDSA: measured_entry(MLDSA)})
+        dossier = adapt(*rows, bench=bench)
         errors = renderer.validate_bundle(dossier)
         self.assertEqual(errors, [])
         rendered = renderer.render_dossier(dossier)

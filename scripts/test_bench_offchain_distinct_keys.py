@@ -21,7 +21,6 @@ CANONICAL = [
     "leansphincs-160",
     "falcon-512",
     "ml-dsa-65",
-    "calendar-shrincs",
     "lean-xmss-poseidon2",
 ]
 HOST = {
@@ -198,7 +197,7 @@ def make_entry(name, samples=None, digests=None, **changes):
 
 def make_receipt(**entries):
     receipt = bench.new_receipt(copy.deepcopy(HOST), GIT)
-    for name in ("calendar-shrincs", "lean-xmss-poseidon2"):
+    for name in ("ml-dsa-65", "lean-xmss-poseidon2"):
         receipt["schemes"][name] = make_entry(name)
     receipt["schemes"].update(entries)
     return receipt
@@ -496,11 +495,11 @@ class ProverOutputTests(unittest.TestCase):
                 3_173_576,
             ),
             (
-                bench.parse_calendar_shrincs,
+                bench.parse_lean_xmss,
                 (
-                    "path=fast rows=16384 slots=548 permutations=13700 main=2590 fixed=82 "
-                    "aux=0 shifted=10 constraints=4706 degree=8 setup_ms=123.456 "
-                    "prove_ms=34867.123 verify_ms=24.635 bytes=2853912"
+                    "rows=16384 main=2590 fixed=82 "
+                    "aux=0 next=10 constraints=4706 degree=8 setup_ms=123.456 "
+                    "prove_ms=34867.123 verify_ms=24.635 bytes=2853912 johnson_bits=129.82"
                 ),
                 34.867123,
                 2_853_912,
@@ -528,11 +527,11 @@ class ProverOutputTests(unittest.TestCase):
                 with self.assertRaisesRegex(bench.BenchError, "found 0"):
                     parse("running 0 tests", "", None)
 
-    def test_calendar_shrincs_and_lean_xmss_reject_malformed_lines(self):
-        good_cal = (
-            "path=fast rows=16384 slots=548 permutations=13700 main=2590 fixed=82 "
-            "aux=0 shifted=10 constraints=4706 degree=8 setup_ms=123.456 "
-            "prove_ms=34867.123 verify_ms=24.635 bytes=2853912"
+    def test_lean_xmss_rejects_malformed_lines(self):
+        large_xmss = (
+            "rows=16384 main=2590 fixed=82 "
+            "aux=0 next=10 constraints=4706 degree=8 setup_ms=123.456 "
+            "prove_ms=34867.123 verify_ms=24.635 bytes=2853912 johnson_bits=129.82"
         )
         good_xmss = (
             "rows=256 main=244 fixed=10 aux=0 next=8 constraints=261 degree=8 "
@@ -543,31 +542,31 @@ class ProverOutputTests(unittest.TestCase):
             "rows=512 main=3046 fixed=25 aux=0 constraints=3085 degree=7 "
             "setup_ms=18.921 prove_ms=5357.042 verify_ms=184.866 bytes=2914680"
         )
-        bad_cal = (
-            good_cal.replace("path=fast", "path=fallback"),
-            good_cal.replace("bytes=2853912", "bytes=0"),
-            good_cal + "extra",
-            good_cal + " extra=1",
-            "x" + good_cal,
-            good_cal.replace(" rows=", "  rows="),
-            good_cal.replace("rows=16384", "rows=016384"),
-            good_cal.replace("aux=0", "aux=1"),
-            good_cal.replace("setup_ms=123.456", "setup_ms=NaN"),
-            good_cal.replace("setup_ms=123.456", "setup_ms=123"),
-            good_cal.replace("prove_ms=34867.123", "prove_ms=34867.12"),
-            good_cal.replace("verify_ms=24.635", "verify_ms=-1.0"),
-            good_cal.replace("verify_ms=24.635", "verify_ms=24.6350"),
-            good_cal.replace("prove_ms=34867.123", "prove_s=34.867"),
-            good_cal.replace("shifted=10 ", ""),
+        bad_large_xmss = (
+            large_xmss.replace("next=10", "shifted=10"),
+            large_xmss.replace("bytes=2853912", "bytes=0"),
+            large_xmss + "extra",
+            large_xmss + " extra=1",
+            "x" + large_xmss,
+            large_xmss.replace(" main=", "  main="),
+            large_xmss.replace("rows=16384", "rows=016384"),
+            large_xmss.replace("aux=0", "aux=1"),
+            large_xmss.replace("setup_ms=123.456", "setup_ms=NaN"),
+            large_xmss.replace("setup_ms=123.456", "setup_ms=123"),
+            large_xmss.replace("prove_ms=34867.123", "prove_ms=34867.12"),
+            large_xmss.replace("verify_ms=24.635", "verify_ms=-1.0"),
+            large_xmss.replace("verify_ms=24.635", "verify_ms=24.6350"),
+            large_xmss.replace("prove_ms=34867.123", "prove_s=34.867"),
+            large_xmss.replace("next=10 ", ""),
             falcon_line,
-            good_xmss,
-            good_cal + "\n" + good_cal,
+            " prove=1s verifier_setup=2ms verify=3ms bytes=42",
+            large_xmss + "\n" + large_xmss,
         )
-        for text in bad_cal:
-            with self.subTest(parser="calendar-shrincs", text=text[:48]), self.assertRaises(
+        for text in bad_large_xmss:
+            with self.subTest(parser="lean-xmss-poseidon2", text=text[:48]), self.assertRaises(
                 bench.BenchError
             ):
-                bench.parse_calendar_shrincs(text, "", None)
+                bench.parse_lean_xmss(text, "", None)
 
         bad_xmss = (
             good_xmss.replace("bytes=480832", "bytes=0"),
@@ -587,7 +586,7 @@ class ProverOutputTests(unittest.TestCase):
             good_xmss.replace("verify_ms=3.478", "verify_ms=3.4780"),
             good_xmss.replace("next=8 ", ""),
             falcon_line,
-            good_cal,
+            " prove=1s verifier_setup=2ms verify=3ms bytes=42",
             good_xmss + "\n" + good_xmss,
         )
         for text in bad_xmss:
@@ -597,10 +596,10 @@ class ProverOutputTests(unittest.TestCase):
                 bench.parse_lean_xmss(text, "", None)
 
         # Libtest can print a prefix before the measurement and other lines after it.
-        report_cal = bench.parse_calendar_shrincs(
-            f"test tests::measured_fast_proof ... {good_cal}\nok\n", "", None
+        prefixed = bench.parse_lean_xmss(
+            f"test tests::measured_proof ... {large_xmss}\nok\n", "", None
         )
-        self.assertEqual((report_cal.slot_count, report_cal.l0_proof_bytes), (1, 2_853_912))
+        self.assertEqual((prefixed.slot_count, prefixed.l0_proof_bytes), (1, 2_853_912))
         report_xmss = bench.parse_lean_xmss(f"  {good_xmss}\r\ntest ok\r\n", "", None)
         self.assertEqual((report_xmss.slot_count, report_xmss.l0_proof_bytes), (1, 480_832))
 
@@ -620,25 +619,25 @@ class ReceiptTests(unittest.TestCase):
         bench.validate_receipt(receipt)
         bench.validate_receipt(bench.strict_json(json.dumps(receipt)))
         self.assertEqual(list(receipt["schemes"]), CANONICAL)
-        entry = receipt["schemes"]["calendar-shrincs"]
+        entry = receipt["schemes"]["ml-dsa-65"]
         self.assertEqual(entry["status"], "MEASURED")
         self.assertEqual(entry["peak_rss_mb"], 1003.0)
         self.assertEqual(entry["proof_bytes"], 103_003)
 
     def test_missing_rss(self):
         receipt = make_receipt()
-        del receipt["schemes"]["calendar-shrincs"]["peak_rss_mb"]
+        del receipt["schemes"]["ml-dsa-65"]["peak_rss_mb"]
         self.reject(receipt, "missing field peak_rss_mb")
-        self.reject(self.edit("calendar-shrincs", peak_rss_mb=None), "peak_rss_mb")
+        self.reject(self.edit("ml-dsa-65", peak_rss_mb=None), "peak_rss_mb")
         receipt = make_receipt()
-        receipt["schemes"]["calendar-shrincs"]["samples"][0]["peak_rss_mb"] = None
+        receipt["schemes"]["ml-dsa-65"]["samples"][0]["peak_rss_mb"] = None
         self.reject(receipt, "peak_rss_mb must be a positive number")
 
     def test_negative_duration(self):
         for key in bench.TIMINGS:
             with self.subTest(key=key):
                 receipt = make_receipt()
-                receipt["schemes"]["calendar-shrincs"]["samples"][0][key] = -1.0
+                receipt["schemes"]["ml-dsa-65"]["samples"][0][key] = -1.0
                 self.reject(receipt, f"{key} must be a nonnegative number")
 
     def test_unknown_and_absent_schemes(self):
@@ -654,15 +653,14 @@ class ReceiptTests(unittest.TestCase):
         self.assertIs(bench.SCHEMES["leansphincs-160"].experimental, False)
         self.assertIs(bench.SCHEMES["falcon-512"].experimental, False)
         self.assertIs(bench.SCHEMES["ml-dsa-65"].experimental, False)
-        self.assertIs(bench.SCHEMES["calendar-shrincs"].experimental, True)
         self.assertIs(bench.SCHEMES["lean-xmss-poseidon2"].experimental, False)
         receipt = make_receipt()
-        del receipt["schemes"]["calendar-shrincs"]["experimental"]
+        del receipt["schemes"]["ml-dsa-65"]["experimental"]
         self.reject(receipt, "missing field experimental")
-        for value in (False, None, 1):
+        for value in (True, None, 0):
             with self.subTest(value=value):
                 self.reject(
-                    self.edit("calendar-shrincs", experimental=value), "experimental must be true"
+                    self.edit("ml-dsa-65", experimental=value), "experimental must be false"
                 )
         for name in ("leansphincs-160", "lean-xmss-poseidon2"):
             with self.subTest(scheme=name):
@@ -678,22 +676,22 @@ class ReceiptTests(unittest.TestCase):
 
     def test_repeated_keys_in_a_receipt(self):
         repeated = [digest(0), digest(1), digest(2), digest(0)]
-        self.reject(self.edit("calendar-shrincs", pubkey_digests=repeated), "duplicate")
-        self.reject(self.edit("calendar-shrincs", distinct_keys_count=1), "does not equal")
+        self.reject(self.edit("ml-dsa-65", pubkey_digests=repeated), "duplicate")
+        self.reject(self.edit("ml-dsa-65", distinct_keys_count=1), "does not equal")
         self.reject(
-            self.edit("calendar-shrincs", distinct_key_evidence="prover-check"),
+            self.edit("ml-dsa-65", distinct_key_evidence="prover-check"),
             "inconsistent distinct_key_evidence",
         )
 
     def test_multi_slot_override_must_list_its_key_digests(self):
         # make_entry records an override command over four slots.
         counted = self.edit(
-            "calendar-shrincs", distinct_key_evidence="prover-check", pubkey_digests=None
+            "ml-dsa-65", distinct_key_evidence="prover-check", pubkey_digests=None
         )
-        self.assertEqual(counted["schemes"]["calendar-shrincs"]["command_source"], "override")
+        self.assertEqual(counted["schemes"]["ml-dsa-65"]["command_source"], "override")
         self.reject(counted, "a multi-slot override must list pubkey_digests")
         # A single-slot override may still report a count alone.
-        name = "calendar-shrincs"
+        name = "ml-dsa-65"
         single = make_entry(
             name, slot_count=1, distinct_keys_count=1, evidence="prover-check", pubkey_digests=None
         )
@@ -715,25 +713,25 @@ class ReceiptTests(unittest.TestCase):
             ["sh", "-c", "(prover --repeat)"],
         ):
             with self.subTest(command=command):
-                self.reject(self.edit("calendar-shrincs", command=command), "--repeat flag")
+                self.reject(self.edit("ml-dsa-65", command=command), "--repeat flag")
         # The same flag in a builtin command is refused before the registry comparison.
         builtin = self.edit(
-            "calendar-shrincs", command=["prover", "--repeat"], command_source="builtin"
+            "ml-dsa-65", command=["prover", "--repeat"], command_source="builtin"
         )
         self.reject(builtin, "--repeat flag")
         for command in (["prover", "--repeatable"], ["prover", "--no-repeat"], ["prover", "repeat"]):
             with self.subTest(command=command):
-                bench.validate_receipt(self.edit("calendar-shrincs", command=command))
+                bench.validate_receipt(self.edit("ml-dsa-65", command=command))
 
     def test_summary_must_match_samples(self):
         receipt = make_receipt()
-        receipt["schemes"]["calendar-shrincs"]["l0_s"]["median"] = 0.5
+        receipt["schemes"]["ml-dsa-65"]["l0_s"]["median"] = 0.5
         self.reject(receipt, "l0_s does not match")
-        self.reject(self.edit("calendar-shrincs", proof_bytes=1), "proof_bytes does not match")
-        self.reject(self.edit("calendar-shrincs", status="PARTIAL"), "status does not match")
+        self.reject(self.edit("ml-dsa-65", proof_bytes=1), "proof_bytes does not match")
+        self.reject(self.edit("ml-dsa-65", status="PARTIAL"), "status does not match")
 
     def test_receipt_accepts_legacy_rounded_medians(self):
-        name = "calendar-shrincs"
+        name = "ml-dsa-65"
         samples = [make_sample(1, l1_s=0.0), make_sample(2, l1_s=0.000001)]
         entry = make_entry(name, samples=samples)
         receipt = make_receipt(**{name: entry})
@@ -744,7 +742,7 @@ class ReceiptTests(unittest.TestCase):
         self.reject(receipt, "l1_s does not match the samples")
 
     def test_summaries_reject_boolean_numbers_and_fractional_run_counts(self):
-        name = "calendar-shrincs"
+        name = "ml-dsa-65"
         entry = make_entry(name, samples=[make_sample(l1_s=1.0, proof_bytes=1)])
         receipt = make_receipt(**{name: entry})
         for key, value in (("median", True), ("runs", True), ("runs", 1.0)):
@@ -755,7 +753,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_evidence_locations_must_be_canonical_and_unique_across_schemes(self):
         receipt = make_receipt()
-        first = receipt["schemes"]["calendar-shrincs"]["samples"][0]
+        first = receipt["schemes"]["ml-dsa-65"]["samples"][0]
         second = receipt["schemes"]["lean-xmss-poseidon2"]["samples"][0]
         for path, error in (
             (first["evidence_dir"], "runs share an evidence_dir"),
@@ -775,7 +773,7 @@ class ReceiptTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes):
                 receipt = make_receipt()
-                receipt["schemes"]["calendar-shrincs"]["samples"][0].update(changes)
+                receipt["schemes"]["ml-dsa-65"]["samples"][0].update(changes)
                 self.reject(receipt, pattern)
 
     def test_partial_results_list_what_is_missing(self):
@@ -800,7 +798,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_artifact_digest_binds_the_files(self):
         receipt = make_receipt()
-        item = receipt["schemes"]["calendar-shrincs"]["samples"][0]["artifact"]
+        item = receipt["schemes"]["ml-dsa-65"]["samples"][0]["artifact"]
         item["files"][0]["sha256"] = digest("other")
         self.reject(receipt, "SHA-256 does not match files")
 
@@ -853,7 +851,7 @@ class CommandTests(unittest.TestCase):
             code = bench.main([str(arg) for arg in args])
         return code, out.getvalue(), err.getvalue()
 
-    def run_mock(self, mode="ok", scheme="calendar-shrincs", runs=1, extra=()):
+    def run_mock(self, mode="ok", scheme="ml-dsa-65", runs=1, extra=()):
         command = (sys.executable, "-B", self.prover, mode)
         options = ("--run", "--scheme", scheme, "--runs", runs, "--out", self.out, *extra)
         return self.invoke(*options, "--", *command)
@@ -870,16 +868,15 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"--scheme {name} ", text)
         self.assertIn("--capacity 16 --distinct-keys 16 --json", text)
         self.assertIn("tests::measured_round3_proof", text)
-        self.assertIn("calendar-shrincs-air", text)
-        self.assertIn("tests::measured_fast_proof", text)
+        self.assertIn("ml-dsa-65-air", text)
         self.assertIn("lean-xmss-air", text)
         self.assertIn("tests::measured_proof", text)
         self.assertEqual(text.count("# NOT RUNNABLE"), 0)
         for line in text.splitlines():
             self.assertTrue(not line or line.startswith(("# ", "cargo ", "python3 ")), line)
 
-    def test_all_six_schemes_are_wired_with_zero_blockers(self):
-        self.assertEqual(len(bench.SCHEMES), 6)
+    def test_all_five_schemes_are_wired_with_zero_blockers(self):
+        self.assertEqual(len(bench.SCHEMES), 5)
         for name, scheme in bench.SCHEMES.items():
             with self.subTest(scheme=name):
                 self.assertEqual(scheme.blocker, "")
@@ -916,12 +913,12 @@ class CommandTests(unittest.TestCase):
                 receipt = self.load()
                 self.assertEqual(receipt["git_sha"], GIT[0])
                 self.assertEqual(receipt["host"]["os"], system)
-                entry = receipt["schemes"]["calendar-shrincs"]
+                entry = receipt["schemes"]["ml-dsa-65"]
                 self.assertEqual(entry["peak_rss_mb"], PEAK_MB)
                 self.assertEqual(entry["l0_s"]["runs"], 3)
                 self.assertEqual(entry["l1_s"]["median"], 0.002)
                 self.assertGreater(entry["total_s"]["min"], 0)
-                self.assertIs(entry["experimental"], True)
+                self.assertIs(entry["experimental"], False)
                 sample = entry["samples"][0]
                 proof = hashlib.sha256(b"proof bytes").hexdigest()
                 self.assertEqual(sample["artifact"]["files"][0]["sha256"], proof)
@@ -953,7 +950,7 @@ class CommandTests(unittest.TestCase):
             with self.subTest(flag=flag):
                 with patch.object(bench.subprocess, "run", side_effect=AssertionError("spawned")):
                     code, _, err = self.invoke(
-                        "--run", "--scheme", "calendar-shrincs", "--out", self.out,
+                        "--run", "--scheme", "ml-dsa-65", "--out", self.out,
                         "--", sys.executable, "-B", self.prover, "ok", *flag,
                     )
                 self.assertEqual(code, 1)
@@ -967,11 +964,11 @@ class CommandTests(unittest.TestCase):
         code, text, err = self.run_mock("no-proof")
         self.assertEqual(code, 0, err)
         self.assertIn("not recorded: artifact", text)
-        self.assertEqual(self.load()["schemes"]["calendar-shrincs"]["status"], "PARTIAL")
+        self.assertEqual(self.load()["schemes"]["ml-dsa-65"]["status"], "PARTIAL")
 
     def test_validate_detects_changed_or_absent_evidence(self):
         self.assertEqual(self.run_mock()[0], 0)
-        sample = self.load()["schemes"]["calendar-shrincs"]["samples"][0]
+        sample = self.load()["schemes"]["ml-dsa-65"]["samples"][0]
         directory = self.root / sample["evidence_dir"]
         (directory / "artifacts" / "proof.bin").write_bytes(b"other bytes")
         code, _, err = self.invoke("--validate", self.out)
@@ -988,7 +985,7 @@ class CommandTests(unittest.TestCase):
         for field in ("keys", "rss", "artifact size"):
             with self.subTest(field=field):
                 receipt = copy.deepcopy(original)
-                entry = receipt["schemes"]["calendar-shrincs"]
+                entry = receipt["schemes"]["ml-dsa-65"]
                 sample = entry["samples"][0]
                 if field == "keys":
                     # Four other distinct digests: valid on their own, but not the
@@ -1008,7 +1005,7 @@ class CommandTests(unittest.TestCase):
 
     def test_validate_rejects_symlinked_evidence(self):
         self.assertEqual(self.run_mock()[0], 0)
-        sample = self.load()["schemes"]["calendar-shrincs"]["samples"][0]
+        sample = self.load()["schemes"]["ml-dsa-65"]["samples"][0]
         directory = self.root / sample["evidence_dir"]
         for path, error in (
             (directory / "stdout.txt", "invalid stdout.txt"),
@@ -1031,14 +1028,14 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.run_mock()[0], 0)
         self.assertEqual(self.run_mock(scheme="lean-xmss-poseidon2")[0], 0)
         first = self.load()
-        for name in ("calendar-shrincs", "lean-xmss-poseidon2"):
+        for name in ("ml-dsa-65", "lean-xmss-poseidon2"):
             self.assertEqual(first["schemes"][name]["status"], "MEASURED")
         code, _, err = self.run_mock()
         self.assertEqual(code, 1)
         self.assertIn("--replace", err)
         self.assertEqual(self.load(), first)
         self.assertEqual(self.run_mock(runs=2, extra=("--replace",))[0], 0)
-        self.assertEqual(len(self.load()["schemes"]["calendar-shrincs"]["samples"]), 2)
+        self.assertEqual(len(self.load()["schemes"]["ml-dsa-65"]["samples"]), 2)
 
     def test_receipt_from_another_host_is_not_extended(self):
         self.assertEqual(self.run_mock()[0], 0)
@@ -1076,8 +1073,8 @@ class CommandTests(unittest.TestCase):
             experimental=False,
             blocker="no prover wired",
         )
-        with patch.dict(bench.SCHEMES, {"calendar-shrincs": blocked}):
-            code, _, err = self.invoke("--run", "--scheme", "calendar-shrincs", "--out", self.out)
+        with patch.dict(bench.SCHEMES, {"ml-dsa-65": blocked}):
+            code, _, err = self.invoke("--run", "--scheme", "ml-dsa-65", "--out", self.out)
         self.assertEqual(code, 1)
         self.assertIn("cannot be measured", err)
         self.assertFalse(self.out.exists())

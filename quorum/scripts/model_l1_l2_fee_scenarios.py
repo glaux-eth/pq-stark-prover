@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from pathlib import Path
 
-import bench_full_6schemes_capacity as capacity
+import bench_scheme_capacity as capacity
 from bench_quorum_comparison import (
     BASE_GAS,
     GAS_CAP,
@@ -50,7 +50,6 @@ SCHEME_NAMES = {
     "ml-dsa-65": "ML-DSA-65",
     "falcon-512": "Falcon-512",
     "lean-xmss-poseidon2": "leanXMSS",
-    "calendar-shrincs": "Calendar-SHRINCS",
 }
 CHAIN_NAMES = {
     "ethereum": "Ethereum L1",
@@ -236,7 +235,7 @@ def capacity_inputs(summary):
     """Project the capacity report back to its fee-relevant measurements/models."""
     if (
         not isinstance(summary, dict) or type(summary.get("schema_version")) is not int
-        or summary["schema_version"] != 1 or summary.get("kind") != "glaux-full-6schemes-capacity"
+        or summary["schema_version"] != 1 or summary.get("kind") != "glaux-scheme-capacity"
         or type(summary.get("osaka_tx_gas_cap")) is not int
         or summary["osaka_tx_gas_cap"] != GAS_CAP
     ):

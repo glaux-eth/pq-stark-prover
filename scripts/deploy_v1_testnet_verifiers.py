@@ -25,14 +25,15 @@ CHAINS = {
     11155420: "OP Sepolia",
     1: "Ethereum Mainnet",
 }
-SCHEMES = (
-    "slh-dsa-sha2-128s",
-    "leansphincs-160",
-    "falcon-512",
-    "ml-dsa-65",
-    "calendar-shrincs",
-    "lean-xmss-poseidon2",
-)
+SCHEME_IDS = {
+    "slh-dsa-sha2-128s": 0x01,
+    "leansphincs-160": 0x02,
+    "falcon-512": 0x03,
+    "ml-dsa-65": 0x04,
+    # 0x05 is permanently reserved.
+    "lean-xmss-poseidon2": 0x06,
+}
+SCHEMES = tuple(SCHEME_IDS)
 DIRECT_VERIFIER = "direct-verifier"
 DIRECT_ADAPTER = "direct-erc8569-adapter"
 AIR = "stark-l2-air-eval"
@@ -52,11 +53,7 @@ OPTIONAL_SLH_VERIFIERS = {
     "fp4-compact128": "QuorumCompact128RecursiveVerifier",
 }
 MERGE_KEY = "quorum/vectors/quorum/merge-compact-c16-k320.vk"
-CALENDAR_KEY = "quorum/vectors/quorum/calendar-shrincs-l2-c16.vk"
-# The operator must supply a domain hash committing to the chain and host account.
-CALENDAR_DOMAIN = "@calendar_shrincs_domain_hash"
-CALENDAR_DIRECT_ROOT = "quorum/examples/direct-calendar-shrincs"
-GOLDILOCKS = 0xFFFFFFFF00000001
+MERGE_KEY_BYTES = 187
 
 
 @dataclass(frozen=True)
@@ -68,7 +65,6 @@ class Contract:
     output_dir: str | None = None
     project_root: str = "."
     foundry_config: str | None = "quorum/foundry.toml"
-    domain_hash: str | None = None
     verification_key_file: str | None = None
 
     @property
@@ -83,7 +79,7 @@ def role(scheme, component):
 
 
 def canonical_dag(schemes):
-    slh, lean, falcon, mldsa, calendar, xmss = SCHEMES
+    slh, lean, falcon, mldsa, xmss = SCHEMES
     implementations = {
         role(slh, DIRECT_VERIFIER): (
             "GlauxSlhVerifier", "deploy-companions/slh-dsa-verifier/src/GlauxSlhVerifier.sol",
@@ -181,34 +177,6 @@ def canonical_dag(schemes):
             "quorum/out",
         ),
         # These sources sit one level above their Foundry project root.
-        role(calendar, DIRECT_VERIFIER): (
-            "DirectCalendarShrincsVerifier",
-            "quorum/examples/DirectCalendarShrincsVerifier.sol",
-            "quorum/target/direct-calendar-shrincs-out",
-            CALENDAR_DIRECT_ROOT, f"{CALENDAR_DIRECT_ROOT}/foundry.toml",
-        ),
-        role(calendar, DIRECT_ADAPTER): (
-            "DirectCalendarShrincsQuorumErc8569Verifier",
-            "quorum/examples/DirectCalendarShrincsQuorumErc8569Verifier.sol",
-            "quorum/target/direct-calendar-shrincs-out",
-            CALENDAR_DIRECT_ROOT, f"{CALENDAR_DIRECT_ROOT}/foundry.toml",
-        ),
-        role(calendar, AIR): (
-            "CalendarShrincsL2AirEval",
-            "quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2AirEval.sol",
-            "quorum/target/calendar-shrincs-stark-l2-out",
-        ),
-        role(calendar, L2_VERIFIER): (
-            "CalendarShrincsL2Verifier",
-            "quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol",
-            "quorum/target/calendar-shrincs-stark-l2-out",
-            ".", "quorum/foundry.toml", CALENDAR_DOMAIN, CALENDAR_KEY,
-        ),
-        role(calendar, L2_ADAPTER): (
-            "CalendarShrincsStarkErc8569Adapter",
-            "quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsStarkErc8569Adapter.sol",
-            "quorum/target/calendar-shrincs-stark-l2-out",
-        ),
         role(xmss, DIRECT_VERIFIER): (
             "DirectLeanXmssVerifier",
             "quorum/examples/direct-lean-xmss/DirectLeanXmssVerifier.sol",
@@ -431,26 +399,19 @@ def read_artifact(root, contract):
     return tuple(bytecodes)
 
 
-def check_verification_key(path, key):
-    if path == CALENDAR_KEY:
-        # Mirrors the constructor: the last three words hold canonical Goldilocks limbs.
-        limbs = (int.from_bytes(key[at:at + 8], "big") for at in range(96, 192, 8))
-        if len(key) != 192 or any(limb >= GOLDILOCKS for limb in limbs):
-            raise ValueError("invalid Calendar-SHRINCS C16 verification key")
-    elif len(key) != 187 or key[:3] != bytes((2, 24, 40)):
+def check_verification_key(key):
+    if len(key) != MERGE_KEY_BYTES or key[:3] != bytes((2, 24, 40)):
         raise ValueError("invalid Compact C16 K320 verification key")
 
 
 def constructor_args(root, contract):
     args = [{"type": "address", "ref": ref} for ref in contract.dependencies]
-    if contract.domain_hash:
-        args.append({"type": "bytes32", "value": contract.domain_hash})
     if contract.verification_key_file:
         try:
             key = (root / contract.verification_key_file).read_bytes()
         except OSError:
             raise ValueError(f"cannot read verification key {contract.verification_key_file}") from None
-        check_verification_key(contract.verification_key_file, key)
+        check_verification_key(key)
         args.append({"type": "bytes", "file": contract.verification_key_file, "value": "0x" + key.hex()})
     return args
 
@@ -671,9 +632,6 @@ def creation_gas(creation, runtime, args):
         if arg["type"] == "address":
             # Pending addresses have 12 zero padding bytes and at most 20 nonzero bytes.
             gas += 12 * 4 + 20 * 16
-        elif arg["type"] == "bytes32":
-            # The operator supplies this hash later, so assume 32 nonzero bytes.
-            gas += 32 * 16
         else:
             data = decode_hex(arg["value"], "verification key")
             gas += calldata_gas((32 * len(args) + len(tail)).to_bytes(32, "big"))

@@ -33,26 +33,22 @@ cargo run --release --locked --offline --manifest-path quorum/Cargo.toml \
   -p quorum-prover -- generate --out-dir quorum/target/generated
 ```
 
-`DirectGas.t.sol` also needs three fixtures that the frozen `quorum/foundry.toml`
-cannot read. Export the Calendar-SHRINCS vectors, then copy all three into
+`DirectGas.t.sol` also needs two fixtures that the frozen `quorum/foundry.toml`
+cannot read. Copy both into
 `quorum/out-osaka/v1-bench-fixtures/`, which is ignored by git:
 
 ```sh
-cargo run --release --locked --offline -p calendar-shrincs-bench \
-  --example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json
 ./quorum/benchmarks/v1/bench stage
 ```
 
 The campaign never runs `stage`. Run it again after `forge clean`.
 
 `bench direct` needs OpenSSL 3.5 or newer on `PATH` (the macOS system
-`openssl` is LibreSSL and does not work) and three prebuilt examples:
+`openssl` is LibreSSL and does not work) and two prebuilt examples:
 
 ```sh
 cargo build --release --locked --offline -p falcon-512 --example benchmark \
   --target-dir quorum/target/v1-native/falcon-512
-cargo build --release --locked --offline -p calendar-shrincs-bench --example benchmark \
-  --target-dir quorum/target/v1-native/calendar-shrincs-bench
 cargo build --release --locked --offline -p lean-xmss-poseidon --example bench \
   --target-dir quorum/target/v1-native/lean-xmss-poseidon
 ```
@@ -95,7 +91,7 @@ and signing. `verify_ms` is the prover's own check of its final proof.
 
 Direct gas (`DirectGas.t.sol`):
 
-- The default probes cover all six schemes at 1 and 2 signers through their
+- The default probes cover all five schemes at 1 and 2 signers through their
   ERC-8569 adapters, subject to the gas cap.
 - The `Falcon-512` direct gas probe uses the committed Round-3 reference test
   vectors (`crates/falcon-512/tests/vectors/real-quorum-vectors.txt`, public
@@ -111,12 +107,11 @@ proof really holds:
 | `slh-dsa-sha2-128s` | 1 | one approval, repeated inactive padding |
 | `leansphincs-160` | 1 | one signature, `Fp3` |
 | `falcon-512` | 1 | one Round-3 KAT approval |
-| `calendar-shrincs` | 2 | one fast and one fallback signer, `Fp3`, no soundness figure |
 | `lean-xmss-poseidon2` | 16 | sixteen distinct keys |
 | `ml-dsa-65` | none | the proof holds 4 signers, so only a model at 4 is emitted |
 
 The capacity schema knows two verifier labels. Every single-statement verifier
-is filed under `fp4-single-statement-l2`, including the three `Fp3` ones. Their
+is filed under `fp4-single-statement-l2`, including the two `Fp3` ones. Their
 `model_id` contains `ext3`.
 
 The merge-tree proof covers **synthetic records and verifies no signature**.
@@ -132,7 +127,6 @@ Native timings (`bench direct`):
 | `slh-dsa-sha2-128s` | 1, 2 | sign, verify | OpenSSL command line, median of 5 |
 | `ml-dsa-65` | 1, 2 | sign, verify | OpenSSL command line, median of 5 |
 | `falcon-512` | 1 | verify | `falcon-512` example, one KAT |
-| `calendar-shrincs` | 1 | verify (fast path) | `calendar-shrincs-bench` example |
 | `lean-xmss-poseidon2` | 1 | sign (single run), verify | `lean-xmss-poseidon` example |
 
 The OpenSSL figures include one process start and key load per operation. For
@@ -150,7 +144,7 @@ not compare these figures with the in-process ones.
   `fp3-quorum-l2-wrap`, which the capacity report does not accept, and leaves
   `conjectured_bits` empty because the repository states none for it.
 - `bench direct` has no tool for `leansphincs-160` at all, none for two
-  `falcon-512`, `calendar-shrincs` or `lean-xmss-poseidon2` signers, and no
-  signing time for `falcon-512` or `calendar-shrincs`.
+  `falcon-512` or `lean-xmss-poseidon2` signers, and no
+  signing time for `falcon-512`.
 - Gas and timings depend on the toolchain and the host. Nothing here is an
   audit or a security claim.

@@ -25,7 +25,7 @@ Instead, [`MlDsa65RecL0Air`](../../crates/ml-dsa-65-recursion/src/l0_air.rs) (`2
 
 ### Evaluator code pin
 
-The `MlDsa65L2Verifier` constructor requires `evaluator.codehash == keccak256(type(MlDsa65L2AirEval).runtimeCode)`, and `verifyProof` rechecks the same hash through the `airCodeHash` immutable. The compiler supplies the hash, as in `CalendarShrincsL2Verifier` and `LeanXmssL2Verifier`, so build and deploy both contracts with the same compiler settings. `evaluatorId()` is informational: any contract can return it, so it is not a trust check. Embedding the evaluator runtime enlarges the verifier's initcode by about `17,878 B`, but not its deployed runtime.
+The `MlDsa65L2Verifier` constructor requires `evaluator.codehash == keccak256(type(MlDsa65L2AirEval).runtimeCode)`, and `verifyProof` rechecks the same hash through the `airCodeHash` immutable. The compiler supplies the hash, as in `LeanXmssL2Verifier`, so build and deploy both contracts with the same compiler settings. `evaluatorId()` is informational: any contract can return it, so it is not a trust check. Embedding the evaluator runtime enlarges the verifier's initcode by about `17,878 B`, but not its deployed runtime.
 
 ### Non-colliding scheme identifiers and domain separation
 
@@ -35,7 +35,7 @@ The `MlDsa65L2Verifier` constructor requires `evaluator.codehash == keccak256(ty
 | `0x02` | `leanSPHINCS-160` | `0x514c_0201..0x514c_0204`, `0x0201`, `glaux.leansphincs.stark.l2.v1` |
 | `0x03` | `Falcon-512` | `glaux.quorum.falcon512.l2.v1` (shipped in-tree, Round-3 padded) |
 | **`0x04`** | **FIPS 204 `ML-DSA-65`** | **`0x514d_0401..0x514d_0404`, `0x0400`, `glaux.mldsa65.stark.l2.v1`** |
-| `0x05` | `Calendar-SHRINCS` (experimental) | `0x05` prefix + mode `0x01`/`0x02`, `glaux.quorum.calendar-shrincs.l2.v1` (shipped in-tree) |
+| `0x05` | Permanently reserved | Reject this identifier. Never assign it to another scheme. |
 | `0x06` | `leanXMSS` (stateful) | `0x0264_0020` param ID, `glaux.quorum.leanxmss.l2.v1` (shipped in-tree) |
 
 - `PROGRAM_ID = keccak256("glaux.mldsa65.stark.l2.v1")` (also used as `VerifyL1b::DOMAIN` in the `K384` transcript prefix).

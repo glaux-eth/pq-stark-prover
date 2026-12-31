@@ -18,7 +18,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 ROOT = SCRIPTS.parents[1]
 sys.path.insert(0, str(SCRIPTS))
 
-import bench_full_6schemes_capacity as capacity
+import bench_scheme_capacity as capacity
 import model_l1_l2_fee_scenarios as fees
 import run_v1_full_benchmark_suite as campaign
 
@@ -232,7 +232,7 @@ class ValidationTests(unittest.TestCase):
     def matrix(self):
         return fees.build_matrix(self.direct, self.stark)
 
-    def test_requires_all_six_direct_comparisons(self):
+    def test_requires_all_five_direct_comparisons(self):
         self.direct["rows"].pop()
         with self.assertRaisesRegex(ValueError, "requires measured"):
             self.matrix()
@@ -468,7 +468,7 @@ class CliTests(unittest.TestCase):
         report = self.load_report()
         self.assertEqual(report["eth_usd"], "2750.25")
         self.assertEqual(report["input_sha256"]["direct_json"], hashlib.sha256(self.direct.read_bytes()).hexdigest())
-        self.assertEqual(len(report["break_even"]), 13 * 6 * 2)
+        self.assertEqual(len(report["break_even"]), 13 * len(campaign.SCHEMES) * 2)
         for scheme in campaign.SCHEMES:
             for preset in report["scenarios"]:
                 rows = [row for row in report["quotes"] if row["scheme"] == scheme
@@ -480,7 +480,7 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(all(Decimal(row["eth_per_signature"]) > 0 for row in rows))
         with self.csv.open(newline="", encoding="utf-8") as handle:
             rows = list(csv.DictReader(handle))
-        self.assertEqual(len(rows), len(report["quotes"]) + len(report["break_even"]) + 13 + 6)
+        self.assertEqual(len(rows), len(report["quotes"]) + len(report["break_even"]) + 13 + len(campaign.SCHEMES))
         self.assertEqual(rows[0]["eth_usd"], "2750.25")
         self.assertEqual(rows[13]["wei_per_tx"], str(report["quotes"][0]["wei_per_tx"]))
         markdown = self.md.read_text(encoding="utf-8")

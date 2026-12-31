@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import bench_full_6schemes_capacity as capacity
+import bench_scheme_capacity as capacity
 import run_v1_full_benchmark_suite as suite
 import v1_schema_adapter as adapter
 
@@ -152,8 +152,6 @@ class DispatchTests(unittest.TestCase):
     def test_parsed_formats_still_exist_in_the_examples(self):
         formats = {
             "crates/falcon-512/examples/benchmark.rs": "{} KAT(s), ns/verify median {} min",
-            "crates/calendar-shrincs-bench/examples/benchmark.rs":
-                "{label}: median {median_us:.3} us ({} ns)",
             "crates/lean-xmss-poseidon/examples/bench.rs":
                 "single runs: keygen {keygen:?}, sign {sign:?}",
             "quorum/crates/quorum-prover/src/bench.rs": '"--distinct-keys"',
@@ -340,10 +338,6 @@ FAKE_EXAMPLES = {
         "1 KAT(s), ns/verify median 2000000 min 1 max 3\n"
         "16 KAT(s), ns/verify median 9000000 min 1 max 3\n"
     ),
-    "calendar-shrincs-bench/release/examples/benchmark": (
-        "Calendar-SHRINCS fast (0x01): median 3000.000 us (3000000 ns), range 1.000..2.000 us\n"
-        "Calendar-SHRINCS fallback (0x02): median 9000.000 us (9000000 ns), range 1.000..2.000 us\n"
-    ),
     "lean-xmss-poseidon/release/examples/bench": (
         "Eip8310KoalaBear H=32 param_id=0x1 (window)\n"
         "  verify median 111.000 us, range 1.000..2.000 us\n"
@@ -381,13 +375,12 @@ class DirectTests(TemporaryRepository):
         self.assertEqual(
             set(rows),
             {("slh-dsa-sha2-128s", 1), ("slh-dsa-sha2-128s", 2), ("ml-dsa-65", 1), ("ml-dsa-65", 2),
-             ("falcon-512", 1), ("calendar-shrincs", 1), ("lean-xmss-poseidon2", 1)},
+             ("falcon-512", 1), ("lean-xmss-poseidon2", 1)},
         )
         for (_, n), row in rows.items():
             self.assertEqual((row["regime"], row["distinct_keys"]), ("direct", n))
         self.assertEqual(rows["falcon-512", 1]["verify_ms"], 2.0)
         self.assertNotIn("sign_ms", rows["falcon-512", 1])
-        self.assertEqual(rows["calendar-shrincs", 1]["verify_ms"], 3.0)
         self.assertEqual(rows["lean-xmss-poseidon2", 1]["verify_ms"], 4.0)
         self.assertAlmostEqual(rows["lean-xmss-poseidon2", 1]["sign_ms"], 0.2505)
         self.assertIn("leansphincs-160", result.stderr)
@@ -415,19 +408,16 @@ class DirectTests(TemporaryRepository):
 class StageTests(TemporaryRepository):
     XMSS = "quorum/examples/direct-lean-xmss/fixtures/quorum-2of3.bin"
     FALCON = "crates/falcon-512/tests/vectors/real-quorum-vectors.txt"
-    CALENDAR = "quorum/target/calendar-shrincs-fixtures.json"
     STAGED = "quorum/out-osaka/v1-bench-fixtures"
 
-    def test_missing_export_stages_nothing(self):
+    def test_missing_falcon_fixture_stages_nothing(self):
         self.write(self.XMSS, "xmss")
-        self.write(self.FALCON, "falcon")
-        self.assert_refused(self.launch("stage"), "export_solidity_fixtures")
+        self.assert_refused(self.launch("stage"), "restore it")
         self.assertFalse((self.root / self.STAGED).exists())
 
     def test_copies_all_fixtures_and_can_run_again(self):
         self.write(self.XMSS, "xmss")
         self.write(self.FALCON, "falcon")
-        self.write(self.CALENDAR, "{}")
         for _ in range(2):
             result = self.launch("stage")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -437,13 +427,11 @@ class StageTests(TemporaryRepository):
             {
                 "lean-xmss-quorum-2of3.bin": "xmss",
                 "falcon-512-real-quorum-vectors.txt": "falcon",
-                "calendar-shrincs-fixtures.json": "{}",
             },
         )
 
     def test_symlinked_source_is_refused(self):
         self.write(self.FALCON, "falcon")
-        self.write(self.CALENDAR, "{}")
         real = self.write("elsewhere", "xmss")
         link = self.root / self.XMSS
         link.parent.mkdir(parents=True)
@@ -453,10 +441,9 @@ class StageTests(TemporaryRepository):
     def test_symlinked_second_destination_stages_nothing(self):
         self.write(self.XMSS, "xmss")
         self.write(self.FALCON, "falcon")
-        self.write(self.CALENDAR, "{}")
         original = self.write(f"{self.STAGED}/lean-xmss-quorum-2of3.bin", "original")
         real = self.write("elsewhere", "unchanged")
-        original.with_name("calendar-shrincs-fixtures.json").symlink_to(real)
+        original.with_name("falcon-512-real-quorum-vectors.txt").symlink_to(real)
         self.assert_refused(self.launch("stage"), "symlinks are not allowed")
         self.assertEqual(original.read_text(), "original")
         self.assertEqual(real.read_text(), "unchanged")
@@ -508,7 +495,7 @@ class SoliditySourceTests(unittest.TestCase):
         self.assertNotIn("WeakFalcon512", direct)
         falcon = direct.split("contract DirectFalconGasProbe", 1)[1].split("\ncontract ", 1)[0]
         self.assertNotIn("_syntheticEnabled()", falcon)
-        self.assertRegex(falcon, r'_measure\(Case\("falcon-512",[^;]+,\s*""\)\);')
+        self.assertRegex(falcon, r'_measure\(Case\("falcon-512",[^;]+,\s*proof\)\);')
         self.assertNotRegex(falcon, r'_measure\(\s*Case\("falcon-512",[^;]+,\s*true\s*\);')
         self.assertIn("""if (synthetic) row = string.concat(row, ',"synthetic":true');""", direct)
         merge = self.sources["StarkGas.t.sol"].split("contract StarkMergeTreeGasProbe", 1)[1]
@@ -517,10 +504,10 @@ class SoliditySourceTests(unittest.TestCase):
 
     def test_merge_fixture_is_not_attributed_to_a_campaign_scheme(self):
         proof = (ROOT / "quorum/vectors/quorum/merge-compact-c16-k320.bin").read_bytes()
-        self.assertGreater(int.from_bytes(proof[112:116], "big"), len(suite.SCHEMES))
+        self.assertGreater(int.from_bytes(proof[112:116], "big"), 6)
         self.assertRegex(
             self.sources["StarkGas.t.sol"],
-            r'if \(scheme < 1 \|\| scheme > 6\) \{[^}]*return;\s*\}',
+            r'if \(scheme < 1 \|\| scheme == 0x05 \|\| scheme > 6\) \{[^}]*return;\s*\}',
         )
 
     def test_stark_probe_deployments_use_imported_artifacts(self):
@@ -528,7 +515,7 @@ class SoliditySourceTests(unittest.TestCase):
         large_contracts = set(re.findall(r"^import \{(\w+(?:AirEval|Verifier))\} from ", stark, re.MULTILINE))
         large_contracts.remove("IQuorumVerifier")
         artifact_names = set(re.findall(r'_deploy\(\s*"(\w+)"', stark))
-        self.assertGreaterEqual(len(large_contracts), 14)
+        self.assertGreaterEqual(len(large_contracts), 12)
         self.assertEqual(artifact_names, large_contracts)
         self.assertNotRegex(stark, rf"\bnew (?:{'|'.join(sorted(large_contracts))})\b")
 
@@ -545,7 +532,7 @@ class SoliditySourceTests(unittest.TestCase):
             capacity.IDENTITY | capacity.CALL_FIELDS | capacity.CALL_OPTIONAL | capacity.FLAGS
             | capacity.MODEL_FIELDS | capacity.MODEL_OPTIONAL
             | {"scheme", "verifier", "model_id", "row", "model", "dossier", "runtime_bytes",
-               "proof_bytes", "soundness_bits", "signature_verification", "signing_path"}
+               "proof_bytes", "soundness_bits", "signature_verification"}
         )
         found = {}
         for name, source in self.sources.items():
@@ -578,7 +565,7 @@ class SoliditySourceTests(unittest.TestCase):
         for model in ids:
             self.assertEqual(capacity.model_id(model, "probe"), model)
         names = re.findall(r'_proofFile\("([^"]+)"\)', stark)
-        self.assertGreaterEqual(len(names), 7)
+        self.assertGreaterEqual(len(names), 5)
         for name in names:
             self.assertTrue((ROOT / "quorum/vectors/quorum" / name).is_file(), name)
         direct = self.sources["DirectGas.t.sol"]

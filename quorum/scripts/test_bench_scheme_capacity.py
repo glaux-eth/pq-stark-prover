@@ -11,7 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict, replace
 from pathlib import Path
 
-import bench_full_6schemes_capacity as bench
+import bench_scheme_capacity as bench
 
 SLH = "slh-dsa-sha2-128s"
 XMSS = "lean-xmss-poseidon2"
@@ -20,7 +20,6 @@ SCHEMES = (
     "leansphincs-160",
     "falcon-512",
     "ml-dsa-65",
-    "calendar-shrincs",
     XMSS,
 )
 SWEEP = (1, 2, 16, 64, 128, 256, 1024, 4096, 16384)
@@ -321,7 +320,7 @@ class ReportTests(unittest.TestCase):
         result = bench.build_report({}, {}, PRICES)
         self.assertEqual(tuple(result["schemes"]), SCHEMES)
         self.assertFalse(result["complete"])
-        self.assertEqual(len(result["pending"]), 66)
+        self.assertEqual(len(result["pending"]), 55)
         for scheme in result["schemes"].values():
             self.assertEqual([row["n"] for row in scheme["direct"]], [1, 2])
             self.assertEqual([row["n"] for row in scheme["stark"]], list(SWEEP))

@@ -2,7 +2,7 @@
 
 > **Status.** Unaudited research software for testnets only. Do not use these verifiers, plans, or manifests to protect real funds.
 
-`scripts/deploy_v1_testnet_verifiers.py` plans ordered contract deployments across the six post-quantum signature schemes tracked in this repository, estimates static deployment gas from compiled Foundry artifacts, and verifies deployment manifests offline or against a read-only JSON-RPC endpoint.
+`scripts/deploy_v1_testnet_verifiers.py` plans ordered contract deployments across the five post-quantum signature schemes tracked in this repository, estimates static deployment gas from compiled Foundry artifacts, and verifies deployment manifests offline or against a read-only JSON-RPC endpoint.
 
 The script never reads private keys, never invokes `forge`, and never broadcasts transactions. Operators review the generated plan and execute `forge create` manually using a Foundry keystore account (`--account`).
 
@@ -25,14 +25,13 @@ The script never reads private keys, never invokes `forge`, and never broadcasts
 
 ## Covered Schemes and Deployment DAG
 
-When `--schemes all` is selected, the planner emits `32` canonically ordered slots: five roles for each of the six schemes plus two shared Merge Tree L2 roles. Dependencies always appear before dependents in the plan and must appear in the same order in any manifest.
+When `--schemes all` is selected, the planner emits `27` canonically ordered slots: five roles for each of the five schemes plus two shared Merge Tree L2 roles. Dependencies always appear before dependents in the plan and must appear in the same order in any manifest.
 
 1. `slh-dsa-sha2-128s`
 2. `leansphincs-160`
 3. `falcon-512`
 4. `ml-dsa-65`
-5. `calendar-shrincs`
-6. `lean-xmss-poseidon2`
+5. `lean-xmss-poseidon2`
 
 Per-scheme dependency graph:
 
@@ -49,7 +48,7 @@ merge-tree-l2.air-eval -> merge-tree-l2.verifier
 
 ### Concrete Contract Availability in This Tree
 
-All 32 slots have concrete implementations: 23 v0.9.0 roles and nine baseline roles. The planner emits a `forge create` template when a role's Solidity source is available. The two baseline companion verifiers expect local checkouts under `deploy-companions/`.
+The 27 slots cover 18 v0.9.0 roles and nine baseline roles. The planner emits a `forge create` template when a role's Solidity source is available. The two baseline companion verifiers expect local checkouts under `deploy-companions/`.
 
 | Role | Contract | Source Path | Dependencies | Constructor Arguments |
 | --- | --- | --- | --- | --- |
@@ -73,11 +72,6 @@ All 32 slots have concrete implementations: 23 v0.9.0 roles and nine baseline ro
 | `ml-dsa-65.stark-l2-air-eval` | `MlDsa65L2AirEval` | `quorum/examples/mldsa65-stark-l2/MlDsa65L2AirEval.sol` | None | None |
 | `ml-dsa-65.stark-l2-verifier` | `MlDsa65L2Verifier` | `quorum/examples/mldsa65-stark-l2/MlDsa65L2Verifier.sol` | `ml-dsa-65.stark-l2-air-eval` | `address evaluator` |
 | `ml-dsa-65.stark-l2-erc8569-adapter` | `MlDsa65StarkErc8569Adapter` | `quorum/examples/mldsa65-stark-l2/MlDsa65StarkErc8569Adapter.sol` | `ml-dsa-65.stark-l2-verifier` | `address target` |
-| `calendar-shrincs.direct-verifier` | `DirectCalendarShrincsVerifier` | `quorum/examples/DirectCalendarShrincsVerifier.sol` | None | None |
-| `calendar-shrincs.direct-erc8569-adapter` | `DirectCalendarShrincsQuorumErc8569Verifier` | `quorum/examples/DirectCalendarShrincsQuorumErc8569Verifier.sol` | `calendar-shrincs.direct-verifier` | `address verifier` |
-| `calendar-shrincs.stark-l2-air-eval` | `CalendarShrincsL2AirEval` | `quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2AirEval.sol` | None | None |
-| `calendar-shrincs.stark-l2-verifier` | `CalendarShrincsL2Verifier` | `quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol` | `calendar-shrincs.stark-l2-air-eval` | `address evaluator`, `bytes32 domain` (operator-supplied), `bytes trustedKey` (`quorum/vectors/quorum/calendar-shrincs-l2-c16.vk`, `192` bytes) |
-| `calendar-shrincs.stark-l2-erc8569-adapter` | `CalendarShrincsStarkErc8569Adapter` | `quorum/examples/calendar-shrincs-stark-l2/CalendarShrincsStarkErc8569Adapter.sol` | `calendar-shrincs.stark-l2-verifier` | `address target` |
 | `lean-xmss-poseidon2.direct-verifier` | `DirectLeanXmssVerifier` | `quorum/examples/direct-lean-xmss/DirectLeanXmssVerifier.sol` | None | None |
 | `lean-xmss-poseidon2.direct-erc8569-adapter` | `DirectLeanXmssQuorumErc8569Verifier` | `quorum/examples/direct-lean-xmss/DirectLeanXmssQuorumErc8569Verifier.sol` | `lean-xmss-poseidon2.direct-verifier` | `IDirectLeanXmssVerifier verifier_` |
 | `lean-xmss-poseidon2.stark-l2-air-eval` | `LeanXmssL2AirEval` | `quorum/examples/lean-xmss-stark-l2/LeanXmssL2AirEval.sol` | None | None |
@@ -86,11 +80,7 @@ All 32 slots have concrete implementations: 23 v0.9.0 roles and nine baseline ro
 | `merge-tree-l2.air-eval` | `MergeTreeL2AirEval` | `quorum/examples/merge-tree-l2/MergeTreeL2AirEval.sol` | None | None |
 | `merge-tree-l2.verifier` | `MergeTreeL2Verifier` | `quorum/examples/merge-tree-l2/MergeTreeL2Verifier.sol` | `merge-tree-l2.air-eval` | `address evaluator`, `bytes key` (`quorum/vectors/quorum/merge-compact-c16-k320.vk`, `187` bytes) |
 
-The two `calendar-shrincs.direct-*` roles build from their own Foundry project, `quorum/examples/direct-calendar-shrincs`, so their `forge_create` entries set `FOUNDRY_CONFIG=quorum/examples/direct-calendar-shrincs/foundry.toml` and a matching `--root`. Run every generated command from the repository root.
-
-`calendar-shrincs.stark-l2-verifier` fixes its domain hash at deployment. The plan emits the placeholder `@calendar_shrincs_domain_hash`. Replace it with a `bytes32` that commits to the chain and host account. Derive the trusted key independently before enrolling signers, as described in the [Calendar-SHRINCS L2 README](../quorum/examples/calendar-shrincs-stark-l2/README.md#deployment).
-
-All `32` DAG roles have concrete implementations. This repository contains `30` of the contracts, and the optional checkouts under `deploy-companions/` supply the other `2` direct verifiers. The plan has `0` `implementation_unavailable` roles.
+All `27` DAG roles have concrete implementations. This repository contains `25` of the contracts, and the optional checkouts under `deploy-companions/` supply the other `2` direct verifiers. The plan has `0` `implementation_unavailable` roles.
 
 ## Prerequisites
 
@@ -116,12 +106,8 @@ FOUNDRY_CONFIG=quorum/foundry.direct-lean-xmss.toml FOUNDRY_TEST=quorum/examples
   forge build --offline --out quorum/target/direct-lean-xmss-out --cache-path quorum/target/direct-lean-xmss-cache
 FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_SRC=quorum/examples/falcon512-stark-l2 FOUNDRY_TEST=quorum/examples/falcon512-stark-l2 \
   forge build --offline --out quorum/target/falcon512-stark-l2-out --cache-path quorum/target/falcon512-stark-l2-cache
-FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
-  forge build --offline --out quorum/target/calendar-shrincs-stark-l2-out --cache-path quorum/target/calendar-shrincs-stark-l2-cache
 FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/lean-xmss-stark-l2 \
   forge build --offline --out quorum/target/lean-xmss-stark-l2-out --cache-path quorum/target/lean-xmss-stark-l2-cache
-FOUNDRY_CONFIG=quorum/examples/direct-calendar-shrincs/foundry.toml \
-  forge build --offline --root quorum/examples/direct-calendar-shrincs
 ```
 
 The first command also builds the `leansphincs-160` and `ml-dsa-65` L2 contracts into `quorum/out`.
@@ -131,7 +117,7 @@ The first command also builds the `leansphincs-160` and `ml-dsa-65` L2 contracts
 Write an ordered deployment plan for a supported Sepolia network. The output file is replaced atomically so a failed run never corrupts an existing plan.
 
 ```sh
-# All six schemes plus shared Merge Tree L2 on Ethereum Sepolia (11155111)
+# All five schemes plus shared Merge Tree L2 on Ethereum Sepolia (11155111)
 python3 scripts/deploy_v1_testnet_verifiers.py plan \
   --chain-id 11155111 \
   --schemes all \
@@ -172,7 +158,7 @@ Each entry in `contracts[]` reports one of four statuses:
    cast wallet import testnet-deployer --interactive
    ```
 
-3. Walk `contracts[]` strictly in plan order. For each contract with a non-null `forge_create`, apply its `forge_create.env` variables to that command. Every command sets `FOUNDRY_PROFILE=default`, and some also set `FOUNDRY_CONFIG`. Replace `@rpc_url` with your RPC URL, `@deployer_account` with your Foundry keystore name, `@calendar_shrincs_domain_hash` with your deployment's domain hash, and each `@address:<role>` placeholder with the EIP-55 checksummed address deployed in the earlier step.
+3. Walk `contracts[]` strictly in plan order. For each contract with a non-null `forge_create`, apply its `forge_create.env` variables to that command. Every command sets `FOUNDRY_PROFILE=default`, and some also set `FOUNDRY_CONFIG`. Replace `@rpc_url` with your RPC URL, `@deployer_account` with your Foundry keystore name, and each `@address:<role>` placeholder with the EIP-55 checksummed address deployed in the earlier step.
 4. Record the deployed address, runtime `codehash` (`cast keccak "$(cast code <addr> --rpc-url "$RPC_URL")"`), and pinned block number into a deployment manifest JSON file.
 
 ## 2. Estimate Deployment Budget (`estimate-budget`)
@@ -213,7 +199,7 @@ Example JSON output with the contract list abbreviated:
 32,000 (CREATE base) + 200 * len(runtime) + calldata_gas(creation_bytecode + abi_encoded_constructor_args)
 ```
 
-Pending constructor `address` arguments are priced conservatively at `12 * 4 + 20 * 16 = 368` gas each, and the operator-supplied `bytes32` domain hash at `32 * 16 = 512` gas; dynamic `bytes` arguments (such as the `187`-byte Merge Tree and `192`-byte Calendar-SHRINCS verification keys) include ABI head offset, length word, payload, and right zero-padding. This static figure omits the `21,000` transaction intrinsic base fee per deployment, EIP-3860 initcode word metering (`2` gas per 32-byte word), constructor execution gas (such as `EXTCODEHASH` pins and verification-key unpacking), and L2 data-availability fees on Arbitrum, Base, and OP Sepolia. Fund the testnet deployer with comfortable headroom above `estimated_eth`.
+Pending constructor `address` arguments are priced conservatively at `12 * 4 + 20 * 16 = 368` gas each. The `187`-byte Merge Tree verification key uses dynamic `bytes` encoding. Its cost includes ABI head offset, length word, payload, and right zero-padding. This static figure omits the `21,000` transaction intrinsic base fee per deployment, EIP-3860 initcode word metering (`2` gas per 32-byte word), constructor execution gas (such as `EXTCODEHASH` pins and verification-key unpacking), and L2 data-availability fees on Arbitrum, Base, and OP Sepolia. Fund the testnet deployer with comfortable headroom above `estimated_eth`.
 
 ### Check Testnet Funding
 
@@ -260,7 +246,7 @@ Fields:
 - `chain_id`: must be one of the supported Sepolia chain IDs (or `1` only with `--allow-mainnet-dry-run`).
 - `block_number` (optional): nonnegative integer block tag queried during online checks. If omitted, online checks query `"latest"`.
 - `contracts[]`: nonempty array in valid topological order. Each entry requires:
-  - `role`: canonical role name from the `32`-slot DAG (no duplicates).
+  - `role`: canonical role name from the `27`-slot DAG (no duplicates).
   - `depends_on`: must exactly match the canonical DAG dependencies for `role`, and every listed dependency must appear earlier in `contracts[]`.
   - `address`: nonzero 20-byte address formatted with a valid EIP-55 mixed-case checksum.
   - `codehash`: 32-byte `0x`-prefixed Keccak-256 hash of deployed runtime bytecode (all-zero and empty-bytecode hashes are rejected).
@@ -296,10 +282,10 @@ python3 scripts/deploy_v1_testnet_verifiers.py verify-manifest \
 
 ## 4. Generate Local Build Pins (`--local-build-manifest`)
 
-Immutables depend on CREATE addresses: pass the live deployer's public address and first nonce (consecutive deployments, no key needed), plus `--calendar-domain-hash` for Calendar-SHRINCS plans.
+Immutables depend on CREATE addresses: pass the live deployer's public address and first nonce (consecutive deployments, no key needed).
 
 ```sh
-python3 scripts/generate_v1_local_pins.py plan-replay --plan deployment-plan-sepolia.json --sender "$DEPLOYER_ADDRESS" --start-nonce "$FIRST_NONCE" --calendar-domain-hash "$DOMAIN_HASH" --format sh --out replay.sh
+python3 scripts/generate_v1_local_pins.py plan-replay --plan deployment-plan-sepolia.json --sender "$DEPLOYER_ADDRESS" --start-nonce "$FIRST_NONCE" --format sh --out replay.sh
 anvil --chain-id 11155111  # second terminal; then, from the repository root:
 sh replay.sh
 python3 scripts/generate_v1_local_pins.py collect-local --plan deployment-plan-sepolia.json --sender "$DEPLOYER_ADDRESS" --start-nonce "$FIRST_NONCE" --check-against-live manifest-sepolia.json --out runtime-pins.json

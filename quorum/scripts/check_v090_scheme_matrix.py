@@ -1,4 +1,4 @@
-"""Check that a checkout carries every v0.9.0 component of the six PQ signature schemes.
+"""Check that a checkout carries every v0.9.0 component of the five active PQ signature schemes.
 
 The gate reads files and never builds them. PRESENT means that a component exists, passes a
 shallow content check and, for the ci_* rows, that a workflow runs it. It says nothing about
@@ -35,7 +35,7 @@ FILE_COMPONENTS = (
     "l0_crate", "direct_verifier", "direct_fixture", "l2_verifier", "l2_adapter", "l2_fixture",
 )
 COMPONENTS = ("scheme_id", "program_id", *FILE_COMPONENTS, "ci_l0", "ci_direct", "ci_l2", "disclosure")
-REQUIRED_FLAGS = {"calendar-shrincs": "experimental", "lean-xmss-poseidon2": "stateful"}
+REQUIRED_FLAGS = {"lean-xmss-poseidon2": "stateful"}
 PRUNED = frozenset({"target", "out", "out-osaka", "cache", "cache-osaka", "node_modules"})
 
 # Domain strings already in use. Only the owner may declare them as a program ID.
@@ -49,7 +49,7 @@ RESERVED_PROGRAMS = {
     "glaux.leansphincs.stark.l2.v1": "leansphincs-160",
     "glaux.quorum.falcon512.l2.v1": "falcon-512",
     "glaux.mldsa65.stark.l2.v1": "ml-dsa-65",
-    "glaux.quorum.calendar-shrincs.l2.v1": "calendar-shrincs",
+    "glaux.quorum.calendar-shrincs.l2.v1": None,  # Retired, no owner may reuse this ID.
     "glaux.quorum.leanxmss.l2.v1": "lean-xmss-poseidon2",
     "glaux.quorum.merge.l2.v1": "merge-tree-l2",
     "glaux.p2spx.stark.v1": "p2spx",
@@ -148,7 +148,7 @@ SCHEMES = (
     ),
     _scheme(
         "leansphincs-160", 2, r"lean[-_]?sphincs", "LeanSphincs", "leansphincs",
-        crate="lean-sphincs-air", exclude=r"calendar|shrincs",
+        crate="lean-sphincs-air",
         hints={
             "l0_crate": "lean-sphincs/crates/lean-sphincs-air/Cargo.toml",
             "direct_verifier": "quorum/examples/DirectLeanSphincsQuorumErc8569Verifier.sol",
@@ -178,22 +178,6 @@ SCHEMES = (
         hints={
             "l0_crate": "crates/ml-dsa-65-air/Cargo.toml",
             "l2_test": "quorum/contracts/test/MlDsa65L2Verifier.t.sol",
-        },
-    ),
-    _scheme(
-        "calendar-shrincs", 5, r"calendar[-_]?shrincs", "CalendarShrincs", "calendar-shrincs",
-        flags=("experimental",),
-        patterns={
-            "direct_fixture": (
-                r"crates/calendar-shrincs-bench/examples/export_solidity_fixtures\.rs",
-                r"quorum/examples/direct-[^/]*calendar[-_]?shrincs[^/]*/fixtures/(?![^/]*runtime)[^/]+\.(?:bin|json)",
-                r"quorum/vectors/quorum/(?=[^/]*calendar[-_]?shrincs)(?=[^/]*direct)(?![^/]*runtime)[^/]+\.(?:bin|json)",
-            ),
-        },
-        hints={
-            "direct_verifier": "quorum/examples/DirectCalendarShrincsQuorumErc8569Verifier.sol",
-            "direct_fixture": "crates/calendar-shrincs-bench/examples/export_solidity_fixtures.rs",
-            "direct_test": "quorum/examples/direct-calendar-shrincs/test/DirectCalendarShrincsVerifier.t.sol",
         },
     ),
     _scheme(
@@ -554,8 +538,8 @@ class Report:
 def registry_errors(schemes: Sequence[Scheme]) -> list[str]:
     errors = []
     ids = sorted(s.scheme_id for s in schemes)
-    if ids != list(range(1, 7)):
-        errors.append(f"registry: SCHEME_ID values must be exactly 0x01..0x06, got {ids}")
+    if ids != [1, 2, 3, 4, 6]:
+        errors.append(f"registry: SCHEME_ID values must be exactly 0x01..0x04 and 0x06 (0x05 reserved), got {ids}")
     if len({s.slug for s in schemes}) != len(schemes):
         errors.append("registry: duplicate scheme slug")
     by_slug = {s.slug: s for s in schemes}
@@ -592,6 +576,8 @@ def scheme_id_scan(tree: Tree, schemes: Sequence[Scheme]) -> tuple[dict, list[st
                     f"SCHEME_ID: {scheme.slug} declares 0x{value:02x} in {min(paths)}, "
                     f"registry assigns 0x{scheme.scheme_id:02x}"
                 )
+    if 0x05 in holders or 0x05 in unowned:
+        errors.append("SCHEME_ID 0x05 is permanently reserved")
     for value, slugs in sorted(holders.items()):
         if len(slugs) > 1:
             errors.append(f"SCHEME_ID collision: 0x{value:02x} is declared by {', '.join(slugs)}")
@@ -599,7 +585,7 @@ def scheme_id_scan(tree: Tree, schemes: Sequence[Scheme]) -> tuple[dict, list[st
         for scheme in schemes:
             if scheme.scheme_id == value:
                 notes.append(
-                    f"SCHEME_ID {value} is also declared outside the six schemes ({', '.join(sorted(paths))}); "
+                    f"SCHEME_ID {value} is also declared outside the active schemes ({', '.join(sorted(paths))}); "
                     f"it overlaps 0x{value:02x} {scheme.slug}. Keep the two namespaces apart."
                 )
     return declared, errors, notes
@@ -629,7 +615,7 @@ def program_id_scan(tree: Tree, schemes: Sequence[Scheme]) -> tuple[dict, list[s
             owner, domain = reserved[value]
             for slug, source in users.items():
                 if slug != owner:
-                    errors.append(f"PROGRAM_ID collision: {slug} reuses '{domain}' of {owner} ({source})")
+                    errors.append(f"PROGRAM_ID collision: {slug} reuses '{domain}' of {owner or 'a retired scheme'} ({source})")
     return declared, errors
 
 

@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn leaf_interface_matches_the_shared_encoding() {
         let commitment: Word = core::array::from_fn(|i| 251 - i as u8);
-        let message: Word = core::array::from_fn(|i| 17 * i as u8);
+        let message: Word = core::array::from_fn(|i| 17u8.wrapping_mul(i as u8));
         assert_eq!(
             falcon_512_recursion::public_words(&commitment, &message),
             slh_air::slh_public_words(&commitment, &message)

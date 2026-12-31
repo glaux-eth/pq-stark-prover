@@ -61,8 +61,6 @@ jobs:
           cargo clippy --manifest-path "$m" --all-targets --offline --locked -- -D warnings
           cargo test --manifest-path "$m" --release --offline --locked
           cargo run --manifest-path "$m" --release --offline --locked --example codegen -- --check
-      - name: Check the Calendar-SHRINCS L2 generated evaluator
-        run: cargo run --release --offline --locked -p calendar-shrincs-recursion --example calendar_codegen -- --check
       - run: cargo clippy --manifest-path quorum/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-air
       - run: cargo test --release --manifest-path quorum/Cargo.toml -p quorum-zk
@@ -184,16 +182,6 @@ jobs:
             --match-path 'quorum/examples/direct-falcon512/*.t.sol' -vv
           FOUNDRY_PROFILE=osaka forge test --offline --isolate --out quorum/target/direct-falcon512-out-osaka --cache-path quorum/target/direct-falcon512-cache-osaka \
             --match-path 'quorum/examples/direct-falcon512/*.t.sol' -vv
-      - name: Generate the Calendar-SHRINCS test fixtures
-        run: |
-          mkdir -p quorum/target
-          cargo run --release -p calendar-shrincs-bench --example export_solidity_fixtures > quorum/target/calendar-shrincs-fixtures.json
-      - name: Test direct Calendar-SHRINCS on Prague
-        working-directory: quorum/examples/direct-calendar-shrincs
-        run: forge test --root . --offline --isolate -vv
-      - name: Test direct Calendar-SHRINCS on Osaka
-        working-directory: quorum/examples/direct-calendar-shrincs
-        run: FOUNDRY_CONFIG=foundry.osaka.toml forge test --root . --offline --isolate -vv
       - name: Verify the Falcon-512 C16 proof on both forks
         env:
           FOUNDRY_CONFIG: quorum/foundry.toml
@@ -210,16 +198,6 @@ jobs:
           FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/lean-xmss-stark-l2 \
             forge test --offline --out quorum/target/lean-xmss-stark-l2-out-osaka --cache-path quorum/target/lean-xmss-stark-l2-cache-osaka \
             --match-path 'quorum/examples/lean-xmss-stark-l2/*.t.sol' -vv
-      - name: Test Calendar-SHRINCS L2 verifier on Prague
-        run: |
-          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
-            forge test --offline --out quorum/target/calendar-shrincs-stark-l2-out --cache-path quorum/target/calendar-shrincs-stark-l2-cache \
-            --match-path 'quorum/examples/calendar-shrincs-stark-l2/*.t.sol' -vv
-      - name: Test Calendar-SHRINCS L2 verifier on Osaka
-        run: |
-          FOUNDRY_CONFIG=quorum/foundry.toml FOUNDRY_PROFILE=osaka FOUNDRY_TEST=quorum/examples/calendar-shrincs-stark-l2 \
-            forge test --offline --out quorum/target/calendar-shrincs-stark-l2-out-osaka --cache-path quorum/target/calendar-shrincs-stark-l2-cache-osaka \
-            --match-path 'quorum/examples/calendar-shrincs-stark-l2/*.t.sol' -vv
       - name: Test the Coset4Norm Yul kernel on Prague
         working-directory: quorum/examples/coset4norm
         run: forge test --root . --offline -vv
@@ -227,4 +205,4 @@ jobs:
         working-directory: quorum/examples/coset4norm
         run: FOUNDRY_PROFILE=osaka forge test --root . --offline -vv
       - name: Check example Prague/Osaka runtime parity, EIP-170 size and CLZ absence
-        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 calendar-shrincs-stark-l2 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2 direct-mldsa65 direct-falcon512 direct-calendar-shrincs falcon512-stark-l2 lean-xmss-stark-l2 direct-lean-xmss
+        run: python3 quorum/scripts/check_example_runtime.py delegated-owner safe-9of12 fp4-bench fp4-erc8569 direct-slh direct-leansphincs merge-tree-l2 direct-mldsa65 direct-falcon512 falcon512-stark-l2 lean-xmss-stark-l2 direct-lean-xmss

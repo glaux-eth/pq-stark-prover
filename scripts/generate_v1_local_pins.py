@@ -135,22 +135,13 @@ def predict(rows, sender, start_nonce):
             for offset, (contract, _, _) in enumerate(rows)}
 
 
-def plan_replay(plan, sender, start_nonce, rpc_url=DEFAULT_RPC_URL, *, domain_hash=None, root=ROOT):
+def plan_replay(plan, sender, start_nonce, rpc_url=DEFAULT_RPC_URL, *, root=ROOT):
     url = loopback_url(rpc_url)
     sender = check_sender(sender)
     require(type(start_nonce) is int and start_nonce >= 0, "start nonce must be a nonnegative integer")
     chain_id, rows = load_plan(plan, root)
-    needs_domain = any(contract.domain_hash for contract, _, _ in rows)
-    if needs_domain:
-        require(domain_hash is not None, "this plan requires --calendar-domain-hash (use the live value)")
-        deploy.decode_hex(domain_hash, "calendar domain hash", 32)
-    else:
-        require(domain_hash is None, "this plan takes no --calendar-domain-hash")
-
     addresses = predict(rows, sender, start_nonce)
     substitutions = {"@rpc_url": url, **{f"@address:{role}": address for role, address in addresses.items()}}
-    if needs_domain:
-        substitutions[deploy.CALENDAR_DOMAIN] = domain_hash
 
     steps = []
     for offset, (contract, args, _) in enumerate(rows):
@@ -355,7 +346,6 @@ def main(argv=None):
         command.add_argument("--check-against-live", metavar="MANIFEST", help="saved live manifest to compare")
         command.add_argument("--out", required=True)
         command.add_argument("--force", action="store_true", help="replace an existing output file")
-    replay_parser.add_argument("--calendar-domain-hash", help="bytes32 used by the live Calendar-SHRINCS verifier")
     replay_parser.add_argument("--format", choices=("json", "sh"), default="json")
     args = parser.parse_args(argv)
     try:
@@ -366,8 +356,7 @@ def main(argv=None):
             live, live_path = read_input(args.check_against_live, "live manifest")
             inputs.append(live_path)
         if args.command == "plan-replay":
-            document = plan_replay(plan, args.sender, args.start_nonce, args.rpc_url,
-                                   domain_hash=args.calendar_domain_hash, root=ROOT)
+            document = plan_replay(plan, args.sender, args.start_nonce, args.rpc_url, root=ROOT)
             rows = document["steps"]
         else:
             document = collect_local(plan, args.sender, args.start_nonce, args.rpc_url, root=ROOT)

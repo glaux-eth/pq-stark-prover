@@ -29,7 +29,6 @@ SCHEMES = (
     (SLH, SLH),
     ("lean-sphincs-160", "leansphincs-160"),
     ("falcon-512", "falcon-512"),
-    ("calendar-shrincs", "calendar-shrincs"),
     ("ml-dsa-65", "ml-dsa-65"),
     ("lean-xmss-poseidon2", XMSS_CANONICAL),
 )
@@ -163,7 +162,7 @@ class VerifyCase(unittest.TestCase):
 
 
 class ValidReceiptTests(VerifyCase):
-    def test_all_six_schemes_direct_and_stark_l2(self):
+    def test_all_five_schemes_direct_and_stark_l2(self):
         rows = []
         for i, (spelled, _) in enumerate(SCHEMES):
             rows.append(receipt(2 * i + 1, scheme=spelled, gas=1_000_000 + i))
@@ -171,7 +170,7 @@ class ValidReceiptTests(VerifyCase):
         report = verifier.verify(bundle(*rows), strict=True)
         self.assertEqual(set(report["schemes"]), {canonical for _, canonical in SCHEMES})
         self.assertEqual(set(report["schemes"]), set(matrix.SCHEMES))
-        self.assertEqual(report["receipt_count"], 12)
+        self.assertEqual(report["receipt_count"], 10)
         expected_aliases = {"lean-sphincs-160": "leansphincs-160"}
         if XMSS_CANONICAL != "lean-xmss-poseidon2":
             expected_aliases["lean-xmss-poseidon2"] = XMSS_CANONICAL
@@ -474,7 +473,7 @@ class RejectionTests(VerifyCase):
 
     def test_view_verifiers_cannot_be_recorded_as_reverting(self):
         calls = (
-            ("calendar-shrincs", l2_call(matrix.L2_PROOF_SELECTOR, word(16))),
+            ("lean-sphincs-160", l2_call(matrix.L2_PROOF_SELECTOR, word(16))),
             ("lean-sphincs-160", l2_call(matrix.L2_PROOF_SELECTOR, word(16))),
             ("ml-dsa-65", l2_call(matrix.L2_PROOF_SELECTOR, v1_policy(16))),
             ("lean-xmss-poseidon2", l2_call(matrix.L2_QUORUM_PROOF_SELECTOR, v1_policy(16))),
@@ -509,11 +508,11 @@ class RejectionTests(VerifyCase):
     def test_l2_policy_word_is_decoded_by_scheme(self):
         prefix = 0x0123456789ABCDEF << 192
         for scheme, function, two, sixteen in (
-            ("calendar-shrincs", matrix.L2_PROOF_SELECTOR, word(2), word(16)),
+            ("lean-sphincs-160", matrix.L2_PROOF_SELECTOR, word(2), word(16)),
             ("lean-sphincs-160", matrix.L2_PROOF_SELECTOR, word(prefix | 2), word(prefix | 16)),
             ("ml-dsa-65", matrix.L2_PROOF_SELECTOR, v1_policy(2), v1_policy(16)),
             ("lean-xmss-poseidon2", matrix.L2_QUORUM_PROOF_SELECTOR, v1_policy(2), v1_policy(16)),
-            ("calendar-shrincs", matrix.QUORUM_SELECTOR, word(2), word(16)),
+            ("lean-sphincs-160", matrix.QUORUM_SELECTOR, word(2), word(16)),
             ("lean-sphincs-160", matrix.QUORUM_SELECTOR, word(prefix | 2), word(prefix | 16)),
         ):
             with self.subTest(scheme=scheme, function=function):
@@ -541,11 +540,11 @@ class RejectionTests(VerifyCase):
             ("zero word", SLH, matrix.QUORUM_PROOF_SELECTOR + "00" * 104),
             ("compact count for a v1 scheme", SLH, l2_call(matrix.QUORUM_SELECTOR, word(16))),
             ("L2 selector with another scheme", SLH, l2_call(matrix.L2_PROOF_SELECTOR, word(16))),
-            ("calendar count 17", "calendar-shrincs", l2_call(matrix.L2_PROOF_SELECTOR, word(17))),
-            ("calendar count 0", "calendar-shrincs", l2_call(matrix.L2_PROOF_SELECTOR, word(0))),
+            ("leanSPHINCS count 17", "lean-sphincs-160", l2_call(matrix.L2_PROOF_SELECTOR, word(17))),
+            ("leanSPHINCS count 0", "lean-sphincs-160", l2_call(matrix.L2_PROOF_SELECTOR, word(0))),
             (
-                "calendar version-1 word",
-                "calendar-shrincs",
+                "leanSPHINCS version-1 word",
+                "lean-sphincs-160",
                 l2_call(matrix.L2_PROOF_SELECTOR, v1_policy(16)),
             ),
             ("ML-DSA capacity 64", "ml-dsa-65", l2_call(matrix.L2_PROOF_SELECTOR, v1_policy(16, 64))),
@@ -559,7 +558,7 @@ class RejectionTests(VerifyCase):
                 row = receipt(1, "stark_n16", BASE, scheme=scheme, calldata_hex=data)
                 self.reject(bundle(row), "unknown policy format")
         short = matrix.L2_PROOF_SELECTOR + "11" * 95
-        row = receipt(1, "stark_n16", BASE, scheme="calendar-shrincs", calldata_hex=short)
+        row = receipt(1, "stark_n16", BASE, scheme="lean-sphincs-160", calldata_hex=short)
         self.reject(bundle(row), "calldata too short for policy word")
 
     def test_signed_rlp_ceiling_requires_explicit_builder_for_stark_and_merge(self):

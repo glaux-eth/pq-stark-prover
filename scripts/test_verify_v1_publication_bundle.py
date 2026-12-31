@@ -91,8 +91,6 @@ def add_prover_sample(directory, document, scheme, n, verifier):
     location = f"prover_n{n}.json.evidence/{scheme}/run-1"
     profile = {"verifier": verifier, "model_id": verifier,
                "signature_verification": "external" if verifier == MERGE else "in_proof"}
-    if scheme == "calendar-shrincs":
-        profile["signing_path"] = "fast"
     metric = {"cpu_s": 1.5, "verify_ms": 2, "johnson_bits": 100, "conjectured_bits": 120,
               **profile}
     hash_value, size = write(directory / location / "artifacts/metrics.json", metric)
@@ -274,14 +272,14 @@ class PublicationGateTests(unittest.TestCase):
             refresh=True,
         )
 
-    def test_clean_six_scheme_publish(self):
+    def test_clean_five_scheme_publish(self):
         status, verdict, output = self.invoke()
         self.assertEqual(status, 0, verdict)
         self.assertEqual(output, "PASS\n")
         self.assertTrue(verdict["publication_ready"])
         self.assertEqual(verdict["osaka_tx_gas_cap"], 16_777_216)
         self.assertEqual([scheme["scheme_id"] for scheme in verdict["schemes"].values()],
-                         [f"0x{i:02x}" for i in range(1, 7)])
+                         [f"0x{i:02x}" for i in (1, 2, 3, 4, 6)])
         # Scheme keys are the canonical IDs the sibling tools emit, never an input alias.
         self.assertEqual(list(verdict["schemes"]), list(gate.SCHEMES))
         self.assertEqual(verdict["schemes"]["leansphincs-160"]["scheme_id"], "0x02")
@@ -485,7 +483,7 @@ class PublicationGateTests(unittest.TestCase):
 
     def test_missing_offchain_scheme(self):
         self.change("campaign/prover_n16.json", lambda doc: doc["schemes"].pop("falcon-512"), refresh=False)
-        self.expect_fail("invalid or missing six-scheme distinct-key prover receipt")
+        self.expect_fail("invalid or missing five-scheme distinct-key prover receipt")
 
     def test_distinct_pubkey_digest_duplicates(self):
         def mutate(doc):
@@ -493,7 +491,7 @@ class PublicationGateTests(unittest.TestCase):
             keys[1] = keys[0]
 
         self.change("campaign/prover_n16.json", mutate, refresh=False)
-        self.expect_fail("invalid or missing six-scheme distinct-key prover receipt")
+        self.expect_fail("invalid or missing five-scheme distinct-key prover receipt")
 
     def test_multi_slot_prover_requires_pubkey_digests(self):
         # A registry command with a prover-side key check passes the receipt schema

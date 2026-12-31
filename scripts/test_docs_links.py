@@ -47,7 +47,9 @@ _HTML_RE = re.compile(
 )
 _MARKDOWN_SUFFIXES = {".md", ".markdown"}
 
-_LOCAL_PATH_RE = re.compile(r"/(?:Users|home)/|\b[A-Za-z]:[\\/](?i:users)[\\/]")
+_USERS_ROOT = "/" + "Users" + "/"
+_HOME_ROOT = "/" + "home" + "/"
+_LOCAL_PATH_RE = re.compile(rf"{_USERS_ROOT}|{_HOME_ROOT}|\b[A-Za-z]:[\\/](?i:users)[\\/]")
 _INTERNAL_ID_RE = re.compile(r"\b(?:D-\d{3,}|F-\d{2,})\b")
 _PERSONAL_EMAIL_RE = re.compile(r"(?i)(?:@(?:gmail|icloud)\.com(?![\w-]|\.[\w-])|\bbernalli@)")
 _CANONICAL_EMAIL_RE = re.compile(
@@ -433,21 +435,46 @@ def _markdown_path(root: Path, rel: Path) -> Path:
     return path
 
 
+def _archived_changelog_links(text: str, links: list[tuple[int, str]]) -> set[tuple[int, str]]:
+    """Match historical targets to explicit repository permalinks for the same release."""
+    archives = {target for _, target in links if target.startswith("https://github.com/")}
+    releases = {}
+    version = None
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("## "):
+            heading = re.match(r"## \[(\d+\.\d+\.\d+)\]", line)
+            version = heading[1] if heading else None
+        releases[number] = version
+    base = "https://github.com/glaux-eth/pq-stark-prover"
+    return {
+        (number, target) for number, target in links
+        if (version := releases.get(number)) and ".." not in Path(target).parts
+        and any(f"{base}/{kind}/v{version}/{target}" in archives for kind in ("blob", "tree"))
+    }
+
+
 def find_broken_links(repo_root: Path, rel_files: list[Path]) -> list[str]:
     """Check all relative Markdown links in rel_files under repo_root."""
     errors: list[str] = []
     documents: dict[Path, list[tuple[int, str]]] = {}
+    archived: set[tuple[int, str]] = set()
     anchors: dict[Path, set[str]] = {}
     root = repo_root.resolve()
     for rel in rel_files:
         try:
             path = _markdown_path(root, rel)
-            documents[rel], anchors[path] = _markdown_parts(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            documents[rel], anchors[path] = _markdown_parts(text)
+            if rel == Path("CHANGELOG.md"):
+                archived = _archived_changelog_links(text, documents[rel])
         except (OSError, RuntimeError, ValueError) as error:
             errors.append(f"{rel}: {error}")
     for rel, links in documents.items():
         for line_no, target in links:
             err = validate_relative_link(root, rel, target, anchors)
+            if (rel == Path("CHANGELOG.md") and (line_no, target) in archived
+                    and err == f"{rel}: broken relative link: {target}"):
+                continue
             if err is not None:
                 errors.append(f"line {line_no}: {err}")
     return errors
@@ -612,6 +639,23 @@ class CheckerSelfTest(unittest.TestCase):
             "after-invalid-fence.md", "heading.md", "next.md",
         ])
 
+    def test_archived_changelog_target_requires_matching_release_and_path(self) -> None:
+        text = (
+            "## [Unreleased]\n"
+            "[archive](https://github.com/glaux-eth/pq-stark-prover/blob/v1.0.0/old.md)\n"
+            "[current](old.md)\n"
+            "## [1.0.0]\n[old](old.md) [other](other.md)\n"
+            "## [0.9.0]\n[wrong version](old.md)\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "CHANGELOG.md").write_text(text, encoding="utf-8")
+            self.assertEqual(find_broken_links(root, [Path("CHANGELOG.md")]), [
+                "line 3: CHANGELOG.md: broken relative link: old.md",
+                "line 5: CHANGELOG.md: broken relative link: other.md",
+                "line 7: CHANGELOG.md: broken relative link: old.md",
+            ])
+
     def test_link_paths_queries_and_fragments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
@@ -737,8 +781,8 @@ class CheckerSelfTest(unittest.TestCase):
 
             leaky = (
                 "```sh\n"
-                "cd /Users/example/repo\n"
-                "cd /home/example/repo\n"
+                f"cd {_USERS_ROOT}example/repo\n"
+                f"cd {_HOME_ROOT}example/repo\n"
                 "```\n"
                 "See D-1234 and F-42.\n"
                 "Email a@gmail.com, b@icloud.com, bernalli@example.com\n"

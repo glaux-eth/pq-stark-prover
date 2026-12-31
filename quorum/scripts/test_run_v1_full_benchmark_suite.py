@@ -29,7 +29,7 @@ from test_run_v1_testnet_campaign import (
 
 SCHEMES = (
     "slh-dsa-sha2-128s", "leansphincs-160", "falcon-512", "ml-dsa-65",
-    "calendar-shrincs", "lean-xmss-poseidon2",
+    "lean-xmss-poseidon2",
 )
 SWEEP = (1, 2, 16, 64, 128, 256, 1024, 4096, 16384)
 
@@ -89,7 +89,7 @@ OFFCHAIN = """\
 def main(args):
     if args[0] == "--validate":
         event("validate-" + Path(args[1]).stem)
-        assert len(load(args[1])["schemes"]) == 6
+        assert len(load(args[1])["schemes"]) == 5
         return 0
     assert args[0] == "--run"
     out = Path(arg(args, "--out"))
@@ -110,7 +110,6 @@ def main(args):
         write(folder / "metrics.json", dict(
             cpu_s=1, verify_ms=1, johnson_bits=100, conjectured_bits=110,
             verifier=verifier, model_id=verifier, signature_verification="in_proof",
-            signing_path="fast",
         ))
         samples.append(dict(evidence_dir=run.as_posix()))
     total_median = 2
@@ -211,7 +210,7 @@ if "--testnet-receipts-json" in args:
     receipts = load(arg(args, "--testnet-receipts-json"))["rows"]
     assert {r["chain_id"] for r in receipts} == {r["chainId"] for r in load("saved.json")["receipts"]}
     assert all(r["zero_bytes"] == 2 and r["rlp_bytes"] == 120 for r in receipts)
-report = dict(schema_version=1, kind="glaux-full-6schemes-capacity", stark_sweep=SWEEP,
+report = dict(schema_version=1, kind="glaux-scheme-capacity", stark_sweep=SWEEP,
               schemes={scheme: dict(max_txs_per_stark=16384) for scheme in SCHEMES})
 inputs = {name: arg(args, "--" + name + "-json") for name in ("direct", "stark", "offchain")}
 if receipts:
@@ -222,7 +221,7 @@ report["input_sha256"] = {
 for kind in ("direct", "stark"):
     data = load(arg(args, "--" + kind + "-json"))
     if kind == "stark":
-        assert len(data["models"]) == 6
+        assert len(data["models"]) == 5
     for scheme in SCHEMES:
         report["schemes"][scheme][kind] = [
             dict(n=row["n"], onchain=dict(
@@ -240,10 +239,9 @@ Path(arg(args, "--markdown-out")).write_text("# Capacity\\n")
 """
 
 ADAPTER = """\
-def convert_offchain(offchain, *, calendar_signing_path, signature_verification, executive):
+def convert_offchain(offchain, *, signature_verification, executive):
     event("adapt-dossier")
     assert executive
-    assert calendar_signing_path == "fast"
     assert signature_verification == dict.fromkeys(SCHEMES, "in_proof")
     entries = {}
     for scheme, entry in offchain["schemes"].items():
@@ -301,7 +299,7 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         self.stub("scripts/bench_offchain_distinct_keys.py", OFFCHAIN)
         (self.root / "scripts/render_pq_selection_dossier.py").touch()
         self.stub("quorum/scripts/v1_schema_adapter.py", ADAPTER)
-        self.stub("quorum/scripts/bench_full_6schemes_capacity.py", CAPACITY)
+        self.stub("quorum/scripts/bench_scheme_capacity.py", CAPACITY)
         self.stub("quorum/scripts/verify_v1_testnet_receipts.py", VERIFY)
 
     def shell(self, name, source):
@@ -323,8 +321,6 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
                     row = {"scheme": scheme, "n": n, "exec_gas": 100,
                            "calldata_bytes": 8, "zero_bytes": 3}
                     dossier = {"runtime_bytes": 180}
-                    if scheme == "calendar-shrincs":
-                        dossier["signing_path"] = "fast"
                     if kind == "stark":
                         verifier = "merge-tree-l2" if n >= 256 else "fp4-single-statement-l2"
                         row.update(verifier=verifier, model_id=verifier)
@@ -538,16 +534,16 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
                     reader = csv.reader(file)
                     self.assertEqual(next(reader), ["Axis", "Workload", "Metric", *SCHEMES])
                     matrix = {tuple(row[:3]): row[3:] for row in reader}
-                self.assertEqual(matrix["Off-chain CPU prover", "N = 16", "Distinct keys"], ["16"] * 6)
+                self.assertEqual(matrix["Off-chain CPU prover", "N = 16", "Distinct keys"], ["16"] * 5)
                 self.assertEqual(matrix["Off-chain CPU prover", "N = 1", "Distinct keys"],
-                                 ["1"] * 5 + ["PENDING" if incomplete else "1"])
+                                 ["1"] * (len(SCHEMES) - 1) + ["PENDING" if incomplete else "1"])
                 self.assertEqual(matrix["MergeTreeL2Verifier", "N = 256", "Minimum gas limit"],
-                                 ["75160"] * 6)
+                                 ["75160"] * 5)
                 self.assertEqual(
                     matrix["Fp4 Single-Statement L2", "N = 128", "Signed RLP bytes"],
-                    ["368"] * 5 + ["PENDING" if incomplete else "368"],
+                    ["368"] * (len(SCHEMES) - 1) + ["PENDING" if incomplete else "368"],
                 )
-                self.assertEqual(matrix["USD pricing scenario", "Inputs", "L1 gwei"], ["PENDING"] * 6)
+                self.assertEqual(matrix["USD pricing scenario", "Inputs", "L1 gwei"], ["PENDING"] * 5)
                 self.assertIn("PENDING", (self.out / "pq-executive-matrix.md").read_text())
 
                 strict = ["strict-dossier.md", "strict-matrix.md", "strict-matrix.csv"]
@@ -590,11 +586,11 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
             "capacity", "adapt-dossier", "render-dossier", "hash-artifacts",
         ])
         calls = plan["steps"][3]["calls"]
-        self.assertEqual(len([call for call in calls if "--run" in call]), 54)
+        self.assertEqual(len([call for call in calls if "--run" in call]), 45)
         self.assertEqual(calls[0][:3], ["python3", "-B", "scripts/bench_offchain_distinct_keys.py"])
         self.assertEqual(
             plan["steps"][4]["command"][:3],
-            ["python3", "-B", "quorum/scripts/bench_full_6schemes_capacity.py"],
+            ["python3", "-B", "quorum/scripts/bench_scheme_capacity.py"],
         )
         self.assertEqual(
             plan["steps"][5]["command"][4],
@@ -627,7 +623,7 @@ exec """ + shlex.quote(sys.executable) + ' -S "$@"\n')
         manifest = self.assert_manifest("offline-only")
         self.assertEqual(manifest["input_sha256"], {})
         self.assertEqual(manifest["eth_usd"], 1200)
-        self.assertEqual(len(self.load("prover_cpu.json")["rows"]), 54)
+        self.assertEqual(len(self.load("prover_cpu.json")["rows"]), 45)
         self.assertTrue(all(
             set(entry["offchain_prover_distinct_keys"]) == {f"C{n}" for n in SWEEP}
             for entry in self.load("dossier.json")["schemes"].values()

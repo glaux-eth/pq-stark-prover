@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aggregate the six-scheme wallet comparison offline (Python 3.10+).
+"""Aggregate the five-scheme wallet comparison offline (Python 3.10+).
 
 Each input is a JSON object with schema_version: 1 and the arrays below.
 Omit unmeasured rows or optional fields. Input SHA-256 digests and row indices
@@ -85,7 +85,6 @@ SCHEMES = (
     "leansphincs-160",
     "falcon-512",
     "ml-dsa-65",
-    "calendar-shrincs",
     "lean-xmss-poseidon2",
 )
 SCHEME_ALIASES = {"lean-sphincs-160": "leansphincs-160"}
@@ -792,8 +791,7 @@ def dossier_offchain_rows(data: dict) -> list:
                 "prover_median_s",
                 "peak_rss_mb",
             }
-            optional = {"signing_path"} if name == schema_adapter.SIGNING_PATH_SCHEME else set()
-            fields(cell, required, optional, what)
+            fields(cell, required, set(), what)
             n = int(cap[1:])
             hardware = cell["hardware"]
             if not isinstance(hardware, str) or not hardware.strip():
@@ -1317,7 +1315,7 @@ def build_report(
         )
     return {
         "schema_version": 1,
-        "kind": "glaux-full-6schemes-capacity",
+        "kind": "glaux-scheme-capacity",
         "complete": not missing and not synthetic_sources,
         "pending": missing,
         "synthetic_evidence": synthetic_sources,
@@ -1547,7 +1545,7 @@ def markdown(report: dict) -> str:
         "Fits 128 KiB",
     )
     lines = [
-        "# Six-scheme benchmark and capacity report",
+        "# Five-scheme benchmark and capacity report",
         "",
         f"Evidence status **{'COMPLETE' if report['complete'] else PENDING}**.",
         f"ETH/USD **{display(prices['eth_usd'])}**.",
@@ -1736,10 +1734,10 @@ def main(argv=None) -> int:
         parser.add_argument(f"--{name}-json", type=Path)
     parser.add_argument("--testnet-receipts-json", type=Path)
     parser.add_argument(
-        "--json-out", type=Path, default=Path("bench_full_6schemes_capacity.json")
+        "--json-out", type=Path, default=Path("bench_scheme_capacity.json")
     )
     parser.add_argument(
-        "--markdown-out", type=Path, default=Path("bench_full_6schemes_capacity.md")
+        "--markdown-out", type=Path, default=Path("bench_scheme_capacity.md")
     )
     parser.add_argument("--eth-usd", type=positive)
     parser.add_argument(

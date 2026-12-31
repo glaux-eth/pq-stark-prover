@@ -231,11 +231,6 @@ EXAMPLES = "quorum/examples/"
 VIEW_VERIFIER_SOURCES = (
     (EXAMPLES + "direct-falcon512/DirectFalcon512Verifier.sol", "verify", "verify(bytes,bytes,bytes)"),
     (
-        EXAMPLES + "calendar-shrincs-stark-l2/CalendarShrincsL2Verifier.sol",
-        "verifyProof",
-        "verifyProof(bytes32,bytes32,uint256,bytes)",
-    ),
-    (
         EXAMPLES + "mldsa65-stark-l2/MlDsa65L2Verifier.sol",
         "verifyProof",
         "verifyProof(bytes32,bytes32,uint256,bytes)",
@@ -268,7 +263,6 @@ VIEW_VERIFIER_SOURCES = (
     (EXAMPLES + "IQuorumVerifier.sol", "verifyQuorum", "verifyQuorum(bytes32,bytes32,uint256,bytes)"),
     (EXAMPLES + "ISlhDsaVerifier.sol", "verifyPure", "verifyPure(bytes,bytes,bytes,bytes)"),
     (EXAMPLES + "ILeanSphincsVerifier.sol", "verify", "verify(bytes,bytes32,bytes)"),
-    (EXAMPLES + "DirectCalendarShrincsVerifier.sol", "verify", "verify(bytes,bytes32,bytes)"),
     ("contracts/src/IStarkBatchVerifier.sol", "verifyProof", "verifyProof(bytes32,bytes)"),
 )
 # Struct-taking entry points that revert on a rejected proof: file, struct, function.
@@ -395,23 +389,6 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, pattern):
             self.check(*args, **kwargs)
 
-    def test_calendar_shrincs_word_is_the_signer_count(self):
-        for function in (matrix.L2_PROOF_SELECTOR, matrix.QUORUM_SELECTOR):
-            self.check(CALENDAR, function, word(16), "stark_n16")
-            self.check(CALENDAR, function, word(2), "stark_n2")
-            self.rejects("policy signer count 2 does not match", CALENDAR, function, word(2), "stark_n16")
-            self.rejects("policy signer count 16 does not match", CALENDAR, function, word(16), "stark_n2")
-            for bad in (0, 17, 1 << 192, (1 << 255) | 16):
-                self.rejects("unknown policy format", CALENDAR, function, word(bad), "stark_n16")
-        # The L2 verifier itself takes no version-1 word. A generic adapter does.
-        self.rejects(
-            "unknown policy format", CALENDAR, matrix.L2_PROOF_SELECTOR, v1_policy(16), "stark_n16"
-        )
-        self.check(CALENDAR, matrix.QUORUM_SELECTOR, v1_policy(16), "stark_n16")
-        self.rejects(
-            "policy threshold 2", CALENDAR, matrix.QUORUM_SELECTOR, v1_policy(2), "stark_n16"
-        )
-
     def test_leansphincs_count_is_the_low_192_bits(self):
         for function in (matrix.L2_PROOF_SELECTOR, matrix.QUORUM_SELECTOR):
             # The last prefix has the leading bytes of a capacity-16 version-1 word.
@@ -485,13 +462,12 @@ class PolicyTests(unittest.TestCase):
             (SLH, matrix.L2_PROOF_SELECTOR),
             ("falcon-512", matrix.L2_PROOF_SELECTOR),
             (LEANXMSS, matrix.L2_PROOF_SELECTOR),
-            (CALENDAR, matrix.L2_QUORUM_PROOF_SELECTOR),
+            (LEANSPHINCS, matrix.L2_QUORUM_PROOF_SELECTOR),
             (MLDSA, matrix.L2_QUORUM_PROOF_SELECTOR),
         ):
             for policy in (word(16), v1_policy(16)):
                 self.rejects("unknown policy format", scheme, function, policy, "stark_n16")
         for scheme, function, policy in (
-            (CALENDAR, matrix.L2_PROOF_SELECTOR, word(1)),
             (LEANSPHINCS, matrix.L2_PROOF_SELECTOR, word(1)),
             (MLDSA, matrix.L2_PROOF_SELECTOR, v1_policy(1)),
             (LEANXMSS, matrix.L2_QUORUM_PROOF_SELECTOR, v1_policy(1)),
@@ -523,7 +499,7 @@ class PolicyTests(unittest.TestCase):
                 ):
                     self.rejects("unknown policy format", SLH, function, policy, regime)
         # The three-argument verifyQuorumProof never takes a compact count.
-        for scheme, policy in ((CALENDAR, word(16)), (LEANSPHINCS, word(LEANSPHINCS_PREFIX | 16))):
+        for scheme, policy in ((LEANSPHINCS, word(16)), (LEANSPHINCS, word(LEANSPHINCS_PREFIX | 16))):
             self.rejects(
                 "unknown policy format", scheme, matrix.QUORUM_PROOF_SELECTOR, policy, "stark_n16"
             )
@@ -668,7 +644,7 @@ class ValidateTests(unittest.TestCase):
                 proverCommand="xtask bench-slh-recursion --n 64 --repeat",
             )
         )
-        self.assertEqual(len(matrix.validate_manifest(manifest(*rows))), 44)
+        self.assertEqual(len(matrix.validate_manifest(manifest(*rows))), 37)
 
     def test_bad_values_fail_closed(self):
         for changes, pattern in (
@@ -868,8 +844,7 @@ def l2_call(function, policy):
 
 # A state-changing entry point that reverts on a rejected proof.
 EXECUTE = bytes.fromhex(matrix.EXECUTE_SELECTOR[2:])
-CALENDAR, LEANSPHINCS, MLDSA, LEANXMSS = (
-    "calendar-shrincs",
+LEANSPHINCS, MLDSA, LEANXMSS = (
     "leansphincs-160",
     "ml-dsa-65",
     "lean-xmss-poseidon2",
@@ -1010,7 +985,7 @@ class CollectTests(CommandCase):
         # Each of these returns false on a bad proof. Recorded as reverts_on_failure,
         # a successful transaction that carried an invalid proof would pass unseen.
         calls = {
-            "calendar verifyProof": (CALENDAR, l2_call(matrix.L2_PROOF_SELECTOR, word(16))),
+            "leanSPHINCS unprefixed verifyProof": (LEANSPHINCS, l2_call(matrix.L2_PROOF_SELECTOR, word(16))),
             "leanSPHINCS verifyProof": (
                 LEANSPHINCS,
                 l2_call(matrix.L2_PROOF_SELECTOR, word(LEANSPHINCS_PREFIX | 16)),
@@ -1071,7 +1046,7 @@ class CollectTests(CommandCase):
     def test_l2_policy_word_must_match_the_regime(self):
         # A two-signer proof cannot be recorded as a sixteen-signer row.
         for name, scheme, function, two, sixteen in (
-            ("calendar", CALENDAR, matrix.L2_PROOF_SELECTOR, word(2), word(16)),
+            ("leanSPHINCS unprefixed", LEANSPHINCS, matrix.L2_PROOF_SELECTOR, word(2), word(16)),
             (
                 "leanSPHINCS",
                 LEANSPHINCS,
@@ -1081,7 +1056,7 @@ class CollectTests(CommandCase):
             ),
             ("ML-DSA", MLDSA, matrix.L2_PROOF_SELECTOR, v1_policy(2), v1_policy(16)),
             ("leanXMSS", LEANXMSS, matrix.L2_QUORUM_PROOF_SELECTOR, v1_policy(2), v1_policy(16)),
-            ("calendar adapter", CALENDAR, matrix.QUORUM_SELECTOR, word(2), word(16)),
+            ("leanSPHINCS unprefixed adapter", LEANSPHINCS, matrix.QUORUM_SELECTOR, word(2), word(16)),
             (
                 "leanSPHINCS adapter",
                 LEANSPHINCS,
@@ -1300,7 +1275,7 @@ class RenderTests(CommandCase):
         report = matrix.render(manifest())
         self.assertIn("# Glaux Signature Selection", report)
         self.assertIn("UNAUDITED", report)
-        self.assertIn("**0 of 84**", report)
+        self.assertIn("**0 of 70**", report)
         self.assertIn("no Ethereum Sepolia receipt", report)
         self.assertIn("no L2 Sepolia receipt", report)
         table_a = section(report, "## Table A", "## Table B")
@@ -1309,12 +1284,11 @@ class RenderTests(CommandCase):
                 cells = " | ".join([TBD] * 7)
                 self.assertIn(f"| `{scheme}` | `direct_2sig` | {network} | {cells} |", table_a)
         table_b = section(report, "## Table B", "`t*` is")
-        self.assertEqual(table_b.count(" | ".join([TBD] * 10)), 6 * 5 * 2)
+        self.assertEqual(table_b.count(" | ".join([TBD] * 10)), len(matrix.SCHEMES) * 5 * 2)
         table_c = section(report, "## Table C", "## Table D")
-        self.assertEqual(table_c.count(" | ".join([TBD] * 10)), 6 * 5)
+        self.assertEqual(table_c.count(" | ".join([TBD] * 10)), len(matrix.SCHEMES) * 5)
         table_d = section(report, "## Table D", "## Receipt provenance")
         for phrase in (
-            "EXPERIMENTAL / PROTOTYPE / NON-NIST",
             "STATEFUL",
             "95.9%",
             "floating-point",
@@ -1349,14 +1323,15 @@ class RenderTests(CommandCase):
         (row,) = (row for row in matrix.decision_rows() if row[0] == f"`{LEANXMSS}`")
         self.assertEqual(row[3:6], ["56", "2,524", "30.8%"])
 
-    def test_published_direct_report_has_the_current_table_d(self):
-        # Table D does not depend on receipts, so any manifest renders the same section.
+    def test_active_table_d_rows_match_published_direct_report(self):
+        # The published table also includes a retired scheme. Compare all active rows.
         path = REPOSITORY / "quorum/reports/v1-testnet/v1-testnet-matrix-direct.md"
         bounds = ("## Table D", "## Receipt provenance")
-        self.assertEqual(
-            section(path.read_text(encoding="utf-8"), *bounds),
-            section(matrix.render(manifest()), *bounds),
-        )
+        published = section(path.read_text(encoding="utf-8"), *bounds)
+        prefixes = tuple(f"| `{scheme}` |" for scheme in matrix.SCHEMES)
+        active = [line for line in published.splitlines()
+                  if not line.startswith("| `") or line.startswith(prefixes)]
+        self.assertEqual(active, section(matrix.render(manifest()), *bounds).splitlines())
 
     def test_receipts_and_break_even(self):
         report = matrix.render(manifest(*self.rows()))
@@ -1399,13 +1374,13 @@ class RenderTests(CommandCase):
         self.assertNotIn("7,777,777", section(report, "## Table A", "## Repeated-witness"))
         self.assertIn("7,777,777", section(report, "## Repeated-witness", "## Table C"))
         self.assertIn("Not distinct-signer evidence", report)
-        self.assertIn("**1 of 84**", report)
+        self.assertIn("**1 of 70**", report)
         # An L2 repeated-witness receipt alone must not satisfy L2 completeness.
         l2_repeated = evidence(
             "stark_n64", BASE, n=10, gas=8_888_888, fixture_mode="repeated_witness", distinctKeys=False
         )
         l2_only = matrix.render(manifest(l2_repeated))
-        self.assertIn("**0 of 84**", l2_only)
+        self.assertIn("**0 of 70**", l2_only)
         self.assertIn("no L2 Sepolia receipt is recorded", l2_only)
 
     def test_lean_xmss_end_to_end_and_merge_256plus(self):

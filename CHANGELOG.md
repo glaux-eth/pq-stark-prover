@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Removed
+
+- Retired Calendar-SHRINCS and removed its prover, verifiers, fixtures and benchmarks. Scheme ID `0x05` and the retired L2 program ID remain permanently reserved. leanXMSS keeps `0x06`. Historical links refer to the [v1.0.0 direct verifier](https://github.com/glaux-eth/pq-stark-prover/blob/v1.0.0/quorum/examples/direct-calendar-shrincs/README.md) and the [v0.7.0 benchmark](https://github.com/glaux-eth/pq-stark-prover/tree/v0.7.0/crates/calendar-shrincs-bench/).
+
 ## [1.2.0] - 2026-12-27
 
 - Rewrote [`QuorumFp4WindowEval`](quorum/docs/fp4-v120-gas-cut.md). Its runtime is `22,464 B` (`−1,803 B`, with `2,112 B` of EIP-170 headroom) with identical Prague and Osaka bytes, `via_ir = false`, zero `CLZ` opcodes and `WINDOW_EVAL_HASH = 0x8f5a11fb7a78fe5706204200ce3715ebc59c7057d70f068ae912c451f0599024`.

@@ -14,24 +14,22 @@ pub const SCHEME_ID_LEAN_SPHINCS: u8 = 0x02;
 pub const SCHEME_ID_FALCON_512: u8 = 0x03;
 /// FIPS 204 `ML-DSA-65` scheme identifier (`1,952 B` public keys).
 pub const SCHEME_ID_ML_DSA_65: u8 = 0x04;
-/// Experimental `Calendar-SHRINCS` scheme identifier (`40 B` master commitment).
-pub const SCHEME_ID_CALENDAR_SHRINCS: u8 = 0x05;
 /// `leanXMSS` scheme identifier.
 pub const SCHEME_ID_LEAN_XMSS: u8 = 0x06;
 
-/// All assigned scheme identifiers in canonical order.
-pub const ALL_SCHEME_IDS: [u8; 6] = [
+/// Active scheme identifiers in canonical order. ID 0x05 is permanently reserved.
+pub const ALL_SCHEME_IDS: [u8; 5] = [
     SCHEME_ID_SLH_DSA,
     SCHEME_ID_LEAN_SPHINCS,
     SCHEME_ID_FALCON_512,
     SCHEME_ID_ML_DSA_65,
-    SCHEME_ID_CALENDAR_SHRINCS,
     SCHEME_ID_LEAN_XMSS,
 ];
 
 const _: () = {
     let mut i = 0;
     while i < ALL_SCHEME_IDS.len() {
+        assert!(ALL_SCHEME_IDS[i] != 0x05);
         let mut j = i + 1;
         while j < ALL_SCHEME_IDS.len() {
             assert!(ALL_SCHEME_IDS[i] != ALL_SCHEME_IDS[j]);

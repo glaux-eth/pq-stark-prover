@@ -13,8 +13,6 @@ import {
 } from "../../examples/direct-falcon512/DirectFalcon512QuorumErc8569Verifier.sol";
 import {DirectMlDsa65Verifier} from "../../examples/direct-mldsa65/DirectMlDsa65Verifier.sol";
 import {DirectMlDsa65QuorumErc8569Verifier} from "../../examples/direct-mldsa65/DirectMlDsa65QuorumErc8569Verifier.sol";
-import {DirectCalendarShrincsVerifier} from "../../examples/DirectCalendarShrincsVerifier.sol";
-import {DirectCalendarShrincsQuorumErc8569Verifier} from "../../examples/DirectCalendarShrincsQuorumErc8569Verifier.sol";
 import {DirectLeanXmssVerifier} from "../../examples/direct-lean-xmss/DirectLeanXmssVerifier.sol";
 import {
     DirectLeanXmssQuorumErc8569Verifier
@@ -34,7 +32,6 @@ abstract contract DirectProbe is V1Probe {
         bytes32 root;
         bytes32 digest;
         bytes proof;
-        string dossierExtra;
     }
 
     function _enroll(uint256 index, bytes memory key) internal {
@@ -76,7 +73,7 @@ abstract contract DirectProbe is V1Probe {
         uint256 runtimeBytes = c.inner.code.length + c.adapter.code.length;
         string memory row = _rowFields(c.scheme, c.n, priced, c.adapter);
         if (synthetic) row = string.concat(row, ',"synthetic":true');
-        _emitRow(row, string.concat('"runtime_bytes":', vm.toString(runtimeBytes), c.dossierExtra));
+        _emitRow(row, string.concat('"runtime_bytes":', vm.toString(runtimeBytes)));
     }
 }
 
@@ -116,7 +113,7 @@ contract DirectSlhGasProbe is DirectProbe {
             proof = abi.encodePacked(proof, uint8(i), key, _path(i), signature);
         }
         bytes32 digest = _digest("glaux.quorum.direct.action.v1", k, actionHash);
-        _measure(Case("slh-dsa-sha2-128s", k, INNER, adapter, tree[1], digest, proof, ""));
+        _measure(Case("slh-dsa-sha2-128s", k, INNER, adapter, tree[1], digest, proof));
     }
 }
 
@@ -158,7 +155,7 @@ contract DirectLeanSphincsGasProbe is DirectProbe {
             proof = abi.encodePacked(proof, uint8(i), key, _path(i), signature);
         }
         bytes32 digest = _digest("glaux.quorum.direct.leansphincs.action.v1", k, ACTION_HASH);
-        _measure(Case("leansphincs-160", k, INNER, adapter, tree[1], digest, proof, ""));
+        _measure(Case("leansphincs-160", k, INNER, adapter, tree[1], digest, proof));
     }
 }
 
@@ -200,7 +197,7 @@ contract DirectFalconGasProbe is DirectProbe {
             bytes memory sig = _signature(vectors, digest, i);
             proof = bytes.concat(proof, abi.encodePacked(uint8(i), keys[i], _path(i), sig));
         }
-        _measure(Case("falcon-512", k, address(inner), adapter, tree[1], digest, proof, ""));
+        _measure(Case("falcon-512", k, address(inner), adapter, tree[1], digest, proof));
     }
 
     function _signature(string[] memory vectors, bytes32 digest, uint256 member)
@@ -255,7 +252,7 @@ contract DirectMlDsaGasProbe is DirectProbe {
             k == 1 ? _record(fixture, 0, 0) : bytes.concat(_record(fixture, 0, 1), _record(fixture, 2, 2));
         bytes32 digest = _digest("glaux.quorum.direct.mldsa65.action.v1", k, ACTION_HASH);
         bytes memory proof = abi.encodePacked(ACTION_HASH, records);
-        _measure(Case("ml-dsa-65", k, address(inner), adapter, tree[1], digest, proof, ""));
+        _measure(Case("ml-dsa-65", k, address(inner), adapter, tree[1], digest, proof));
     }
 
     function _record(bytes memory fixture, uint256 member, uint256 signature) private view returns (bytes memory) {
@@ -265,30 +262,6 @@ contract DirectMlDsaGasProbe is DirectProbe {
             _path(member),
             _slice(fixture, 32 + 3 * PK_BYTES + signature * SIG_BYTES, SIG_BYTES)
         );
-    }
-}
-
-/// @notice Calendar-SHRINCS fast path. Needs `bench stage` first, see README.md.
-contract DirectCalendarGasProbe is DirectProbe {
-    string private constant STAGED = "quorum/out-osaka/v1-bench-fixtures/calendar-shrincs-fixtures.json";
-
-    function testDirectCalendarOne() public {
-        _run(1, ".singleFast");
-    }
-
-    function testDirectCalendarTwo() public {
-        _run(2, ".twoFast");
-    }
-
-    function _run(uint256 k, string memory vector) private {
-        require(vm.exists(STAGED), "V1 probe: missing Calendar fixtures, run quorum/benchmarks/v1/bench stage");
-        DirectCalendarShrincsVerifier inner = new DirectCalendarShrincsVerifier();
-        address adapter = address(new DirectCalendarShrincsQuorumErc8569Verifier(inner));
-        string memory json = vm.readFile(STAGED);
-        bytes32 root = vm.parseJsonBytes32(json, string.concat(vector, ".root"));
-        bytes32 digest = vm.parseJsonBytes32(json, string.concat(vector, ".digest"));
-        bytes memory proof = vm.parseJsonBytes(json, string.concat(vector, ".proof"));
-        _measure(Case("calendar-shrincs", k, address(inner), adapter, root, digest, proof, ',"signing_path":"fast"'));
     }
 }
 
@@ -324,7 +297,7 @@ contract DirectLeanXmssGasProbe is DirectProbe {
             : bytes.concat(_record(fixture, 0, 2756), _record(fixture, 2, 5280));
         bytes32 digest = _digest("glaux.quorum.direct.leanxmss.action.v1", k, ACTION_HASH);
         bytes memory proof = abi.encodePacked(ACTION_HASH, records);
-        _measure(Case("lean-xmss-poseidon2", k, address(inner), adapter, tree[1], digest, proof, ""));
+        _measure(Case("lean-xmss-poseidon2", k, address(inner), adapter, tree[1], digest, proof));
     }
 
     function _record(bytes memory fixture, uint256 member, uint256 signatureAt) private view returns (bytes memory) {

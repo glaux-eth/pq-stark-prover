@@ -1,6 +1,6 @@
 # Signature selection dossier schema
 
-[`render_pq_selection_dossier.py`](../scripts/render_pq_selection_dossier.py) turns a JSON bundle of measurement receipts into a Markdown comparison of six post-quantum signature schemes. It needs Python 3 and nothing outside the standard library.
+[`render_pq_selection_dossier.py`](../scripts/render_pq_selection_dossier.py) turns a JSON bundle of measurement receipts into a Markdown comparison of five post-quantum signature schemes. It needs Python 3 and nothing outside the standard library.
 
 The script never estimates a number. A value without a receipt appears as `UNMEASURED`, even if a similar scheme, capacity or fork has one.
 
@@ -32,7 +32,7 @@ The same bundle content gives the same output bytes. The order of object keys do
 
 ## Schemes
 
-A bundle must contain all six schemes under these keys. The script fixes each scheme's tier and flags.
+A bundle must contain all five schemes under these keys. The script fixes each scheme's tier and flags.
 
 | Key | Tier | `experimental` | `stateful` |
 | --- | --- | --- | --- |
@@ -40,7 +40,6 @@ A bundle must contain all six schemes under these keys. The script fixes each sc
 | `leansphincs-160` | `ETHEREUM_RESEARCH` | `false` | `false` |
 | `falcon-512` | `NIST_DRAFT` | `false` | `false` |
 | `ml-dsa-65` | `NIST_FINAL` | `false` | `false` |
-| `calendar-shrincs` | `EXPERIMENTAL` | `true` | `true` |
 | `lean-xmss-poseidon2` | `ETHEREUM_RESEARCH` | `false` | `true` |
 
 A stateful scheme carries a warning: restoring an old backup, cloning a key or losing a state write can reuse a one-time leaf and allow forgery.
@@ -67,7 +66,7 @@ The notes on hardware signing and durability beyond 2029 are fixed qualitative j
 }
 ```
 
-This example shows one scheme. A valid bundle has all six.
+This example shows one scheme. A valid bundle has all five.
 
 | Section | Holds |
 | --- | --- |
@@ -91,8 +90,6 @@ A receipt must contain every field listed for its section. A measured value may 
 | `stark_l2` | `fork`, `source`, `soundness_bits`, `signature_verification` | `exec_gas`, `tx_gas_eip7623`, `proof_bytes`, `wire_bytes`, `runtime_bytes` |
 | `offchain_prover_distinct_keys` | `source`, `soundness_bits`, `signature_verification`, `distinct_keys`, `runs`, `hardware` | `prover_median_s`, `peak_rss_mb` |
 | `testnet_receipts` | `path`, `chain_id`, `tx_hash`, `fork`, `tx_gas_eip7623`, `rpc_receipt`, `source`, and the `capacity` field | `exec_gas`, `wire_bytes` |
-
-Every `calendar-shrincs` receipt also needs `signing_path`. Use `fast` or `fallback`. Proofs and prover runs may also use `mixed`.
 
 | Field | Meaning |
 | --- | --- |
@@ -152,7 +149,6 @@ A derived value is `UNMEASURED` if an input is missing. It is `NOT_COMPARABLE`, 
 
 - `osaka_headroom_gas` is requested for a `prague` receipt
 - the two receipts use different forks
-- the two `calendar-shrincs` receipts use different signing paths
 - the proof does not check the signatures itself
 - the proof has fewer than 96 soundness bits
 

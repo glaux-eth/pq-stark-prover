@@ -12,17 +12,15 @@ A batch prover looks faster than it is if the benchmark proves one signature onc
 | `leansphincs-160` | no | no | L0 | 1 | `PARTIAL` |
 | `falcon-512` | no | no | L0 | 1 | `PARTIAL` |
 | `ml-dsa-65` | no | no | L0 | 1 | `PARTIAL` |
-| `calendar-shrincs` | yes | yes | L0 (fast path `0x01`) | 1 | `PARTIAL` |
 | `lean-xmss-poseidon2` | yes | no | L0 | 1 | `PARTIAL` |
 
 - **SLH-DSA** uses the [quorum prover](../quorum/README.md#off-chain-proving) at capacity 16 with 16 approvals. The `9-of-12` preset is unsuitable here because seven of its 16 slots hold padding proofs under one public dummy key.
-- **leanSPHINCS, Falcon, ML-DSA, Calendar-SHRINCS and leanXMSS** each have a Rust test that proves one signature. These tests save no proof file and have no second layer, so their results stay partial. **Do not multiply a one-slot time by a batch size and report it as a batch measurement.**
-- **Calendar-SHRINCS** is wired to `calendar-shrincs-air`'s `tests::measured_fast_proof` test (fast path `0x01`, stateful because it uses one-time keys; see [`docs/calendar-shrincs-l0-air.md`](calendar-shrincs-l0-air.md) for the separate stateless fallback test `tests::measured_fallback_proof` and [native verification benchmark](pq-signature-comparison.md#7-instrumented-calendar-shrincs-verification-breakdown)).
+- **leanSPHINCS, Falcon, ML-DSA and leanXMSS** each have a Rust test that proves one signature. These tests save no proof file and have no second layer, so their results stay partial. **Do not multiply a one-slot time by a batch size and report it as a batch measurement.**
 - **Lean XMSS with Poseidon2** is wired to `lean-xmss-air`'s `tests::measured_proof` test (`H = 32`; see [`docs/lean-xmss-poseidon-l0-air.md`](lean-xmss-poseidon-l0-air.md)).
 
-All six schemes are wired in `scripts/bench_offchain_distinct_keys.py` with zero blockers. No committed receipt is checked into the repository for these runs, so schemes without a recorded run stay `UNMEASURED` until measured.
+All five schemes are wired in `scripts/bench_offchain_distinct_keys.py` with zero blockers. No committed receipt is checked into the repository for these runs, so schemes without a recorded run stay `UNMEASURED` until measured.
 
-"Experimental" matches the canonical selection dossier schema (`calendar-shrincs` only). Unmarked schemes can still have unaudited or draft provers. Falcon's standard is a draft, and leanSPHINCS and lean-xmss-poseidon2 are research drafts.
+All active schemes set `experimental` to `false` in the selection dossier. This flag conveys no audit guarantee. Falcon uses a draft standard, and leanSPHINCS and leanXMSS are research drafts.
 
 The status values mean the following.
 
@@ -45,7 +43,7 @@ Then measure one scheme at a time into the same receipt.
 
 ```sh
 out=target/offchain-bench/receipt.json
-for scheme in slh-dsa-sha2-128s leansphincs-160 falcon-512 ml-dsa-65 calendar-shrincs lean-xmss-poseidon2; do
+for scheme in slh-dsa-sha2-128s leansphincs-160 falcon-512 ml-dsa-65 lean-xmss-poseidon2; do
   python3 -B scripts/bench_offchain_distinct_keys.py \
     --run --scheme "$scheme" --runs 3 --out "$out" || break
 done
@@ -80,7 +78,7 @@ The number of distinct keys must equal the number of slots. How this is establis
 | `prover-check` | The prover reported the count after its own check. The script cannot confirm it independently. Accepted only from a prover in this repository, or from an external prover with a single slot. |
 | `single-slot` | There is one slot, so no key can repeat. |
 
-A command that passes `--repeat`, `--repeat=N`, `--repeat-witness` or `--repeat_witness` is refused before it runs, and a receipt that records such a command is rejected. The same two rules, the repeat flag and the digest requirement for external provers, are applied again by `quorum/scripts/v1_schema_adapter.py` and `quorum/scripts/bench_full_6schemes_capacity.py` when they read a receipt, because the rows they produce no longer carry the command.
+A command that passes `--repeat`, `--repeat=N`, `--repeat-witness` or `--repeat_witness` is refused before it runs, and a receipt that records such a command is rejected. The same two rules, the repeat flag and the digest requirement for external provers, are applied again by `quorum/scripts/v1_schema_adapter.py` and `quorum/scripts/bench_scheme_capacity.py` when they read a receipt, because the rows they produce no longer carry the command.
 
 SLH-DSA provides `pubkey-digests` when `quorum-prover bench --json` emits `pubkey_digests` (one `0x`-prefixed lowercase SHA-256 digest per active signer's raw 32-byte public key, rejected on any duplicate); older prover builds fall back to `prover-check`. The [quorum benchmark](../quorum/crates/quorum-prover/src/bench.rs) also compares all public keys and signatures before proving and stops on any repetition. The script additionally requires 16 newly generated signer proofs and no padding proofs. Each run starts with an empty directory, so no earlier proof can be reused.
 
@@ -162,6 +160,6 @@ Such results have `command_source` set to `override`. The script checks their fo
 
 ## Receipt contents
 
-The receipt is a JSON file with `schema_version` set to `pq-stark-prover.offchain-bench.v1`. It always lists all six schemes, and each entry states `stateful` and `experimental` explicitly. The host section records the CPU model, logical cores, operating system, architecture and RAM. It omits the host name, and recorded commands have the home and repository paths replaced. **The saved program output is not filtered,** so review it before publishing.
+The receipt is a JSON file with `schema_version` set to `pq-stark-prover.offchain-bench.v1`. It always lists all five schemes, and each entry states `stateful` and `experimental` explicitly. The host section records the CPU model, logical cores, operating system, architecture and RAM. It omits the host name, and recorded commands have the home and repository paths replaced. **The saved program output is not filtered,** so review it before publishing.
 
 Extending a receipt requires the same recorded host specifications, commit and dirty flag. Two machines with identical recorded specifications can match, so use a separate receipt for each machine.

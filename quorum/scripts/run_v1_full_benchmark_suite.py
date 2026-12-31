@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the v1.0.0 six-scheme benchmark campaign from the repository root.
+"""Run the v1.0.0 five-scheme benchmark campaign from the repository root.
 
 Start with --plan. The full campaign needs measurement producers from the
 verifier/prover builds under test. By default quorum/benchmarks/v1 provides:
@@ -9,7 +9,7 @@ verifier/prover builds under test. By default quorum/benchmarks/v1 provides:
   Use the capacity aggregator's direct/stark row schemas. The STARK probe
   also logs {"model": {...}} declarations in the aggregator's model schema.
   Optional "dossier" metadata on a row supplies runtime_bytes, proof_bytes,
-  soundness_bits, signature_verification, and Calendar signing_path.
+  soundness_bits and signature_verification.
 * An executable bench launcher. 'bench direct' writes the capacity
   aggregator's off-chain rows for direct signing and verification to stdout.
   'bench prove --scheme ID --n N' emits the OFFCHAIN_BENCH protocol and
@@ -17,7 +17,7 @@ verifier/prover builds under test. By default quorum/benchmarks/v1 provides:
   The metrics file supplies measured cpu_s and verify_ms and the separately
   sourced johnson_bits and conjectured_bits used by the capacity report. It
   identifies verifier, model_id, and signature_verification (in_proof or
-  external). Calendar runs also give their signing_path. Build provers
+  external). Build provers
   before timing them. Use a single profile per scheme/count.
 
 Use --probe-dir to select a producer directory in this checkout. Pin the
@@ -56,7 +56,6 @@ SCHEMES = (
     "leansphincs-160",
     "falcon-512",
     "ml-dsa-65",
-    "calendar-shrincs",
     "lean-xmss-poseidon2",
 )
 DIRECT = (1, 2)
@@ -74,7 +73,7 @@ SCRIPTS = {
     "offchain": "scripts/bench_offchain_distinct_keys.py",
     "adapter": "quorum/scripts/v1_schema_adapter.py",
     "receipts": "quorum/scripts/verify_v1_testnet_receipts.py",
-    "capacity": "quorum/scripts/bench_full_6schemes_capacity.py",
+    "capacity": "quorum/scripts/bench_scheme_capacity.py",
     "dossier": "scripts/render_pq_selection_dossier.py",
 }
 RPC_URL = re.compile(r"(?:https?|wss?)://[^\s`'\"<>]+", re.IGNORECASE)
@@ -105,7 +104,7 @@ for args in json.loads(commands):
         raise SystemExit(1)
 """
 
-# The adapter CLI has a single signing-path flag and defaults every prover to
+# The adapter CLI defaults every prover to
 # in-proof signature verification. Its API accepts observed coverage by scheme.
 ADAPTER_BATCH = """\
 import json
@@ -121,7 +120,6 @@ for n, source, out in json.loads(calls):
     profile = {row["scheme"]: row for row in rows if row["n"] == n}
     prover, _ = adapter["convert_offchain"](
         json.loads(Path(source).read_bytes()),
-        calendar_signing_path=profile["calendar-shrincs"]["signing_path"],
         signature_verification={
             name: row["signature_verification"] for name, row in profile.items()
         },
@@ -587,14 +585,10 @@ class Campaign:
                 self.synthetic |= synthetic
                 soundness = {key: metrics[0][key] for key in ("johnson_bits", "conjectured_bits")}
                 profile_keys = ("verifier", "model_id", "signature_verification")
-                if scheme == "calendar-shrincs":
-                    profile_keys += ("signing_path",)
                 profile = {key: metrics[0][key] for key in profile_keys}
                 require(
                     profile["signature_verification"] in ("in_proof", "external")
-                    and all(isinstance(value, str) and value for value in profile.values())
-                    and (scheme != "calendar-shrincs"
-                         or profile["signing_path"] in ("fast", "fallback", "mixed")),
+                    and all(isinstance(value, str) and value for value in profile.values()),
                     f"invalid prover profile for {scheme} N={n}",
                 )
                 require(
@@ -653,7 +647,7 @@ class Campaign:
         report = self.accept(read_json(self.out / "capacity.json", "capacity report"))
         self.check_report("capacity.md")
         require(
-            report.get("kind") == "glaux-full-6schemes-capacity"
+            report.get("kind") == "glaux-scheme-capacity"
             and report.get("schema_version") == 1
             and report.get("stark_sweep") == list(SWEEP)
             and set(report.get("schemes", ())) == set(SCHEMES),
@@ -728,10 +722,6 @@ class Campaign:
                         "wire_bytes": call["rlp_bytes"], "runtime_bytes": profile.get("runtime_bytes"),
                         "fork": "osaka", "source": "Osaka Forge probe",
                     }
-                    if scheme == "calendar-shrincs":
-                        cell["signing_path"] = profile.get("signing_path")
-                        if cell["signing_path"] is None:
-                            continue
                     if regime == "direct":
                         if run and not run["synthetic"]:
                             cell.update(sign_ms=run["sign_ms"], verify_ms=run["verify_ms"])
@@ -936,8 +926,6 @@ def dossier_receipt(row, raw, fork):
     direct = row["regime"] == "direct"
     if not direct and n not in CAPACITIES:
         return None  # The renderer has capacity labels, while the sweep is by signer count.
-    if row["scheme"] == "calendar-shrincs":
-        return None  # The receipt verifier's schema carries no signing-path attestation.
     return {
         "path": f"direct_{n}sig" if direct else "stark_l2",
         "capacity": None if direct else f"C{n}",

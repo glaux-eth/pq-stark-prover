@@ -24,16 +24,13 @@ SEPOLIA = 11155111
 # Anvil's first default account. Only the public address is used.
 SENDER = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 NONCE = 5
-DOMAIN = "0x" + "11" * 32
-CALENDAR_VERIFIER = "calendar-shrincs.stark-l2-verifier"
 
 
 def make_root(root):
-    """A tree with every planned source present and the real verification keys."""
-    for name in (deploy.MERGE_KEY, deploy.CALENDAR_KEY):
-        key = root / name
-        key.parent.mkdir(parents=True, exist_ok=True)
-        key.write_bytes((deploy.ROOT / name).read_bytes())
+    """A tree with every planned source present and the real Merge Tree verification key."""
+    key = root / deploy.MERGE_KEY
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.write_bytes((deploy.ROOT / deploy.MERGE_KEY).read_bytes())
     for contract in deploy.canonical_dag(deploy.SCHEMES):
         source = root / contract.source
         source.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +89,6 @@ class Workspace(unittest.TestCase):
         return deploy.make_plan(chain_id, schemes, root=self.root)
 
     def replay(self, plan=None, nonce=NONCE, **options):
-        options.setdefault("domain_hash", DOMAIN)
         return pins.plan_replay(self.plan() if plan is None else plan, SENDER, nonce,
                                 root=self.root, **options)
 
@@ -111,7 +107,7 @@ class Workspace(unittest.TestCase):
     def replay_cli(self, out, *extra, plan=None):
         plan = plan or self.save("plan.json", self.plan())
         return self.run_cli("plan-replay", "--plan", plan, "--sender", SENDER, "--start-nonce", str(NONCE),
-                            "--calendar-domain-hash", DOMAIN, "--out", str(out), *extra)
+                            "--out", str(out), *extra)
 
 
 class RpcWorkspace(Workspace):
@@ -200,15 +196,15 @@ class CreateAddressTests(unittest.TestCase):
 
 
 class ReplayTests(Workspace):
-    def test_predicts_all_32_roles_in_dag_order(self):
+    def test_predicts_all_27_roles_in_dag_order(self):
         steps = self.replay()["steps"]
         self.assertEqual([step["role"] for step in steps],
                          [contract.role for contract in deploy.canonical_dag(deploy.SCHEMES)])
-        self.assertEqual(len(steps), 32)
-        self.assertEqual([step["nonce"] for step in steps], list(range(NONCE, NONCE + 32)))
+        self.assertEqual(len(steps), 27)
+        self.assertEqual([step["nonce"] for step in steps], list(range(NONCE, NONCE + 27)))
         self.assertEqual([step["address"] for step in steps],
-                         [pins.create_address(SENDER, NONCE + index) for index in range(32)])
-        self.assertEqual(len({step["address"] for step in steps}), 32)
+                         [pins.create_address(SENDER, NONCE + index) for index in range(27)])
+        self.assertEqual(len({step["address"] for step in steps}), 27)
 
     def test_dependencies_are_substituted(self):
         steps = {step["role"]: step for step in self.replay()["steps"]}
@@ -220,13 +216,11 @@ class ReplayTests(Workspace):
                 self.assertEqual(argv[start:start + len(contract.dependencies)],
                                  [steps[role]["address"] for role in contract.dependencies])
 
-    def test_domain_hash_and_keys_keep_constructor_order(self):
+    def test_merge_key_keeps_constructor_order(self):
         steps = {step["role"]: step for step in self.replay()["steps"]}
-        for role, name, extra in ((CALENDAR_VERIFIER, deploy.CALENDAR_KEY, [DOMAIN]),
-                                  (deploy.MERGE_VERIFIER, deploy.MERGE_KEY, [])):
-            argv = steps[role]["argv"]
-            key = "0x" + (self.root / name).read_bytes().hex()
-            self.assertEqual(argv[argv.index("--constructor-args") + 2:], [*extra, key])
+        argv = steps[deploy.MERGE_VERIFIER]["argv"]
+        key = "0x" + (self.root / deploy.MERGE_KEY).read_bytes().hex()
+        self.assertEqual(argv[argv.index("--constructor-args") + 2:], [key])
 
     def test_commands_use_unlocked_loopback_sender_only(self):
         for step in self.replay()["steps"]:
@@ -249,17 +243,9 @@ class ReplayTests(Workspace):
         self.assertEqual(self.replay(), self.replay())
         self.assertNotEqual(self.replay()["steps"], self.replay(nonce=NONCE + 1)["steps"])
 
-    def test_calendar_domain_is_required(self):
-        with self.assertRaisesRegex(ValueError, "requires --calendar-domain-hash"):
-            self.replay(domain_hash=None)
-        with self.assertRaisesRegex(ValueError, "must be 32 bytes"):
-            self.replay(domain_hash="0x11")
-
-    def test_unused_calendar_domain_is_rejected(self):
+    def test_single_scheme_replay(self):
         plan = self.plan(schemes="falcon-512")
-        with self.assertRaisesRegex(ValueError, "takes no"):
-            self.replay(plan)
-        self.assertEqual(len(self.replay(plan, domain_hash=None)["steps"]), 7)
+        self.assertEqual(len(self.replay(plan)["steps"]), 7)
 
     def test_shell_script(self):
         script = pins.render_shell(self.replay())
@@ -269,7 +255,7 @@ class ReplayTests(Workspace):
         self.assertIn(f"= {SEPOLIA}", script)
         creates = [index for index, line in enumerate(lines)
                    if line.startswith("env FOUNDRY_PROFILE=default ")]
-        self.assertEqual(len(creates), 32)
+        self.assertEqual(len(creates), 27)
         nonce = next(index for index, line in enumerate(lines) if "anvil_setNonce" in line)
         self.assertLess(nonce, creates[0])
         self.assertNotIn("@", script)
@@ -352,7 +338,7 @@ class CollectTests(RpcWorkspace):
     def test_codehashes_and_sizes(self):
         manifest = self.collect()
         self.assertEqual(manifest["block_number"], 32)
-        self.assertEqual(len(manifest["contracts"]), 32)
+        self.assertEqual(len(manifest["contracts"]), 27)
         for index, entry in enumerate(manifest["contracts"]):
             code = bytes((0x60, index, 0x00))
             self.assertEqual(entry["address"], self.addresses[entry["role"]])
@@ -363,14 +349,14 @@ class CollectTests(RpcWorkspace):
         self.collect()
         calls = self.state["calls"]
         self.assertEqual([method for method, _ in calls[:2]], ["eth_chainId", "eth_blockNumber"])
-        self.assertEqual(len(calls), 34)
+        self.assertEqual(len(calls), 2 + len(self.roles))
         for method, params in calls[2:]:
             self.assertEqual((method, params[1]), ("eth_getCode", "0x20"))
 
     def test_ignores_environment_proxies(self):
         proxy = "http://192.0.2.1:9"
         with patch.dict(os.environ, {"http_proxy": proxy, "HTTP_PROXY": proxy, "no_proxy": "", "NO_PROXY": ""}):
-            self.assertEqual(len(self.collect()["contracts"]), 32)
+            self.assertEqual(len(self.collect()["contracts"]), 27)
 
     def test_refuses_redirects(self):
         self.state["redirect"] = True
@@ -434,7 +420,7 @@ class RoundTripTests(RpcWorkspace):
     def test_publication_gate_accepts_pins(self):
         manifest = self.collect()
         (_, targets), statuses = self.gate_statuses(copy.deepcopy(manifest), manifest)
-        self.assertEqual(len(targets), 32)
+        self.assertEqual(len(targets), 27)
         self.assertEqual(set(statuses.values()), {"PASS"})
 
     def test_publication_gate_rejects_drifted_live_runtime(self):
@@ -478,7 +464,7 @@ class RoundTripTests(RpcWorkspace):
         out = self.root / "replay.json"
         status, errors = self.run_cli(
             "plan-replay", "--plan", self.save("plan.json", self.plan()), "--sender", SENDER,
-            "--start-nonce", str(NONCE + 1), "--calendar-domain-hash", DOMAIN,
+            "--start-nonce", str(NONCE + 1),
             "--check-against-live", self.save("live.json", live), "--out", str(out))
         self.assertEqual(status, 1)
         self.assertIn("check --sender and --start-nonce", errors)
@@ -538,7 +524,7 @@ class PathSafetyTests(Workspace):
         self.assertEqual(out.read_text(), "keep")
         status, errors = self.replay_cli(out, "--force")
         self.assertEqual(status, 0, errors)
-        self.assertEqual(len(json.loads(out.read_text())["steps"]), 32)
+        self.assertEqual(len(json.loads(out.read_text())["steps"]), 27)
         self.assertEqual(list(self.root.glob(".local-pins-*")), [])
 
     def test_force_does_not_follow_symlinks(self):

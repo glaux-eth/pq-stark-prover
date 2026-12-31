@@ -36,15 +36,15 @@ for a valid proof after the `validUntil` in its preimage has passed, so its call
 
 ## Choosing direct or STARK verification
 
-Six direct suites verify individual signatures through `IQuorumVerifier`.
+Five direct suites verify individual signatures through `IQuorumVerifier`.
 [SLH-DSA-SHA2-128s](#direct-slh-dsa-sha2-128s-verifier) supports up to four signatures
 and [leanSPHINCS-160](#direct-leansphincs-160-verifier) supports up to twelve.
 The other in-tree suites cover [Falcon-512](direct-falcon512/README.md),
-[ML-DSA-65](direct-mldsa65/README.md), [Calendar-SHRINCS](direct-calendar-shrincs/README.md)
+[ML-DSA-65](direct-mldsa65/README.md)
 and [leanXMSS](direct-lean-xmss/README.md).
 `ZeroDkgQuorumVerifierAdapter` checks one STARK proof for the cubic SLH-DSA quorum.
 The quartic profiles have their own adapters.
-[Six-scheme comparison](../../docs/pq-signature-comparison.md) · [Quartic adapters](../README.md#cryptographic-assumptions)
+[Five-scheme comparison](../../docs/pq-signature-comparison.md) · [Quartic adapters](../README.md#cryptographic-assumptions)
 
 ### Direct SLH-DSA-SHA2-128s verifier
 
