@@ -281,7 +281,7 @@ impl<E: ExtField> Deep<E> {
             *x = self.eta.mix(m, *x).scale(power);
             power *= W;
         }
-        Fft::new(out.len(), false).apply(&mut out);
+        Fft::new(out.len(), false).apply_threaded(&mut out);
         out
     }
     pub fn value<A: Air<E>>(&self, x: Fp, row: &[E]) -> E {

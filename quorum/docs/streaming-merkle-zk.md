@@ -10,6 +10,13 @@ chunks of up to 4,096 leaves and replay from the retained field codewords.
 Worker threads split the leaf hashes within each chunk in both passes.
 Salt derivation and the transcript still use the original indices and roots.
 
+Coset trees with blowup at most 64 and at most `2^24` leaves also retain the
+levels above each 16-leaf group, about one eighth of the full tree. Pass two
+still evaluates each touched coset, but it hashes and checks only the queried
+groups. This covers L0, L1a, and L1b at capacities 16 and 64. The L2 profiles
+below retain coset roots only. Roots, paths and proof bytes are the same
+either way.
+
 ## Digest storage in bytes
 
 The test measures the allocated upper slice with `retained_bytes()` at the

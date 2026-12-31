@@ -154,13 +154,13 @@ fn main() {
     eprintln!("policyWord:          0x{}", hex_str(&policy_word));
     eprintln!("C16 Johnson union:   {:.12} bits", single_l2_union_bits());
 
-    let l1a_vk = L1a::key().unwrap();
-    let l1b_air = L1b::<4>::new(&l1a_vk).unwrap();
-
-    let l1b_main: Columns<Fp> = if resume {
+    // L1b needs only the L1a verifier key. When proving L1a below, that key comes
+    // from the prover's own preprocessing rather than from a second commitment.
+    let (l1b_air, l1b_main): (L1b<4>, Columns<Fp>) = if resume {
+        let l1b_air = L1b::<4>::new(&L1a::key().unwrap()).unwrap();
         let bytes = fs::read(&checkpoint).expect("checkpoint file");
         assert_eq!(bytes.len(), L1b::<4>::MAIN_COLS * L1b::<4>::ROWS * 8);
-        bytes
+        let main = bytes
             .as_chunks::<{ 8 * L1b::<4>::ROWS }>()
             .0
             .iter()
@@ -171,7 +171,8 @@ fn main() {
                     .map(|w| Fp::from_canonical_checked(u64::from_be_bytes(*w)).unwrap())
                     .collect()
             })
-            .collect()
+            .collect();
+        (l1b_air, main)
     } else {
         // 2. Prove `active_signers` DISTINCT L0 STARK proofs (zero --repeat among active signers).
         let mut l0_proofs = Vec::with_capacity(active_signers);
@@ -215,8 +216,8 @@ fn main() {
         let start_prep = Instant::now();
         let l1a_cache = l1a_air.preprocess().unwrap();
         let l1a_key = l1a_cache.key();
-        assert_eq!(l1a_key.root, l1a_vk.root);
         eprintln!("L1a preprocess {:?}", start_prep.elapsed());
+        let l1b_air = L1b::<4>::new(&l1a_key).unwrap();
 
         let active_groups = active_signers.div_ceil(L1A_SLOT_COUNT);
         let last_l0 = l0_proofs.last().unwrap().clone();
@@ -327,7 +328,7 @@ fn main() {
                 .collect::<Vec<_>>(),
         )
         .unwrap();
-        main
+        (l1b_air, main)
     };
 
     // 4. Prove L1b<4> with Poseidon2-W12 transcript for SingleSlot L2.

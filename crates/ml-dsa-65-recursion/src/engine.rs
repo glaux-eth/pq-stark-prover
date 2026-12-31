@@ -84,20 +84,23 @@ impl L1a {
         Self::compile(key.root.ok_or(Error::Parameters)?, vk_digest_l0())
     }
 
+    /// Commit to the fixed columns and record the verifier key for [`Self::key`],
+    /// so a prover that needs both builds the commitment only once. Any later
+    /// commitment must reproduce the recorded key.
     pub fn preprocess(&self) -> Result<PreprocessedCommit<Poseidon2W12>> {
-        self.commit(L1A_PARAMS)
+        let cache = self.commit::<Poseidon2W12>(L1A_PARAMS)?;
+        check_key(&cache.key(), *L1A_KEY.get_or_init(|| cache.key()))?;
+        Ok(cache)
     }
 
-    /// Deterministically derive and cache the `80`-byte verifier key for `L1a`,
-    /// immediately dropping the LDE commitment tree to bound steady-state RAM.
+    /// Return the `80`-byte verifier key for `L1a`. Unless `preprocess` already
+    /// ran, derive it deterministically, immediately dropping the LDE commitment
+    /// tree to bound steady-state RAM.
     pub fn key() -> Result<Key<Poseidon2W12>> {
         if let Some(&k) = L1A_KEY.get() {
             return Ok(k);
         }
-        let air = Self::new()?;
-        let k = air.preprocess()?.key();
-        let _ = L1A_KEY.set(k);
-        Ok(k)
+        Ok(Self::new()?.preprocess()?.key())
     }
 }
 
