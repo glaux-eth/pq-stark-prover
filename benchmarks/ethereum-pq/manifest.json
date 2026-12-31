@@ -1,0 +1,61 @@
+{
+  "schema": "ethereum-pq-bench-manifest/v1",
+  "local_artifacts": [
+    {
+      "path": "README.md",
+      "bytes": 43376,
+      "sha256": "0f9f728940960237aea395298f1abab720900fd0052c5736f74da0fd4e45982a"
+    },
+    {
+      "path": "benchmarks/ethereum-pq/models/eip7623.json",
+      "bytes": 392,
+      "sha256": "f12b2f4b48acd880c32c3061b9dc7d1e91be6a546daa72e70ee0062555423aa5"
+    },
+    {
+      "path": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
+      "bytes": 2070,
+      "sha256": "95824a42a66afbc0342f6ebd93bb65dbbf9f3c4d1aeb18f82868451617f17b72"
+    },
+    {
+      "path": "benchmarks/ethereum-pq/schema/result-v1.schema.json",
+      "bytes": 4830,
+      "sha256": "8d9e32a47a747e7847336f42c26dabc2ffc587b30508c22057b7ffcb765a16c3"
+    },
+    {
+      "path": "benchmarks/ethereum-pq/upstream/sources.json",
+      "bytes": 4466,
+      "sha256": "5fcf5a0b8ed7136200c833af42fe69584d618d9b5958409ccc2222d4f65f0ef5"
+    },
+    {
+      "path": "docs/evidence-v3.md",
+      "bytes": 13374,
+      "sha256": "ccda0fee845836898f420c7e2d8e1fdf614ff111af6bd0734ea02c90729e5802"
+    },
+    {
+      "path": "docs/offchain-prover-benchmark-methodology.md",
+      "bytes": 14021,
+      "sha256": "032f5ae91122539f1eeefa4fc6d78a506356fe99f297193559909cfb8a8ce2a9"
+    },
+    {
+      "path": "quorum/examples/safe-9of12/README.md",
+      "bytes": 22502,
+      "sha256": "10cfe624ffe5e323163f400a51a27abf171a9f1950b99b942b989ea486e6bf9c"
+    },
+    {
+      "path": "quorum/reports/v1-testnet/README.md",
+      "bytes": 12955,
+      "sha256": "b54d67ffbc91fe20d396af01008d7dc10cf179b29dcfbd6383c1a649c8c1fcff"
+    },
+    {
+      "path": "quorum/reports/v1-testnet/receipts-direct-4chains.json",
+      "bytes": 731497,
+      "sha256": "f78c4a9bab12c4bedaca3cb5652b9f31b9c0b6880eee6a9aee847d1de10e9eb9"
+    },
+    {
+      "path": "vectors/slh/n128.bin",
+      "bytes": 106992,
+      "sha256": "13d8092b5ff4db2c5c521062147512026523400c96f27d39a1ad310d26296296"
+    }
+  ],
+  "upstream_sources": "benchmarks/ethereum-pq/upstream/sources.json"
+}

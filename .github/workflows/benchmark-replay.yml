@@ -1,0 +1,31 @@
+name: Ethereum PQ benchmark replay
+
+on: [pull_request, push]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  offline-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the pinned inputs
+        run: python3 -B scripts/verify_benchmark_manifest.py --offline
+      - name: Replay and strictly check every suite
+        run: |
+          set -euo pipefail
+          for suite in replay prover raw-evm eip8288 full; do
+            out="target/ethereum-pq-bench/$suite"
+            python3 -B scripts/bench_ethereum_pq.py --offline --suite "$suite" --output-dir "$out"
+            python3 -B scripts/check_benchmark_report.py --input "$out/results.json" --strict
+          done
+      - name: Run the integration and ablation tests
+        run: python3 -B -m unittest -v scripts/test_bench_ethereum_pq.py

@@ -1,0 +1,104 @@
+{
+  "sources": {
+    "evm-pq-verifiers": {
+      "repository": "https://github.com/ethereum/evm-pq-verifiers",
+      "pin_type": "commit",
+      "revision": "26e5596f48784743feddbdc691fe073cf067e9b0a3c0f6f3ce35da2d7f9231bf",
+      "license": "MIT",
+      "documents": ["deployments/mainnet.json", "README.md"]
+    },
+    "eip8288-pr13057": {
+      "repository": "https://github.com/ethereum/EIPs",
+      "reference": "https://github.com/ethereum/EIPs/pull/13057",
+      "pin_type": "commit",
+      "revision": "871538db79532fb54bd238daea741a584f01837a",
+      "license": "CC0-1.0"
+    },
+    "leanvm": {
+      "repository": "https://github.com/leanEthereum/leanVM",
+      "reference": "https://github.com/leanEthereum/leanVM/releases/tag/bindings-v0.27.1",
+      "pin_type": "commit",
+      "revision": "5ebc83c62aed819877eefaab43a8cb0d7f06f6cc",
+      "license": "Apache-2.0 OR MIT"
+    }
+  },
+  "reference_snapshots": {
+    "eip8288-master": {
+      "repository": "https://github.com/ethereum/EIPs",
+      "reference": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8288.md",
+      "snapshot": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
+      "license": "CC0-1.0",
+      "notes": "The manifest pins the extracted model values. The linked master branch is a moving reference."
+    },
+    "eip8288-pr12667": {
+      "repository": "https://github.com/ethereum/EIPs",
+      "reference": "https://github.com/ethereum/EIPs/pull/12667",
+      "snapshot": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
+      "license": "CC0-1.0",
+      "notes": "Unpinned PR reference recorded locally for this benchmark. The upstream revision and the committed-VK description could not be verified."
+    },
+    "eip8288-pr12323": {
+      "repository": "https://github.com/ethereum/EIPs",
+      "reference": "https://github.com/ethereum/EIPs/pull/12323",
+      "snapshot": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
+      "license": "CC0-1.0",
+      "secondary_reference": "https://ethdevwatch.com/sep-7-sep-13-2026-eip-8253-proposed-for-glamsterdam-at-acde-245-eip-8288-in-mempool-aggregation-precisely-specified-and-glamsterdam-fee-market-simulated-at-200m-gas/",
+      "notes": "The aggregation-circuit properties proposal appears in the September 2026 Core Dev recap. The upstream commit could not be verified."
+    }
+  },
+  "raw_evm": {
+    "chain_id": 1,
+    "deployment_date": "2026-12-30",
+    "verification_transactions": [
+      {
+        "id": "mldsa65-mainnet",
+        "scheme": "MLDSA65",
+        "contract": "0x999f5435c4d9f9c09208520fdfe51a60654ac5da",
+        "tx_hash": "0x9b57c449fd6faa4b4e2e8903097129c7b95651388842b9f092bc6591395915a7",
+        "block": 26743911,
+        "tx_gas": 572936,
+        "calldata_bytes": 3981,
+        "zero_bytes": 40,
+        "registration_gas": 10654970
+      },
+      {
+        "id": "slhdsa128s-mainnet",
+        "scheme": "SLHDSA128s",
+        "contract": "0x404425e154b6e2ad9502a1bb03df2e27d12313de",
+        "tx_hash": "0x2544a63a5432b7f59bd02d9b030334d7698af38c06ac048c3b245c9237d00367",
+        "block": 26743912,
+        "tx_gas": 665583,
+        "calldata_bytes": 7888,
+        "zero_bytes": null,
+        "registration_gas": 0
+      }
+    ],
+    "registration_transactions": [
+      {
+        "id": "mldsa65-register-part-0",
+        "scheme": "MLDSA65Register",
+        "contract": "0xaa22a11b469ff751f126988b4376a7c43901c5c4",
+        "tx_hash": "0xca9fcd298d316af61a0543e26fb5268345a13c600a9c79866df1f9fe89024627",
+        "block": 26743905,
+        "tx_gas": 5873378,
+        "calldata_bytes": 1953,
+        "zero_bytes": null
+      },
+      {
+        "id": "mldsa65-register-part-1",
+        "scheme": "MLDSA65Register",
+        "contract": "0xaa22a11b469ff751f126988b4376a7c43901c5c4",
+        "tx_hash": "0x72bfc99d200364fb139cc917773cccd46e75f1407f42a111d213ca49e034869b",
+        "block": 26743906,
+        "tx_gas": 4781592,
+        "calldata_bytes": 1953,
+        "zero_bytes": null
+      }
+    ],
+    "evm_run": [
+      {"id": "mldsa65-evm-run", "scheme": "MLDSA65", "execution_gas_min": 489000, "execution_gas_max": 489000, "standard": "FIPS 204"},
+      {"id": "slhdsa128s-evm-run", "scheme": "SLHDSA128s", "execution_gas_min": 500000, "execution_gas_max": 530000, "standard": "FIPS 205"},
+      {"id": "fndsa512-evm-run", "scheme": "FNDSA512", "execution_gas_min": 780000, "execution_gas_max": 950000, "standard": "draft FIPS 206", "mainnet_deployed": false}
+    ]
+  }
+}
