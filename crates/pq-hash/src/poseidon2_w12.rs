@@ -236,36 +236,13 @@ fn full(s: &mut [Fp; 12], rounds: &[[Fp; 12]; 4]) {
         external(s);
     }
 }
-/// x / 2^K for 1 <= K <= 3. With m = -x mod 2^K, x + mP is divisible by 2^K
-/// because P = 1 mod 2^32. Both x + m and m(P - 1) are then divisible as well,
-/// and the quotient is at most (P - 1 + (2^K - 1)P) / 2^K < P.
-#[inline]
-fn div_2exp<const K: u32>(x: Fp) -> Fp {
-    let x = x.as_u64();
-    let m = x.wrapping_neg() & ((1u64 << K) - 1);
-    Fp::from_u128_reduced(u128::from(((x + m) >> K) + m * ((P - 1) >> K)))
-}
-/// Add the sum of all lanes to DIAG[i] * s[i], where DIAG is
-/// [-2, 1, 2, 1/2, 3, 4, -1/2, -3, -4, 1/4, -1/4, 1/8]. Every operation is
-/// exact and canonical, so no 64-bit product is needed.
 #[inline]
 fn internal(s: &mut [Fp; 12]) {
-    // 12(P - 1) fits in u128.
-    let wide: u128 = s.iter().map(|x| u128::from(x.as_u64())).sum();
-    let sum = Fp::from_u128_reduced(wide);
-    let twice = |x: Fp| x + x;
-    s[0] = sum - twice(s[0]);
-    s[1] += sum;
-    s[2] = sum + twice(s[2]);
-    s[3] = sum + div_2exp::<1>(s[3]);
-    s[4] = sum + twice(s[4]) + s[4];
-    s[5] = sum + twice(twice(s[5]));
-    s[6] = sum - div_2exp::<1>(s[6]);
-    s[7] = sum - twice(s[7]) - s[7];
-    s[8] = sum - twice(twice(s[8]));
-    s[9] = sum + div_2exp::<2>(s[9]);
-    s[10] = sum - div_2exp::<2>(s[10]);
-    s[11] = sum + div_2exp::<3>(s[11]);
+    // D is the diagonal increment. (P-1)^2 + 12(P-1) fits in u128.
+    let sum: u128 = s.iter().map(|x| u128::from(x.as_u64())).sum();
+    for (x, d) in s.iter_mut().zip(DIAG) {
+        *x = Fp::from_u128_reduced(sum + u128::from(x.as_u64()) * u128::from(d));
+    }
 }
 pub fn permute(s: &mut [Fp; 12]) {
     external(s);
@@ -276,12 +253,12 @@ pub fn permute(s: &mut [Fp; 12]) {
     }
     full(s, &FINAL_ROUNDS);
 }
-/// The defining formula, with one full product per lane.
+/// The defining formula using separate field operations.
 #[cfg(test)]
 fn internal_reference(s: &mut [Fp; 12]) {
-    let sum: u128 = s.iter().map(|x| u128::from(x.as_u64())).sum();
+    let sum = s.iter().copied().fold(Fp::ZERO, |a, b| a + b);
     for (x, d) in s.iter_mut().zip(DIAG) {
-        *x = Fp::from_u128_reduced(sum + u128::from(x.as_u64()) * u128::from(d));
+        *x = sum + *x * Fp::from_canonical_checked(d).unwrap();
     }
 }
 #[cfg(test)]
@@ -326,21 +303,6 @@ fn edge_values() -> Vec<Fp> {
         .into_iter()
         .filter_map(Fp::from_canonical_checked)
         .collect()
-}
-#[test]
-fn division_by_powers_of_two_is_exact() {
-    fn check<const K: u32>(x: Fp) {
-        let q = div_2exp::<K>(x);
-        let divisor = Fp::from(1u32 << K);
-        assert!(q.as_u64() < P);
-        assert_eq!(q * divisor, x);
-        assert_eq!(q, x * divisor.inv().unwrap());
-    }
-    for x in edge_values() {
-        check::<1>(x);
-        check::<2>(x);
-        check::<3>(x);
-    }
 }
 #[test]
 fn internal_layer_matches_diagonal_products() {
