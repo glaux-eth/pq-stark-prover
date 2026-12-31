@@ -207,26 +207,182 @@ fn external(s: &mut [Fp; 12]) {
         s[i + 8] = Fp::from_u128_reduced(sum + c[i]);
     }
 }
-fn full(s: &mut [Fp; 12], rounds: &[[u64; 12]; 4]) {
+/// Reject noncanonical round constants at compile time.
+const fn canonical<const N: usize>(words: [u64; N]) -> [Fp; N] {
+    let mut out = [Fp::ZERO; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = match Fp::from_canonical_checked(words[i]) {
+            Some(x) => x,
+            None => panic!("noncanonical round constant"),
+        };
+        i += 1;
+    }
+    out
+}
+const fn canonical_rounds(rounds: [[u64; 12]; 4]) -> [[Fp; 12]; 4] {
+    let [a, b, c, d] = rounds;
+    [canonical(a), canonical(b), canonical(c), canonical(d)]
+}
+static INITIAL_ROUNDS: [[Fp; 12]; 4] = canonical_rounds(EXTERNAL_INITIAL);
+static FINAL_ROUNDS: [[Fp; 12]; 4] = canonical_rounds(EXTERNAL_FINAL);
+static INTERNAL_ROUNDS: [Fp; 22] = canonical(INTERNAL);
+
+fn full(s: &mut [Fp; 12], rounds: &[[Fp; 12]; 4]) {
     for round in rounds {
         for (x, &c) in s.iter_mut().zip(round) {
-            *x = sbox(*x + Fp::from_canonical_checked(c).unwrap());
+            *x = sbox(*x + c);
         }
         external(s);
     }
 }
+/// x / 2^K for 1 <= K <= 3. With m = -x mod 2^K, x + mP is divisible by 2^K
+/// because P = 1 mod 2^32. Both x + m and m(P - 1) are then divisible as well,
+/// and the quotient is at most (P - 1 + (2^K - 1)P) / 2^K < P.
+#[inline]
+fn div_2exp<const K: u32>(x: Fp) -> Fp {
+    let x = x.as_u64();
+    let m = x.wrapping_neg() & ((1u64 << K) - 1);
+    Fp::from_u128_reduced(u128::from(((x + m) >> K) + m * ((P - 1) >> K)))
+}
+/// Add the sum of all lanes to DIAG[i] * s[i], where DIAG is
+/// [-2, 1, 2, 1/2, 3, 4, -1/2, -3, -4, 1/4, -1/4, 1/8]. Every operation is
+/// exact and canonical, so no 64-bit product is needed.
+#[inline]
+fn internal(s: &mut [Fp; 12]) {
+    // 12(P - 1) fits in u128.
+    let wide: u128 = s.iter().map(|x| u128::from(x.as_u64())).sum();
+    let sum = Fp::from_u128_reduced(wide);
+    let twice = |x: Fp| x + x;
+    s[0] = sum - twice(s[0]);
+    s[1] += sum;
+    s[2] = sum + twice(s[2]);
+    s[3] = sum + div_2exp::<1>(s[3]);
+    s[4] = sum + twice(s[4]) + s[4];
+    s[5] = sum + twice(twice(s[5]));
+    s[6] = sum - div_2exp::<1>(s[6]);
+    s[7] = sum - twice(s[7]) - s[7];
+    s[8] = sum - twice(twice(s[8]));
+    s[9] = sum + div_2exp::<2>(s[9]);
+    s[10] = sum - div_2exp::<2>(s[10]);
+    s[11] = sum + div_2exp::<3>(s[11]);
+}
 pub fn permute(s: &mut [Fp; 12]) {
     external(s);
-    full(s, &EXTERNAL_INITIAL);
+    full(s, &INITIAL_ROUNDS);
+    for &c in &INTERNAL_ROUNDS {
+        s[0] = sbox(s[0] + c);
+        internal(s);
+    }
+    full(s, &FINAL_ROUNDS);
+}
+/// The defining formula, with one full product per lane.
+#[cfg(test)]
+fn internal_reference(s: &mut [Fp; 12]) {
+    let sum: u128 = s.iter().map(|x| u128::from(x.as_u64())).sum();
+    for (x, d) in s.iter_mut().zip(DIAG) {
+        *x = Fp::from_u128_reduced(sum + u128::from(x.as_u64()) * u128::from(d));
+    }
+}
+#[cfg(test)]
+fn permute_reference(s: &mut [Fp; 12]) {
+    let full = |s: &mut [Fp; 12], rounds: [[u64; 12]; 4]| {
+        for round in rounds {
+            for (x, c) in s.iter_mut().zip(round) {
+                *x = sbox(*x + Fp::from_canonical_checked(c).unwrap());
+            }
+            external(s);
+        }
+    };
+    external(s);
+    full(s, EXTERNAL_INITIAL);
     for c in INTERNAL {
         s[0] = sbox(s[0] + Fp::from_canonical_checked(c).unwrap());
-        // D is the diagonal increment. (P-1)^2 + 12(P-1) fits in u128.
-        let sum: u128 = s.iter().map(|x| u128::from(x.as_u64())).sum();
-        for (x, d) in s.iter_mut().zip(DIAG) {
-            *x = Fp::from_u128_reduced(sum + u128::from(x.as_u64()) * u128::from(d));
+        internal_reference(s);
+    }
+    full(s, EXTERNAL_FINAL);
+}
+/// Values around zero, the modulus, its halves and the 32-bit limb boundary.
+#[cfg(test)]
+fn edge_values() -> Vec<Fp> {
+    let mut words = Vec::new();
+    for center in [
+        0,
+        1 << 32,
+        1 << 63,
+        P - (1 << 32),
+        P / 8,
+        P / 4,
+        P / 2,
+        P / 4 * 3,
+        P - 1,
+    ] {
+        for offset in 0..=8u64 {
+            words.push(center + offset);
+            words.push(center.wrapping_sub(offset));
         }
     }
-    full(s, &EXTERNAL_FINAL);
+    words
+        .into_iter()
+        .filter_map(Fp::from_canonical_checked)
+        .collect()
+}
+#[test]
+fn division_by_powers_of_two_is_exact() {
+    fn check<const K: u32>(x: Fp) {
+        let q = div_2exp::<K>(x);
+        let divisor = Fp::from(1u32 << K);
+        assert!(q.as_u64() < P);
+        assert_eq!(q * divisor, x);
+        assert_eq!(q, x * divisor.inv().unwrap());
+    }
+    for x in edge_values() {
+        check::<1>(x);
+        check::<2>(x);
+        check::<3>(x);
+    }
+}
+#[test]
+fn internal_layer_matches_diagonal_products() {
+    let check = |state: [Fp; 12]| {
+        let (mut got, mut want) = (state, state);
+        internal(&mut got);
+        internal_reference(&mut want);
+        assert_eq!(got, want, "{state:?}");
+        assert!(got.iter().all(|x| x.as_u64() < P));
+    };
+    let edges = edge_values();
+    for &fill in &edges {
+        check([fill; 12]);
+        for &x in &edges {
+            for lane in 0..12 {
+                let mut state = [fill; 12];
+                state[lane] = x;
+                check(state);
+            }
+        }
+    }
+}
+#[test]
+fn permutation_matches_reference() {
+    let check = |state: [Fp; 12]| {
+        let (mut got, mut want) = (state, state);
+        permute(&mut got);
+        permute_reference(&mut want);
+        assert_eq!(got, want, "{state:?}");
+    };
+    let edges = edge_values();
+    for (i, &x) in edges.iter().enumerate() {
+        check([x; 12]);
+        check(core::array::from_fn(|j| edges[(i + 5 * j) % edges.len()]));
+    }
+    let mut seed = 1u128;
+    for _ in 0..4096 {
+        check(core::array::from_fn(|_| {
+            seed = seed.wrapping_mul(0xda942042e4dd58b5).wrapping_add(1);
+            Fp::from_u128_reduced(seed)
+        }));
+    }
 }
 pub type Digest = [Fp; 6];
 pub fn compress_p2w12(left: Digest, right: Digest) -> Digest {

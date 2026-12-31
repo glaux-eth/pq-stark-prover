@@ -9,5 +9,10 @@ rust-version = "1.100.1"
 license = "MIT"
 repository = "https://github.com/glaux-eth/pq-stark-prover"
 
+# Field and hash kernels are called across crate boundaries in every hot loop.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 [profile.test]
 opt-level = 3

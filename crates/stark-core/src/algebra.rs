@@ -159,7 +159,7 @@ impl<'a, E: ExtField, A: Air<E>> Composition<'a, A, E> {
                 *dst = v;
             }
         }
-        Fft::new(n * d, true).apply(&mut q);
+        Fft::new(n * d, true).apply_threaded(&mut q);
         let bound = (A::MAX_DEGREE - 1) * n;
         if CHECK && q[bound..].iter().any(|&v| v != E::ZERO) {
             return Err(Error::Constraint);
@@ -272,7 +272,7 @@ impl<E: ExtField> Deep<E> {
             *x = x.scale(power);
             power *= W;
         }
-        Fft::new(out.len(), false).apply(&mut out);
+        Fft::new(out.len(), false).apply_threaded(&mut out);
         out
     }
     pub fn value<A: Air<E>>(&self, x: Fp, row: &[E]) -> E {
