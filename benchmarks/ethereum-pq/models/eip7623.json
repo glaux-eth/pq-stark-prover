@@ -1,0 +1,18 @@
+{
+  "standard": {
+    "zero_byte_gas": 4,
+    "nonzero_byte_gas": 16
+  },
+  "eip7623": {
+    "base_gas": 21000,
+    "zero_byte_gas": 10,
+    "nonzero_byte_gas": 40,
+    "reference": "https://eips.ethereum.org/EIPS/eip-7623"
+  },
+  "post_osaka_sepolia": {
+    "base_gas": 15000,
+    "zero_byte_gas": 64,
+    "nonzero_byte_gas": 64,
+    "reference": "quorum/reports/v1-testnet/README.md"
+  }
+}
