@@ -3,6 +3,7 @@
     {
       "id": "eip8288-master-dependency-frame",
       "source": "eip8288-master",
+      "revision": "f24ee0a7e7fe8e302bb05309d3bab861400f7e2e",
       "frame_mode": 5,
       "dependencies_per_frame_max": 256,
       "dependency_bytes": 96,
@@ -16,21 +17,24 @@
     {
       "id": "eip8288-pr13057-proof-frame",
       "source": "eip8288-pr13057",
+      "revision": "871538db79532fb54bd238daea741a584f01837a",
       "lean_sphincs_claim_bytes": 82,
       "MAX_PROOF_SIZE": 1048576,
-      "max_proof_size_provenance": "Local scenario input for this benchmark. The 1 MiB bound is verified in the master dependency-frame draft.",
+      "max_proof_size_provenance": "The pinned PR diff specifies a 1 MiB dependency-proof limit. The benchmark uses that limit as the scenario payload size.",
       "notes": "Draft proof-frame and stripped-frame design. Floors model the 1 MiB scenario payload priced as nonzero and exclude frame overhead and protocol charges."
     },
     {
       "id": "eip8288-pr12667-committed-vk",
       "source": "eip8288-pr12667",
+      "revision": "11b66caa80d8a69604271e2bc55e07d3938ce79d",
       "committed_vk": true,
-      "notes": "Committed verification key scenario recorded locally for this benchmark. The upstream revision and payload size are unverified."
+      "notes": "The pinned PR derives a verification-key identifier from a 32-byte Lean program commitment. This profile specifies no priced transaction payload."
     },
     {
       "id": "eip8288-pr12323-circuit-properties",
       "source": "eip8288-pr12323",
-      "notes": "Historical aggregation circuit properties proposal. This profile specifies no priced transaction payload."
+      "revision": "b306efcefafa3c423967de391b52d00c735d45ab",
+      "notes": "The pinned PR describes canonical union, discards, and sample checks against supplied circuit bounds. This profile specifies no priced transaction payload."
     },
     {
       "id": "leanvm-mergetreel2",

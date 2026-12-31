@@ -133,7 +133,7 @@ impl<'a, F: Scalar> Cosets<'a, F> {
 
 const GROUP_BITS: u32 = 4;
 /// Leaves per retained group, as a power of two. Retaining the levels above
-/// 16-leaf groups costs one eighth of the full tree. At low blowup the draws
+/// 16-leaf groups costs about one sixteenth of the full tree. At low blowup the draws
 /// touch about half of the cosets, so this avoids most of the hashing in the
 /// second pass. The L2 profiles touch only a few cosets out of 512 or more,
 /// and keep just the coset roots to preserve their memory bound.

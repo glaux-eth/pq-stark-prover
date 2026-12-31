@@ -62,7 +62,7 @@ modeled `734 gas/record` at `C16384`, rounded up. Signature checks and roster
 membership remain external. The `v0.9.0` hardening rejects Smoke keys at
 construction with `InsufficientSecurityBits()` and checks canonical Goldilocks child keys.
 
-### Five-scheme `v1.2.0` comparison (direct Solidity and STARK L2)
+### Five-scheme `v2.0.0` comparison (direct Solidity and STARK L2)
 
 The comparison covers the five active post-quantum signature schemes across direct ERC-8569 Solidity
 verification and STARK L2 aggregation. The unaudited benchmarks are for local testing

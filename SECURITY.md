@@ -6,14 +6,15 @@ This repository contains **unaudited research software**. Use it only for local 
 
 ## Reporting security issues
 
-Report suspected vulnerabilities privately to glaux-eth@protonmail.com. You can also use **Report a vulnerability** in the repository's Security tab when available. Include the affected commit or release tag, reproduction steps with synthetic inputs, and the observed impact. For deployed contracts, include the chain ID and contract address. Please keep details private until a fix or disclosure date is agreed.
+Report suspected vulnerabilities privately to glaux-eth@protonmail.com or through **Report a vulnerability** in the repository's Security tab when available. Include the affected commit or release tag, reproduction steps with synthetic inputs, and the observed impact. For deployed contracts, include the chain ID and contract address. Please keep details private until a fix or disclosure date is agreed.
 
-## Scope (`v1.2.0`)
+## Scope (`v2.0.0`)
 
 Please report issues across all components:
 
-- The historical core prover and Solidity verifier are preserved at the `v0.3.1` tag. The Solidity sources under `contracts/src/` are identical in `v0.3.1` and `v1.2.0`. The historical Ethereum Mainnet verifier and aggregator demonstrate batch verification only. Do not rely on them to authorize transfers or upgrades. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
-- The `1.2.x` five-scheme post-quantum suite covers **direct Solidity ERC-8569 verifiers** and **recursive STARK L2 verifiers** with `C16` fixtures. [Scheme comparison](docs/pq-signature-comparison.md)
+- The historical core prover and Solidity verifier are preserved at the `v0.3.1` tag. The Solidity sources under `contracts/src/` match that tag. The historical Ethereum Mainnet verifier and aggregator demonstrate batch verification only. [Mainnet evidence](docs/evidence-v3.md#ethereum-mainnet-demonstration)
+- The five active schemes below have direct Solidity and recursive STARK L2 verifiers with draft ERC-8569 adapters. [Scheme comparison](docs/pq-signature-comparison.md)
+- The standalone [`crates/eip8288-adapter/`](crates/eip8288-adapter/) crate covers four pinned EIP-8288 draft profiles. Its vector coverage includes wire formats, commitments, and local models. The proof-frame profile delegates aggregate verification to a backend. [Compatibility notes](docs/eip8288-compatibility.md)
 - The separately hardened `MergeTreeL2Verifier`, which aggregates externally authenticated records. [Merge Tree L2](quorum/docs/merge-tree-l2.md)
 - The separate experimental `P2SPX-C-GL8-128s` signature scheme, which has a pending security proof.
 
@@ -21,9 +22,11 @@ Please report issues across all components:
 | --- | --- | --- |
 | `SLH-DSA-SHA2-128s` (`0x01`) | NIST FIPS 205, stateless | Baseline hash-based scheme (SHA-256). |
 | `leanSPHINCS-160` (`0x02`) | Non-NIST draft, stateless within key budget | Keccak-based. The [standard stateless signing profile](crates/balanced-fors/README.md#capacity) has a budget of 130,687 signatures per key. |
-| `Falcon-512` (`0x03`) | Round-3 padded, stateless | Pre-standard (NIST FN-DSA pending). Direct quorum fixtures use distinct Round-3 keys (`v1.0.0` fixtures); the `C16` L2 fixture uses one KAT approval with inactive padding. |
+| `Falcon-512` (`0x03`) | Round-3 padded, stateless | Direct quorum fixtures use distinct Round-3 keys. The `C16` L2 fixture uses one Round-3 KAT approval with inactive padding. |
 | `ML-DSA-65` (`0x04`) | NIST FIPS 204, stateless | Module-lattice scheme (Category 3). |
-| `leanXMSS` (`0x06`, `H = 32`) | Non-NIST Target-Sum XMSS, **strictly stateful** | No stateless fallback; unverified against upstream EIP-8310 test vectors. |
+| `leanXMSS` (`0x06`, `H = 32`) | Non-NIST Target-Sum XMSS, **strictly stateful** | Requires unique signing epochs under each public key. |
+
+Calendar-SHRINCS was retired in `v2.0.0`. Scheme ID `0x05` and its L2 program ID are reserved.
 
 ## Stateful scheme warnings
 

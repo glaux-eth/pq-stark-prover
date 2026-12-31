@@ -3,8 +3,8 @@
   "local_artifacts": [
     {
       "path": "README.md",
-      "bytes": 41963,
-      "sha256": "e6669574101edb2b058370f2f283bece51670d6966cbfe40dd3616153df64d73"
+      "bytes": 47942,
+      "sha256": "8abf31d2995ea08085b1e6a67e33bf7326d2ff5538fb02c82b5a7a0c2fc55f36"
     },
     {
       "path": "benchmarks/ethereum-pq/models/eip7623.json",
@@ -13,8 +13,8 @@
     },
     {
       "path": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
-      "bytes": 2070,
-      "sha256": "95824a42a66afbc0342f6ebd93bb65dbbf9f3c4d1aeb18f82868451617f17b72"
+      "bytes": 2400,
+      "sha256": "1ce56ac85e9980f04d59f1ff52f3c10fb4076074b7206d551d6063a82d6e4168"
     },
     {
       "path": "benchmarks/ethereum-pq/schema/result-v1.schema.json",
@@ -23,8 +23,8 @@
     },
     {
       "path": "benchmarks/ethereum-pq/upstream/sources.json",
-      "bytes": 4466,
-      "sha256": "5fcf5a0b8ed7136200c833af42fe69584d618d9b5958409ccc2222d4f65f0ef5"
+      "bytes": 4162,
+      "sha256": "0674f905fdbd706f595e52d48433e3b8a350d871c93984fadea050487516abe2"
     },
     {
       "path": "docs/evidence-v3.md",
