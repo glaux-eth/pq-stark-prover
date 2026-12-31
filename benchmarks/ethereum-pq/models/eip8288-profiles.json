@@ -1,0 +1,47 @@
+{
+  "profiles": [
+    {
+      "id": "eip8288-master-dependency-frame",
+      "source": "eip8288-master",
+      "frame_mode": 5,
+      "dependencies_per_frame_max": 256,
+      "dependency_bytes": 96,
+      "mandatory_zero_bytes_per_dependency": 31,
+      "leansphincs_protocol_gas_per_dependency": 3000,
+      "leanstark_reserved_protocol_gas_per_dependency": 30000,
+      "max_dependency_proof_bytes": 1048576,
+      "aggregated_vk": "TBD",
+      "notes": "One 96-byte leanSPHINCS dependency, with 31 mandatory zero bytes and the other 65 bytes priced as nonzero. The model excludes frame overhead and the separate protocol charge. The leanSTARK scheme is reserved in this revision."
+    },
+    {
+      "id": "eip8288-pr13057-proof-frame",
+      "source": "eip8288-pr13057",
+      "lean_sphincs_claim_bytes": 82,
+      "MAX_PROOF_SIZE": 1048576,
+      "max_proof_size_provenance": "Local scenario input for this benchmark. The 1 MiB bound is verified in the master dependency-frame draft.",
+      "notes": "Draft proof-frame and stripped-frame design. Floors model the 1 MiB scenario payload priced as nonzero and exclude frame overhead and protocol charges."
+    },
+    {
+      "id": "eip8288-pr12667-committed-vk",
+      "source": "eip8288-pr12667",
+      "committed_vk": true,
+      "notes": "Committed verification key scenario recorded locally for this benchmark. The upstream revision and payload size are unverified."
+    },
+    {
+      "id": "eip8288-pr12323-circuit-properties",
+      "source": "eip8288-pr12323",
+      "notes": "Historical aggregation circuit properties proposal. This profile specifies no priced transaction payload."
+    },
+    {
+      "id": "leanvm-mergetreel2",
+      "source": "leanvm",
+      "tag": "bindings-v0.27.1",
+      "protocol_version": 18,
+      "primitive": "MergeTreeL2",
+      "proof_aggregation": true,
+      "signature_verification": false,
+      "mempool_discard_set": false,
+      "notes": "MergeTreeL2 aggregates proofs only. Signature verification and mempool discard-set logic are outside this primitive."
+    }
+  ]
+}

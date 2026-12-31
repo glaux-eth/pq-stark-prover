@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Offline Ethereum PQ benchmark result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "offline", "suite", "rows"],
+  "properties": {
+    "schema": {"const": "ethereum-pq-bench-result/v1"},
+    "offline": {"const": true},
+    "suite": {"enum": ["replay", "prover", "raw-evm", "eip8288", "full"]},
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/row"}
+    },
+    "experimental": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {"$ref": "#/$defs/experimental"}
+    }
+  },
+  "$defs": {
+    "natural": {"type": "integer", "minimum": 0},
+    "calldata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bytes", "zero_bytes", "basis", "floor_40_gas", "floor_64_gas"],
+      "properties": {
+        "bytes": {"$ref": "#/$defs/natural"},
+        "zero_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "basis": {
+          "enum": [
+            "recorded-byte-mix", "derived-from-recorded-floor", "signed-rlp-upper-bound",
+            "all-nonzero-upper-bound", "protocol-payload-model"
+          ]
+        },
+        "floor_40_gas": {"$ref": "#/$defs/natural"},
+        "floor_64_gas": {"$ref": "#/$defs/natural"},
+        "modeled_tx_40_gas": {"$ref": "#/$defs/natural"},
+        "modeled_tx_64_gas": {"$ref": "#/$defs/natural"}
+      },
+      "dependentRequired": {
+        "modeled_tx_40_gas": ["modeled_tx_64_gas"],
+        "modeled_tx_64_gas": ["modeled_tx_40_gas"]
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "column", "scheme", "measurement_class", "key_regime", "sources",
+                   "notes", "calldata", "metrics"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+        "column": {"enum": ["A", "B", "C"]},
+        "scheme": {"type": "string", "minLength": 1},
+        "measurement_class": {
+          "enum": ["mainnet-tx", "testnet-tx", "local-evm-fixture", "historical-prover-replay",
+                   "upstream-readme-evm-run", "protocol-model"]
+        },
+        "key_regime": {"enum": ["one-key", "distinct-keys", "single-key", "not-applicable"]},
+        "sources": {"type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": true},
+        "notes": {"type": "string", "minLength": 1},
+        "calldata": {"anyOf": [{"$ref": "#/$defs/calldata"}, {"type": "null"}]},
+        "metrics": {"type": "object", "additionalProperties": {"type": ["number", "string", "boolean"]}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"column": {"const": "A"}}},
+          "then": {"properties": {
+            "measurement_class": {
+              "enum": ["mainnet-tx", "testnet-tx", "local-evm-fixture", "historical-prover-replay"]
+            },
+            "key_regime": {"enum": ["one-key", "distinct-keys"]}
+          }}
+        },
+        {
+          "if": {"properties": {"column": {"const": "B"}}},
+          "then": {"properties": {
+            "measurement_class": {"enum": ["mainnet-tx", "upstream-readme-evm-run"]},
+            "key_regime": {"const": "single-key"}
+          }}
+        },
+        {
+          "if": {"properties": {"column": {"const": "C"}}},
+          "then": {"properties": {
+            "measurement_class": {"const": "protocol-model"},
+            "key_regime": {"const": "not-applicable"}
+          }}
+        },
+        {
+          "if": {"properties": {
+            "measurement_class": {"enum": ["mainnet-tx", "testnet-tx", "local-evm-fixture"]}
+          }},
+          "then": {"properties": {"calldata": {"$ref": "#/$defs/calldata"}}}
+        }
+      ]
+    },
+    "experimental": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "candidate", "status", "measurement_class", "key_regime", "l0_slots",
+                   "lut_bytes", "frontier_bytes", "evm_runtime_bytes", "calldata_2k_mean_bytes",
+                   "calldata_2k_max_bytes", "source", "notes"],
+      "properties": {
+        "id": {"const": "r30"},
+        "candidate": {"const": "R30 PORS"},
+        "status": {"const": "experimental/unfrozen-external"},
+        "measurement_class": {"const": "external-experimental"},
+        "key_regime": {"const": "not-applicable"},
+        "l0_slots": {"$ref": "#/$defs/natural"},
+        "lut_bytes": {"$ref": "#/$defs/natural"},
+        "frontier_bytes": {"$ref": "#/$defs/natural"},
+        "evm_runtime_bytes": {"$ref": "#/$defs/natural"},
+        "calldata_2k_mean_bytes": {"type": "number", "minimum": 0},
+        "calldata_2k_max_bytes": {"$ref": "#/$defs/natural"},
+        "source": {"type": "string"},
+        "notes": {"type": "string"}
+      }
+    }
+  }
+}
