@@ -155,6 +155,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[2.0.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.2.0...v2.0.0
 [1.2.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.9.0...v1.0.0

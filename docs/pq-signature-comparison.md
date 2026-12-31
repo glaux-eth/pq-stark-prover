@@ -6,7 +6,7 @@
 >
 > **Measurement versions.** The Falcon-512 ERC-8569 rows use the [`v1.0.0` quorum fixtures](../quorum/examples/direct-falcon512/README.md) on both forks. `SLH-DSA-SHA2-128s` and direct `leanSPHINCS-160` figures come from `v0.8.0`. The `v0.9.0` direct Solidity verifiers (`Falcon-512`, `ML-DSA-65`, `leanXMSS`), the `leanXMSS` `L0` AIR, and `C = 16` STARK L2 verifiers (`leanSPHINCS-160`, `Falcon-512`, `ML-DSA-65`, `leanXMSS`) were measured on Darwin arm64 (`Rust 1.100.1`, Foundry `1.7.1`, `solc 0.8.30`, `via_ir = false`), with identical results on Prague and Osaka. All five direct Solidity suites and all five STARK L2 suites are in-tree.
 
-This document compares all five post-quantum signature schemes evaluated for `v1.2.0` across direct Solidity verification (`1-sig` and `2-sig`) and recursive STARK L2 aggregation:
+This document compares the five active post-quantum signature schemes in `v2.0.0` across direct Solidity verification (`1-sig` and `2-sig`) and recursive STARK L2 aggregation:
 
 1. **`SLH-DSA-SHA2-128s` (`0x01`)** — NIST FIPS 205 stateless hash-based baseline ([Mainnet & local evidence](evidence-v3.md))
 2. **`leanSPHINCS-160` (`0x02`)** — Non-NIST Ethereum lean-consensus Keccak stateless hash-based draft ([quorum bridge](../quorum/docs/leansphincs-stark-quorum.md))
@@ -89,7 +89,7 @@ The `v1.0.0` testnet deployment verified the five active direct ERC-8569 suites 
 
 Witness words count `rows × (main + 3 × auxiliary)` (cubic extension `Fp3` limbs per auxiliary column, excluding preprocessed fixed columns). Dense constraint slots count `rows × constraints`. Both are base-domain proxies that omit FRI blowup, constraint degree, commitment hashing, grinding, and recursive overhead.
 
-| Scheme | AIR Status (`v1.2.0`) | L0 Rows | Active Rows | Main / Fixed / Aux | Constraints | Witness Words | Dense Constraint Slots | Measured Off-Chain L0 Prover (Darwin arm64, Rust `1.100.1`) |
+| Scheme | AIR Status (`v2.0.0`) | L0 Rows | Active Rows | Main / Fixed / Aux | Constraints | Witness Words | Dense Constraint Slots | Measured Off-Chain L0 Prover (Darwin arm64, Rust `1.100.1`) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | **`SLH-DSA-SHA2-128s`** | **Implemented** (`SlhAir`) | `262,144` (`2^18`) | `135,936` *(`2,124` blocks × 64)* | `216 / 66 / 12` | `282` | `66,060,288` | `73,924,608` | `115–164 s` prove (`514,136 B` L0 proof); live Mainnet L2 (`4,899,342` tx gas for `N = 128`) |
 | **`leanSPHINCS-160`** | **Implemented** (`LeanSphincsAir`) | `32,768` (`2^15`) | `24,225` *(`22,080` round + `2,145` sem)* | `3,618 / 90 / 9` | `5,729` | `119,439,360` | `187,727,872` | `161.88 s` prove (`3,173,576 B` 84-query proof, [single run](../quorum/docs/leansphincs-stark-quorum.md#4-live-ef-vector-measurement--offline-reproduction)); `v0.9.0` C16 L2 `10.04M` ERC-8569 tx gas |
