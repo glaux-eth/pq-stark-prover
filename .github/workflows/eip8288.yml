@@ -1,0 +1,61 @@
+name: EIP-8288 adapter
+
+on:
+  push:
+    branches: [main]
+    paths: &adapter_paths
+      - .github/workflows/eip8288.yml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/eip8288-adapter/**
+      - crates/pq-hash/**
+      - crates/pq-field/**
+      - vectors/eip8288/**
+      - quorum/vectors/quorum/merge-*.vk
+      - docs/eip8288-*.md
+      - scripts/check_eip8288_vectors.py
+      - scripts/check_upstream_lock.py
+      - scripts/test_eip8288_adapter_tools.py
+  pull_request:
+    paths: *adapter_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  adapter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo check --locked --offline -p eip8288-adapter --no-default-features
+      - run: cargo check --locked --offline -p eip8288-adapter --no-default-features --features alloc
+      - run: cargo clippy --locked --offline -p eip8288-adapter --all-targets -- -D warnings
+      - run: cargo test --release --locked --offline -p eip8288-adapter
+      - name: Check lockfile and documentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f Cargo.lock
+          status=0
+          grep -n '^source =' Cargo.lock || status=$?
+          if [ "$status" -ne 1 ]; then exit 1; fi
+          shopt -s nullglob
+          docs=(docs/eip8288-*.md)
+          if [ "${#docs[@]}" -eq 0 ]; then
+            echo "missing docs/eip8288-*.md" >&2
+            exit 1
+          fi
+          test -f vectors/eip8288/README.md
+          status=0
+          grep -Ein '/Users/|\b(we|our|us)\b|\b(D-2066|FR-059|M2)\b' "${docs[@]}" vectors/eip8288/README.md || status=$?
+          if [ "$status" -ne 1 ]; then exit 1; fi
+      - run: python3 -B scripts/check_eip8288_vectors.py --offline
+      - run: python3 -B scripts/check_upstream_lock.py --offline
+      - run: python3 -B -m unittest scripts/test_eip8288_adapter_tools.py -v
