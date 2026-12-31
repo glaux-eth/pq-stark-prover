@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "snapshots": {
+    "eip-8288-master.md": {
+      "repository": "ethereum/EIPs",
+      "spec_path": "EIPS/eip-8288.md",
+      "pull_request": null,
+      "commit": "f24ee0a7e7fe8e302bb05309d3bab861400f7e2e",
+      "ref": "master",
+      "upstream_timestamp": "2026-12-31T10:09:28Z",
+      "url": "https://raw.githubusercontent.com/ethereum/EIPs/f24ee0a7e7fe8e302bb05309d3bab861400f7e2e/EIPS/eip-8288.md",
+      "license": "CC0-1.0",
+      "bytes": 44947,
+      "sha256": "6f7a3361e74d349f80d39d420b1a31132b6f2231b4bc3f88ce1d85e03312365e"
+    },
+    "eip-8141-master.md": {
+      "repository": "ethereum/EIPs",
+      "spec_path": "EIPS/eip-8141.md",
+      "pull_request": null,
+      "commit": "f24ee0a7e7fe8e302bb05309d3bab861400f7e2e",
+      "ref": "master",
+      "upstream_timestamp": "2026-12-31T10:09:28Z",
+      "url": "https://raw.githubusercontent.com/ethereum/EIPs/f24ee0a7e7fe8e302bb05309d3bab861400f7e2e/EIPS/eip-8141.md",
+      "license": "CC0-1.0",
+      "bytes": 179049,
+      "sha256": "58ea2ea03e14e60ba247a4342a57c1c35ca6563d5c94f9d746120a4d14fac618"
+    },
+    "pr-13057.diff": {
+      "repository": "ethereum/EIPs",
+      "spec_path": "EIPS/eip-8288.md",
+      "pull_request": 13057,
+      "commit": "871538db79532fb54bd238daea741a584f01837a",
+      "base_commit": "83972a74232a06cd00a8ecbcfdb21bdb07aa33c8",
+      "upstream_timestamp": "2026-12-31T00:11:07Z",
+      "url": "https://github.com/ethereum/EIPs/pull/13057.diff",
+      "comparison_url": "https://github.com/ethereum/EIPs/compare/83972a74232a06cd00a8ecbcfdb21bdb07aa33c8...871538db79532fb54bd238daea741a584f01837a",
+      "license": "CC0-1.0",
+      "bytes": 80545,
+      "sha256": "97b67baeb19f397faf29d87d6d7c64b7f874d63b8d97c8afd8381f1139a44967"
+    },
+    "pr-12667.diff": {
+      "repository": "ethereum/EIPs",
+      "spec_path": "EIPS/eip-8288.md",
+      "pull_request": 12667,
+      "commit": "11b66caa80d8a69604271e2bc55e07d3938ce79d",
+      "base_commit": "79e11d2a55b6b3e75adda8859299741dd00fff3e",
+      "upstream_timestamp": "2026-11-26T13:01:13Z",
+      "url": "https://github.com/ethereum/EIPs/pull/12667.diff",
+      "comparison_url": "https://github.com/ethereum/EIPs/compare/79e11d2a55b6b3e75adda8859299741dd00fff3e...11b66caa80d8a69604271e2bc55e07d3938ce79d",
+      "license": "CC0-1.0",
+      "bytes": 3243,
+      "sha256": "2f0e4a77e9f56d986d71da1c8518a4103898a85a0cf13890506413fd10e93452"
+    },
+    "pr-12323.diff": {
+      "repository": "ethereum/EIPs",
+      "spec_path": "EIPS/eip-8288.md",
+      "pull_request": 12323,
+      "commit": "b306efcefafa3c423967de391b52d00c735d45ab",
+      "base_commit": "25855add6986d5123a043b03999ad5757a2e13d6",
+      "upstream_timestamp": "2026-10-20T09:23:13Z",
+      "url": "https://github.com/ethereum/EIPs/pull/12323.diff",
+      "comparison_url": "https://github.com/ethereum/EIPs/compare/25855add6986d5123a043b03999ad5757a2e13d6...b306efcefafa3c423967de391b52d00c735d45ab",
+      "license": "CC0-1.0",
+      "bytes": 5056,
+      "sha256": "6ed64df019c7ec258c4276eeecefc3913970586a2a54d248dabdf1e1eba8ceab"
+    }
+  },
+  "repository_pins": {
+    "ethereum/evm-pq-verifiers": {
+      "ref": "main",
+      "commit": "26e5596f48784743feddbdc691fe073cf067e9b0a3c0f6f3ce35da2d7f9231bf",
+      "upstream_timestamp": "2026-12-30T19:11:11Z",
+      "url": "https://github.com/ethereum/evm-pq-verifiers/commit/26e5596f48784743feddbdc691fe073cf067e9b0a3c0f6f3ce35da2d7f9231bf"
+    },
+    "leanEthereum/leanVM": {
+      "ref": "main",
+      "commit": "4747573cd981f0cd73c042486ced6bc698fb5682",
+      "upstream_timestamp": "2026-12-30T21:21:01Z",
+      "url": "https://github.com/leanEthereum/leanVM/commit/4747573cd981f0cd73c042486ced6bc698fb5682"
+    }
+  },
+  "leanvm_bindings": {
+    "tag": "bindings-v0.27.1",
+    "commit": "5ebc83c62aed819877eefaab43a8cb0d7f06f6cc",
+    "protocol_version": 18,
+    "url": "https://github.com/leanEthereum/leanVM/tree/bindings-v0.27.1"
+  }
+}

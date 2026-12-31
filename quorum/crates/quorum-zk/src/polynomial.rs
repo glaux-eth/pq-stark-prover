@@ -55,7 +55,7 @@ impl Degree {
         if composition.len() != 16 * n {
             return Err(Error::Shape);
         }
-        Fft::new(16 * n, true).apply(&mut composition);
+        Fft::new(16 * n, true).apply_threaded(&mut composition);
         let bound = 8 * self.k();
         if composition[bound..].iter().any(|&v| v != E::ZERO) {
             return Err(Error::Degree);

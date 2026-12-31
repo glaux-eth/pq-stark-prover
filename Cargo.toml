@@ -25,6 +25,11 @@ wrap = { path = "crates/wrap" }
 slh-air = { path = "crates/slh-air" }
 slh-dsa = { path = "crates/slh-dsa" }
 
+# Field and hash kernels are called across crate boundaries in every hot loop.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # Signing traverses millions of permutations even in a single test.
 [profile.test]
 opt-level = 3

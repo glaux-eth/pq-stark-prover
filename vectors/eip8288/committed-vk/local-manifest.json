@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "entries": {
+    "merge-compact-c1024-k320.vk": {
+      "profile": "merge-compact-k320",
+      "capacity": 1024,
+      "depth": 5,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "d4856dc9b78672da6122a00523540b3458394e38bc0dfdfcded64f662eaadfdb",
+      "deployment_vk_keccak256": "d3d2804594ca11b4cc93507dd35dcc7ead3ad271a742b067b1d857fe177e665f",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-compact-c16-k320.vk": {
+      "profile": "merge-compact-k320",
+      "capacity": 16,
+      "depth": 2,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "afe416f9870b514e819cb9ee31b2c13b785dff178cb3cb738388e1ce2136bdc8",
+      "deployment_vk_keccak256": "7f5717e868562963efb2abfdd49c66e9e771e54b9dfd521e811d41dfe9ed452c",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-compact-c16384-k320.vk": {
+      "profile": "merge-compact-k320",
+      "capacity": 16384,
+      "depth": 7,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "fc9cd64e371ce2c6f21122b28fd47414e05a426ef2db67e495b8843b866262ed",
+      "deployment_vk_keccak256": "4b8219f618ea64d410678a0c475a1610f194d684014bc4247c6cf4674f7f8803",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-compact-c256-k320.vk": {
+      "profile": "merge-compact-k320",
+      "capacity": 256,
+      "depth": 4,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "70b4d6bf893558d79e1ea34e7240314fe550b5603499b21dbeebcb2a998ee42c",
+      "deployment_vk_keccak256": "c60348f17625883dc5668dc2ab5189e1548b3f3dc5b306de0a553bfee81c28a6",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-compact-c4096-k320.vk": {
+      "profile": "merge-compact-k320",
+      "capacity": 4096,
+      "depth": 6,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "88737b8af1cdfab705086ef5c349a3c6d218dc594ce5b66764510431a12b4fc1",
+      "deployment_vk_keccak256": "dd8cace8d6f6633189bd62bd131c17e9cc8c4f0064d1e30e94046e40ab2f2054",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-compact-c64-k320.vk": {
+      "profile": "merge-compact-k320",
+      "capacity": 64,
+      "depth": 3,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "925d2665571c82cf287aa363c44b9b7f0e9c7164434d8211250f76472f474710",
+      "deployment_vk_keccak256": "3392f5eb85869ac79b80f73a31d50740fe6ae203aeff060cdcfc26ae1625258c",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-smoke-c16-k320.vk": {
+      "profile": "merge-smoke-k320",
+      "capacity": 16,
+      "depth": 2,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "1fbe9286d17f784ec918d645d6376a5d11f89e25bebe510da3ed181da87e8c71",
+      "deployment_vk_keccak256": "9489062303d3bf8e4ec8df9e16c94ca61c11e99fb89879a931da36e708f3bb94",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-smoke-c16-k384.vk": {
+      "profile": "merge-smoke-k384",
+      "capacity": 16,
+      "depth": 2,
+      "deployment_key_bytes": 195,
+      "deployment_vk_sha256": "c9a7a1844da8c8bdb47ac490df5d829cc00be6ffc2f7d6a133ebc217337ca7ea",
+      "deployment_vk_keccak256": "bca388efb036e1dc91a7fd91578b509b5cc5e64edfc7ead929154dbffa730d69",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    },
+    "merge-smoke-c64-k320.vk": {
+      "profile": "merge-smoke-k320",
+      "capacity": 64,
+      "depth": 3,
+      "deployment_key_bytes": 187,
+      "deployment_vk_sha256": "cd949cb42b5b05342db495d464146fcad691725eb8ef43fc334fca5c8839cf8d",
+      "deployment_vk_keccak256": "3e914c90d8aa84f3c951d150ec459a28c370f4e9e759e55d1d6bbc153d6d4130",
+      "program_commitment": null,
+      "eip8288_vk_hash": null,
+      "authentication_status": "local-deployment-key"
+    }
+  }
+}
