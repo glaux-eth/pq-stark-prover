@@ -1,0 +1,16 @@
+[package]
+name = "eip8288-adapter"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["std"]
+alloc = []
+std = ["alloc"]
+
+[dependencies]
+pq-hash.workspace = true
