@@ -74,7 +74,7 @@ These receipts were captured on `v1.0.0` with the deployed `23,305 B` `QuorumFp4
 
 ## Offline Verification
 
-Run from the repository root with Python 3 (zero third-party packages):
+Run from the root of a `v1.2.0` checkout with Python 3 (zero third-party packages). Later tools accept only the five active schemes and reject this bundle's `calendar-shrincs` rows.
 
 ```sh
 receipt_check_dir=$(mktemp -d "${TMPDIR:-/tmp}/v1-testnet-receipts.XXXXXX") || exit 1
