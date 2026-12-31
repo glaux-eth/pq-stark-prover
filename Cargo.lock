@@ -28,6 +28,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eip8288-adapter"
+version = "0.1.0"
+dependencies = [
+ "pq-hash",
+]
+
+[[package]]
 name = "falcon-512"
 version = "0.7.0"
 

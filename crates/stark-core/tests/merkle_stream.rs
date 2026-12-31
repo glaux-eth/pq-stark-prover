@@ -83,6 +83,68 @@ fn poseidon2_w12_parity() {
     parity::<Poseidon2W12>();
 }
 
+// Retained groups change memory and replay work, never a root or a path.
+fn grouped_parity<H: Hash>() {
+    for (d, k) in [(4, 4), (8, 6), (13, 13), (14, 12), (16, 14)] {
+        let n = 1usize << d;
+        let leaf = |i: usize| H::hash_leaf(&row(i));
+        let full = GenericMerkleTree::<H>::from_hashes((0..n).map(leaf).collect()).unwrap();
+        for g in [0, 1, 4, k - 1, k] {
+            let tree = StreamingMerkleTree::<H>::commit_grouped(n, k, g, |start, buf| {
+                assert_eq!(start % (1 << k), 0);
+                buf.extend((start..start + (1 << k)).map(leaf));
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(tree.root(), full.root());
+            assert_eq!(tree.group_len(), 1 << g);
+            assert_eq!(tree.retained_bytes(), (2 * (n >> g) - 1) * 48);
+            assert_eq!(tree.scratch_bytes(), (1 << k) * 48);
+            let ids = [n - 1, 1, 0, n / 2, n / 2 - 1, 1, 2, 3, n - 1];
+            let touched: BTreeSet<_> = ids.iter().map(|i| i >> g).collect();
+            let expected: Vec<_> = touched
+                .into_iter()
+                .flat_map(|id| id << g..(id + 1) << g)
+                .collect();
+            let mut calls = Vec::new();
+            let paths = tree
+                .open_hashes(&ids, |i| {
+                    calls.push(i);
+                    leaf(i)
+                })
+                .unwrap();
+            assert_eq!(calls, expected);
+            assert_eq!(paths.len(), ids.len());
+            for (&i, path) in ids.iter().zip(paths) {
+                assert_eq!(path.siblings, full.open(i).unwrap().siblings);
+            }
+            assert_eq!(tree.multiproof(&ids, row).unwrap(), reference(&full, &ids));
+            // A changed leaf in a touched group is rejected.
+            assert_eq!(
+                tree.open_hashes(&ids, |i| leaf(if i == 1 { 4 } else { i }))
+                    .unwrap_err(),
+                Error::Merkle
+            );
+        }
+    }
+}
+
+#[test]
+fn retained_groups_match_full_trees() {
+    grouped_parity::<K384>();
+    grouped_parity::<Poseidon2W12>();
+}
+
+#[test]
+fn reject_groups_larger_than_chunks() {
+    for (n, k, g) in [(16, 2, 3), (16, 4, 5), (16, 2, u32::MAX), (0, 0, 0)] {
+        assert!(matches!(
+            StreamingMerkleTree::<K384>::commit_grouped(n, k, g, |_, _| unreachable!()),
+            Err(Error::Parameters)
+        ));
+    }
+}
+
 #[test]
 fn only_touched_chunks_are_replayed_once() {
     let tree = StreamingMerkleTree::<K384>::commit(256, 4, row).unwrap();

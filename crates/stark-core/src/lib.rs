@@ -435,24 +435,22 @@ where
     let (layers, final_poly) = fri::commit::<H, E>(&mut t, deep.codeword::<A>(&trace, b), p)?;
     let nonce = t.grind(p.grinding);
     let ids = key.draws(&mut t, nonce)?;
-    let queries = ids
-        .into_iter()
-        .map(|i| Query {
-            main: fft::open(&tree, &main, i, b, W),
-            fixed: cache.tree.as_ref().map(|tr| {
-                fft::open(
-                    tr,
-                    &cache.fixed,
-                    i % (key.period * b),
-                    b,
-                    W.pow((n / key.period) as u64),
-                )
-            }),
-            aux: aux_tree.as_ref().map(|tr| fft::open(tr, &aux, i, b, W)),
-            quotient: fft::open(&quotient, &chunks, i, b, W),
-            fri: layers.iter().map(|layer| layer.open(i)).collect(),
-        })
-        .collect();
+    // Each opening depends only on its index. The proof keeps transcript order.
+    let queries = fft::map(&ids, |&i| Query {
+        main: fft::open(&tree, &main, i, b, W),
+        fixed: cache.tree.as_ref().map(|tr| {
+            fft::open(
+                tr,
+                &cache.fixed,
+                i % (key.period * b),
+                b,
+                W.pow((n / key.period) as u64),
+            )
+        }),
+        aux: aux_tree.as_ref().map(|tr| fft::open(tr, &aux, i, b, W)),
+        quotient: fft::open(&quotient, &chunks, i, b, W),
+        fri: layers.iter().map(|layer| layer.open(i)).collect(),
+    });
     Ok(Proof {
         main: tree.root(),
         aux: aux_root,

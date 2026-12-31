@@ -135,7 +135,7 @@ where
         data = next;
         offset = offset.pow(r.k as u64);
     }
-    Fft::new(data.len(), true).apply(&mut data);
+    Fft::new(data.len(), true).apply_threaded(&mut data);
     if data[p.final_len..].iter().any(|&x| x != E::ZERO) {
         return Err(Error::Fri);
     }

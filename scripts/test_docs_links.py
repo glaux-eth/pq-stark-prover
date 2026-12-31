@@ -46,6 +46,7 @@ _HTML_RE = re.compile(
     r"\s*/?>"
 )
 _MARKDOWN_SUFFIXES = {".md", ".markdown"}
+_UPSTREAM_EIP_SNAPSHOT_DIR = Path("vectors/eip8288/upstream")
 
 _USERS_ROOT = "/" + "Users" + "/"
 _HOME_ROOT = "/" + "home" + "/"
@@ -436,12 +437,15 @@ def _markdown_path(root: Path, rel: Path) -> Path:
 
 
 def find_broken_links(repo_root: Path, rel_files: list[Path]) -> list[str]:
-    """Check all relative Markdown links in rel_files under repo_root."""
+    """Check relative links from repository Markdown, excluding upstream EIP snapshots."""
     errors: list[str] = []
     documents: dict[Path, list[tuple[int, str]]] = {}
     anchors: dict[Path, set[str]] = {}
     root = repo_root.resolve()
     for rel in rel_files:
+        # Verbatim snapshots have relative links that resolve in the upstream EIPs checkout.
+        if rel.is_relative_to(_UPSTREAM_EIP_SNAPSHOT_DIR):
+            continue
         try:
             path = _markdown_path(root, rel)
             text = path.read_text(encoding="utf-8")
@@ -665,6 +669,23 @@ class CheckerSelfTest(unittest.TestCase):
             self.assertEqual(find_broken_links(root, [source]), [
                 "line 1: README.md: broken relative link: docs/Guide.md",
                 "line 1: README.md: broken relative link: Docs/guide.md",
+            ])
+
+    def test_only_upstream_eip_snapshots_skip_relative_link_checks(self) -> None:
+        snapshot = Path("vectors/eip8288/upstream/eip-8141-master.md")
+        readme = Path("vectors/eip8288/README.md")
+        guide = Path("docs/eip8288-wire-format.md")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sources = [snapshot, readme, guide]
+            for source in sources:
+                path = root / source
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("[Missing EIP](./eip-7825.md)\n", encoding="utf-8")
+
+            self.assertEqual(find_broken_links(root, sources), [
+                f"line 1: {readme}: broken relative link: ./eip-7825.md",
+                f"line 1: {guide}: broken relative link: ./eip-7825.md",
             ])
 
     def test_hygiene_rejects_encoded_leaks_and_canonical_email_substrings(self) -> None:
