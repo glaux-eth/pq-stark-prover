@@ -39,13 +39,18 @@ python3 scripts/check_benchmark_report.py --input target/ethereum-pq-bench/lates
   execution-only figures, including undeployed FNDSA512. `single-key` identifies individual
   verifier calls and the two registration parts for one key. [Source pins](upstream/sources.json)
 - **C.** Every row has `measurement_class = "protocol-model"`. EIP-8288 master describes
-  dependency frames. PR #13057 describes a draft proof-frame design in `ethereum/EIPs`.
-  The 1 MiB proof-frame scenario uses a local `MAX_PROOF_SIZE` assumption matching the
-  1 MiB bound in the master dependency-frame draft.
-  The historical references #12667 and #12323 use checksum-pinned local descriptions because
-  their upstream commit revisions could not be verified. leanVM `bindings-v0.27.1` uses protocol
-  version 18. `MergeTreeL2` aggregates proofs only. Signature verification and mempool
-  discard-set logic are outside that primitive. [Profiles](models/eip8288-profiles.json)
+  dependency frames. PR #13057 describes proof frames and specifies a 1 MiB dependency-proof
+  limit, which the benchmark uses as its payload pricing scenario. PR #12667 covers committed
+  verification keys, and PR #12323 covers aggregation circuit properties. leanVM
+  `bindings-v0.27.1` uses protocol version 18. `MergeTreeL2` aggregates proofs only.
+  [Profiles](models/eip8288-profiles.json)
+
+| EIP-8288 draft profile | Commit from the [upstream lock](../../vectors/eip8288/upstream-lock.json) |
+| --- | --- |
+| Master | `f24ee0a7e7fe8e302bb05309d3bab861400f7e2e` |
+| PR #13057 | `871538db79532fb54bd238daea741a584f01837a` |
+| PR #12667 | `11b66caa80d8a69604271e2bc55e07d3938ce79d` |
+| PR #12323 | `b306efcefafa3c423967de391b52d00c735d45ab` |
 
 ## Calldata floor models
 
@@ -82,6 +87,5 @@ Recorded receipt totals come directly from the evidence.
 
 The [manifest](manifest.json) pins byte sizes and SHA-256 digests for local artifacts. A change
 to a pinned file, including the root `README.md`, must update its manifest entry too. The
-[source registry](upstream/sources.json) records upstream commit IDs where verified, plus
-checksum-pinned local model descriptions for draft references. The
+[source registry](upstream/sources.json) records upstream commit IDs for the draft profiles. The
 [result schema](schema/result-v1.schema.json) describes the machine-readable output.

@@ -7,11 +7,32 @@
       "license": "MIT",
       "documents": ["deployments/mainnet.json", "README.md"]
     },
+    "eip8288-master": {
+      "repository": "https://github.com/ethereum/EIPs",
+      "reference": "https://raw.githubusercontent.com/ethereum/EIPs/f24ee0a7e7fe8e302bb05309d3bab861400f7e2e/EIPS/eip-8288.md",
+      "pin_type": "commit",
+      "revision": "f24ee0a7e7fe8e302bb05309d3bab861400f7e2e",
+      "license": "CC0-1.0"
+    },
     "eip8288-pr13057": {
       "repository": "https://github.com/ethereum/EIPs",
-      "reference": "https://github.com/ethereum/EIPs/pull/13057",
+      "reference": "https://github.com/ethereum/EIPs/compare/83972a74232a06cd00a8ecbcfdb21bdb07aa33c8...871538db79532fb54bd238daea741a584f01837a",
       "pin_type": "commit",
       "revision": "871538db79532fb54bd238daea741a584f01837a",
+      "license": "CC0-1.0"
+    },
+    "eip8288-pr12667": {
+      "repository": "https://github.com/ethereum/EIPs",
+      "reference": "https://github.com/ethereum/EIPs/compare/79e11d2a55b6b3e75adda8859299741dd00fff3e...11b66caa80d8a69604271e2bc55e07d3938ce79d",
+      "pin_type": "commit",
+      "revision": "11b66caa80d8a69604271e2bc55e07d3938ce79d",
+      "license": "CC0-1.0"
+    },
+    "eip8288-pr12323": {
+      "repository": "https://github.com/ethereum/EIPs",
+      "reference": "https://github.com/ethereum/EIPs/compare/25855add6986d5123a043b03999ad5757a2e13d6...b306efcefafa3c423967de391b52d00c735d45ab",
+      "pin_type": "commit",
+      "revision": "b306efcefafa3c423967de391b52d00c735d45ab",
       "license": "CC0-1.0"
     },
     "leanvm": {
@@ -22,30 +43,7 @@
       "license": "Apache-2.0 OR MIT"
     }
   },
-  "reference_snapshots": {
-    "eip8288-master": {
-      "repository": "https://github.com/ethereum/EIPs",
-      "reference": "https://github.com/ethereum/EIPs/blob/master/EIPS/eip-8288.md",
-      "snapshot": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
-      "license": "CC0-1.0",
-      "notes": "The manifest pins the extracted model values. The linked master branch is a moving reference."
-    },
-    "eip8288-pr12667": {
-      "repository": "https://github.com/ethereum/EIPs",
-      "reference": "https://github.com/ethereum/EIPs/pull/12667",
-      "snapshot": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
-      "license": "CC0-1.0",
-      "notes": "Unpinned PR reference recorded locally for this benchmark. The upstream revision and the committed-VK description could not be verified."
-    },
-    "eip8288-pr12323": {
-      "repository": "https://github.com/ethereum/EIPs",
-      "reference": "https://github.com/ethereum/EIPs/pull/12323",
-      "snapshot": "benchmarks/ethereum-pq/models/eip8288-profiles.json",
-      "license": "CC0-1.0",
-      "secondary_reference": "https://ethdevwatch.com/sep-7-sep-13-2026-eip-8253-proposed-for-glamsterdam-at-acde-245-eip-8288-in-mempool-aggregation-precisely-specified-and-glamsterdam-fee-market-simulated-at-200m-gas/",
-      "notes": "The aggregation-circuit properties proposal appears in the September 2026 Core Dev recap. The upstream commit could not be verified."
-    }
-  },
+  "reference_snapshots": {},
   "raw_evm": {
     "chain_id": 1,
     "deployment_date": "2026-12-30",

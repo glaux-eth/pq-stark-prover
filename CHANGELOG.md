@@ -1,10 +1,20 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.0] - 2026-12-31
 
-### Removed
+### Breaking changes
 
-- Retired Calendar-SHRINCS and removed its prover, verifiers, fixtures and benchmarks. Scheme ID `0x05` and the retired L2 program ID remain permanently reserved. leanXMSS keeps `0x06`. Links to the removed files in older entries now point to the `v1.2.0` tag.
+- Retired Calendar-SHRINCS and removed its three Rust crates (`calendar-shrincs-air`, `calendar-shrincs-recursion`, and `calendar-shrincs-bench`), its direct and STARK L2 Solidity verifier suites, and their adapters, fixtures, and benchmarks. Scheme ID `0x05` and the retired L2 program ID are reserved. Stateful `leanXMSS` keeps `0x06`.
+- `QuorumStatement::new` retains the `"CALSHR01"` application message prefix for leanSPHINCS compatibility. `QuorumStatement::from_message_40` preserves all 40 caller-supplied bytes.
+
+### Added
+
+- Added the standalone [EIP-8288 draft adapter](crates/eip8288-adapter/) with `no_std` support and 211 offline vectors across four pinned profiles. [Compatibility notes](docs/eip8288-compatibility.md) · [#136](https://github.com/glaux-eth/pq-stark-prover/pull/136)
+- Added the offline Ethereum PQ benchmark under `benchmarks/ethereum-pq/`. The full suite replays 23 rows across project results, raw EVM verifiers, and draft protocol models, with 40 and 64 gas/B floors wherever calldata applies. [#137](https://github.com/glaux-eth/pq-stark-prover/pull/137)
+
+### Performance
+
+- Parallelized large FFTs, streaming Merkle reduction, and query evaluation. Added 16-leaf group caching for eligible coset trees, reused ML-DSA-65 L1a preprocessing, and enabled thin LTO in the root and quorum release profiles. Parity checks matched regenerated proofs and the checked STARK key root byte for byte. [#135](https://github.com/glaux-eth/pq-stark-prover/pull/135)
 
 ## [1.2.0] - 2026-12-27
 
@@ -33,7 +43,7 @@
 
 ## [0.9.0] - 2026-12-24
 
-The `v0.9.0` changes are unaudited research for local testing and testnets only. All six L0 STARK AIRs, all six STARK L2 Solidity verifiers, four new direct Solidity verifier suites (`DirectFalcon512`, `DirectCalendarShrincs`, `DirectMlDsa65`, `DirectLeanXmss`), Merge Tree L2 hardening, and the benchmark/testnet tooling are in-tree. The comparison uses in-tree SLH-DSA and direct leanSPHINCS-160 baselines alongside `v0.9.0` figures measured on Darwin arm64 (Rust `1.100.1`, Foundry `1.7.1`, `solc 0.8.30`, `via_ir = false`). The new Solidity benchmarks report identical Prague and Osaka runtimes. [Six-scheme comparison](docs/pq-signature-comparison.md)
+The `v0.9.0` changes are unaudited research for local testing and testnets only. That release included six L0 STARK AIRs, six STARK L2 Solidity verifiers, four new direct Solidity verifier suites (`DirectFalcon512`, `DirectCalendarShrincs`, `DirectMlDsa65`, `DirectLeanXmss`), Merge Tree L2 hardening, and the benchmark/testnet tooling. The comparison uses the release's SLH-DSA and direct leanSPHINCS-160 baselines alongside `v0.9.0` figures measured on Darwin arm64 (Rust `1.100.1`, Foundry `1.7.1`, `solc 0.8.30`, `via_ir = false`). The new Solidity benchmarks report identical Prague and Osaka runtimes. [Historical six-scheme comparison](https://github.com/glaux-eth/pq-stark-prover/blob/v0.9.0/docs/pq-signature-comparison.md)
 
 - **New L0 STARK AIR crates:**
   - `crates/lean-xmss-poseidon/` and `crates/lean-xmss-air/` ([#81](https://github.com/glaux-eth/pq-stark-prover/pull/81), merged on `main`): stateful Target-Sum XMSS over Poseidon2-W12 (`H = 32`, `GoldilocksPoseidon2W12` profile modeled on `leanEthereum/leanSig` and scalar `Eip8310KoalaBear` reference; not yet checked against upstream EIP-8310 vectors) and its `256`-row Goldilocks L0 STARK AIR (`203` active Poseidon2-W12 rows, `244 / 10 / 0` columns, `261` constraints, `219.543 ms` median prove, `3.478 ms` verify, `480,832 B` proof, `143.51` bits). **Stateful with no stateless fallback:** epoch reuse breaks unforgeability, and neither the STARK proof nor stateless on-chain verification detects off-chain backup or VM rollback.
@@ -53,7 +63,7 @@ The `v0.9.0` changes are unaudited research for local testing and testnets only.
 - **Testnet, benchmark, and comparison tooling (`v0.9.0` / `v1.0.0` prep):**
   - Added the 6-scheme testnet receipt matrix collector and runbook (`quorum/scripts/v1_testnet_matrix.py`, `quorum/docs/v1-testnet-runbook.md`, [#79](https://github.com/glaux-eth/pq-stark-prover/pull/79), merged on `main`).
   - Added the testnet deployment planner and guide (`scripts/deploy_v1_testnet_verifiers.py`, `docs/v1-testnet-deployment-guide.md`), selection dossier renderer and schema (`scripts/render_pq_selection_dossier.py`, `docs/pq-selection-dossier-schema.md`), off-chain distinct-key prover benchmark harness (`scripts/bench_offchain_distinct_keys.py`, `docs/offchain-prover-benchmark-methodology.md`), and the 6-scheme completeness and scheme-ID disjointness gate (`quorum/scripts/check_v090_scheme_matrix.py`).
-  - Updated the [6-scheme post-quantum signature comparison](docs/pq-signature-comparison.md) covering `SLH-DSA-SHA2-128s` (`0x01`), `leanSPHINCS-160` (`0x02`), `Falcon-512` (`0x03`), `ML-DSA-65` (`0x04`), `Calendar-SHRINCS` (`0x05`), and `leanXMSS` (`0x06`).
+  - Updated the [six-scheme post-quantum signature comparison](https://github.com/glaux-eth/pq-stark-prover/blob/v0.9.0/docs/pq-signature-comparison.md) covering `SLH-DSA-SHA2-128s` (`0x01`), `leanSPHINCS-160` (`0x02`), `Falcon-512` (`0x03`), `ML-DSA-65` (`0x04`), `Calendar-SHRINCS` (`0x05`), and `leanXMSS` (`0x06`).
 
 ## [0.8.0] - 2026-12-24
 
@@ -84,7 +94,7 @@ Everything here is unaudited research code.
 - Added Goldilocks L0 STARK AIRs for two lattice schemes. Neither has recursion, an on-chain verifier or trace blinding. Timings are medians of three runs on Darwin arm64.
   - [`falcon-512-air`](crates/falcon-512-air/) for Round-3 padded Falcon-512 ([#70](https://github.com/glaux-eth/pq-stark-prover/pull/70)): `512` rows, `3,046 / 25 / 0` main, fixed and auxiliary columns, `3,085` constraints, `2,914,680 B` proof, `5.357 s` prove and `184.87 ms` verify. All 16 reference fixtures satisfy the constraints on every row. The timed proof covers the first fixture. [Measurements](docs/falcon-512-l0-air.md)
   - [`ml-dsa-65-air`](crates/ml-dsa-65-air/) for pure-mode FIPS 204 ML-DSA-65 ([#71](https://github.com/glaux-eth/pq-stark-prover/pull/71)): `1,024` rows, `4,761 / 272 / 15` columns, `6,814` constraints, `5,394,464 B` proof, `25.131 s` prove and `64.91 ms` verify, excluding verifier setup (`392.53 ms` median with setup). [Measurements](docs/ml-dsa-65-l0-air.md)
-- Added the experimental [`calendar-shrincs-bench`](https://github.com/glaux-eth/pq-stark-prover/tree/v1.2.0/crates/calendar-shrincs-bench) crate, with `498` Keccak-f permutations on the stateful fast path and `922` on the stateless fallback, and a [five-scheme signature comparison](docs/pq-signature-comparison.md) ([#64](https://github.com/glaux-eth/pq-stark-prover/pull/64)).
+- Added the experimental [`calendar-shrincs-bench`](https://github.com/glaux-eth/pq-stark-prover/tree/v1.2.0/crates/calendar-shrincs-bench) crate, with `498` Keccak-f permutations on the stateful fast path and `922` on the stateless fallback, and a [five-scheme signature comparison](https://github.com/glaux-eth/pq-stark-prover/blob/v0.7.0/docs/pq-signature-comparison.md) ([#64](https://github.com/glaux-eth/pq-stark-prover/pull/64)).
 - Bumped the `quorum/` workspace version to `0.7.0`.
 
 ## [0.6.0] - 2026-12-23
@@ -145,6 +155,7 @@ The `v0.3.1` core is unchanged. The new work lives in three standalone Rust work
 
 - Added [recursive P2SPX batches](docs/recursion.md), cubic Goldilocks arithmetic, K384 multiproofs, the v2 bridge and the recursive Solidity verifier.
 
+[2.0.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.2.0...v2.0.0
 [1.2.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/glaux-eth/pq-stark-prover/compare/v0.9.0...v1.0.0
