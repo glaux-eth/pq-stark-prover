@@ -3,8 +3,8 @@
   "local_artifacts": [
     {
       "path": "README.md",
-      "bytes": 47942,
-      "sha256": "8abf31d2995ea08085b1e6a67e33bf7326d2ff5538fb02c82b5a7a0c2fc55f36"
+      "bytes": 47969,
+      "sha256": "61be349c3db74af5d154a4933972f62af25e22a4ba3539fb566926378b09c0df"
     },
     {
       "path": "benchmarks/ethereum-pq/models/eip7623.json",
