@@ -137,7 +137,7 @@ not compare these figures with the in-process ones.
 
 - `bench prove` works only for `slh-dsa-sha2-128s` with N = 1, 2, 16, 64 or
   128. No other scheme or count has a distinct-key prover that reports layer
-  times here, and the command fails for them. The campaign asks for all 54
+  times here, and the command fails for them. The campaign asks for all 45
   slots, so its off-chain step stops.
 - The SLH prover ends in the blinded `Fp3` quorum wrap, not the single-statement
   verifier that `StarkGas.t.sol` measures. It reports the verifier as
